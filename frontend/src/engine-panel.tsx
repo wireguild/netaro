@@ -1,6 +1,6 @@
 import { Hint } from "@/components/ui/hint"
 import { useEffect, useRef, useState } from "react"
-import { Cpu, ChevronDown, Download, TriangleAlert } from "lucide-react"
+import { Cpu, ChevronDown, Download } from "lucide-react"
 import { StatusBadge } from "@/components/status-badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -19,7 +19,16 @@ import {
   ItemTitle,
   ItemFooter,
 } from "@/components/ui/item"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from "@/components/ui/alert-dialog"
 import {
   Collapsible,
   CollapsibleContent,
@@ -195,6 +204,13 @@ export function EnginePanel({
                               )
                             : tr("Модуль не загружен")}
                   </ItemDescription>
+                  {kernel && ready && canSwitch && status.state === "done" && (
+                    <ItemDescription className="line-clamp-none">
+                      {tr(
+                        "Модуль готов. Выберите «Переключить», чтобы использовать его на шлюзе."
+                      )}
+                    </ItemDescription>
+                  )}
                 </ItemContent>
                 {!busy && !pending && (canSwitch || (kernel && canInstall)) && (
                   <ItemActions className="flex-wrap">
@@ -256,29 +272,57 @@ export function EnginePanel({
           })}
         </ItemGroup>
         {confirm && pending && !busy && (
-          <Alert>
-            <TriangleAlert />
-            <AlertTitle>
-              {confirm === "install"
-                ? tr("Установка модуля ядра")
-                : tr("Переключить на {0}", names[confirm])}
-            </AlertTitle>
-            <AlertDescription>
-              {confirm === "install"
-                ? tr("Установка может потребовать перезапуска шлюза.")
-                : tr(
-                    "Подключения к этому шлюзу могут кратковременно прерваться."
+          <AlertDialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setConfirm(undefined)
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle className="wrap-anywhere">
+                  {confirm === "install"
+                    ? tr("Установка модуля ядра")
+                    : tr("Переключить на {0}", names[confirm])}{" "}
+                  · {tools.gatewayName}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {confirm === "install"
+                    ? tr(
+                        "Netaro установит зависимости и соберёт модуль AmneziaWG для текущего ядра Linux через DKMS."
+                      )
+                    : tr(
+                        "Подключения к этому шлюзу могут кратковременно прерваться."
+                      )}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              {confirm === "install" && (
+                <div className="grid gap-2 rounded-md bg-muted p-3 text-sm">
+                  {current === "go" && (
+                    <p>
+                      {tr(
+                        "После установки выберите «Переключить». При смене движка соединения ненадолго прервутся."
+                      )}
+                    </p>
                   )}
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => setConfirm(undefined)}>
-                  {tr("Отмена")}
-                </Button>
-                <Button disabled={locked} onClick={() => void run(confirm)}>
+                  <p className="text-muted-foreground">
+                    {tr(
+                      "Если потребуется перезагрузка шлюза, вы увидите уведомление. Автоматической перезагрузки при установке нет."
+                    )}
+                  </p>
+                </div>
+              )}
+              <AlertDialogFooter>
+                <AlertDialogCancel>{tr("Отмена")}</AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={locked}
+                  onClick={() => void run(confirm)}
+                >
                   {confirm === "install" ? installLabel : tr("Переключить")}
-                </Button>
-              </div>
-            </AlertDescription>
-          </Alert>
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         )}
         {sending && sending !== "install" && (
           <StatusBadge tone="busy" role="status">

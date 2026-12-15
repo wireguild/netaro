@@ -35,9 +35,8 @@ func TestJournal_StartBackup(t *testing.T) {
 	for _, backend := range []string{"files", "sqlite"} {
 		t.Run(backend, func(t *testing.T) {
 			j := testJournal(t, backend)
-			op := operations.Record{Status: operations.Status{
-				ID: "backup", State: opstate.Queued, Started: time.Unix(1_700_000_000, 0),
-			}, Epoch: "previous", Backup: &operations.BackupIntent{Revision: "initial"}}
+			op := operations.Record{
+				ID: "backup", State: opstate.Queued, Started: time.Unix(1_700_000_000, 0), Epoch: "previous", Backup: &operations.BackupIntent{Revision: "initial"}}
 			if err := j.Save(op); err != nil {
 				t.Fatal(err)
 			}
@@ -83,7 +82,7 @@ func TestJournal_Expire(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					j := testJournal(t, backend)
-					op := operations.Record{Status: operations.Status{ID: "job", Started: old, State: tc.state, Finished: tc.finished}}
+					op := operations.Record{ID: "job", Started: old, State: tc.state, Finished: tc.finished}
 					if err := j.Save(op); err != nil {
 						t.Fatal(err)
 					}

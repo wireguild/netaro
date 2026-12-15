@@ -76,11 +76,13 @@ func (p Plan) proxyPlan() proxyworker.Plan {
 		options := p.Options[id]
 
 		socks := proxyworker.SOCKS{Mark: directMark, QUIC: options["quic"] == true}
-		if source := p.Sources[data.Or(data.String(options["bind"]), p.MainSource)]; source.Up {
+		config, err := exitconf.Parse(data.String(options["config"]), exitconf.SOCKS5)
+
+		if source := p.Sources[p.exitSource(options, config)]; source.Up {
 			socks.Mark = sourceMarkBase + source.Number
 		}
 
-		if config, err := exitconf.Parse(data.String(options["config"]), exitconf.SOCKS5); err == nil {
+		if err == nil {
 			if e.SOCKSAddress != "" {
 				config.SOCKS.Host = net.JoinHostPort(e.SOCKSAddress, config.SOCKS.Port())
 			}

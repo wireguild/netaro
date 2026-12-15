@@ -16,6 +16,10 @@ import { useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import {
   Activity,
+  ArrowDownLeft,
+  ArrowUpRight,
+  ArrowRight,
+  Dices,
   Monitor,
   Smartphone,
   Tablet,
@@ -705,8 +709,7 @@ export function RoutingPage(tools: PageTools) {
                   <>
                     <SectionCard
                       icon={Globe2}
-                      title={tr("Адреса шлюза")}
-
+                      title={tr("IP-адреса")}
                       action={
                         <Button
                           variant="outline"
@@ -716,11 +719,38 @@ export function RoutingPage(tools: PageTools) {
                         </Button>
                       }
                     >
+                      <div className="flex flex-wrap items-center gap-2">
+                        {stringList(addresses.detected).map((ip) => (
+                          <code
+                            key={ip}
+                            className="rounded-md bg-muted px-2 py-1 wrap-anywhere"
+                          >
+                            {ip.includes(":") ? "IPv6" : "IPv4"} · {ip}
+                          </code>
+                        ))}
+                        <Button
+                          variant="outline"
+                          className="ms-auto"
+                          onClick={addressAccess(tools)}
+                        >
+                          {tr("Доступ по IP")}
+                        </Button>
+                      </div>
                       <FactGrid
                         entries={[
                           [
-                            tr("Основной адрес"),
-                            <code>{str(addresses.main, "—")}</code>,
+                            tr("Основной IPv6"),
+                            outboundAddress(
+                              addresses.main6,
+                              tr("Как для основного маршрута")
+                            ),
+                          ],
+                          [
+                            tr("Основной IPv4"),
+                            outboundAddress(
+                              addresses.main,
+                              tr("Системный маршрут")
+                            ),
                           ],
                           [
                             tr("Системный адрес"),
@@ -733,7 +763,10 @@ export function RoutingPage(tools: PageTools) {
                     </SectionCard>
                     <DataTable
                       entries={[
-                        ...(str(object(addresses.system).ip)
+                        ...(str(object(addresses.system).ip) &&
+                        !rows(addresses.out).some(
+                          (row) => row.ip === object(addresses.system).ip
+                        )
                           ? [
                               {
                                 ip: str(object(addresses.system).ip),
@@ -1356,6 +1389,86 @@ export function RoutingPage(tools: PageTools) {
   )
 }
 
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : str(value)
+        .split(/[\s,]+/)
+        .filter(Boolean)
+}
+
+function addressAccess(tools: PageTools) {
+  return asyncAction(async () => {
+    const path = "server/protection"
+    const state = await request(path, tools.base)
+    if (state.nodeStale) throw new Error(tr("Проверьте состояние шлюза"))
+    if (state.trial) {
+      tools.go("server", "protection")
+      return
+    }
+    const policy = object(state.policy)
+    const ips = [
+      ...new Set([
+        ...stringList(state.detected),
+        ...stringList(policy.DenyVPN),
+        ...stringList(policy.DenyPanel),
+      ]),
+    ]
+    const fields: FormField[] = []
+    const values: RecordData = {}
+    const services = ["DenyVPN", "DenyPanel"] as const
+    for (const [i, ip] of ips.entries()) {
+      for (const service of services) {
+        const key = service + i
+        fields.push({
+          key,
+          section: ip,
+          label:
+            service === "DenyVPN"
+              ? "VPN · UDP " + state.port
+              : tr("Панель") + " · TCP " + policy.PanelPort,
+          type: "switch",
+          disabled: service === "DenyPanel" && !policy.PanelPort,
+        })
+        values[key] = !stringList(policy[service]).includes(ip)
+      }
+    }
+    tools.show({
+      title: tr("Доступ по IP"),
+      description: tr(
+        "Отключите ненужные входы. Остальные правила защиты остаются в силе. Применение включит защиту на 120 секунд. Подтвердите изменения из другой сессии."
+      ),
+      fields,
+      values,
+      action: tr("Применить на 120 секунд"),
+      submit: async (form) => {
+        const next: RecordData = { ...policy, Enabled: true }
+        for (const service of services) {
+          next[service] = ips.filter((_, i) => form[service + i] === false)
+        }
+        if (
+          services.every(
+            (key) =>
+              JSON.stringify(next[key]) ===
+              JSON.stringify(stringList(policy[key]))
+          )
+        )
+          return
+        await request(path, tools.base, {
+          method: "POST",
+          data: {
+            Action: "preview",
+            Revision: state.revision,
+            Token: state.token,
+            Policy: next,
+          },
+        })
+        tools.go("server", "protection")
+      },
+    })
+  })
+}
+
 function serverEditor(
   tools: PageTools,
   section: "network" | "addresses" | "dns" = "network"
@@ -1368,6 +1481,28 @@ function serverEditor(
       ...object(data.server),
       ...data,
     }
+    const detected = stringList(object(settings.addrs).detected)
+    const sources = [
+      ...new Set([...detected, ...stringList(settings.out_hosts)]),
+    ]
+    const choices = (ips: string[]) =>
+      ips.map((value) => ({ value, label: value }))
+    const primary = (ipv6: boolean) => [
+      {
+        value: "",
+        label: ipv6
+          ? tr("Как для основного маршрута")
+          : tr("Системный маршрут"),
+      },
+      ...(ipv6 ? [{ value: "system", label: tr("Системный маршрут") }] : []),
+      ...choices(
+        sources.filter(
+          (ip) =>
+            ip.includes(":") === ipv6 ||
+            ip === settings[ipv6 ? "out_main6" : "out_main"]
+        )
+      ),
+    ]
     const fields: Record<string, FormField[]> = {
       network: [
         {
@@ -1403,9 +1538,57 @@ function serverEditor(
         },
       ],
       addresses: [
-        { key: "out_main", label: tr("Основной исходящий адрес") },
+        {
+          key: "out_main",
+          label: tr("Основной IPv4"),
+          type: "select",
+          options: primary(false),
+        },
+        {
+          key: "out_main6",
+          label: tr("Основной IPv6"),
+          type: "select",
+          options: primary(true),
+        },
+        {
+          key: "client_host",
+          label: tr("Адрес для клиентских профилей"),
+          type: "select",
+          options: [
+            { value: "", label: tr("Публичный хост") },
+            ...choices([
+              ...new Set(
+                [
+                  ...detected,
+                  ...stringList(settings.extra_hosts),
+                  str(settings.client_host),
+                ].filter(Boolean)
+              ),
+            ]),
+          ],
+        },
+        ...(["out_hosts", "extra_hosts"] as const).flatMap(
+          (key): FormField[] =>
+            detected.length
+              ? [
+                  {
+                    key: "detected_" + key,
+                    type: "multiple",
+                    label:
+                      key === "out_hosts"
+                        ? tr("Исходящие адреса")
+                        : tr("Адреса для профилей"),
+                    options: choices(detected),
+                  },
+                ]
+              : []
+        ),
         { key: "own_src", label: tr("Адрес системных запросов") },
-        { key: "out_hosts", label: tr("Исходящие адреса"), type: "textarea" },
+        {
+          key: "out_hosts",
+          label: tr("Другие исходящие адреса"),
+          type: "textarea",
+        },
         {
           key: "extra_hosts",
           label: tr("Дополнительные входящие адреса"),
@@ -1448,7 +1631,27 @@ function serverEditor(
     }
     const values = Object.fromEntries(
       fields[section].map((field) => {
-        const value = settings[field.key]
+        if (section === "addresses" && field.key.startsWith("detected_"))
+          return [
+            field.key,
+            stringList(settings[field.key.slice(9)]).filter((ip) =>
+              detected.includes(ip)
+            ),
+          ]
+        if (
+          section === "addresses" &&
+          ["out_hosts", "extra_hosts"].includes(field.key)
+        )
+          return [
+            field.key,
+            stringList(settings[field.key])
+              .filter((ip) => !detected.includes(ip))
+              .join("\n"),
+          ]
+        const value =
+          field.key === "out_main" && settings[field.key] === "system"
+            ? ""
+            : settings[field.key]
         if (field.type === "switch") return [field.key, value === true]
         if (field.type === "number")
           return [field.key, value == null || value === "" ? "" : Number(value)]
@@ -1494,6 +1697,38 @@ function serverEditor(
       })),
       values,
       submit: async (submitted) => {
+        if (section === "addresses") {
+          for (const key of ["out_hosts", "extra_hosts"]) {
+            const selected = stringList(submitted["detected_" + key])
+            delete submitted["detected_" + key]
+            const merged = [
+              ...new Set([...selected, ...stringList(submitted[key])]),
+            ]
+            const previous = stringList(settings[key])
+            if (
+              previous.length === merged.length &&
+              previous.every((ip) => merged.includes(ip))
+            )
+              delete submitted[key]
+            else submitted[key] = merged
+          }
+          for (const key of ["out_main", "out_main6"]) {
+            const ip = str(submitted[key])
+            if (
+              ip &&
+              ip !== "system" &&
+              !stringList(submitted.out_hosts ?? settings.out_hosts).includes(
+                ip
+              )
+            )
+              throw new Error(
+                tr(
+                  "Добавьте {0} в исходящие адреса или смените основной адрес.",
+                  ip
+                )
+              )
+          }
+        }
         const changes = Object.fromEntries(
           Object.entries(submitted).filter(
             ([key, value]) => (value ?? "") !== (values[key] ?? "")
@@ -1976,6 +2211,249 @@ function ExitHealthSettings({
   )
 }
 
+function outboundAddress(value: unknown, fallback: string) {
+  const source = str(value)
+  if (!source) return fallback
+  if (source === "system") return tr("Системный маршрут")
+  return <code>{source}</code>
+}
+
+function AddressFact({
+  label,
+  value,
+  copy,
+}: {
+  label: string
+  value: ReactNode
+  copy?: string
+}) {
+  return (
+    <div className="grid min-w-0 gap-1">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm font-medium">
+        <span className="min-w-0 wrap-anywhere">{value}</span>
+        {copy && <CopyButton className="h-6" value={copy} />}
+      </dd>
+    </div>
+  )
+}
+
+function ServerInterface({
+  tools,
+  server,
+  data,
+}: {
+  tools: PageTools
+  server: RecordData
+  data: RecordData
+}) {
+  const configured = server.exists === true
+  const target = object(data.target)
+  const port = num(server.port) ?? str(server.port)
+  const version = str(server.version)
+  const protocol = version
+    ? `AmneziaWG ${version}`
+    : str(server.protocol) || "AmneziaWG"
+  const keepalive =
+    str(server.client_keepalive).trim() || str(server.keepalive_auto)
+  const publicHost = str(server.public_host)
+  const host = str(server.client_host) || publicHost
+  const endpoint =
+    configured && host && port
+      ? `${host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host}:${port}`
+      : ""
+  const detected = stringList(object(server.addrs).detected)
+
+  return (
+    <>
+      <Card className="min-w-0 gap-4">
+        <CardHeader className="flex flex-wrap items-center gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+            <Server className="size-5" aria-hidden="true" />
+          </div>
+          <div className="grid min-w-0 flex-1 gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-mono text-base font-semibold wrap-anywhere">
+                {str(server.iface ?? target.iface) || tr("VPN-сервер")}
+              </h2>
+              <Status value={data.phase ?? target.phase} />
+            </div>
+            <CardDescription>
+              {server.can_init === true
+                ? tr("Для запуска задайте подсеть и порт.")
+                : protocol}
+            </CardDescription>
+          </div>
+          {configured && (
+            <Button onClick={serverEditor(tools)}>
+              <Settings2 data-icon="inline-start" />
+              {tr("Настроить")}
+            </Button>
+          )}
+          {server.can_init === true && (
+            <Button
+              onClick={simpleAction(
+                tools,
+                tr("Инициализировать сервер"),
+                "server/initializations",
+                "POST",
+                [
+                  {
+                    key: "subnet",
+                    label: tr("Подсеть (CIDR)"),
+                    required: true,
+                  },
+                  {
+                    key: "port",
+                    label: tr("Порт UDP"),
+                    type: "number",
+                    min: 1,
+                    max: 65535,
+                    required: true,
+                  },
+                ],
+                { subnet: "10.8.0.0/24", port: 51820 }
+              )}
+            >
+              {tr("Инициализировать")}
+            </Button>
+          )}
+        </CardHeader>
+        <CardContent className="grid min-w-0 gap-4">
+          {configured && (
+            <div className="rounded-lg bg-muted/50 p-3">
+              <FactGrid
+                entries={[
+                  [
+                    tr("Подсеть"),
+                    <code>{str(server.subnet ?? server.address) || "—"}</code>,
+                  ],
+                  [tr("Порт UDP"), <code>{port || "—"}</code>],
+                  [
+                    tr("MTU клиента"),
+                    <code>{num(server.client_mtu) ?? "—"}</code>,
+                  ],
+                  [
+                    "Keepalive",
+                    /^(off|0)$/i.test(keepalive)
+                      ? tr("Выключено")
+                      : keepalive
+                        ? tr("{0} с", keepalive)
+                        : "—",
+                  ],
+                ]}
+              />
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2 max-sm:*:w-full">
+            {configured && (
+              <>
+                <Button variant="outline" onClick={serverMasking(tools)}>
+                  {tr("Параметры AmneziaWG")}
+                </Button>
+                <Button variant="outline" onClick={serverMasking(tools, true)}>
+                  <Dices data-icon="inline-start" />
+                  {tr("Сгенерировать параметры")}
+                </Button>
+              </>
+            )}
+            <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:*:w-full sm:ms-auto">
+              <MaintenanceActions
+                key={tools.base}
+                tools={tools}
+                kind="server/restarts"
+                allowStart={configured}
+              />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+      <SectionCard
+        icon={Network}
+        title={tr("Входящие и исходящие адреса")}
+        action={
+          <Button variant="outline" onClick={serverEditor(tools, "addresses")}>
+            {tr("Настроить адреса")}
+          </Button>
+        }
+      >
+        <div className="grid min-w-0 gap-4 md:grid-cols-2 md:gap-6">
+          <div className="grid min-w-0 content-start gap-3">
+            <h3 className="flex items-center gap-2 text-sm font-medium">
+              <ArrowDownLeft
+                className="size-4 text-sky-600 dark:text-sky-400"
+                aria-hidden="true"
+              />
+              {tr("Входящие подключения")}
+            </h3>
+            <dl className="grid min-w-0 gap-3">
+              <AddressFact
+                label={tr("Публичный хост")}
+                value={<code>{publicHost || "—"}</code>}
+              />
+              <AddressFact
+                label={tr("Адрес для клиентских профилей")}
+                value={<code>{endpoint || "—"}</code>}
+                copy={endpoint}
+              />
+            </dl>
+          </div>
+          <div className="grid min-w-0 content-start gap-3 border-t pt-4 md:border-s md:border-t-0 md:ps-6 md:pt-0">
+            <h3 className="flex items-center gap-2 text-sm font-medium">
+              <ArrowUpRight
+                className="size-4 text-emerald-600 dark:text-emerald-400"
+                aria-hidden="true"
+              />
+              {tr("Исходящие адреса")}
+            </h3>
+            <dl className="grid min-w-0 gap-3">
+              <AddressFact
+                label={tr("Основной IPv4")}
+                value={outboundAddress(
+                  server.out_main,
+                  tr("Системный маршрут")
+                )}
+              />
+              <AddressFact
+                label={tr("Основной IPv6")}
+                value={outboundAddress(
+                  server.out_main6,
+                  tr("Как для основного маршрута")
+                )}
+              />
+            </dl>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+          {detected.length > 0 && (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">
+                {tr("Адреса сервера")}
+              </span>
+              {detected.map((ip) => (
+                <code
+                  key={ip}
+                  className="min-w-0 rounded-md bg-muted px-2 py-1 text-xs wrap-anywhere"
+                >
+                  {ip}
+                </code>
+              ))}
+            </div>
+          )}
+          <Button
+            variant="link"
+            className="px-0"
+            onClick={() => tools.go("routing", "addresses")}
+          >
+            {tr("Назначения адресов")}
+            <ArrowRight data-icon="inline-end" />
+          </Button>
+        </div>
+      </SectionCard>
+    </>
+  )
+}
+
 export function ServerPage(tools: PageTools) {
   const sshJournal = tools.id === "security-log-ssh"
   const resource = useResource(
@@ -2032,7 +2510,7 @@ export function ServerPage(tools: PageTools) {
               label={tr("Настройки VPN-сервера")}
               sections={[
                 ["network", tr("Интерфейс")],
-                ["dns", tr("DNS и адреса")],
+                ["dns", "DNS"],
                 ["engine", tr("Движок и ресурсы")],
                 ["protection", tr("Защита сервера")],
                 ["security-log", tr("Журнал безопасности")],
@@ -2061,45 +2539,6 @@ export function ServerPage(tools: PageTools) {
                       tools={tools}
                       status={object(data.server_dns)}
                     />
-                    <SectionCard
-                      icon={Network}
-                      title={tr("Входящие и исходящие адреса")}
-                      action={
-                        <Button
-                          variant="outline"
-                          onClick={serverEditor(tools, "addresses")}
-                        >
-                          {tr("Настроить адреса")}
-                        </Button>
-                      }
-                    >
-                      <FactGrid
-                        entries={[
-                          [
-                            tr("Публичный хост"),
-                            <code>
-                              {str(
-                                server.public_host ?? object(data.panel).ip,
-                                "—"
-                              )}
-                            </code>,
-                          ],
-                          [
-                            tr("Основной исходящий"),
-                            <code>
-                              {str(server.out_main) || tr("Системный маршрут")}
-                            </code>,
-                          ],
-                        ]}
-                      />
-                      <Button
-                        variant="link"
-                        className="mt-3 px-0"
-                        onClick={() => tools.go("routing", "addresses")}
-                      >
-                        {tr("Назначения адресов")}
-                      </Button>
-                    </SectionCard>
                   </>
                 ) : section === "engine" ? (
                   <>
@@ -2177,106 +2616,7 @@ export function ServerPage(tools: PageTools) {
                     </SectionCard>
                   </>
                 ) : (
-                  <SectionCard
-                    icon={Server}
-                    title={
-                      str(server.iface ?? object(data.target).iface) ||
-                      tr("VPN-сервер")
-                    }
-                    description={
-                      server.can_init === true
-                        ? tr("Для запуска задайте подсеть и порт.")
-                        : tr("Параметры подключения")
-                    }
-                    action={
-                      configured ? (
-                        <Button onClick={serverEditor(tools)}>
-                          {tr("Настроить")}
-                        </Button>
-                      ) : undefined
-                    }
-                  >
-                    <FactGrid
-                      entries={[
-                        [
-                          tr("Состояние"),
-                          <Status
-                            value={data.phase ?? object(data.target).phase}
-                          />,
-                        ],
-                        [
-                          tr("Публичный хост"),
-                          <code>
-                            {str(server.public_host ?? object(data.panel).ip) ||
-                              "—"}
-                          </code>,
-                        ],
-                        [
-                          tr("Подсеть"),
-                          <code>
-                            {str(server.subnet ?? server.address, "—")}
-                          </code>,
-                        ],
-                        [tr("Порт"), num(server.port) ?? str(server.port, "—")],
-                        [
-                          tr("Протокол"),
-                          str(server.version ?? server.protocol, "AmneziaWG"),
-                        ],
-                      ]}
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
-                      {configured && (
-                        <>
-                          <Button
-                            variant="outline"
-                            onClick={serverMasking(tools)}
-                          >
-                            {tr("Параметры AmneziaWG")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            onClick={serverMasking(tools, true)}
-                          >
-                            {tr("Сгенерировать параметры")}
-                          </Button>
-                        </>
-                      )}
-                      <MaintenanceActions
-                        key={tools.base}
-                        tools={tools}
-                        kind="server/restarts"
-                        allowStart={configured}
-                      />
-                      {server.can_init === true && (
-                        <Button
-                          onClick={simpleAction(
-                            tools,
-                            tr("Инициализировать сервер"),
-                            "server/initializations",
-                            "POST",
-                            [
-                              {
-                                key: "subnet",
-                                label: tr("Подсеть (CIDR)"),
-                                required: true,
-                              },
-                              {
-                                key: "port",
-                                label: tr("Порт UDP"),
-                                type: "number",
-                                min: 1,
-                                max: 65535,
-                                required: true,
-                              },
-                            ],
-                            { subnet: "10.8.0.0/24", port: 51820 }
-                          )}
-                        >
-                          {tr("Инициализировать")}
-                        </Button>
-                      )}
-                    </div>
-                  </SectionCard>
+                  <ServerInterface tools={tools} server={server} data={data} />
                 )
               }
             </PageSections>
@@ -3672,10 +4012,14 @@ export function SettingsPage(tools: PageTools) {
                                   },
                                 ],
                                 submit: async ({ url }) => {
-                                  await request("cluster/public-url", sessionBase, {
-                                    method: "PUT",
-                                    data: { url: str(url).trim() },
-                                  })
+                                  await request(
+                                    "cluster/public-url",
+                                    sessionBase,
+                                    {
+                                      method: "PUT",
+                                      data: { url: str(url).trim() },
+                                    }
+                                  )
                                   tools.refresh()
                                   toast.success(tr("Публичный адрес сохранён"))
                                 },

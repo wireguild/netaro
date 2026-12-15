@@ -53,7 +53,8 @@ func TestManagedVPNClientProfile(t *testing.T) {
 		}
 		defer func() { cleanup.ReportClose(res.Body, res.Body.Close()) }()
 		if res.StatusCode != status {
-			t.Fatalf("%s %s: status %d, want %d", method, path, res.StatusCode, status)
+			problem, _ := data.Decode(res.Body)
+			t.Fatalf("%s %s: status %d, want %d (code=%q, state=%q)", method, path, res.StatusCode, status, data.String(problem["code"]), data.String(problem["state"]))
 		}
 		result, err := data.Decode(res.Body)
 		if err != nil {

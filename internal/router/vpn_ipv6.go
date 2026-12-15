@@ -23,6 +23,10 @@ const (
 
 // EffectiveForIPv6 is the resolved outbound for a VPN IPv6 packet.
 func (p Plan) EffectiveForIPv6(out string) string {
+	if p.MainSource6 != "" {
+		p.MainSource = p.MainSource6
+	}
+
 	mark := p.resolveIPv6(out)
 	if mark == blockMark {
 		return policy.OutboundBlock
@@ -42,6 +46,11 @@ func (p Plan) EffectiveForIPv6(out string) string {
 }
 
 func (p Plan) resolveIPv6(out string) int {
+	// An absent override preserves the old fail-closed behavior on IPv4-only routes.
+	if p.MainSource6 != "" {
+		p.MainSource = p.MainSource6
+	}
+
 	path, tunnel := p.Effective(out)
 	switch {
 	case path == policy.SystemSource:

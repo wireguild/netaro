@@ -102,7 +102,11 @@ COPY go.mod go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
 COPY --from=frontend /src/internal/web/ui/static/console ./internal/web/ui/static/console
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/netaro ./cmd/netaro
+COPY build/ ./build/
+ARG VERSION
+RUN if [ -z "$VERSION" ] && [ -f build/VERSION ]; then VERSION=$(cat build/VERSION); fi \
+ && case "$VERSION" in *[!a-zA-Z0-9._+-]*) exit 1 ;; esac \
+ && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/wireguild/netaro/internal/panel.buildVersionOverride=$VERSION" -o /out/netaro ./cmd/netaro
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS master
 RUN apk add --no-cache ca-certificates && test -s /etc/ssl/certs/ca-certificates.crt

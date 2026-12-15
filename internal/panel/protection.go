@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -74,6 +75,9 @@ func (p *Panel) loadProtection() error {
 	err := p.runtimeStorage().ReadJSON(protectionFile, &rec)
 	if errors.Is(err, os.ErrNotExist) {
 		rec = protectionRecord{Policy: protection.Default(), Revision: keyInitial}
+		if port, err := strconv.ParseUint(p.cfg.Port, 10, 16); err == nil && port > 0 && int(port) != rec.Policy.SSHPort && !net.ParseIP(p.cfg.Host).IsLoopback() {
+			rec.Policy.PanelPort = int(port)
+		}
 	} else if err != nil {
 		return err
 	}
@@ -411,7 +415,7 @@ func (p *Panel) protectionAPI(w http.ResponseWriter, r *http.Request) (int, any,
 
 	w.Header().Set("Cache-Control", "no-store")
 
-	return 200, data.Object{"backupLast": data.Number(savedTelegram(p.store.Snapshot())["backup_last"]), "update": p.updateStatus()["available"], "dockerAllowed": data.Bool(data.Map(p.store.Snapshot()[keySettings])[keyAllowDockerClients]), "ports": g.ports, "portsComplete": g.portsComplete, "counters": p.firewallStatus(r.Context()), "ssh": g.ssh, "policy": g.record.Policy, "revision": g.record.Revision, "trial": g.trial, keyToken: g.token, "canConfirm": g.canConfirm(r) && (g.trial == nil || !g.trial.VPNOnly || p.vpnProof(r.Context(), n)), "remaining": max(0, g.deadline-now), "now": now, "bans": g.record.Bans, "warning": g.warning, "port": port, "peers": peers, "demo": p.cfg.Discovery.Demo}, nil
+	return 200, data.Object{keyDetected: gatewayIPs(n), "backupLast": data.Number(savedTelegram(p.store.Snapshot())["backup_last"]), "update": p.updateStatus()["available"], "dockerAllowed": data.Bool(data.Map(p.store.Snapshot()[keySettings])[keyAllowDockerClients]), "ports": g.ports, "portsComplete": g.portsComplete, "counters": p.firewallStatus(r.Context()), "ssh": g.ssh, "policy": g.record.Policy, "revision": g.record.Revision, "trial": g.trial, keyToken: g.token, "canConfirm": g.canConfirm(r) && (g.trial == nil || !g.trial.VPNOnly || p.vpnProof(r.Context(), n)), "remaining": max(0, g.deadline-now), "now": now, "bans": g.record.Bans, "warning": g.warning, "port": port, "peers": peers, "demo": p.cfg.Discovery.Demo}, nil
 }
 
 // The caller holds the protection lock through the update and response snapshot.
@@ -428,6 +432,10 @@ func (p *Panel) applyProtectionCommand(ctx context.Context, n network, cmd prote
 	case protectionPreview:
 		if g.trial != nil || cmd.Policy == nil || cmd.Policy.Validate() != nil {
 			return invalid("err.bad_value", "Policy")
+		}
+
+		if index, hidden := cmd.Policy.ShadowedRule(now); cmd.Policy.Enabled && hidden {
+			return invalid("err.bad_value", fmt.Sprintf("Policy.Rules[%d]", index))
 		}
 
 		next := g.plan()

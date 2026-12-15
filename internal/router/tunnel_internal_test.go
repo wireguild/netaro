@@ -342,9 +342,9 @@ func TestExitDataChecksUseUpdatedInterval(t *testing.T) {
 	lastCheck := time.Now().Add(-30 * time.Second)
 	rt := &tunnel{dataHealth: exitDataHealth{lastCheck: lastCheck}}
 	e.running[1] = rt
-	plan := Plan{routingPolicy: routingPolicy{Exits: map[string]Exit{
+	plan := Plan{Exits: map[string]Exit{
 		"primary": {Number: 1, Kind: exitconf.WireGuard, healthProbe: true},
-	}}}
+	}}
 
 	// Test scheduling without running an actual network probe.
 	ctx, cancel := context.WithCancel(t.Context())

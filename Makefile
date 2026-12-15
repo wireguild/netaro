@@ -1,4 +1,8 @@
 .DEFAULT_GOAL := help
+VERSION ?= $(shell cat build/VERSION 2>/dev/null)
+LDFLAGS ?=
+export VERSION LDFLAGS
+DOCKER_VERSION = $${VERSION:-$$(git rev-parse HEAD 2>/dev/null || true)}
 .PHONY: help deps frontend build test test-race test-ui test-shell integration vet lint fmt check docker docker-awg docker-master compose-check
 
 help:
@@ -12,7 +16,7 @@ frontend: ## Build the panel for go:embed
 	pnpm --dir frontend run build
 
 build: frontend ## Build bin/netaro with the embedded panel
-	go build -trimpath -o bin/netaro ./cmd/netaro
+	go build -trimpath -ldflags="$$LDFLAGS -X github.com/wireguild/netaro/internal/panel.buildVersionOverride=$$VERSION" -o bin/netaro ./cmd/netaro
 
 test: frontend ## Run Go tests
 	go test ./...
@@ -45,10 +49,10 @@ fmt: ## Format Go code
 check: vet test-race test-ui test-shell compose-check ## Run the main checks without building images
 
 docker: ## Build the manager image
-	docker build -f build/Dockerfile -t netaro:ci .
+	docker build -f build/Dockerfile --build-arg VERSION="$(DOCKER_VERSION)" -t netaro:ci .
 
 docker-master: ## Build the master image
-	docker build -f build/Dockerfile --target master -t netaro-master:ci .
+	docker build -f build/Dockerfile --build-arg VERSION="$(DOCKER_VERSION)" --target master -t netaro-master:ci .
 
 docker-awg: ## Build the AWG image
 	docker build -f build/awg.Dockerfile -t netaro-awg:ci .

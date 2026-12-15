@@ -131,7 +131,8 @@ func TestUpdateCheckUsesSourceWhenThereIsNoRelease(t *testing.T) {
 		t.Fatalf("open panel: %v", err)
 	}
 	const release = "https://api.github.com/repos/fixture/netaro/releases/latest"
-	const source = "https://raw.githubusercontent.com/fixture/netaro/refs/heads/master/internal/panel/panel.go"
+	const revision = "0123456789abcdef0123456789abcdef01234567"
+	const source = "https://api.github.com/repos/fixture/netaro/commits/master"
 	var requests []string
 	offline := false
 	useTestTransport(t, func(req *http.Request) (*http.Response, error) {
@@ -146,25 +147,25 @@ func TestUpdateCheckUsesSourceWhenThereIsNoRelease(t *testing.T) {
 		case release:
 			return testHTTPResponse(http.StatusNotFound, ""), nil
 		case source:
-			return testHTTPResponse(http.StatusOK, "package panel\nconst Version = \"9.8.7\"\n"), nil
+			return testHTTPResponse(http.StatusOK, revision), nil
 		default:
 			return nil, fmt.Errorf("unexpected update endpoint: %s", req.URL)
 		}
 	})
 	for i := 1; i <= 2; i++ {
 		requests = nil
-		if got := p.checkUpdate(t.Context()); got["latest"] != "9.8.7" || got["available"] != true || got["error"] != nil {
-			t.Fatalf("update check %d = %v, want version 9.8.7 available", i, got)
+		if got := p.checkUpdate(t.Context()); got["latest"] != revision || got["available"] != true || got["error"] != nil {
+			t.Fatalf("update check %d = %v, want branch update available", i, got)
 		}
 		if want := []string{"GET " + release, "GET " + source}; !slices.Equal(requests, want) {
 			t.Errorf("update check %d requests = %q, want %q", i, requests, want)
 		}
 	}
-	if events, _, _ := p.eventView(true); len(events) != 1 || events[0]["msg"] != "Netaro 9.8.7 is available." {
-		t.Errorf("update announcements = %v, want one announcement for 9.8.7", events)
+	if events, _, _ := p.eventView(true); len(events) != 1 || events[0]["msg"] != "Netaro "+revision+" is available." {
+		t.Errorf("update announcements = %v, want one announcement for the revision", events)
 	}
 	offline = true
-	if got := p.checkUpdate(t.Context()); got["latest"] != "9.8.7" || got["available"] != true || got["error"] == nil {
+	if got := p.checkUpdate(t.Context()); got["latest"] != revision || got["available"] != true || got["error"] == nil {
 		t.Errorf("update check after service failure = %v, want cached update and an error", got)
 	}
 	next := p.config()

@@ -55,6 +55,7 @@ import {
   CardDescription,
 } from "@/components/ui/card"
 import {
+  ApiError,
   message,
   num,
   object,
@@ -71,6 +72,8 @@ import { locale, tr } from "./locale"
 import { Resource, type PageTools } from "./page-tools"
 
 type Rule = {
+  Family?: string
+  Destination?: string
   Protocol: string
   Port: number
   Source: string
@@ -85,6 +88,8 @@ type Permissions = {
   Networks?: string[]
 }
 export type Policy = {
+  DenyVPN?: string[]
+  DenyPanel?: string[]
   Access?: Record<string, Permissions>
   VPNOnly: boolean
   PanelPort: number
@@ -219,6 +224,46 @@ function Editor({
   }, [rules])
 
   const now = num(data.now) ?? 0
+  const detected = Array.isArray(data.detected) ? data.detected.map(String) : []
+  const family = (value: string) =>
+    !value || value === "trusted" ? "" : value.includes(":") ? "ip6" : "ip"
+  const ruleFamily = (r: Rule) =>
+    r.Family || family(r.Destination || "") || family(r.Source)
+  const ruleErrors = rules.map((r, i) => {
+    if (!Number.isInteger(r.Port) || r.Port < 1 || r.Port > 65535)
+      return tr("Правило {0}. Укажите целый порт от 1 до 65535.", i + 1)
+    const f = ruleFamily(r)
+    if (
+      [r.Source, r.Destination ?? ""].some(
+        (value) => family(value) && family(value) !== f
+      ) ||
+      (r.Source === "trusted" &&
+        f &&
+        trusted.trim() &&
+        !trusted.split(/[,\s]+/).some((ip) => family(ip) === f))
+    )
+      return tr("Правило {0}. Семейства адресов не совпадают.", i + 1)
+    if (!p.Enabled || (r.Until && r.Until <= now)) return ""
+    const protocols = r.Protocol === "both" ? ["tcp", "udp"] : [r.Protocol]
+    const covering = protocols.map((protocol) =>
+      rules.findIndex(
+        (prev, j) =>
+          j < i &&
+          prev.Port === r.Port &&
+          (!prev.Destination || prev.Destination === r.Destination) &&
+          (!ruleFamily(prev) || ruleFamily(prev) === f) &&
+          (prev.Protocol === "both" || prev.Protocol === protocol) &&
+          (!prev.Source || prev.Source === r.Source) &&
+          (!prev.Until || (r.Until > 0 && prev.Until >= r.Until))
+      )
+    )
+    if (covering.includes(-1)) return ""
+    return tr(
+      "Правило {0} не сработает. Трафик уже обрабатывают правила выше ({1}).",
+      i + 1,
+      [...new Set(covering.map((j) => j + 1))].join(", ")
+    )
+  })
   const ports = Array.isArray(data.ports) ? (data.ports as string[]) : []
   const peers = rows(data.peers)
   const hasAdmin = peers.some((peer) => {
@@ -239,7 +284,9 @@ function Editor({
       !rules.some(
         (r) =>
           !r.Deny &&
-          r.Port + "/" + r.Protocol === port &&
+          (r.Protocol === "both"
+            ? port === r.Port + "/tcp" || port === r.Port + "/udp"
+            : r.Port + "/" + r.Protocol === port) &&
           (!r.Until || r.Until > now)
       )
   )
@@ -266,8 +313,7 @@ function Editor({
           base === tools.base
             ? tools.gatewayName
             : str(
-                tools.routers.find((x) => nodeBasePath(x.id) === base)
-                  ?.name,
+                tools.routers.find((x) => nodeBasePath(x.id) === base)?.name,
                 base
               )
         try {
@@ -277,6 +323,12 @@ function Editor({
           const policy = {
             ...p,
             Rules: savedRules,
+            DenyVPN:
+              base === tools.base ? p.DenyVPN : object(state.policy).DenyVPN,
+            DenyPanel:
+              base === tools.base
+                ? p.DenyPanel
+                : object(state.policy).DenyPanel,
             Trusted: trusted.split(/[,\s]+/).filter(Boolean),
             Access:
               base === tools.base
@@ -303,7 +355,19 @@ function Editor({
           toast.success(name + " · " + tr("Готово"))
           if (base === tools.base) success = true
         } catch (error) {
-          toast.error(name + " · " + message(error))
+          const hidden =
+            error instanceof ApiError &&
+            /^Policy\.Rules\[(\d+)\]$/.exec(error.field)
+          toast.error(
+            name +
+              " · " +
+              (hidden
+                ? tr(
+                    "Правило {0} полностью перекрыто предыдущими правилами. Проверьте источник и порядок.",
+                    Number(hidden[1]) + 1
+                  )
+                : message(error))
+          )
         }
       }
     } finally {
@@ -421,7 +485,9 @@ function Editor({
               </dd>
               {vpnPort !== undefined && (
                 <dd className="text-muted-foreground">
-                  {tr("Разрешён автоматически")}
+                  {p.Enabled && p.DenyVPN?.length
+                    ? tr("С ограничениями по IP")
+                    : tr("Разрешён автоматически")}
                 </dd>
               )}
             </div>
@@ -627,14 +693,13 @@ function Editor({
                           Rules:
                             i === 0
                               ? []
-                              : [
-                                  draftRule(
-                                    rule(p.SSHPort, i === 2 ? "trusted" : "")
+                              : [p.SSHPort, p.PanelPort]
+                                  .filter(Boolean)
+                                  .map((port) =>
+                                    draftRule(
+                                      rule(port, i === 2 ? "trusted" : "")
+                                    )
                                   ),
-                                  draftRule(
-                                    rule(8443, i === 2 ? "trusted" : "")
-                                  ),
-                                ],
                         })
                       }
                     >
@@ -651,6 +716,32 @@ function Editor({
                 )}
               </p>
             )}
+            {p.Enabled &&
+              ((p.DenyVPN?.length ?? 0) > 0 ||
+                (p.DenyPanel?.length ?? 0) > 0) && (
+                <div className="grid gap-1 text-sm wrap-anywhere">
+                  {!!p.DenyVPN?.length && (
+                    <span>{tr("VPN закрыт на {0}", p.DenyVPN.join(", "))}</span>
+                  )}
+                  {!!p.DenyPanel?.length && (
+                    <span>
+                      {tr("Панель закрыта на {0}", p.DenyPanel.join(", "))}
+                    </span>
+                  )}
+                  <Button
+                    variant="link"
+                    className="justify-self-start"
+                    onClick={() => tools.go("routing", "addresses")}
+                  >
+                    {tr("Доступ по IP")}
+                  </Button>
+                </div>
+              )}
+            <datalist id="protection-destinations">
+              {detected.map((ip) => (
+                <option key={ip} value={ip} />
+              ))}
+            </datalist>
             <div className="min-w-0 rounded-md border">
               <Table
                 aria-label={tr("Входящие подключения")}
@@ -665,7 +756,7 @@ function Editor({
                       {tr("Правило")}
                     </TableHead>
                     <TableHead scope="col" className="min-w-32">
-                      {tr("Источник")}
+                      {tr("Источник")} → {tr("IP назначения")}
                     </TableHead>
                     <TableHead scope="col" className="w-36">
                       {tr("Действие")}
@@ -708,7 +799,11 @@ function Editor({
                           {vpnPort}/UDP
                         </div>
                       </TableCell>
-                      <TableCell>{tr("Любой IP-адрес")}</TableCell>
+                      <TableCell>
+                        {p.Enabled && p.DenyVPN?.length
+                          ? tr("С ограничениями по IP")
+                          : tr("Любой IP-адрес")}
+                      </TableCell>
                       <TableCell>{tr("Разрешить")}</TableCell>
                       <TableCell>{tr("Без срока")}</TableCell>
                       <TableCell />
@@ -997,7 +1092,7 @@ function Editor({
                           </div>
                         </TableCell>
                         <TableCell>
-                          <div className="grid w-44 grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2">
+                          <div className="grid w-56 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-2">
                             <Field>
                               <FieldLabel
                                 className="sr-only"
@@ -1014,6 +1109,9 @@ function Editor({
                               >
                                 <PickerOption value="tcp">TCP</PickerOption>
                                 <PickerOption value="udp">UDP</PickerOption>
+                                <PickerOption value="both">
+                                  TCP + UDP
+                                </PickerOption>
                               </Picker>
                             </Field>
                             <Field>
@@ -1026,6 +1124,12 @@ function Editor({
                               <Input
                                 id={`protection-port-${r.draftID}`}
                                 type="number"
+                                aria-invalid={!!ruleErrors[i]}
+                                aria-describedby={
+                                  ruleErrors[i]
+                                    ? "rule-error-" + r.draftID
+                                    : undefined
+                                }
                                 className="[appearance:textfield] font-mono [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                                 placeholder={tr("Порт")}
                                 min={1}
@@ -1047,6 +1151,7 @@ function Editor({
                               {tr("Источник")}
                             </FieldLabel>
                             <Input
+                              aria-label={tr("Источник")}
                               id={`protection-source-${r.draftID}`}
                               placeholder={tr("Любой IP-адрес")}
                               value={r.Source}
@@ -1055,6 +1160,30 @@ function Editor({
                               }
                             />
                           </Field>
+                          <div className="mt-1 flex min-w-64 gap-1">
+                            <Picker
+                              aria-label={tr("Семейство IP")}
+                              value={r.Family ?? ""}
+                              onValueChange={(Family) =>
+                                patchRule(i, { Family })
+                              }
+                            >
+                              <PickerOption value="">{tr("Оба")}</PickerOption>
+                              <PickerOption value="ip">IPv4</PickerOption>
+                              <PickerOption value="ip6">IPv6</PickerOption>
+                            </Picker>
+                            <Input
+                              list="protection-destinations"
+                              aria-label={tr("IP назначения")}
+                              placeholder={tr("IP назначения")}
+                              value={r.Destination ?? ""}
+                              onChange={(event) =>
+                                patchRule(i, {
+                                  Destination: event.target.value.trim(),
+                                })
+                              }
+                            />
+                          </div>
                         </TableCell>
                         <TableCell>
                           <Field>
@@ -1194,6 +1323,17 @@ function Editor({
                 </TableFooter>
               </Table>
             </div>
+            {ruleErrors.map(
+              (error, i) =>
+                error && (
+                  <FieldError
+                    key={rules[i].draftID}
+                    id={"rule-error-" + rules[i].draftID}
+                  >
+                    {error}
+                  </FieldError>
+                )
+            )}
             {(ports.length > 0 || data.portsComplete === false) && (
               <div className="grid min-w-0 gap-2 border-t pt-3">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2">
@@ -1230,7 +1370,9 @@ function Editor({
                           </div>
                           {automatic ? (
                             <StatusBadge tone="neutral">
-                              {tr("Разрешён автоматически")}
+                              {p.Enabled && p.DenyVPN?.length
+                                ? tr("С ограничениями по IP")
+                                : tr("Разрешён автоматически")}
                             </StatusBadge>
                           ) : (
                             <Button
@@ -1544,7 +1686,10 @@ function Editor({
               </p>
               <Button
                 disabled={
-                  !!data.nodeStale || missingTrusted || (p.VPNOnly && !hasAdmin)
+                  !!data.nodeStale ||
+                  ruleErrors.some(Boolean) ||
+                  missingTrusted ||
+                  (p.VPNOnly && !hasAdmin)
                 }
                 className="ms-auto h-auto min-h-9 max-w-full whitespace-normal max-sm:w-full"
                 onClick={() => send("preview")}

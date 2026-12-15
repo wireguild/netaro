@@ -21,7 +21,7 @@ chmod +x "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH"
 
 fixture_file_url() {
-  local LC_ALL=C path=$1 escaped= byte i
+  local LC_ALL=C path=$1 escaped="" byte i
   for ((i = 0; i < ${#path}; i++)); do
     byte=${path:i:1}
     case "$byte" in
@@ -106,12 +106,27 @@ install_fixture "$candidate" release
 # Module contents can exceed a pipe buffer after the first matching line.
 awk 'BEGIN { for (i = 0; i < 8192; i++) print "// Pad a valid release manifest past the pipe buffer." }' >>"$candidate/go.mod"
 chmod 0755 "$candidate/installer"
+printf 'v1.2.3' >"$candidate/build/VERSION"
 tar -czf "$tmp/release.tgz" -C "$tmp/release" netaro
-export AWGR_SRC_URL="$(fixture_file_url "$tmp/release.tgz")"
+AWGR_SRC_URL="$(fixture_file_url "$tmp/release.tgz")"
+export AWGR_SRC_URL
 export AWGR_DIR="$tmp/downloaded"
 bash -s <"$checkout/install.sh"
 grep -Fxq 'release router' "$FIXTURE_CALLS"
 test -f "$AWGR_DIR/build/compose.yml"
+test "$(cat "$AWGR_DIR/build/VERSION")" = v1.2.3
+
+# Exercise the Git archive header used for branch installs without a checkout.
+(
+  git init -q "$tmp/branch"
+  cp -R "$candidate/." "$tmp/branch/"
+  cd "$tmp/branch"
+  git add . ':!build/VERSION'
+  git -c user.email=fixture@example.org -c user.name=fixture -c commit.gpgsign=false commit -qm fixture
+  git archive --prefix=netaro/ --format=tar.gz -o "$tmp/branch.tgz" HEAD
+  AWGR_SRC_URL="$(fixture_file_url "$tmp/branch.tgz")" AWGR_DIR="$tmp/from-branch" bash -s <"$checkout/install.sh"
+  test "$(cat "$tmp/from-branch/build/VERSION")" = "$(git rev-parse HEAD)"
+)
 
 mkdir -p "$checkout/data/cluster"
 touch "$checkout/data/cluster/cluster.sqlite"
@@ -135,6 +150,7 @@ if [ -z "$(find "$checkout/installer" -prune -perm 0700 -print)" ]; then
 fi
 
 (
+  # shellcheck source=install.sh
   source <(sed -n '/^run_release_update() ($/,/^)$/p' "$installer")
   previous="$tmp/interrupted"
   release="$tmp/interrupted-release"
@@ -161,6 +177,7 @@ STAGED
 )
 
 (
+  # shellcheck source=install.sh
   source <(sed -n '/^run_release_update() ($/,/^)$/p' "$installer")
   previous="$tmp/installed build"
   release="$tmp/candidate build"
@@ -204,6 +221,7 @@ if AWGR_SRC_URL="$(fixture_file_url "$tmp/incomplete.tgz")" bash "$checkout/inst
 fi
 
 # An AWG image can have the same name as a container.
+# shellcheck source=installer/cluster.sh
 source <(sed -n '/^vpn_container_label() {$/,/^}$/p' "$root/installer/cluster.sh")
 docker() {
   [[ $1 == container && $2 == inspect && $5 == amnezia-awg2 ]] || return 1
@@ -271,6 +289,7 @@ check_uninstall external 0 0 0 $'remove boot guard\nrm -f vpn'
 
 (
   # Feed simulated terminal answers to just the installer prompts.
+  # shellcheck source=installer/cluster.sh
   source <(sed -n '/^prompt() {$/,/^}$/p; /^suggest_master_ip() {$/,/^prepare_master_tls() ($/{ /^prepare_master_tls() ($/!p; }' "$root/installer/cluster.sh" |
     sed 's|</dev/tty|<\&3|g; s|>/dev/tty|>/dev/null|g')
   fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -337,7 +356,7 @@ check_uninstall external 0 0 0 $'remove boot guard\nrm -f vpn'
   export -f uname docker
   export NETARO_TLS_DIR="$FIXTURE_INSTALL/data/master-tls"
   export NETARO_TLS_CERT_FILE="$FIXTURE_INSTALL/candidate.crt" NETARO_TLS_KEY_FILE="$FIXTURE_INSTALL/candidate.key"
-  export NETARO_ACME_DOMAIN= NETARO_PASSWORD_FILE=/dev/null
+  export NETARO_ACME_DOMAIN="" NETARO_PASSWORD_FILE=/dev/null
   unset NETARO_PUBLIC_URL
   printf 'previous certificate\n' >"$NETARO_TLS_DIR/cert.pem"
   printf 'new certificate\n' >"$NETARO_TLS_CERT_FILE"
@@ -499,6 +518,7 @@ check_uninstall external 0 0 0 $'remove boot guard\nrm -f vpn'
 )
 
 (
+  # shellcheck source=installer/cluster.sh
   source <(sed -n '/^ensure_vpn_manager() {$/,/^}$/p; /^promote_cluster() ($/,/^)$/p' "$root/installer/cluster.sh")
   has_managed_vpn() { return 0; }
   vpn_manager_state() { printf 'vpn true %s\n' "$PWD"; }
@@ -525,9 +545,9 @@ check_uninstall external 0 0 0 $'remove boot guard\nrm -f vpn'
   }
   realpath() { printf '%s\n' "${!#}"; }
   : >"$tmp/final.replica"
-  NETARO_REPLICA_FILE="$tmp/final.replica" NETARO_RECOVERY_PASSWORD_FILE= promote_cluster
+  NETARO_REPLICA_FILE="$tmp/final.replica" NETARO_RECOVERY_PASSWORD_FILE="" promote_cluster
   mkdir "$tmp/promotion-tmp"
-  NETARO_REPLICA_FILE= NETARO_RECOVERY_PASSWORD_FILE= TMPDIR="$tmp/promotion-tmp" promote_cluster
+  NETARO_REPLICA_FILE="" NETARO_RECOVERY_PASSWORD_FILE="" TMPDIR="$tmp/promotion-tmp" promote_cluster
   [[ -s $tmp/emergency-password-path && ! -e $(<"$tmp/emergency-password-path") ]]
   [[ -z $(ls -A "$tmp/promotion-tmp") ]]
   cat >"$tmp/expected-promotion" <<CALLS
@@ -649,11 +669,11 @@ check_vpn_service_command --restart slave yes own 1 "$restart_managed" 0 wait
 check_vpn_service_command --restart slave yes own 1 $'stop vpn\n'"$guard"$'\nrestart awg\nstart vpn' 0 port
 
 # A clean host runs one manager. Both entry paths provision its local VPN.
-for entry in router --join link join-link http-link bad-link; do
+for entry in router domain auto-ip ipv6 invalid missing existing --join link join-link http-link bad-link; do
   (
     export FIXTURE_INSTALL="$tmp/fresh-$entry" FIXTURE_CALLS="$tmp/fresh-$entry.calls"
     mkdir -p "$FIXTURE_INSTALL/installer" "$FIXTURE_INSTALL/data/bin"
-    touch "$FIXTURE_INSTALL/netaro.conf.example"
+    cp "$root/netaro.conf.example" "$FIXTURE_INSTALL/netaro.conf.example"
     printf 'ID=debian\nVERSION_ID=12\n' >"$FIXTURE_INSTALL/os-release"
     sed -e 's|^\. /etc/os-release$|. "$FIXTURE_INSTALL/os-release"|' \
         -e 's|</dev/tty|<\&3|g; s|>/dev/tty|>/dev/null|g' \
@@ -688,6 +708,33 @@ TOOL
     action=$entry
     export expected_code=invite
     input=''
+    unset NETARO_ACME_DOMAIN
+    ip() { echo '1: eth0 inet 8.8.8.8/24 scope global'; }
+    export -f ip
+    case $entry in
+      domain|auto-ip)
+        unset NETARO_PASSWORD_FILE
+        action=router
+        input=$'\n\nfixture'
+        if [[ $entry == domain ]]; then input=$'\npanel.example.org\nfixture'; fi ;;
+      ipv6)
+        action=router
+        export NETARO_ACME_DOMAIN=2606:4700::2 ;;
+      invalid|missing)
+        if [[ $entry == invalid ]]; then
+          export NETARO_ACME_DOMAIN=$'panel.example.org\nTLS_MODE=off'
+        else
+          ip() { echo '1: eth0 inet 10.0.0.1/24 scope global'; }
+          export -f ip
+        fi
+        if bash "$FIXTURE_INSTALL/installer/cluster.sh" router 3<<<'' 2>"$tmp/error"; then exit 1; fi
+        grep -Eq 'No public IP detected|Enter a DNS name' "$tmp/error"
+        test ! -e "$FIXTURE_INSTALL/netaro.conf"
+        exit 0 ;;
+      existing)
+        action=router
+        echo PANEL_PORT=9443 >"$FIXTURE_INSTALL/netaro.conf" ;;
+    esac
     if [[ $entry == *link ]]; then
       unset NETARO_PASSWORD_FILE NETARO_INVITE_FILE NETARO_MASTER_URL
       action=router
@@ -711,7 +758,24 @@ TOOL
     grep -q '^cluster init-vpn ' "$FIXTURE_CALLS"
     grep -Fxq 'up -d --no-build vpn' "$FIXTURE_CALLS"
     if grep -Eq '^up .* master$|cluster init-router ' "$FIXTURE_CALLS"; then exit 1; fi
-    if [[ $entry == router ]]; then
+    if [[ $action == router && $entry != *link ]]; then
+      config="$FIXTURE_INSTALL/netaro.conf"
+      if [[ $entry == existing ]]; then
+        test "$(cat "$config")" = PANEL_PORT=9443
+      else
+        host=8.8.8.8
+        challenge=tls-alpn-01
+        if [[ $entry == domain ]]; then host=panel.example.org; challenge=http; fi
+        bind=0.0.0.0
+        if [[ $entry == ipv6 ]]; then host=$NETARO_ACME_DOMAIN; bind=::; fi
+        grep -Fxq "PANEL_HOST=$bind" "$config"
+        grep -Fxq PANEL_PORT=443 "$config"
+        grep -Fxq TLS_MODE=letsencrypt "$config"
+        grep -Fxq "TLS_DOMAIN=$host" "$config"
+        grep -Fxq "ACME_CHALLENGE=$challenge" "$config"
+        if [[ $entry == ipv6 ]]; then host="[$host]"; fi
+        grep -Fq "https://$host/fixture-local-panel/" "$tmp/install-result"
+      fi
       grep -Fxq 'Panel path: /fixture-local-panel/' "$tmp/install-result"
       grep -q '^cluster init-panel ' "$FIXTURE_CALLS"
       if grep -q 'cluster enroll ' "$FIXTURE_CALLS"; then exit 1; fi

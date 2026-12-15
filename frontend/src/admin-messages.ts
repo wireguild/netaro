@@ -1,4 +1,68 @@
 export const adminMessages = {
+  "Туннель работает только по IPv4. Для IPv6 укажите выданный адрес в Address и добавьте ::/0 в AllowedIPs.":
+    [
+      "This tunnel is IPv4 only. For IPv6, add the assigned address to Address and ::/0 to AllowedIPs.",
+      "此隧道仅支持 IPv4。要启用 IPv6，请将分配的地址添加到 Address，并将 ::/0 添加到 AllowedIPs。",
+    ],
+  "С ограничениями по IP": ["Restricted by IP", "按 IP 限制"],
+  "Доступ по IP": ["Access by IP", "按 IP 管理访问"],
+  "Отключите ненужные входы. Остальные правила защиты остаются в силе. Применение включит защиту на 120 секунд. Подтвердите изменения из другой сессии.":
+    [
+      "Turn off access on selected addresses. Other firewall rules still apply. This starts a 120-second protection trial. Confirm from another session.",
+      "关闭所选地址上的访问。其他防火墙规则仍然有效。应用后将试用保护 120 秒，请从另一会话确认。",
+    ],
+  "Основной IPv4": ["Primary IPv4", "主 IPv4"],
+  "Основной IPv6": ["Primary IPv6", "主 IPv6"],
+  "Как для основного маршрута": ["Follow the primary route", "跟随主路由"],
+  "Адреса для профилей": ["Profile addresses", "配置文件地址"],
+  "Другие исходящие адреса": ["Other outbound addresses", "其他出站地址"],
+  "Добавьте {0} в исходящие адреса или смените основной адрес.": [
+    "Add {0} to outbound addresses or change the primary address.",
+    "将 {0} 添加到出站地址或更改主地址。",
+  ],
+  "IP-адреса": ["IP addresses", "IP 地址"],
+  "Правило {0}. Семейства адресов не совпадают.": [
+    "Rule {0}. The address families do not match.",
+    "规则 {0} 的地址族不匹配。",
+  ],
+  "VPN закрыт на {0}": ["VPN blocked on {0}", "已在 {0} 上阻止 VPN"],
+  "Панель закрыта на {0}": ["Panel blocked on {0}", "已在 {0} 上阻止面板访问"],
+  "IP назначения": ["Destination IP", "目标 IP"],
+  "Семейство IP": ["IP family", "IP 地址族"],
+  Оба: ["Both", "两者"],
+
+  "Модуль готов. Выберите «Переключить», чтобы использовать его на шлюзе.": [
+    "The module is ready. Select Switch to use it on this gateway.",
+    "模块已就绪。选择切换以在此网关上使用该模块。",
+  ],
+  "Правило {0}. Укажите целый порт от 1 до 65535.": [
+    "Rule {0}. Enter a whole port number from 1 to 65535.",
+    "规则 {0}。请输入 1 至 65535 之间的整数端口号。",
+  ],
+  "Правило {0} не сработает. Трафик уже обрабатывают правила выше ({1}).": [
+    "Rule {0} cannot match. Earlier rules ({1}) already handle this traffic.",
+    "规则 {0} 不会生效。前面的规则（{1}）已处理这些流量。",
+  ],
+  "Правило {0} полностью перекрыто предыдущими правилами. Проверьте источник и порядок.":
+    [
+      "Earlier rules cover all traffic for rule {0}. Check its source and position.",
+      "前面的规则完全覆盖了规则 {0}。请检查来源和顺序。",
+    ],
+  "Netaro установит зависимости и соберёт модуль AmneziaWG для текущего ядра Linux через DKMS.":
+    [
+      "Netaro will install dependencies and build the AmneziaWG module for the running Linux kernel using DKMS.",
+      "Netaro 将安装依赖项并使用 DKMS 为当前 Linux 内核构建 AmneziaWG 模块。",
+    ],
+  "После установки выберите «Переключить». При смене движка соединения ненадолго прервутся.":
+    [
+      "After installation, select Switch. Changing engines briefly interrupts connections.",
+      "安装后选择切换。切换引擎会短暂中断连接。",
+    ],
+  "Если потребуется перезагрузка шлюза, вы увидите уведомление. Автоматической перезагрузки при установке нет.":
+    [
+      "Netaro will tell you if the gateway needs a reboot. The installer will not reboot it automatically.",
+      "如果需要重启网关，Netaro 会通知您。安装程序不会自动重启网关。",
+    ],
   "Проверка доступности выходов": ["Exit health checks", "出口可用性检查"],
   "Интервал проверок, с": ["Check interval, s", "检查间隔（秒）"],
   "Ошибок подряд до переключения": [
@@ -672,7 +736,6 @@ export const adminMessages = {
   Общие: ["Shared", "共用"],
   "Адреса шлюза": ["Gateway addresses", "网关地址"],
   "Настроить адреса": ["Configure addresses", "配置地址"],
-  "Основной адрес": ["Primary address", "主地址"],
   "Системный адрес": ["System address", "系统地址"],
   "Дополнительные адреса не заданы": [
     "No additional addresses configured",
@@ -729,7 +792,6 @@ export const adminMessages = {
     "允许访问容器",
   ],
   "MTU клиента": ["Client MTU", "客户端 MTU"],
-  "Основной исходящий адрес": ["Primary outbound address", "主出站地址"],
   "Адрес системных запросов": ["System request address", "系统请求地址"],
   "Исходящие адреса": ["Outbound addresses", "出站地址"],
   "Дополнительные входящие адреса": [
@@ -817,7 +879,7 @@ export const adminMessages = {
     "Inbound and outbound addresses",
     "入站和出站地址",
   ],
-  "Основной исходящий": ["Primary outbound", "主出站地址"],
+  "Адреса сервера": ["Server addresses", "服务器地址"],
   "Назначения адресов": ["Address assignments", "地址分配"],
   Ресурсы: ["Resources", "资源"],
   "Состояние выбранного шлюза": ["Selected gateway status", "所选网关状态"],
@@ -833,7 +895,6 @@ export const adminMessages = {
     "Set a subnet and port to start.",
     "请设置子网和端口以启动服务。",
   ],
-  "Параметры подключения": ["Connection settings", "连接设置"],
   Подсеть: ["Subnet", "子网"],
   Порт: ["Port", "端口"],
   "Параметры AmneziaWG": ["AmneziaWG settings", "AmneziaWG 设置"],

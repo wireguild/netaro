@@ -220,6 +220,7 @@ func (e *Engine) reconcile(ctx, lifetime context.Context, t *awg.Target, c *conf
 
 	p.Sources = sources
 	p.MainSource = config.Network.MainSource
+	p.MainSource6 = config.Network.MainSource6
 	applied := false
 
 	if stage || len(p.sourceReplacements)+len(e.last.sourceReplacements) != 0 {

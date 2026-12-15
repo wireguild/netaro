@@ -28,9 +28,6 @@ import (
 
 const statusFile = "status.json"
 
-// Version identifies the panel build.
-const Version = "0.1.0"
-
 // Panel coordinates the API, stored settings and VPN manager.
 type Panel struct {
 	protection             gatewayProtection

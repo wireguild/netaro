@@ -1868,8 +1868,24 @@ export function ExitsPage(tools: PageTools) {
                         outboundLabel(active.fallback, routeChoices(all)),
                       ],
                       [tr("Задержка"), exitLatency(active)],
+                      ...(active.address
+                        ? ([
+                            ["IPv4", <code>{str(active.address)}</code>],
+                            [
+                              "IPv6",
+                              <code>{str(active.address6) || "—"}</code>,
+                            ],
+                          ] as [string, React.ReactNode][])
+                        : []),
                     ]}
                   />
+                  {Boolean(active.address && !active.address6) && (
+                    <p className="mt-3 text-sm text-muted-foreground">
+                      {tr(
+                        "Туннель работает только по IPv4. Для IPv6 укажите выданный адрес в Address и добавьте ::/0 в AllowedIPs."
+                      )}
+                    </p>
+                  )}
                 </CardContent>
                 <CardContent className="flex flex-col gap-3 border-t pt-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2114,7 +2130,11 @@ export function inviteNode(tools: PageTools) {
 }
 
 function MonitoringTokens({ tools }: { tools: PageTools }) {
-  const tokens = useResource("cluster/monitoring-tokens", sessionBase, tools.revision)
+  const tokens = useResource(
+    "cluster/monitoring-tokens",
+    sessionBase,
+    tools.revision
+  )
   return (
     <Resource source={tokens} retry={tools.refresh}>
       {(data) => (

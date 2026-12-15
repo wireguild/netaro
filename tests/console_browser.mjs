@@ -877,7 +877,7 @@ try {
     apiSeen(path);
   }
 
-  await button("DNS и адреса");
+  await button("DNS");
   await button("Расширенные настройки DNS");
   await shown('[role="dialog"] input[name="client_dns"]');
   const dns = await evaluate(async () => {
@@ -894,6 +894,10 @@ try {
   await shown('[role="dialog"] input[name="client_dns"][aria-invalid="true"]');
   await button("Отмена", '[role="dialog"]');
   await button("Интерфейс");
+  await textIn("main", "Входящие и исходящие адреса");
+  for (const label of ["Порт UDP", "MTU клиента", "Keepalive", "Основной IPv4", "Основной IPv6"]) {
+    await textIn("main", label);
+  }
   await button("Сгенерировать параметры");
   await shown('[role="dialog"] input[name="Jc"]');
   await button("Отмена", '[role="dialog"]');

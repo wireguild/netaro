@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -663,5 +664,16 @@ func TestCatalogViewKeepsOffPageReferences(t *testing.T) {
 	}
 	if stateTag(full) != stateTag(p.store.Snapshot()) {
 		t.Fatal("view mutated the stored revision")
+	}
+}
+
+func TestMapExitAddresses(t *testing.T) {
+	exit := router.Exit{Endpoint: "192.0.2.1:443", Address: "10.8.1.10", Address6: netip.MustParseAddr("fd00::10"), State: "up", Up: true, Number: 1}
+	n := network{plan: router.Plan{Exits: map[string]router.Exit{"sg": exit}}}
+	stats := networkmap.RouterStats{Exits: map[string]networkmap.ExitStats{}}
+	setMapExitStats(&stats, []data.Object{{"id": "sg"}}, n, nil, nil, nil, "")
+	got := stats.Exits["sg"]
+	if got.Address != exit.Endpoint || got.TunnelIPv4 != exit.Address || got.TunnelIPv6 != "fd00::10" {
+		t.Fatalf("wrong map addresses: %+v", got)
 	}
 }

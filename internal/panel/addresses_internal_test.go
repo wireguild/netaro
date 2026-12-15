@@ -262,3 +262,44 @@ func TestClientIPv6ProfileAndRoutingAPI(t *testing.T) {
 		t.Fatalf("IPv6 list networks = %v", networks)
 	}
 }
+
+func TestServerIndependentAddresses(t *testing.T) {
+	c := &testPanelClient{panel: openDemoPanel(t)}
+	c.login(t)
+	const v4, v6 = "192.0.2.5", "2001:db8::5"
+	const url = "/secret/api/v1/server"
+	c.editConfiguration(t, http.MethodPatch, url, data.Object{"out_hosts": []string{v4, v6}, "out_main": v4, "out_main6": v6}, 200)
+	n := routingSettings(c.panel.store.Snapshot()).Network
+	if n.MainSource != v4 || n.MainSource6 != v6 {
+		t.Fatalf("unexpected defaults %q %q", n.MainSource, n.MainSource6)
+	}
+	c.editConfiguration(t, http.MethodPatch, url, data.Object{"out_main6": v4}, 400)
+	c.editConfiguration(t, http.MethodPatch, url, data.Object{"out_main": v6}, 400)
+	change := data.Object{"out_main6": "system", "confirm": false}
+	preview := decodePanelResponse(t, c.editConfiguration(t, http.MethodPatch, url, change, 200))
+	impact := data.Map(preview["confirm"])
+	if impact["from"] != v6 || impact["to"] != "system" || data.Number(impact["moved_n"]) < 1 {
+		t.Fatalf("unexpected IPv6 preview: %v", preview)
+	}
+	if routingSettings(c.panel.store.Snapshot()).Network.MainSource6 != v6 {
+		t.Fatal("preview changed the IPv6 source")
+	}
+	c.editConfiguration(t, http.MethodPatch, url, data.Object{"out_hosts": []string{v4}}, 400)
+}
+
+func TestExitAddressUsesEndpointFamily(t *testing.T) {
+	settings := data.Object{"out_main": "192.0.2.5", "out_main6": "2001:db8::5"}
+	exit := data.Object{"config": "socks://[2001:db8::1]:1080", "kind": "socks5"}
+	if got := exitAddress(settings, exit); got != settings["out_main6"] {
+		t.Fatalf("IPv6 exit source = %q", got)
+	}
+	exit["bind"] = "system"
+	if got := exitAddress(settings, exit); got != "system" {
+		t.Fatalf("explicit exit source = %q", got)
+	}
+	delete(exit, "bind")
+	exit["config"] = "socks://192.0.2.1:1080"
+	if got := exitAddress(settings, exit); got != settings["out_main"] {
+		t.Fatalf("IPv4 exit source = %q", got)
+	}
+}

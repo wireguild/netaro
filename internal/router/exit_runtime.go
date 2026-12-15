@@ -261,10 +261,22 @@ func (x *Exit) setRuntimeState(connecting bool) {
 	}
 }
 
+func (p *Plan) exitSource(options data.Object, config *exitconf.Config) string {
+	if explicit := data.String(options["bind"]); explicit != "" {
+		return explicit
+	}
+
+	if config != nil && policy.SourceIP(config.Host).Is6() && p.MainSource6 != "" {
+		return p.MainSource6
+	}
+
+	return p.MainSource
+}
+
 func (setup *exitSetup) enable(ctx context.Context, e *Engine, x *Exit, pc *exitconf.Config, u data.Object, err error) error {
 	id, n := x.ID, x.Number
 	connecting := false
-	source := data.Or(data.String(u["bind"]), setup.p.MainSource)
+	source := setup.p.exitSource(u, pc)
 	sourceRoute := setup.p.Sources[source]
 
 	sourceMark := 0

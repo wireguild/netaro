@@ -142,3 +142,77 @@ func TestApplyPreservesCommitAndRollbackErrors(t *testing.T) {
 		t.Fatalf("expected both errors, got %v", err)
 	}
 }
+
+func TestCombinedProtocol(t *testing.T) {
+	p := protection.Default()
+	p.Enabled = true
+	both := protection.Rule{Protocol: "both", Port: 53}
+	p.Rules = []protection.Rule{both}
+	tables, err := (protection.Plan{Current: p}).Compile(protection.Network{Port: 51820, Interface: "awg0"}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tables[0].Script, `meta l4proto { tcp, udp } th dport 53 counter accept comment "rule-0"`) {
+		t.Fatal(tables[0].Script)
+	}
+	tcp, udp := both, both
+	tcp.Protocol = "tcp"
+	udp.Protocol = "udp"
+	for _, tc := range []struct {
+		rules  []protection.Rule
+		hidden bool
+	}{
+		{[]protection.Rule{tcp, udp}, false},
+		{[]protection.Rule{tcp, udp, both}, true},
+		{[]protection.Rule{both, tcp}, true},
+		{[]protection.Rule{tcp, both}, false},
+		{[]protection.Rule{{Protocol: "both", Port: 53, Deny: true, Until: 200}, tcp}, false},
+		{[]protection.Rule{{Protocol: "both", Port: 53, Source: "192.0.2.0/24"}, {Protocol: "udp", Port: 53, Source: "192.0.2.1", Deny: true}}, true},
+	} {
+		p.Rules = tc.rules
+		if i, ok := p.ShadowedRule(100); ok != tc.hidden || ok && i != len(tc.rules)-1 {
+			t.Errorf("%+v: %d %v", tc, i, ok)
+		}
+	}
+}
+
+func TestDestinationAccess(t *testing.T) {
+	p := protection.Default()
+	p.Enabled = true
+	p.PanelPort = 443
+	p.DenyVPN = []string{"192.0.2.1"}
+	p.DenyPanel = []string{"2001:db8::1"}
+	p.Trusted = []string{"192.0.2.0/24", "2001:db8:1::/64"}
+	p.Rules = []protection.Rule{
+		{Protocol: "both", Port: 53, Family: "ip"},
+		{Protocol: "both", Port: 53, Family: "ip6", Destination: "2001:db8::1", Source: "trusted"},
+		{Protocol: "both", Port: 53, Family: "ip6", Destination: "2001:db8::2"},
+	}
+	if _, hidden := p.ShadowedRule(10); hidden {
+		t.Fatal("different families or destinations overlap")
+	}
+	tables, err := (protection.Plan{Current: p}).Compile(protection.Network{Port: 51820, Interface: "awg0"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := tables[0].Script
+	for _, want := range []string{"ip daddr 192.0.2.1/32 udp dport 51820 counter drop", "ip6 daddr 2001:db8::1/128 tcp dport 443 counter drop", "meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53", "ip6 saddr 2001:db8:1::/64 ip6 daddr 2001:db8::1/128"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("missing %s in %s", want, script)
+		}
+	}
+	if strings.Index(script, "udp dport 51820 counter drop") > strings.Index(script, "udp dport 51820 accept") || strings.Contains(script, "ip saddr 192.0.2.0/24 ip6") {
+		t.Fatal(script)
+	}
+	for _, bad := range []protection.Rule{
+		{Protocol: "tcp", Port: 80, Family: "ip6", Destination: "192.0.2.1"},
+		{Protocol: "udp", Port: 80, Source: "192.0.2.1", Destination: "2001:db8::1"},
+		{Protocol: "tcp", Port: 80, Destination: "bad"},
+		{Protocol: "tcp", Port: 80, Family: "unknown"},
+	} {
+		p.Rules = []protection.Rule{bad}
+		if p.Validate() == nil {
+			t.Fatal(bad)
+		}
+	}
+}

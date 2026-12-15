@@ -53,8 +53,8 @@ func TestDNSInterceptionUsesLearnedAddressesInBothFamilies(t *testing.T) {
 	}}
 	plan := Plan{Interface: "awg0", VPNIPv6: "fd34::1", DetectDomain: true,
 		IPv6Clients: map[string]string{"fd34::2": client}, QUIC: true, quic6Revision: 1 << quic6RouteBits,
-		Table: policy.Table{Global: entry, Clients: map[string]policy.Policy{client: entry},
-			Lists: policy.Lists{Domains: map[string][]string{"test": {"example.test"}}}}}
+		Global: entry, Clients: map[string]policy.Policy{client: entry},
+		Lists: policy.Lists{Domains: map[string][]string{"test": {"example.test"}}}}
 	plan.DNSPort, plan.ProxyPort = 10553, 10443
 	plan.DNSFilterPath = "dns-set.json"
 	until := time.Now().Add(time.Hour)

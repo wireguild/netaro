@@ -145,6 +145,7 @@ func routingSettings(state data.Object) router.Settings {
 
 	network := router.NetworkSettings{
 		MainSource:         data.String(settings[keyOutMain]),
+		MainSource6:        data.String(settings[keyOutMain6]),
 		Outgoing:           data.Strings(settings[keyOutHosts]),
 		ExtraHosts:         data.Strings(settings[keyExtraHosts]),
 		DNS:                data.Bool(settings[keyPanelDNS]),

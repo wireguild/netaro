@@ -32,7 +32,7 @@ var errVPNServerUnavailable = errors.New("srv.no_server")
 
 func serverConfigurationFields() []string {
 	return []string{
-		keyPublicHost, keyClientHost, keyClientKeepalive, keyPanelDNSEnc, keyOutMain, keyOwnSrc, keyClientDNS, keyFallbackDNS,
+		keyPublicHost, keyClientHost, keyClientKeepalive, keyPanelDNSEnc, keyOutMain, keyOutMain6, keyOwnSrc, keyClientDNS, keyFallbackDNS,
 		keyExtraHosts, keyOutHosts, keyPanelDNS, keyDNSHistoryEnabled, "dns_history_limit", keyDomFilter, keyFallbackDNSOn, "client_mtu", keyAllowDockerClients,
 		state.ExitCheckIntervalKey, state.ExitFailureThresholdKey,
 	}
@@ -444,7 +444,7 @@ func normalizeServerAddresses(key string, all []string) error {
 }
 
 func setServerText(body, settings data.Object) error {
-	for _, key := range []string{keyPublicHost, keyClientHost, keyClientKeepalive, keyPanelDNSEnc, keyOutMain} {
+	for _, key := range []string{keyPublicHost, keyClientHost, keyClientKeepalive, keyPanelDNSEnc, keyOutMain, keyOutMain6} {
 		if v, ok := body[key]; ok {
 			text := strings.TrimSpace(data.String(v))
 			if key == keyClientHost {
@@ -459,7 +459,7 @@ func setServerText(body, settings data.Object) error {
 				return invalid("err.bad_value", key)
 			}
 
-			if key == keyOutMain {
+			if key == keyOutMain || key == keyOutMain6 {
 				text = policy.CanonicalOutbound(text)
 			}
 
@@ -543,6 +543,10 @@ func setServerOptions(body, settings data.Object) error {
 		settings["client_mtu"] = mtu
 	}
 
+	return setServerAddressOptions(body, settings)
+}
+
+func setServerAddressOptions(body, settings data.Object) error {
 	if raw, changed := body[keyOwnSrc]; changed {
 		source := policy.CanonicalOutbound(data.String(raw))
 		if source != "" && source != policy.SystemSource && !slices.Contains(data.Strings(settings[keyOutHosts]), source) {
@@ -550,6 +554,17 @@ func setServerOptions(body, settings data.Object) error {
 		}
 
 		settings[keyOwnSrc] = source
+	}
+
+	if main := data.String(settings[keyOutMain6]); main != "" && main != policy.SystemSource {
+		if !policy.SourceIP(main).Is6() || !slices.Contains(data.Strings(settings[keyOutHosts]), main) {
+			return invalid("srv.bad_out_main", keyOutMain6)
+		}
+	}
+
+	// Keep legacy single-source configurations readable until the IPv4 field is edited.
+	if main, changed := body[keyOutMain]; changed && policy.SourceIP(strings.TrimSpace(data.String(main))).Is6() {
+		return invalid("srv.bad_out_main", keyOutMain)
 	}
 
 	if main := data.String(settings[keyOutMain]); main != "" && main != policy.SystemSource && !slices.Contains(data.Strings(settings[keyOutHosts]), main) {

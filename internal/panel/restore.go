@@ -217,7 +217,7 @@ func (p *Panel) prepareRestoreState(doc data.Object) (data.Object, error) {
 	}
 
 	own := data.Map(state[keySettings])
-	for _, key := range []string{keyPublicHost, keyClientHost, keyExtraHosts, keyOutHosts, keyOutMain, keyOwnSrc, keyPanelName, keyTLS} {
+	for _, key := range []string{keyPublicHost, keyClientHost, keyExtraHosts, keyOutHosts, keyOutMain, keyOutMain6, keyOwnSrc, keyPanelName, keyTLS} {
 		if v, ok := own[key]; ok {
 			settings[key] = v
 		} else {

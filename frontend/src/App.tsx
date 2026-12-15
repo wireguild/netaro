@@ -217,7 +217,7 @@ const nodePages = [
   "settings",
 ]
 const sections: Record<string, string> = {
-  dns: tr("DNS и адреса"),
+  dns: "DNS",
   engine: tr("Движок и ресурсы"),
   protection: tr("Защита сервера"),
   "security-log": tr("Журнал безопасности"),

@@ -8,6 +8,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/router"
+	"github.com/wireguild/netaro/internal/router/exitconf"
 	"github.com/wireguild/netaro/internal/router/policy"
 )
 
@@ -38,6 +39,21 @@ func validateAdditionalAddresses(settings data.Object, networks ...netip.Prefix)
 	return nil
 }
 
+func exitAddress(settings, exit data.Object) string {
+	if bind := data.String(exit[keyBind]); bind != "" {
+		return bind
+	}
+
+	if v6 := data.String(settings[keyOutMain6]); v6 != "" {
+		cfg, err := exitconf.Parse(data.String(exit[keyConfig]), data.String(exit[keyKind]))
+		if err == nil && policy.SourceIP(cfg.Host).Is6() {
+			return v6
+		}
+	}
+
+	return data.Or(data.String(settings[keyOutMain]), policy.SystemSource)
+}
+
 func (p *Panel) addressChangePreview(state, settings data.Object, n network) data.Object {
 	before := data.Map(state[keySettings])
 	previousMain := data.Or(data.String(before[keyOutMain]), policy.SystemSource)
@@ -47,20 +63,16 @@ func (p *Panel) addressChangePreview(state, settings data.Object, n network) dat
 
 	var moved, gone, clients []string
 
-	add := func(address, name string) {
-		if previousMain == address {
-			if previousMain != nextMain {
-				moved = append(moved, name)
-			}
-		} else if removed(address) {
-			gone = append(gone, name)
-		}
-	}
+	previous6 := data.Or(data.String(before[keyOutMain6]), previousMain)
+	next6 := data.Or(data.String(settings[keyOutMain6]), nextMain)
+	changed := previousMain != nextMain || previous6 != next6
 
-	if previousMain != nextMain || !slices.Equal(data.Strings(before[keyOutHosts]), nextOut) {
+	if changed || !slices.Equal(data.Strings(before[keyOutHosts]), nextOut) {
 		walkAddressPlaces(state, func(place addressPlace) {
 			if data.String(place.object[place.field]) == policy.OutboundDirect {
-				add(previousMain, place.label)
+				if changed {
+					moved = append(moved, place.label)
+				}
 			} else if addr := placeAddress(state, place); removed(addr) {
 				gone = append(gone, place.label)
 			}
@@ -68,10 +80,12 @@ func (p *Panel) addressChangePreview(state, settings data.Object, n network) dat
 
 		for _, exit := range data.Rows(state["upstreams"]) {
 			name := data.Or(data.String(exit[keyName]), data.String(exit["id"]))
-			if bind := data.String(exit[keyBind]); bind == "" {
-				add(previousMain, name)
-			} else if removed(bind) {
-				gone = append(gone, name)
+			if bind := data.String(exit[keyBind]); bind != "" {
+				if removed(bind) {
+					gone = append(gone, name)
+				}
+			} else if exitAddress(before, exit) != exitAddress(settings, exit) {
+				moved = append(moved, name)
 			}
 		}
 	}
@@ -98,7 +112,11 @@ func (p *Panel) addressChangePreview(state, settings data.Object, n network) dat
 	}
 
 	if len(moved) > 0 {
-		view["from"], view["to"] = previousMain, nextMain
+		if previousMain == nextMain {
+			view["from"], view["to"] = previous6, next6
+		} else {
+			view["from"], view["to"] = previousMain, nextMain
+		}
 	}
 
 	return view
@@ -111,7 +129,7 @@ func (p *Panel) addresses() any {
 	walkAddressPlaces(st, func(place addressPlace) {
 		direct = append(direct, data.Object{keyKey: place.key, "label": place.label, keyAddr: placeAddress(st, place)})
 	})
-	main := data.Or(data.String(data.Map(st[keySettings])[keyOutMain]), policy.SystemSource)
+	settings := data.Map(st[keySettings])
 	upstreams := data.Rows(st["upstreams"])
 
 	exits := make([]data.Object, 0, len(upstreams))
@@ -120,10 +138,10 @@ func (p *Panel) addresses() any {
 	for _, u := range upstreams {
 		id := data.String(u["id"])
 		refs := references[id]
-		exits = append(exits, data.Object{"id": id, keyName: u[keyName], keyAddr: data.Or(data.String(u[keyBind]), main), "refs": refs[:min(len(refs), 4)]})
+		exits = append(exits, data.Object{"id": id, keyName: u[keyName], keyAddr: exitAddress(settings, u), "refs": refs[:min(len(refs), 4)]})
 	}
 
-	return data.Object{"main": data.Or(data.String(data.Map(st[keySettings])[keyOutMain]), policy.SystemSource), keyDirect: direct, keyExits: exits}
+	return data.Object{"main": data.Or(data.String(settings[keyOutMain]), policy.SystemSource), keyDirect: direct, keyExits: exits}
 }
 
 func (p *Panel) changeAddress(direction string, body data.Object) (any, error) {
@@ -137,7 +155,6 @@ func (p *Panel) changeAddress(direction string, body data.Object) (any, error) {
 	err := p.store.Update(func(st data.Object) error {
 		settings := data.Map(st[keySettings])
 
-		main := data.Or(data.String(settings[keyOutMain]), policy.SystemSource)
 		if addr != policy.SystemSource && !slices.Contains(data.Strings(settings[keyOutHosts]), addr) {
 			return invalid("err.bad_value", keyAddr)
 		}
@@ -154,7 +171,7 @@ func (p *Panel) changeAddress(direction string, body data.Object) (any, error) {
 		})
 
 		for _, u := range data.Rows(st["upstreams"]) {
-			here := data.Or(data.String(u[keyBind]), main) == addr
+			here := exitAddress(settings, u) == addr
 			if slices.Contains(exits, data.String(u["id"])) {
 				if !here {
 					u[keyBind] = addr
@@ -255,9 +272,9 @@ func addressUses(st data.Object) data.Object {
 		row[keyDirect] = append(data.Strings(row[keyDirect]), place.label)
 	})
 
-	main := data.Or(data.String(data.Map(st[keySettings])[keyOutMain]), policy.SystemSource)
+	settings := data.Map(st[keySettings])
 	for _, exit := range data.Rows(st["upstreams"]) {
-		row := get(data.Or(data.String(exit[keyBind]), main))
+		row := get(exitAddress(settings, exit))
 		row[keyExits] = append(data.Strings(row[keyExits]), data.String(exit[keyName]))
 	}
 
@@ -336,7 +353,7 @@ func viewAddresses(state, settings data.Object, n network) data.Object {
 	}
 
 	addrs := data.Object{
-		"main": settings[keyOutMain], "out": sources, "in": incoming, keyOwnSrc: settings[keyOwnSrc], "own_now": ownSourceFor(data.String(settings[keyOwnSrc]), n.plan.Sources),
+		keyDetected: gatewayIPs(n), "main6": settings[keyOutMain6], "main": settings[keyOutMain], "out": sources, "in": incoming, keyOwnSrc: settings[keyOwnSrc], "own_now": ownSourceFor(data.String(settings[keyOwnSrc]), n.plan.Sources),
 		"uses": addressUses(state), keySystem: data.Object{"ip": n.plan.SystemAddress.LocalIP, "seen": n.plan.SystemAddress.Seen, "cc": n.plan.SystemAddress.Country},
 	}
 

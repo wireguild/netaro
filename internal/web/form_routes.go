@@ -169,7 +169,7 @@ func validFormValue(kind string, value any) bool {
 func formResource(path string) (FormResource, bool) {
 	switch path {
 	case ServerConfigurationResource:
-		return FormResource{Methods: allowGetPatch, LegacyAction: tokenServer, Revisioned: true, Fields: "public_host client_host client_keepalive panel_dns_enc out_main own_src client_dns:listOrText fallback_dns:listOrText extra_hosts:listOrText out_hosts:listOrText panel_dns:flag dns_history_enabled:flag dns_history_limit:number dom_filter:flag fallback_dns_on:flag allow_docker_clients:flag client_mtu:number link_rx_mbps:numberOrText link_tx_mbps:numberOrText address port:number params:object confirm:flag exit_check_interval:number exit_failure_threshold:number"}, true
+		return FormResource{Methods: allowGetPatch, LegacyAction: tokenServer, Revisioned: true, Fields: "public_host client_host client_keepalive panel_dns_enc out_main out_main6 own_src client_dns:listOrText fallback_dns:listOrText extra_hosts:listOrText out_hosts:listOrText panel_dns:flag dns_history_enabled:flag dns_history_limit:number dom_filter:flag fallback_dns_on:flag allow_docker_clients:flag client_mtu:number link_rx_mbps:numberOrText link_tx_mbps:numberOrText address port:number params:object confirm:flag exit_check_interval:number exit_failure_threshold:number"}, true
 	case ServerInitializationsResource:
 		return FormResource{Methods: http.MethodPost, LegacyAction: "server/init", Fields: "port:number subnet"}, true
 	case ObfuscationGenerationsResource:

@@ -64,20 +64,21 @@ func (source Source) StatusStored(storage store.Runtime, current string) data.Ob
 		status["release_url"] = "https://github.com/" + source.Repository + "/releases/tag/" + tag
 	}
 
-	status["available"] = validReleaseVersion(latest) && compareVersions(latest, current) > 0
+	status["available"] = available(latest, current)
 
 	return status
 }
 
 // Lookup checks the configured repository for a release.
 func (source Source) Lookup(ctx context.Context, client *http.Client) Result {
-	get := func(address string, limit int64) ([]byte, int, error) {
+	get := func(address, accept string, limit int64) ([]byte, int, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 		if err != nil {
 			return nil, 0, err
 		}
 
 		req.Header.Set("Cache-Control", "no-cache")
+		req.Header.Set("Accept", accept)
 
 		res, err := client.Do(req)
 		if err != nil {
@@ -99,7 +100,7 @@ func (source Source) Lookup(ctx context.Context, client *http.Client) Result {
 
 		address := "https://api.github.com/repos/" + source.Repository + "/releases/latest"
 
-		raw, status, err := get(address, maxReleaseBytes+1)
+		raw, status, err := get(address, "application/vnd.github+json", maxReleaseBytes+1)
 		if status != http.StatusNotFound {
 			if err != nil {
 				return Result{err: err}
@@ -140,16 +141,16 @@ func (source Source) Lookup(ctx context.Context, client *http.Client) Result {
 		}
 	}
 
-	address := "https://raw.githubusercontent.com/" + source.Repository + "/refs/heads/" + url.PathEscape(source.Branch) + "/internal/panel/panel.go"
+	address := "https://api.github.com/repos/" + source.Repository + "/commits/" + url.PathEscape(source.Branch)
 
-	raw, _, err := get(address, 8192)
+	raw, _, err := get(address, "application/vnd.github.sha", 128)
 	if err != nil {
 		return Result{err: err}
 	}
 
-	latest := sourceVersion(string(raw))
-	if latest == "" {
-		return Result{err: errors.New("cannot find the Netaro version in this branch")}
+	latest := strings.TrimSpace(string(raw))
+	if !validCommit(latest) {
+		return Result{err: errors.New("invalid Netaro branch commit")}
 	}
 
 	return Result{latest: latest}
@@ -171,7 +172,7 @@ func (source Source) RecordStored(storage store.Runtime, current string, previou
 	}
 
 	if err := storage.WriteJSON(CheckFile, check); err == nil &&
-		latest != "" && latest != previous["latest"] && compareVersions(latest, current) > 0 {
+		latest != previous["latest"] && available(latest, current) {
 		return latest
 	}
 
@@ -307,35 +308,32 @@ func validReleaseVersion(version string) bool {
 	return true
 }
 
-func sourceVersion(source string) string {
-	for line := range strings.SplitSeq(source, "\n") {
-		tail, found := strings.CutPrefix(line, "const")
-		if !found || tail == "" || tail[0] != ' ' && tail[0] != '\t' {
-			continue
-		}
+func validCommit(value string) bool {
+	return (len(value) == 40 || len(value) == 64) && ascii.All(value, ascii.LowerHex)
+}
 
-		tail, found = strings.CutPrefix(strings.TrimLeft(tail, " \t"), "Version")
-		if !found {
-			continue
-		}
-
-		tail, found = strings.CutPrefix(strings.TrimLeft(tail, " \t"), "=")
-		if !found {
-			continue
-		}
-
-		tail, found = strings.CutPrefix(strings.TrimLeft(tail, " \t"), `"`)
-		if !found {
-			continue
-		}
-
-		version, _, found := strings.Cut(tail, `"`)
-		if found && validReleaseVersion(version) {
-			return version
-		}
+func available(latest, current string) bool {
+	if validCommit(latest) {
+		// Local Go pseudo-versions contain the short revision.
+		base, _, _ := strings.Cut(current, "+")
+		return latest != current && !strings.HasSuffix(base, "-"+latest[:12])
 	}
 
-	return ""
+	if !validReleaseVersion(latest) {
+		return false
+	}
+
+	current = strings.TrimPrefix(current, "v")
+	current, _, _ = strings.Cut(current, "+")
+
+	base, _, prerelease := strings.Cut(current, "-")
+	if !validReleaseVersion(base) {
+		return true
+	}
+
+	order := compareVersions(latest, base)
+
+	return order > 0 || order == 0 && prerelease
 }
 
 func compareVersions(a, b string) int {

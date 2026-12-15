@@ -91,7 +91,7 @@ config_value() {
 }
 
 config_get() (
-  local wanted="$1" line key value= number=0 REPLY
+  local wanted="$1" line key value="" number=0 REPLY
   [[ -f "$CONFIG_FILE" ]] || return 0
   while IFS= read -r line || [[ -n "$line" ]]; do
     number=$((number+1))
@@ -189,13 +189,22 @@ fetch_code() {
       --exclude="$root/netaro.conf" --exclude="$root/netaro.conf.bak" \
       --exclude="$root/data" --exclude="$root/backup" \
       --exclude="$root/build/awg/data" --exclude="$root/awg-server/data"
-  local rc=$?; rm -rf "$tmp"; return $rc
+  local rc=$? revision
+  # Git archives include the exact commit in the global PAX header. Release
+  # packages already carry a tag, which takes precedence over that commit.
+  if [ "$rc" = 0 ] && ! grep -Fxq "$root/build/VERSION" <<<"$files"; then
+    revision=$(gzip -dc "$tmp/src.tgz" | head -c 1024 | LC_ALL=C grep -aoE 'comment=([0-9a-f]{64}|[0-9a-f]{40})$' || true)
+    if [[ $revision =~ ^comment=([0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}" >"$tmp/VERSION" && mv -f "$tmp/VERSION" "$1/build/VERSION" || rc=1
+    fi
+  fi
+  rm -rf "$tmp"; return $rc
 }
 
 run_release_update() (
   local target="$1"
   shift
-  local staging release_stage= release_path candidate file
+  local staging release_stage="" release_path candidate file
   local replacing=0
   local -a added=() new_dirs=()
   staging=$(mktemp -d) || return 1

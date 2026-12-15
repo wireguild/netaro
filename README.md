@@ -11,7 +11,7 @@ Netaro manages AmneziaWG servers on Linux. The Go binary includes the web panel.
 
 ## Quick start
 
-Use Debian 11+ or Ubuntu 22.04+ on amd64 or arm64 with Docker Engine, Docker Compose, systemd, nftables and `/dev/net/tun`.
+Use Debian 11+ or Ubuntu 22.04+ on amd64 or arm64 with Docker Engine, Docker Compose, systemd, nftables, iproute2, Python 3 and `/dev/net/tun`.
 
 To install the latest release in `/opt/netaro`, run this on the first server with `curl`, `tar`, `jq` and `sha256sum` installed.
 
@@ -25,15 +25,14 @@ If you already have the source tree, run this from its root instead.
 sudo bash install.sh
 ```
 
-Press Enter to create a panel with a local gateway. Choose an administrator password of at least 10 characters. **Move `data/cluster/recovery.key` to secure storage outside the installation.**
+Press Enter to create a panel with a local gateway. The installer configures HTTPS on TCP port 443 and requests a Let's Encrypt certificate.
 
-The panel listens on the server’s loopback interface. To access it from your computer, open an SSH tunnel and keep it running.
+- **Public IP** — Press Enter at the HTTPS prompt to use the detected address, or type the public IPv4 or IPv6 address yourself. Keep TCP port 443 reachable for validation and renewal.
+- **Domain** — Enter a DNS name such as `panel.example.com` that points to the server. Keep TCP ports 80 and 443 reachable. Let's Encrypt uses port 80 for validation and renewal.
 
-```sh
-ssh -N -L 8080:127.0.0.1:8080 user@server
-```
+Choose an administrator password of at least 10 characters. **Move `data/cluster/recovery.key` to secure storage outside the installation.**
 
-Open `http://127.0.0.1:8080/<panel-path>/` using the path printed by the installer. Select **Overview → Add** to create your first client.
+Open the HTTPS URL printed by the installer once the certificate is ready. Select **Overview → Add** to create your first client.
 
 ## Maintenance
 
@@ -61,6 +60,8 @@ make build
 ```
 
 Open the [local panel](http://127.0.0.1:8080/) and sign in with `netaro-demo`. Add `--traffic` to simulate traffic. The demo removes its temporary data on shutdown.
+
+Check the embedded version with `./bin/netaro version`. Set it explicitly with `make build VERSION=v1.2.3` or `make docker VERSION=v1.2.3`. Local Go builds otherwise use Go module metadata. CI uses the tag or the full commit SHA. Release archives carry the tag in `build/VERSION`.
 
 Run `make check` for the main checks and `make lint` for Go linting. See the [test guide](tests/README.md) for integration tests and benchmarks, the [panel API](docs/panel-api.md) for requests and live updates, and the [AmneziaWG module](kernel/amneziawg) for patches and licensing.
 

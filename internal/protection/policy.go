@@ -11,6 +11,11 @@ import (
 )
 
 const (
+	protocolTCP     = "tcp"
+	protocolUDP     = "udp"
+	protocolBoth    = "both"
+	familyIPv4      = "ip"
+	familyIPv6      = "ip6"
 	customProfile   = "custom"
 	adminProfile    = "admin"
 	internetProfile = "internet"
@@ -28,15 +33,19 @@ var iface = regexp.MustCompile("^[a-zA-Z0-9_.-]{1,15}$")
 
 // Rule describes one inbound firewall match and action.
 type Rule struct {
-	Protocol string
-	Port     int
-	Source   string
-	Deny     bool
-	Until    int64
+	Family      string `json:",omitempty"`
+	Destination string `json:",omitempty"`
+	Protocol    string
+	Port        int
+	Source      string
+	Deny        bool
+	Until       int64
 }
 
 // Policy holds host firewall, VPN isolation, and SSH login protection settings.
 type Policy struct {
+	DenyVPN              []string `json:",omitempty"`
+	DenyPanel            []string `json:",omitempty"`
 	Notify               map[string]bool
 	Access               map[string]Access
 	Profiles             map[string]string
@@ -151,26 +160,139 @@ func (p Policy) Validate() error {
 	return p.validateAccess()
 }
 
+func validDestination(value string) bool {
+	ip, err := netip.ParseAddr(value)
+	return err == nil && ip.Zone() == "" && !ip.Is4In6() && ip.IsGlobalUnicast() && ip.String() == value
+}
+
+func (r Rule) addressFamily() string {
+	if r.Family != "" {
+		return r.Family
+	}
+
+	if r.Destination != "" {
+		ip, _ := netip.ParseAddr(r.Destination)
+		return family(ip)
+	}
+
+	if src, err := prefix(r.Source); err == nil {
+		return family(src.Addr())
+	}
+
+	return ""
+}
+
 func (p Policy) validateRules() error {
-	const maxRuleExpiryUnix = 4_102_444_800 // 2100-01-01 UTC.
-
-	for _, r := range p.Rules {
-		if (r.Protocol != "tcp" && r.Protocol != "udp") || r.Port < 1 || r.Port > math.MaxUint16 || r.Until < 0 || r.Until > maxRuleExpiryUnix {
-			return errors.New("invalid port, protocol or expiration")
+	for _, list := range [][]string{p.DenyVPN, p.DenyPanel} {
+		if len(list) > 128 {
+			return errors.New("too many destination addresses")
 		}
 
-		if r.Source == trustedSource && len(p.Trusted) == 0 {
-			return errors.New("no trusted addresses")
-		}
-
-		if r.Source != "" && r.Source != trustedSource {
-			if _, err := prefix(r.Source); err != nil {
-				return err
+		for _, ip := range list {
+			if !validDestination(ip) {
+				return errors.New("invalid destination address")
 			}
 		}
 	}
 
+	if len(p.DenyPanel) > 0 && p.PanelPort == 0 {
+		return errors.New("panel port required")
+	}
+
+	const maxRuleExpiryUnix = 4_102_444_800 // 2100-01-01 UTC.
+
+	for _, r := range p.Rules {
+		if (r.Protocol != protocolTCP && r.Protocol != protocolUDP && r.Protocol != protocolBoth) || r.Port < 1 || r.Port > math.MaxUint16 || r.Until < 0 || r.Until > maxRuleExpiryUnix {
+			return errors.New("invalid port, protocol or expiration")
+		}
+
+		if r.Family != "" && r.Family != familyIPv4 && r.Family != familyIPv6 {
+			return errors.New("invalid address family")
+		}
+
+		if dst, _ := netip.ParseAddr(r.Destination); r.Destination != "" && (!validDestination(r.Destination) || family(dst) != r.addressFamily()) {
+			return errors.New("invalid destination or address family")
+		}
+
+		if err := r.validateSource(p.Trusted); err != nil {
+			return err
+		}
+	}
+
 	return nil
+}
+
+func (r Rule) validateSource(trusted []string) error {
+	switch r.Source {
+	case "":
+		return nil
+	case trustedSource:
+		f := r.addressFamily()
+
+		for _, address := range trusted {
+			src, err := prefix(address)
+			if err == nil && (f == "" || family(src.Addr()) == f) {
+				return nil
+			}
+		}
+
+		if f != "" {
+			return errors.New("no trusted source in address family")
+		}
+
+		return errors.New("no trusted addresses")
+	}
+
+	src, err := prefix(r.Source)
+	if err != nil {
+		return err
+	}
+
+	if family(src.Addr()) != r.addressFamily() {
+		return errors.New("source and destination families differ")
+	}
+
+	return nil
+}
+
+// ShadowedRule reports the first active rule hidden for its entire lifetime.
+// Check new submissions only so existing policies remain loadable.
+func (p Policy) ShadowedRule(now int64) (int, bool) {
+	for i, r := range p.Rules {
+		if r.Until != 0 && r.Until <= now {
+			continue
+		}
+
+		tcp, udp := false, false
+
+		for _, prev := range p.Rules[:i] {
+			if prev.Destination != "" && prev.Destination != r.Destination || prev.addressFamily() != "" && prev.addressFamily() != r.addressFamily() {
+				continue
+			}
+
+			if prev.Port != r.Port || (prev.Until != 0 && (r.Until == 0 || prev.Until < r.Until)) {
+				continue
+			}
+
+			if prev.Source != "" && prev.Source != r.Source {
+				a, errA := prefix(prev.Source)
+				b, errB := prefix(r.Source)
+
+				if errA != nil || errB != nil || a.Bits() > b.Bits() || !a.Contains(b.Addr()) {
+					continue
+				}
+			}
+
+			tcp = tcp || prev.Protocol != protocolUDP
+			udp = udp || prev.Protocol != protocolTCP
+		}
+
+		if (tcp || r.Protocol == protocolUDP) && (udp || r.Protocol == protocolTCP) {
+			return i, true
+		}
+	}
+
+	return 0, false
 }
 
 func (p Policy) trusted(ip netip.Addr) bool {
@@ -257,10 +379,10 @@ func (a Plan) Compile(n Network, now int64) ([]Table, error) {
 
 func family(a netip.Addr) string {
 	if a.Is4() {
-		return "ip"
+		return familyIPv4
 	}
 
-	return "ip6"
+	return familyIPv6
 }
 
 func match(s, dir string) string {
@@ -285,7 +407,16 @@ func (w *writer) timer(until int64) string {
 
 func (w *writer) host(p Policy, n Network, bans []Ban, name string) {
 	var rules []string
+
 	if p.Enabled {
+		for _, ip := range p.DenyVPN {
+			rules = append(rules, fmt.Sprintf("%sudp dport %d counter drop", match(ip, "d"), n.Port))
+		}
+
+		for _, ip := range p.DenyPanel {
+			rules = append(rules, fmt.Sprintf("%stcp dport %d counter drop", match(ip, "d"), p.PanelPort))
+		}
+
 		rules = append(rules, fmt.Sprintf("udp dport %d accept", n.Port))
 
 		if p.AutoBan {
@@ -305,26 +436,7 @@ func (w *writer) host(p Policy, n Network, bans []Ban, name string) {
 				continue
 			}
 
-			action := "counter accept"
-			if r.Deny {
-				action = "counter drop"
-			}
-
-			sources := []string{r.Source}
-			if r.Source == trustedSource {
-				sources = p.Trusted
-			}
-
-			lease := w.timer(r.Until)
-
-			for _, src := range sources {
-				m := ""
-				if src != "" {
-					m = match(src, "s")
-				}
-
-				rules = append(rules, fmt.Sprintf("%s%s dport %d %s%s comment \"rule-%d\"", m, r.Protocol, r.Port, lease, action, index))
-			}
+			rules = w.appendHostRule(rules, index, r, p.Trusted)
 		}
 
 		if p.DefaultDeny {
@@ -336,6 +448,52 @@ func (w *writer) host(p Policy, n Network, bans []Ban, name string) {
 
 	w.emitRules(p, rules)
 	w.line("}")
+}
+
+func (w *writer) appendHostRule(rules []string, index int, r Rule, trusted []string) []string {
+	action := "counter accept"
+	if r.Deny {
+		action = "counter drop"
+	}
+
+	sources := []string{r.Source}
+	if r.Source == trustedSource {
+		sources = trusted
+	}
+
+	lease := w.timer(r.Until)
+	protocol := r.Protocol
+
+	if protocol == protocolBoth {
+		protocol = "meta l4proto { tcp, udp } th"
+	}
+
+	for _, src := range sources {
+		m := ""
+
+		if src != "" {
+			network, _ := prefix(src)
+			if f := r.addressFamily(); f != "" && family(network.Addr()) != f {
+				continue
+			}
+
+			m = match(src, "s")
+		}
+
+		if r.Destination != "" {
+			m += match(r.Destination, "d")
+		} else if src == "" && r.Family != "" {
+			if r.Family == familyIPv6 {
+				m = "meta nfproto ipv6 "
+			} else {
+				m = "meta nfproto ipv4 "
+			}
+		}
+
+		rules = append(rules, fmt.Sprintf("%s%s dport %d %s%s comment \"rule-%d\"", m, protocol, r.Port, lease, action, index))
+	}
+
+	return rules
 }
 
 func (w *writer) emitRules(p Policy, rules []string) {

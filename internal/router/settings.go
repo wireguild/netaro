@@ -43,7 +43,7 @@ type ClientSettings struct {
 
 // NetworkSettings is the operational configuration the engine needs from the panel.
 type NetworkSettings struct {
-	MainSource                 string
+	MainSource, MainSource6    string
 	DNSMode                    string
 	Outgoing, ExtraHosts       []string
 	DNSServers, FallbackDNS    []string
@@ -57,7 +57,7 @@ type NetworkSettings struct {
 
 func (p PreparedSettings) connectionIntent() [sha256.Size]byte {
 	s := p.settings
-	intent, _ := json.Marshal([]any{s.Routing, s.Clients, p.lists.ContentRevision(), s.Network.MainSource, s.Network.Outgoing})
+	intent, _ := json.Marshal([]any{s.Routing, s.Clients, p.lists.ContentRevision(), s.Network.MainSource, s.Network.MainSource6, s.Network.Outgoing})
 
 	return sha256.Sum256(intent)
 }

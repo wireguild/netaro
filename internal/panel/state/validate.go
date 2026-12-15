@@ -153,7 +153,7 @@ func validateSettings(settings data.Object) error {
 		return fmt.Errorf("settings.exit_history_raw_hours must be an integer from 1 to %d", maxExitHistoryHours)
 	}
 
-	if err := validateStrings(settings, "settings", "out_main", "panel_dns_enc", "on_stop"); err != nil {
+	if err := validateStrings(settings, "settings", "out_main", "out_main6", "panel_dns_enc", "on_stop"); err != nil {
 		return err
 	}
 

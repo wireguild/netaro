@@ -164,7 +164,8 @@ func (p *Panel) probe(ctx context.Context, body data.Object) (any, error) {
 		return unavailable, nil
 	}
 
-	if exit, ok := n.plan.Exits[out]; ok && !exit.Up {
+	// Do not attribute a quota fallback's external IP to the selected tunnel.
+	if exit, ok := n.plan.Exits[out]; ok && (!exit.Up || effectiveExitID(n.plan, out) != out) {
 		return unavailable, nil
 	}
 

@@ -32,6 +32,10 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import {
+  ApiError,
+  message,
+  request,
+  segment,
   clusterMode,
   bytes,
   num,
@@ -314,6 +318,53 @@ type OverviewProps = {
   refresh: () => void
 }
 
+function ExternalAddress({ base, id }: { base: string; id: string }) {
+  const [pending, setPending] = useState(false)
+  const [ip, setIP] = useState("")
+  const [note, setNote] = useState("")
+  async function check() {
+    setPending(true)
+    setIP("")
+    setNote("")
+    try {
+      const result = await request("exits/" + segment(id) + "/probes", base, {
+        method: "POST",
+      })
+      if (result.ok === false || !str(result.ip))
+        throw new ApiError(409, {
+          ...result,
+          code: str(result.code) || "operation.probe_failed",
+        })
+      setIP(str(result.ip))
+      if (result.simulated === true)
+        setNote(tr("Проверка выполнена в деморежиме."))
+    } catch (error) {
+      setNote(message(error))
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <div className="flex min-w-0 flex-col items-end gap-1" aria-live="polite">
+      {ip && <code className="wrap-anywhere">{ip}</code>}
+      {note && (
+        <span className="text-xs wrap-anywhere text-muted-foreground">
+          {note}
+        </span>
+      )}
+      <Button
+        variant="link"
+        size="sm"
+        className="h-auto p-0"
+        disabled={pending}
+        onClick={() => void check()}
+      >
+        {pending ? tr("Проверяем…") : tr("Проверить IP")}
+      </Button>
+    </div>
+  )
+}
+
 export function Overview({
   topology,
   nodeBase,
@@ -587,6 +638,46 @@ export function Overview({
                           ]
                         : [
                             [tr("Протокол"), active.detail],
+                            ...[
+                              [tr("Конечная точка"), str(active.data.address)],
+                              [
+                                tr("VPN-адрес") + " · IPv4",
+                                str(active.data.tunnelIPv4),
+                              ],
+                              [
+                                tr("VPN-адрес") + " · IPv6",
+                                str(active.data.tunnelIPv6),
+                              ],
+                            ]
+                              .filter(([, value]) => value)
+                              .map(
+                                ([label, value]): [string, React.ReactNode] => [
+                                  label,
+                                  <code className="wrap-anywhere">
+                                    {value}
+                                  </code>,
+                                ]
+                              ),
+                            [
+                              tr("Внешний адрес"),
+                              active.status === "online" &&
+                              !router?.stale &&
+                              (!clusterMode || routerId === selectedNode) ? (
+                                <ExternalAddress
+                                  key={JSON.stringify([
+                                    nodeBase,
+                                    active.id,
+                                    active.data.address,
+                                    active.data.tunnelIPv4,
+                                    active.data.tunnelIPv6,
+                                  ])}
+                                  base={nodeBase}
+                                  id={active.id}
+                                />
+                              ) : (
+                                "—"
+                              ),
+                            ],
                             [
                               tr("Задержка"),
                               num(active.data.latencyMs) === undefined

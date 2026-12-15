@@ -110,7 +110,7 @@ func TestFailedVersionLookupDoesNotAnnouncePartialResponse(t *testing.T) {
 	readErr := errors.New("connection ended before the body was complete")
 	client := &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(io.MultiReader(
-			strings.NewReader("package panel\nconst Version = \"1.2.0\"\n"),
+			strings.NewReader("0123456789abcdef0123456789abcdef01234567"),
 			errorReader{readErr},
 		))}, nil
 	})}
@@ -141,7 +141,7 @@ func TestReleaseLookupFallsBackOnlyWhenNoReleaseExists(t *testing.T) {
 		{name: "published release", status: http.StatusOK, body: release, want: "1.2.0"},
 		{name: "release metadata at size limit", status: http.StatusOK, body: release + strings.Repeat(" ", limit-len(release)), want: "1.2.0"},
 		{name: "release metadata exceeds size limit", status: http.StatusOK, body: release + strings.Repeat(" ", limit-len(release)+1)},
-		{name: "no release", status: http.StatusNotFound, want: "9.0.0", wantBranch: true},
+		{name: "no release", status: http.StatusNotFound, want: "0123456789abcdef0123456789abcdef01234567", wantBranch: true},
 		{name: "temporary release API failure", status: http.StatusServiceUnavailable},
 		{name: "unreadable release metadata", status: http.StatusOK, body: `{"tag_name":null}`},
 		{name: "no release assets", status: http.StatusOK, body: `{"tag_name":"v1.2.0"}`},
@@ -151,11 +151,14 @@ func TestReleaseLookupFallsBackOnlyWhenNoReleaseExists(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			branchRead := false
 			client := &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
-				if req.URL.Host == "api.github.com" {
+				if req.URL.Path == "/repos/example/netaro/releases/latest" {
 					return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 				}
+				if req.URL.Path != "/repos/example/netaro/commits/master" || req.Header.Get("Accept") != "application/vnd.github.sha" {
+					t.Fatalf("unexpected branch request: %v", req)
+				}
 				branchRead = true
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`const Version = "9.0.0"`))}, nil
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("0123456789abcdef0123456789abcdef01234567\n"))}, nil
 			})}
 			source := Source{Repository: "example/netaro", Branch: DefaultBranch}
 			got := source.Lookup(t.Context(), client)
@@ -226,6 +229,28 @@ func TestCompareVersionsUsesFullNumericComponents(t *testing.T) {
 	} {
 		if got := compareVersions(tc.a, tc.b); got != tc.want {
 			t.Errorf("compareVersions(%q,%q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestAvailableBuildVersions(t *testing.T) {
+	const revision = "0123456789abcdef0123456789abcdef01234567"
+	for _, tc := range []struct {
+		latest, current string
+		want            bool
+	}{
+		{"1.2.3", "v1.2.3", false},
+		{"1.2.3", "v1.2.4", false},
+		{"1.2.3", "v1.2.3-rc.1", true},
+		{"1.2.3", "v1.2.3+dirty", false},
+		{"1.2.3", "(devel)", true},
+		{revision, revision, false},
+		{revision, "v0.0.0-20260101000000-0123456789ab+dirty", false},
+		{revision, strings.Repeat("a", 40), true},
+		{"invalid", revision, false},
+	} {
+		if got := available(tc.latest, tc.current); got != tc.want {
+			t.Errorf("available(%q, %q) = %t, want %t", tc.latest, tc.current, got, tc.want)
 		}
 	}
 }

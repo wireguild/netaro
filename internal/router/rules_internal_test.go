@@ -11,6 +11,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/router/dockerpolicy"
+	"github.com/wireguild/netaro/internal/router/exitconf"
 	"github.com/wireguild/netaro/internal/router/policy"
 )
 
@@ -333,5 +334,30 @@ func BenchmarkRuleBalanceSamples(b *testing.B) {
 				b.Fatalf("rule assignments=%d, want %d", got, want)
 			}
 		})
+	}
+}
+
+func TestIndependentDirectAddresses(t *testing.T) {
+	const v4, v6 = "192.0.2.5", "2001:db8::5"
+	var p Plan
+	p.MainSource = v4
+	p.Sources = map[string]SourceRoute{v4: {IP: v4, Number: 1, Up: true}, v6: {IP: v6, Number: 2, Up: true}}
+	if p.resolveIPv6("direct") != blockMark {
+		t.Fatal("legacy IPv4-only route bypassed")
+	}
+	p.MainSource6 = v6
+	endpoint := &exitconf.Config{Host: v6}
+	if p.exitSource(nil, endpoint) != v6 || p.exitSource(data.Object{"bind": "system"}, endpoint) != "system" || p.exitSource(nil, &exitconf.Config{Host: v4}) != v4 {
+		t.Fatal("exit binding ignored address family or explicit selection")
+	}
+	if p.Resolve("direct") != sourceMarkBase+1 || p.resolveIPv6("direct") != sourceMarkBase+2 || p.EffectiveForIPv6("direct") != v6 {
+		t.Fatal("wrong family")
+	}
+	if p.resolveIPv6("system") != directMark || p.resolveIPv6(v4) != blockMark {
+		t.Fatal("explicit route changed")
+	}
+	delete(p.Sources, v6)
+	if p.resolveIPv6("direct") != blockMark {
+		t.Fatal("unavailable address leaked to default route")
 	}
 }

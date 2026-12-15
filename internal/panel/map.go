@@ -233,15 +233,21 @@ func setMapExitStats(stats *networkmap.RouterStats, configured []data.Object, n 
 		id := data.String(config["id"])
 		exit := n.plan.Exits[id]
 		enabled := config[keyEnabled] != false
-
 		value := mapPathStats(exitSample, rates, id)
 
 		value.Address = exit.Endpoint
+		value.TunnelIPv4 = exit.Address
+
+		if exit.Address6.IsValid() {
+			value.TunnelIPv6 = exit.Address6.String()
+		}
+
 		if value.LatencyMs == nil && exit.LatencyAt > 0 {
 			value.LatencyMs = &exit.Latency
 		}
 
 		var used float64
+
 		if traffic != nil {
 			used = exitUsage(data.Map(data.Map(traffic["outs"])[id]), period)
 		} else if n.quotaUsage.month == period {

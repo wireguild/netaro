@@ -4,6 +4,8 @@ services:
     build:
       context: ${NETARO_BUILD_CONTEXT:-.}
       dockerfile: build/Dockerfile
+      args:
+        VERSION: ${NETARO_VERSION:-}
       target: master
     image: netaro-master:latest
     restart: unless-stopped
@@ -32,6 +34,8 @@ services:
     build:
       context: ${NETARO_BUILD_CONTEXT:-.}
       dockerfile: build/Dockerfile
+      args:
+        VERSION: ${NETARO_VERSION:-}
       target: manager
     image: netaro:latest
     container_name: netaro

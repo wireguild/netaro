@@ -2,6 +2,12 @@
 
 A subscription combines remote lists and local entries. A routing rule selects the exit for matching client traffic. The subscription’s download route controls how the router retrieves the lists.
 
+## Gateway IP addresses
+
+Open **VPN server → Interface → Configure addresses** or **Routing → Addresses → Configure addresses**. Select the local addresses available for outbound traffic, then choose the primary IPv4 and IPv6 addresses. For IPv6, **System route** uses the operating system route. **Follow the primary route** preserves the previous behavior, including blocking IPv6 if the primary route only supports IPv4. A specific exit binding takes priority.
+
+Choose addresses for client profiles and select the default endpoint. Export updated profiles for existing devices. These settings do not issue certificates or assign an IPv6 address inside a remote tunnel. For inbound restrictions, use **Access by IP** and [confirm the trial](protection.md).
+
 ## Create a rule
 
 1. Select the gateway that should apply the rule.

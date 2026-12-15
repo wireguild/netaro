@@ -31,6 +31,7 @@ func (e *Engine) verifySelectedSources(ctx context.Context, t *awg.Target, plan 
 		}
 	}
 	add(plan.MainSource)
+	add(plan.MainSource6)
 	add(config.Routing.Default)
 
 	for _, rule := range config.Routing.Rules {

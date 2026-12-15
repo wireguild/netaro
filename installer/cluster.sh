@@ -9,7 +9,11 @@ cluster_compose() {
   if [[ $1 == build && -d data/.netaro-release ]]; then
     context=./data/.netaro-release
   fi
-  NETARO_BUILD_CONTEXT="$context" docker compose -f build/compose.yml --project-directory . --profile master --profile vpn "$@"
+  local version=${NETARO_VERSION:-}
+  if [[ $1 == build && -z $version && ! -f $context/build/VERSION && -e $context/.git ]]; then
+    version=$(git -C "$context" rev-parse HEAD 2>/dev/null || true)
+  fi
+  NETARO_VERSION="$version" NETARO_BUILD_CONTEXT="$context" docker compose -f build/compose.yml --project-directory . --profile master --profile vpn "$@"
 }
 version_at_least() { [[ $(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1) == "$2" ]]; }
 
@@ -35,9 +39,10 @@ fi
 
 role=${1:-router}
 transition=
+panel_origin=
 case "${1:-router}" in
   --share) role=master; transition=share ;;
-  --join) role=slave; transition=join ;;
+  --join) role=slave; transition="join" ;;
   --promote) role=master; transition=promote ;;
   --demote) role=slave; transition=demote ;;
 esac
@@ -58,6 +63,9 @@ print_panel_path() {
   esac
 
   printf 'Panel path: %s\n' "$path"
+  if [[ -n ${panel_origin:-} ]]; then
+    printf 'Panel URL after certificate issuance: %s/%s\n' "$panel_origin" "${path#/}"
+  fi
 }
 
 install_cluster_gate() (
@@ -215,7 +223,7 @@ read_invitation() {
 if [[ $role == router && -z $installed_role && -z ${NETARO_PASSWORD_FILE:-} ]] && ( : </dev/tty ) 2>/dev/null; then
   if read_invitation 'Paste an invitation link to join a panel, or press Enter to create a new panel'; then
     role=slave
-    transition=join
+    transition="join"
   fi
 fi
 if [[ $transition == join && -z $installed_role ]]; then transition=install-joined; fi
@@ -370,6 +378,43 @@ for line in sys.stdin:
         print(address)
         break
 ' || true
+}
+
+configure_panel_https() {
+  local host=${NETARO_ACME_DOMAIN:-} suggested='' challenge=http bind=0.0.0.0 stage
+  if [[ -z $host ]]; then
+    suggested=$(suggest_master_ip)
+    if [[ -z ${NETARO_PASSWORD_FILE:-} ]]; then
+      printf 'HTTPS domain or public IP%s: ' "${suggested:+ [Enter for $suggested]}" >/dev/tty
+      read -r host </dev/tty || fail 'Set NETARO_ACME_DOMAIN for unattended installation.'
+    fi
+    host=${host:-$suggested}
+  fi
+  [[ -n $host ]] || fail 'No public IP detected. Set NETARO_ACME_DOMAIN to a domain or public IP.'
+  if [[ $host == *:* || $host =~ ^[0-9.]+$ ]]; then
+    command -v python3 >/dev/null || fail 'Install python3 to validate the public IP.'
+    python3 - "$host" <<'PYTHON' || fail 'Enter a public IPv4 or IPv6 address.'
+import ipaddress, sys
+try:
+    ip = ipaddress.ip_address(sys.argv[1])
+except ValueError:
+    sys.exit(1)
+sys.exit(not (ip.is_global and not ip.is_multicast and not ip.is_reserved and "%" not in sys.argv[1]))
+PYTHON
+    challenge=tls-alpn-01
+    if [[ $host == *:* ]]; then bind=::; fi
+    printf 'Allow public TCP port 443 for HTTPS and certificate renewal.\n'
+  else
+    local label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
+    [[ ${#host} -le 253 && $host =~ ^($label\.)+$label$ ]] || fail 'Enter a DNS name without a scheme, port or path.'
+    printf 'Point %s to this server and allow TCP ports 80 (certificate renewal) and 443 (HTTPS).\n' "$host"
+  fi
+  stage=$(mktemp ./netaro.conf.XXXXXXXX)
+  sed -e "s/^PANEL_HOST=.*/PANEL_HOST=$bind/" -e 's/^PANEL_PORT=.*/PANEL_PORT=443/' netaro.conf.example >"$stage"
+  printf '\nTLS_MODE=letsencrypt\nTLS_DOMAIN=%s\nACME_CHALLENGE=%s\n' "$host" "$challenge" >>"$stage"
+  mv -f -- "$stage" netaro.conf
+  if [[ $host == *:* ]]; then host="[$host]"; fi
+  panel_origin="https://$host"
 }
 
 choose_master_tls() {
@@ -549,7 +594,9 @@ if [[ $role == router || $role == slave ]]; then
   if [[ $transition == join ]]; then
     has_managed_vpn || fail 'Complete the router installation before joining.'
   else
-    if [[ ! -f netaro.conf ]]; then
+    if [[ $role == router && -z $installed_role ]] && { [[ ! -f netaro.conf ]] || cmp -s netaro.conf.example netaro.conf; }; then
+      configure_panel_https
+    elif [[ ! -f netaro.conf ]]; then
       install -m 0600 netaro.conf.example netaro.conf
     fi
     if vpn_label=$(vpn_container_label) && [[ $vpn_label != true ]]; then

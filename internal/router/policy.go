@@ -74,12 +74,12 @@ type Exit struct {
 
 type routingPolicy struct {
 	policy.Table
-	Exits        map[string]Exit
-	Options      map[string]data.Object
-	Hold         bool
-	Sources      map[string]SourceRoute
-	MainSource   string
-	RulesEnabled bool
+	Exits                   map[string]Exit
+	Options                 map[string]data.Object
+	Hold                    bool
+	Sources                 map[string]SourceRoute
+	MainSource, MainSource6 string
+	RulesEnabled            bool
 }
 
 // Plan combines the routes and rules for a network configuration.

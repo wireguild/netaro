@@ -1,4 +1,5 @@
 export const coreMessages = {
+  "Проверить IP": ["Check IP", "检查 IP"],
   Порядок: ["Order", "顺序"],
   "Интервал обновления подписки, ч": [
     "Subscription refresh interval, hours",
@@ -275,7 +276,6 @@ export const coreMessages = {
   Шлюз: ["Gateway", "网关"],
   Мониторинг: ["Monitoring", "监控"],
   Управление: ["Management", "管理"],
-  "DNS и адреса": ["DNS and addresses", "DNS 和地址"],
   "Движок и ресурсы": ["Engine and resources", "引擎和资源"],
   Маскировка: ["Obfuscation", "混淆"],
   Ограничения: ["Limits", "限制"],

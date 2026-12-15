@@ -34,11 +34,13 @@ type Rates struct {
 // ExitStats holds live measurements for a mapped exit.
 type ExitStats struct {
 	Rates
-	Address   string   `json:"address,omitempty"`
-	Status    string   `json:"status"`
-	Reason    string   `json:"reason,omitempty"`
-	Fallback  string   `json:"fallback,omitempty"`
-	LatencyMs *float64 `json:"latencyMs,omitempty"`
+	TunnelIPv4 string   `json:"tunnelIPv4,omitempty"`
+	TunnelIPv6 string   `json:"tunnelIPv6,omitempty"`
+	Address    string   `json:"address,omitempty"`
+	Status     string   `json:"status"`
+	Reason     string   `json:"reason,omitempty"`
+	Fallback   string   `json:"fallback,omitempty"`
+	LatencyMs  *float64 `json:"latencyMs,omitempty"`
 }
 
 // RouterStats holds live measurements for a mapped router.

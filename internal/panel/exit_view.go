@@ -57,7 +57,12 @@ func exitRows(state data.Object, n network, tr data.Object, currentMonth string,
 		if cfg, err := exitconf.Parse(data.String(u[keyConfig]), data.String(u[keyKind])); err == nil {
 			row[keyKind], row["endpoint"], row["mtu"] = cfg.Kind, cfg.Endpoint, cfg.MTU
 
+			if cfg.Address6.IsValid() {
+				row["address6"] = cfg.Address6.String()
+			}
+
 			row[keyQuic] = cfg.Kind != exitconf.SOCKS5 || data.Bool(u[keyQuic])
+
 			switch cfg.Kind {
 			case exitconf.AWG:
 				row[keyVersion] = config.Protocol(cfg.Tunnel.Params())

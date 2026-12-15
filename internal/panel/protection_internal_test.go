@@ -20,6 +20,9 @@ func TestProtectionLifecycle(t *testing.T) {
 	policy := protection.Default()
 	policy.Enabled = true
 	policy.Isolate = true
+	policy.DenyVPN = []string{"192.0.2.1"}
+	policy.DenyPanel = []string{"2001:db8::1"}
+	policy.Rules = []protection.Rule{{Protocol: "both", Port: 53, Family: "ip6", Destination: "2001:db8::1"}}
 	trial := data.Object{"Action": "preview", "Policy": policy, "Revision": first["revision"]}
 	state := decodePanelResponse(t, c.do(t, "POST", path, trial, 200))
 	if data.String(state["token"]) == "" || data.Bool(state["canConfirm"]) {
@@ -34,6 +37,9 @@ func TestProtectionLifecycle(t *testing.T) {
 	var saved protectionRecord
 	if err := p.runtimeStorage().ReadJSON(protectionFile, &saved); err != nil || !saved.Policy.Isolate {
 		t.Fatal(err, saved)
+	}
+	if len(saved.Policy.DenyVPN) != 1 || len(saved.Policy.DenyPanel) != 1 || len(saved.Policy.Rules) != 1 || saved.Policy.Rules[0].Destination != "2001:db8::1" {
+		t.Fatal("address restrictions lost on confirmation")
 	}
 	trial["Revision"] = saved.Revision
 	trial["Policy"] = protection.Default()

@@ -1,5 +1,6 @@
 # The panel manages this gateway and any gateways that accept its invitations.
-# Restart after changing the listener. Remote enrollment requires direct HTTPS.
+# Fresh panel installs replace these local defaults with HTTPS on port 443.
+# Restart after changing the listener.
 PANEL_HOST=127.0.0.1
 PANEL_PORT=8080
 # Netaro generates and saves a random path by default. To set your own,

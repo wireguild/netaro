@@ -21,7 +21,10 @@ jobs:
       - name: Package Netaro sources
         shell: bash
         run: |
-          git archive --format=tar.gz --prefix=netaro/ -o netaro.tar.gz HEAD
+          [[ "$GITHUB_REF_NAME" =~ ^[a-zA-Z0-9._+-]{1,128}$ ]]
+          git archive --format=tar.gz --prefix=netaro/ \
+            --add-virtual-file="netaro/build/VERSION:$GITHUB_REF_NAME" -o netaro.tar.gz HEAD
+          test "$(tar -xOzf netaro.tar.gz netaro/build/VERSION)" = "$GITHUB_REF_NAME"
           tar -xOzf netaro.tar.gz netaro/go.mod | grep -Fx 'module github.com/wireguild/netaro'
           tar -tzf netaro.tar.gz netaro/install.sh netaro/netaro.conf.example \
             netaro/installer/cluster.sh netaro/installer/kernel.sh netaro/build/compose.yml

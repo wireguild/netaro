@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/wireguild/netaro/internal/awg"
@@ -14,6 +15,36 @@ import (
 	panelstate "github.com/wireguild/netaro/internal/panel/state"
 	"github.com/wireguild/netaro/internal/router"
 )
+
+func gatewayIPs(n network) []string {
+	if n.target != nil && n.target.Kind == awg.TargetDemo {
+		return []string{"203.0.113.5", "2001:db8::5"}
+	}
+
+	ips := []string{}
+	interfaces, _ := net.Interfaces()
+
+	for _, dev := range interfaces {
+		if dev.Flags&net.FlagUp == 0 || dev.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 || strings.HasPrefix(dev.Name, "docker") || strings.HasPrefix(dev.Name, "br-") || strings.HasPrefix(dev.Name, "veth") {
+			continue
+		}
+
+		addresses, _ := dev.Addrs()
+
+		for _, addr := range addresses {
+			prefix, err := netip.ParsePrefix(addr.String())
+			ip := prefix.Addr().Unmap()
+
+			if err == nil && ip.IsGlobalUnicast() && (ip.Is4() || !ip.IsPrivate()) {
+				ips = append(ips, ip.String())
+			}
+		}
+	}
+
+	slices.Sort(ips)
+
+	return slices.Compact(ips)
+}
 
 func (p *Panel) serverView() data.Object {
 	return p.serverViewAt(p.current(), p.store.Snapshot())
@@ -64,13 +95,12 @@ func (p *Panel) serverViewAt(n network, raw data.Object) data.Object {
 		addr = c.Network().Masked().String()
 	}
 
+	detected := gatewayIPs(n)
 	ipv6 := []string{}
 
-	if found, err := net.InterfaceAddrs(); err == nil {
-		for _, a := range found {
-			if ip, err := netip.ParsePrefix(a.String()); err == nil && ip.Addr().Is6() && ip.Addr().IsGlobalUnicast() && !ip.Addr().IsPrivate() {
-				ipv6 = append(ipv6, ip.Addr().String())
-			}
+	for _, ip := range detected {
+		if strings.Contains(ip, ":") {
+			ipv6 = append(ipv6, ip)
 		}
 	}
 
@@ -91,8 +121,8 @@ func (p *Panel) serverViewAt(n network, raw data.Object) data.Object {
 		keyAddress: addr, "subnet_locked": subnetLock != "", "subnet_lock": subnetLock,
 		"params": params, "param_meta": meta, "cps_presets": cps.Catalog(), "cps_server": cps.Match(c), keyVersion: ver,
 		keyPublicHost: p.publicHost(raw), keyClientHost: data.String(s[keyClientHost]), keyExtraHosts: stringsOrEmpty(s[keyExtraHosts]),
-		keyOutHosts: stringsOrEmpty(s[keyOutHosts]), keyOutMain: data.String(s[keyOutMain]),
-		"addrs": data.Object{"v4": p.config().PublicHost, "v6": ipv6, "v6_listen": len(ipv6) > 0}, keyClientDNS: dnsList(s),
+		keyOutHosts: stringsOrEmpty(s[keyOutHosts]), keyOutMain: data.String(s[keyOutMain]), keyOutMain6: data.String(s[keyOutMain6]),
+		"addrs": data.Object{keyDetected: detected, "v4": p.config().PublicHost, "v6": ipv6, "v6_listen": len(ipv6) > 0}, keyClientDNS: dnsList(s),
 		keyDNSHistoryEnabled: data.Bool(s[keyDNSHistoryEnabled]),
 		"dns_history_limit":  panelstate.DNSHistoryLimit(s),
 		keyPanelDNS:          data.Bool(s[keyPanelDNS]), "panel_dns_addr": c.Network().Addr().String(), "panel_dns_state": serverDNSStatus(n, s),

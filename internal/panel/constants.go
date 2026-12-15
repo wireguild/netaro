@@ -1,6 +1,7 @@
 package panel
 
 const (
+	keyDetected           = "detected"
 	keyShare              = "share"
 	keyOpenResty          = "openresty"
 	ipv4LoopbackAddress   = "127.0.0.1"
@@ -116,6 +117,7 @@ const (
 	keyFallbackDNSOn = "fallback_dns_on"
 	keyIcloud        = "icloud"
 	keyOutMain       = "out_main"
+	keyOutMain6      = "out_main6"
 	keyOverview      = "overview"
 	keyPanelDNSEnc   = "panel_dns_enc"
 	keyPeriod        = "period"
