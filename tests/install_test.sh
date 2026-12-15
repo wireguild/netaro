@@ -329,6 +329,19 @@ check_uninstall external 0 0 0 $'remove boot guard\nrm -f vpn'
   names='DNS:example.com, DNS:*.example.com, IP Address:192.0.2.56'
   configure_public_url fixture.pem yes 3<<<'https://panel.example.com'
   test "$NETARO_PUBLIC_URL" = https://panel.example.com
+
+  mkdir "$tmp/panel-install"
+  cd "$tmp/panel-install"
+  cp "$root/netaro.conf.example" .
+  unset NETARO_PUBLIC_URL
+  NETARO_ACME_DOMAIN=panel.example.com configure_panel_https
+  test "$NETARO_PUBLIC_URL" = https://panel.example.com
+  unset NETARO_PUBLIC_URL
+  NETARO_ACME_DOMAIN=2606:4700::2 configure_panel_https
+  test "$NETARO_PUBLIC_URL" = 'https://[2606:4700::2]'
+  NETARO_PUBLIC_URL=https://proxy.example.com:8443
+  NETARO_ACME_DOMAIN=panel.example.com configure_panel_https
+  test "$NETARO_PUBLIC_URL" = https://proxy.example.com:8443
 )
 
 (

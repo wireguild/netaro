@@ -258,6 +258,9 @@ func TestPanelStateShowsTelegramStatusAndClientInvitation(t *testing.T) {
 	if state := data.Map(status["tg_bot"])["state"]; state != "ok" {
 		t.Errorf("Telegram state = %v, want ok", state)
 	}
+	if username := data.Map(status["tg_bot"])["username"]; username != botUser {
+		t.Errorf("Telegram username = %v, want %s", username, botUser)
+	}
 	if cfg := data.Map(data.Map(status["settings"])["telegram"]); cfg["token"] != nil || cfg["has_token"] != true {
 		t.Errorf("Telegram configuration = %v, want a flag identifying a saved token", cfg)
 	}

@@ -419,6 +419,7 @@ PYTHON
   mv -f -- "$stage" netaro.conf
   if [[ $host == *:* ]]; then host="[$host]"; fi
   panel_origin="https://$host"
+  export NETARO_PUBLIC_URL="${NETARO_PUBLIC_URL:-$panel_origin}"
 }
 
 choose_master_tls() {

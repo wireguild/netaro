@@ -663,7 +663,6 @@ export const networkMessages = {
   "Отчёт за месяц": ["Monthly report", "月报"],
   "Настройки Telegram": ["Telegram settings", "Telegram 设置"],
   "Подключение бота": ["Bot connection", "机器人连接"],
-  "Оповещения включены": ["Alerts enabled", "启用提醒"],
   "Токен бота": ["Bot token", "机器人令牌"],
   "Пустое поле сохраняет текущий токен.": [
     "Leave blank to keep the current token.",
@@ -678,18 +677,38 @@ export const networkMessages = {
     "出口故障时允许直连",
   ],
   "Telegram WebApp": ["Telegram WebApp", "Telegram WebApp"],
+  "Включить Telegram": ["Enable Telegram", "启用 Telegram"],
+  "Использовать адрес панели": ["Use panel address", "使用面板地址"],
+  "Открыть бота в Telegram": [
+    "Open bot in Telegram",
+    "在 Telegram 中打开机器人",
+  ],
+  "Включает подключение бота для уведомлений и Telegram WebApp.": [
+    "Connects the bot for notifications and Telegram WebApp access.",
+    "连接机器人以发送通知并提供 Telegram WebApp 访问。",
+  ],
   "Открывать панель администратора в Telegram": [
     "Open the admin panel in Telegram",
     "在 Telegram 中打开管理面板",
   ],
   "ID личного чата администратора": ["Admin private chat ID", "管理员私聊 ID"],
-  "Оставьте поле пустым, если для уведомлений уже используется личный чат.": [
-    "Leave blank if notifications already go to a private chat.",
-    "如果通知已发送至私聊，请留空。",
-  ],
+  "Укажите публичный адрес Netaro во вкладке HTTPS. Затем отправьте /start боту в личном чате и нажмите «Открыть Netaro».":
+    [
+      "Set the public Netaro address on the HTTPS tab. Then send /start to the bot in a private chat and select Open Netaro.",
+      "在 HTTPS 选项卡中设置 Netaro 的公开地址。然后在私聊中向机器人发送 /start 并选择「打开 Netaro」。",
+    ],
+  "Укажите ID личного чата с ботом. Если уведомления уже приходят в этот личный чат, оставьте поле пустым.":
+    [
+      "Enter the ID of your private chat with the bot. Leave it blank if notifications already go to that chat.",
+      "输入与机器人的私聊 ID。如果通知已发送到该私聊，请留空。",
+    ],
   "Клиентский кабинет в Telegram": [
     "Client portal in Telegram",
     "Telegram 客户端门户",
+  ],
+  "Клиент открывает персональную ссылку-приглашение бота.": [
+    "Clients open their personal bot invitation link.",
+    "客户端通过个人机器人邀请链接进入。",
   ],
   "Категории уведомлений": ["Notification categories", "通知类别"],
   "Расписание резервных копий": ["Backup schedule", "备份计划"],

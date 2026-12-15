@@ -3843,6 +3843,35 @@ export function SettingsPage(tools: PageTools) {
         const telegram = object(preferences.telegram)
         const panel = object(data.panel)
         const tls = object(panel.tls)
+        const bot = object(data.tg_bot)
+        const botUsername = str(bot.username)
+        const publicAddress = str(panel.publicURL)
+        const editPublicURL = (url: string) =>
+          tools.show({
+            title: tr("Публичный адрес Netaro"),
+            description: tr(
+              "Адрес для ссылок на профили и приглашений шлюзов. Сертификат должен покрывать этот домен или IP."
+            ),
+            values: { url },
+            fields: [
+              {
+                key: "url",
+                label: tr("Публичный адрес Netaro"),
+                placeholder: str(panel.publicURL),
+                help: tr(
+                  "Укажите HTTPS-адрес без пути, например https://[2001:db8::1]:8443. Очистите поле, чтобы вернуть автоматический выбор."
+                ),
+              },
+            ],
+            submit: async ({ url }) => {
+              await request("cluster/public-url", sessionBase, {
+                method: "PUT",
+                data: { url: str(url).trim() },
+              })
+              tools.refresh()
+              toast.success(tr("Публичный адрес сохранён"))
+            },
+          })
         const canIssue =
           tls.acme_enabled === true ||
           (tls.acme_enabled === undefined &&
@@ -3938,7 +3967,7 @@ export function SettingsPage(tools: PageTools) {
                   />
                   {telegramStatus(
                     telegram,
-                    object(data.tg_bot),
+                    bot,
                     object(data.tg_path),
                     data.notify_error
                   )}
@@ -3962,6 +3991,32 @@ export function SettingsPage(tools: PageTools) {
                     >
                       {tr("Найти чат")}
                     </Button>
+                    {publicAddress.startsWith("https://") ? (
+                      <Button
+                        variant="outline"
+                        onClick={() => editPublicURL(publicAddress)}
+                      >
+                        {tr("Использовать адрес панели")}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        onClick={() => tools.go("settings", "tls")}
+                      >
+                        {tr("Публичный адрес Netaro")}
+                      </Button>
+                    )}
+                    {/^[a-zA-Z0-9_]{5,32}$/.test(botUsername) && (
+                      <Button asChild variant="outline">
+                        <a
+                          href={`https://t.me/${botUsername}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {tr("Открыть бота в Telegram")}
+                        </a>
+                      </Button>
+                    )}
                     {telegramActions(tools, telegram)}
                   </div>
                 </SectionCard>
@@ -3995,35 +4050,7 @@ export function SettingsPage(tools: PageTools) {
                           <Button
                             variant="outline"
                             onClick={() =>
-                              tools.show({
-                                title: tr("Публичный адрес Netaro"),
-                                description: tr(
-                                  "Адрес для ссылок на профили и приглашений шлюзов. Сертификат должен покрывать этот домен или IP."
-                                ),
-                                values: { url: str(panel.publicOverride) },
-                                fields: [
-                                  {
-                                    key: "url",
-                                    label: tr("Публичный адрес Netaro"),
-                                    placeholder: str(panel.publicURL),
-                                    help: tr(
-                                      "Укажите HTTPS-адрес без пути, например https://[2001:db8::1]:8443. Очистите поле, чтобы вернуть автоматический выбор."
-                                    ),
-                                  },
-                                ],
-                                submit: async ({ url }) => {
-                                  await request(
-                                    "cluster/public-url",
-                                    sessionBase,
-                                    {
-                                      method: "PUT",
-                                      data: { url: str(url).trim() },
-                                    }
-                                  )
-                                  tools.refresh()
-                                  toast.success(tr("Публичный адрес сохранён"))
-                                },
-                              })
+                              editPublicURL(str(panel.publicOverride))
                             }
                           >
                             {tr("Изменить адрес")}

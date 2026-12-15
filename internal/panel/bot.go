@@ -216,7 +216,12 @@ func (p *Panel) botView(cfg data.Object) (view data.Object, inviteBase string) {
 		inviteBase = bot.InviteBase()
 	}
 
-	return data.Object{keyState: data.Or(bot.State, botStateStarting), "last": bot.Last, keyError: bot.Error, "linked": len(bot.Links)}, inviteBase
+	view = data.Object{keyState: data.Or(bot.State, botStateStarting), "last": bot.Last, keyError: bot.Error, "linked": len(bot.Links)}
+	if panelbot.ValidUsername(bot.Username) {
+		view["username"] = bot.Username
+	}
+
+	return view, inviteBase
 }
 
 func botHash(token string) string {
@@ -303,11 +308,19 @@ func (p *Panel) botUpdate(ctx context.Context, bot *panelbot.Session, cfg, updat
 
 	button := miniButton(base, panelbot.Text(lang, "b_app", "Open Netaro"))
 	switch {
+	case !admin && bot.Links[id] == "" && arg != "":
+		fields.Set(keyText, panelbot.Text(lang, "invite_invalid", "This invitation is invalid. Ask your administrator for a new link."))
 	case !admin && bot.Links[id] == "":
-		fields.Set(keyText, panelbot.Text(lang, "invite", "Open your invitation first."))
+		fields.Set(keyText, panelbot.Text(lang, "invite", "Open your personal invitation. If you administer Netaro, use {chat} as your private chat ID in its Telegram settings.", "{chat}", id))
+	case button == nil && admin:
+		fields.Set(keyText, panelbot.Text(lang, "https_admin", "In Netaro, go to Settings → Telegram → Use panel address. Save the HTTPS address and send /start again."))
 	case button == nil:
 		fields.Set(keyText, panelbot.Text(lang, "https", "Netaro requires a public HTTPS address."))
 	default:
+		if admin {
+			fields.Set(keyText, panelbot.Text(lang, "open_admin", "Open Netaro and sign in with your panel credentials."))
+		}
+
 		fields.Set(keyReplyMarkup, launchMarkup(button))
 	}
 

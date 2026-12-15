@@ -187,7 +187,10 @@ export function telegramEditor(
         {
           key: "enabled",
           section: tr("Подключение бота"),
-          label: tr("Оповещения включены"),
+          label: tr("Включить Telegram"),
+          help: tr(
+            "Включает подключение бота для уведомлений и Telegram WebApp."
+          ),
           type: "switch",
         },
         {
@@ -233,6 +236,9 @@ export function telegramEditor(
           key: "control",
           section: tr("Telegram WebApp"),
           label: tr("Открывать панель администратора в Telegram"),
+          help: tr(
+            "Укажите публичный адрес Netaro во вкладке HTTPS. Затем отправьте /start боту в личном чате и нажмите «Открыть Netaro»."
+          ),
           type: "switch",
         },
         ...(settings.control_chat_supported === true
@@ -242,7 +248,7 @@ export function telegramEditor(
                 section: tr("Telegram WebApp"),
                 label: tr("ID личного чата администратора"),
                 help: tr(
-                  "Оставьте поле пустым, если для уведомлений уже используется личный чат."
+                  "Укажите ID личного чата с ботом. Если уведомления уже приходят в этот личный чат, оставьте поле пустым."
                 ),
               },
             ]
@@ -251,6 +257,7 @@ export function telegramEditor(
           key: "clients",
           section: tr("Telegram WebApp"),
           label: tr("Клиентский кабинет в Telegram"),
+          help: tr("Клиент открывает персональную ссылку-приглашение бота."),
           type: "switch",
         },
         {
