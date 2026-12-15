@@ -231,15 +231,15 @@ export function telegramEditor(
         },
         {
           key: "control",
-          section: tr("Команды бота"),
-          label: tr("Управление шлюзом в боте"),
+          section: tr("Telegram WebApp"),
+          label: tr("Открывать панель администратора в Telegram"),
           type: "switch",
         },
         ...(settings.control_chat_supported === true
           ? [
               {
                 key: "control_chat_id",
-                section: tr("Команды бота"),
+                section: tr("Telegram WebApp"),
                 label: tr("ID личного чата администратора"),
                 help: tr(
                   "Оставьте поле пустым, если для уведомлений уже используется личный чат."
@@ -249,8 +249,8 @@ export function telegramEditor(
           : []),
         {
           key: "clients",
-          section: tr("Команды бота"),
-          label: tr("Выдача клиентских профилей в боте"),
+          section: tr("Telegram WebApp"),
+          label: tr("Клиентский кабинет в Telegram"),
           type: "switch",
         },
         {

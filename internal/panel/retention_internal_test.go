@@ -28,7 +28,7 @@ func TestHistoryExpiryAcrossYearBoundary(t *testing.T) {
 	}
 	periods := data.Object{"2026-10": []int{20, 30}, "2026-11": []int{1, 2}, "2026-12": []int{3, 4}, "2027-01": []int{5, 6}}
 	account := data.Object{"total": []int{29, 42}, "months": periods, "last": []int{20, 30}, "by_out": periods, "by_rule": periods}
-	if err := p.writeStored(trafficFile, data.Object{
+	if err := p.documents().Write(trafficFile, data.Object{
 		"clients": data.Object{"active": account, "deleted": account, "recent": account},
 		"server":  account, "outs": data.Object{"direct": data.Object{"ipv4": account, "ipv6": account}},
 		"rules": data.Object{"rule": account},

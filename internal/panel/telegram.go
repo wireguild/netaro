@@ -375,10 +375,10 @@ func (p *Panel) telegramPost(ctx context.Context, token, method, contentType str
 		}
 
 		if path == via {
-			_ = p.removeStored(telegramPathFile)
+			_ = p.documents().Remove(telegramPathFile)
 		} else if path != preferredFallback {
 			// Reusing the alternate does not postpone the next retry of the chosen route.
-			_ = p.writeStored(telegramPathFile, telegramPath{Chosen: via, Via: path, Since: data.Now()})
+			_ = p.documents().Write(telegramPathFile, telegramPath{Chosen: via, Via: path, Since: data.Now()})
 		}
 
 		if err := telegram.CheckResponse(doc); err != nil {
@@ -406,7 +406,7 @@ func telegramRoute(plan router.Plan, path string) (int, error) {
 }
 
 func (p *Panel) telegramPath(via string) any {
-	path, _ := p.readStored(telegramPathFile)
+	path, _ := p.documents().Object(telegramPathFile)
 	if path["Chosen"] == via && routeid.Valid(data.String(path[keyVia])) {
 		delete(path, "Chosen")
 		return path

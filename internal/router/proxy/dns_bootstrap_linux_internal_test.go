@@ -117,20 +117,6 @@ func TestDNSUpstreamBootstrapRetriesTCPAfterUDPTimeout(t *testing.T) {
 	}
 }
 
-func testBootstrapReply(t *testing.T, raw []byte) ([]byte, error) {
-	t.Helper()
-	var query dnsmessage.Message
-	if err := query.Unpack(raw); err != nil {
-		return nil, err
-	}
-	query.Response, query.RecursionAvailable = true, true
-	query.Answers = []dnsmessage.Resource{{
-		Header: dnsmessage.ResourceHeader{Name: query.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 90},
-		Body:   &dnsmessage.AResource{A: [4]byte{198, 51, 100, 8}},
-	}}
-	return query.Pack()
-}
-
 func TestDNSFallbackHintFollowsMarkedPathAndRespectsExplicitAddress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const endpoint = "tls://fallback.example.test"
@@ -181,4 +167,18 @@ func TestDNSFallbackHintFollowsMarkedPathAndRespectsExplicitAddress(t *testing.T
 		}
 		check(endpoint, MarkBase+1, "")
 	})
+}
+
+func testBootstrapReply(t *testing.T, raw []byte) ([]byte, error) {
+	t.Helper()
+	var query dnsmessage.Message
+	if err := query.Unpack(raw); err != nil {
+		return nil, err
+	}
+	query.Response, query.RecursionAvailable = true, true
+	query.Answers = []dnsmessage.Resource{{
+		Header: dnsmessage.ResourceHeader{Name: query.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 90},
+		Body:   &dnsmessage.AResource{A: [4]byte{198, 51, 100, 8}},
+	}}
+	return query.Pack()
 }

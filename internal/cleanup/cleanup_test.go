@@ -18,16 +18,6 @@ type closerFunc func() error
 
 func (f closerFunc) Close() error { return f() }
 
-// These tests replace the process logger and must run serially.
-func captureWarnings(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var output bytes.Buffer
-	old := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(old) })
-	slog.SetDefault(slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelWarn})))
-	return &output
-}
-
 func TestCloseReportsOnlyUnexpectedErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -80,4 +70,14 @@ func TestRemoveHandlesMissingAndNonemptyPaths(t *testing.T) {
 	if log.Len() != 0 {
 		t.Errorf("unexpected warning on removal or retry: %q", log.String())
 	}
+}
+
+// These tests replace the process logger and must run serially.
+func captureWarnings(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var output bytes.Buffer
+	old := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(old) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	return &output
 }

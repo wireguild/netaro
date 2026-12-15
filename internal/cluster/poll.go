@@ -103,13 +103,6 @@ func (m *Master) sync(ctx context.Context, node string, report Report, releaseBo
 	}
 }
 
-func (p *pendingPoll) notify() {
-	select {
-	case p.wake <- struct{}{}:
-	default:
-	}
-}
-
 func (m *Master) wakePolls(node string) {
 	m.pollMu.Lock()
 	defer m.pollMu.Unlock()
@@ -124,5 +117,12 @@ func (m *Master) wakePolls(node string) {
 
 	for _, poll := range m.polls {
 		poll.notify()
+	}
+}
+
+func (p *pendingPoll) notify() {
+	select {
+	case p.wake <- struct{}{}:
+	default:
 	}
 }

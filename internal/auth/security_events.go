@@ -92,6 +92,12 @@ func (a *Service) Audit(events ...SecurityEvent) {
 	}
 }
 
+// AuditRecovery records the offline console command with the manager stopped.
+func AuditRecovery(db *sql.DB) {
+	a := &Service{db: db}
+	a.Audit(SecurityEvent{Kind: "reset"})
+}
+
 func (a *Service) securityHistory() ([]SecurityEvent, error) {
 	items := []SecurityEvent{}
 
@@ -101,10 +107,4 @@ func (a *Service) securityHistory() ([]SecurityEvent, error) {
 	}
 
 	return items, err
-}
-
-// AuditRecovery records the offline console command with the manager stopped.
-func AuditRecovery(db *sql.DB) {
-	a := &Service{db: db}
-	a.Audit(SecurityEvent{Kind: "reset"})
 }

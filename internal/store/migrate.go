@@ -14,6 +14,47 @@ import (
 //go:embed migrations/001_initial.sql
 var initialSQL string
 
+type upgradeFunc func(context.Context, *sql.Tx) error
+
+// PrepareCluster installs the control, recovery and operation archive schema.
+func PrepareCluster(ctx context.Context, db *sql.DB) error {
+	return migrate(ctx, db, initialSQL, "cluster", nil, 0)
+}
+
+// PrepareDNS installs the query history schema.
+func PrepareDNS(ctx context.Context, db *sql.DB) error {
+	return migrate(ctx, db, initialSQL, "dns", nil, 0)
+}
+
+// PrepareExitHistory initializes the metrics schema and time buckets.
+func PrepareExitHistory(ctx context.Context, db *sql.DB, maxSlot int) error {
+	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;`); err != nil {
+		return err
+	}
+
+	return migrate(ctx, db, initialSQL, "exit", func(ctx context.Context, tx *sql.Tx) error {
+		return executeSection(ctx, tx, initialSQL, "exit-slots", maxSlot)
+	}, 0)
+}
+
+// PrepareSessions preserves bound sessions from before client metadata was added.
+func PrepareSessions(ctx context.Context, db *sql.DB) error {
+	return migrate(ctx, db, initialSQL, "sessions", func(ctx context.Context, tx *sql.Tx) error {
+		var columns int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('auth_bound_sessions') WHERE name = 'client'`).Scan(&columns); err != nil {
+			return err
+		}
+
+		if columns == 0 {
+			if err := executeSection(ctx, tx, initialSQL, "session-client"); err != nil {
+				return err
+			}
+		}
+
+		return executeSection(ctx, tx, initialSQL, "session-cleanup")
+	}, 0)
+}
+
 // Only explicit section headers delimit SQL. In particular, never split
 // statements at semicolons inside trigger bodies.
 func section(script, name string) (string, error) {
@@ -27,8 +68,6 @@ func section(script, name string) (string, error) {
 
 	return "", fmt.Errorf("missing migration section %q", name)
 }
-
-type upgradeFunc func(context.Context, *sql.Tx) error
 
 func executeSection(ctx context.Context, tx *sql.Tx, script, name string, args ...any) error {
 	query, err := section(script, name)
@@ -105,45 +144,6 @@ func migrate(ctx context.Context, db *sql.DB, script, name string, upgrade upgra
 	}
 
 	return tx.Commit()
-}
-
-// PrepareCluster installs the control, recovery and operation archive schema.
-func PrepareCluster(ctx context.Context, db *sql.DB) error {
-	return migrate(ctx, db, initialSQL, "cluster", nil, 0)
-}
-
-// PrepareDNS installs the query history schema.
-func PrepareDNS(ctx context.Context, db *sql.DB) error {
-	return migrate(ctx, db, initialSQL, "dns", nil, 0)
-}
-
-// PrepareExitHistory initializes the metrics schema and time buckets.
-func PrepareExitHistory(ctx context.Context, db *sql.DB, maxSlot int) error {
-	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;`); err != nil {
-		return err
-	}
-
-	return migrate(ctx, db, initialSQL, "exit", func(ctx context.Context, tx *sql.Tx) error {
-		return executeSection(ctx, tx, initialSQL, "exit-slots", maxSlot)
-	}, 0)
-}
-
-// PrepareSessions preserves bound sessions from before client metadata was added.
-func PrepareSessions(ctx context.Context, db *sql.DB) error {
-	return migrate(ctx, db, initialSQL, "sessions", func(ctx context.Context, tx *sql.Tx) error {
-		var columns int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('auth_bound_sessions') WHERE name = 'client'`).Scan(&columns); err != nil {
-			return err
-		}
-
-		if columns == 0 {
-			if err := executeSection(ctx, tx, initialSQL, "session-client"); err != nil {
-				return err
-			}
-		}
-
-		return executeSection(ctx, tx, initialSQL, "session-cleanup")
-	}, 0)
 }
 
 // A legacy document is split exactly once, in the schema transaction.

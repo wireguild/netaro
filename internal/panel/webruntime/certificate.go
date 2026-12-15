@@ -27,6 +27,13 @@ type Certificates struct {
 	Primary, Fallback *tls.Certificate
 }
 
+type webCertificateCache struct {
+	path  string
+	mu    sync.Mutex
+	info  os.FileInfo
+	pairs Certificates
+}
+
 // ConfigureTLS binds session tickets to the certificate chain selected for
 // each handshake. Certificates and tickets change together for new connections.
 func ConfigureTLS(server *http.Server, selectCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) {
@@ -138,13 +145,6 @@ func certificateBundle(pair *tls.Certificate) ([]byte, error) {
 	}
 
 	return bundle, nil
-}
-
-type webCertificateCache struct {
-	path  string
-	mu    sync.Mutex
-	info  os.FileInfo
-	pairs Certificates
 }
 
 func (c *webCertificateCache) load(*tls.ClientHelloInfo) (*tls.Certificate, error) {

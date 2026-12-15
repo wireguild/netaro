@@ -24,10 +24,6 @@ func (e *Engine) RetrySourceChecks() {
 	e.sourceTracker.Retry()
 }
 
-func (route SourceRoute) healthPath() sourcehealth.Path {
-	return sourcehealth.Path{Scope: route.scope, Interface: route.Interface, LocalIP: route.LocalIP, Gateway: route.gateway, Number: route.Number, Index: route.ifIndex}
-}
-
 func (e *Engine) sourceStatus(ctx context.Context, route SourceRoute) SourceRoute {
 	status := e.sourceTracker.Status(ctx, sourcehealth.Route{IP: route.IP, Path: route.healthPath(), Prepared: route.prepared})
 	route.Up, route.State, route.Error = status.Up, status.State, status.Error
@@ -53,4 +49,8 @@ func (e *Engine) startSourceChecks(ctx context.Context, target *awg.Target, sour
 			remaining--
 		}
 	}
+}
+
+func (route SourceRoute) healthPath() sourcehealth.Path {
+	return sourcehealth.Path{Scope: route.scope, Interface: route.Interface, LocalIP: route.LocalIP, Gateway: route.gateway, Number: route.Number, Index: route.ifIndex}
 }

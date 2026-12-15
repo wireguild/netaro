@@ -7,11 +7,6 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 )
 
-func (route SourceRoute) sameSourcePath(other SourceRoute) bool {
-	return route.Interface == other.Interface && route.gateway == other.gateway &&
-		route.ifIndex == other.ifIndex && route.scope == other.scope && route.LocalIP == other.LocalIP
-}
-
 // CheckingSourceReplacement reports an outgoing path awaiting verification.
 // Failed probes use the ordinary reconciliation interval during backoff.
 func (p Plan) CheckingSourceReplacement() bool {
@@ -22,6 +17,11 @@ func (p Plan) CheckingSourceReplacement() bool {
 	}
 
 	return false
+}
+
+func (route SourceRoute) sameSourcePath(other SourceRoute) bool {
+	return route.Interface == other.Interface && route.gateway == other.gateway &&
+		route.ifIndex == other.ifIndex && route.scope == other.scope && route.LocalIP == other.LocalIP
 }
 
 // Keep the serving route until the new table has been published for probes

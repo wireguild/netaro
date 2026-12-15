@@ -174,75 +174,6 @@ func TestPrepareUsesAlternateForUppercaseHTTPS(t *testing.T) {
 	}
 }
 
-func listTestServer(t *testing.T) *httptest.Server {
-	t.Helper()
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
-	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
-		t.Skipf("loopback listeners unavailable: %v", err)
-	}
-	if err != nil {
-		t.Fatalf("bind loopback: %v", err)
-	}
-	srv := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var reply string
-		switch r.URL.Path {
-		case "/single-close":
-			conn, rw, err := http.NewResponseController(w).Hijack()
-			if err != nil {
-				t.Errorf("hijack test connection: %v", err)
-				return
-			}
-			defer cleanup.Close(conn)
-			_, _ = fmt.Fprint(rw, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n198.51.100.0/24")
-			if err := rw.Flush(); err != nil {
-				t.Errorf("flush test response: %v", err)
-			}
-			return
-		case "/multiple-gzip":
-			var compressed strings.Builder
-			zw := gzip.NewWriter(&compressed)
-			_, _ = zw.Write([]byte("192.0.2.0/24\n198.51.100.0/24"))
-			if err := zw.Close(); err != nil {
-				t.Errorf("compress test response: %v", err)
-			}
-			w.Header().Set("Content-Encoding", "gzip")
-			w.Header().Set("Content-Length", strconv.Itoa(compressed.Len()))
-			reply = compressed.String()
-		case "/names":
-			reply = "domain:remote.example\n"
-		case "/networks":
-			reply = "203.0.113.1/24\n0.0.0.0/0\n"
-		case "/more-networks":
-			reply = "198.51.100.42\n2001:db8::/32\n"
-		case "/failed":
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		default:
-			t.Errorf("unexpected list request: %s", r.URL)
-			http.NotFound(w, r)
-			return
-		}
-		if _, err := fmt.Fprint(w, reply); err != nil {
-			t.Errorf("send list fixture: %v", err)
-		}
-	})}}
-	srv.StartTLS()
-	t.Cleanup(srv.Close)
-	useListTestTransport(t, srv.Client().Transport)
-	return srv
-}
-
-func prepareAndSave(t *testing.T, dir string, source Source) (int, error) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	update, err := Prepare(ctx, source, nil, nil)
-	if err != nil {
-		return 0, err
-	}
-	return update.SaveStored(store.Runtime{Dir: dir})
-}
-
 func TestIPVerseIncludesBothAddressFamilies(t *testing.T) {
 	useListTestTransport(t, listRoundTripper(func(req *http.Request) (*http.Response, error) {
 		const raw = `{"prefixes":{"ipv4":["198.51.100.0/24"],"ipv6":["2001:db8:20::/64"]}}`
@@ -478,4 +409,73 @@ func TestNetworkKeyRoundTrip(t *testing.T) {
 			}
 		}
 	}
+}
+
+func listTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
+	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+		t.Skipf("loopback listeners unavailable: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("bind loopback: %v", err)
+	}
+	srv := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var reply string
+		switch r.URL.Path {
+		case "/single-close":
+			conn, rw, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Errorf("hijack test connection: %v", err)
+				return
+			}
+			defer cleanup.Close(conn)
+			_, _ = fmt.Fprint(rw, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n198.51.100.0/24")
+			if err := rw.Flush(); err != nil {
+				t.Errorf("flush test response: %v", err)
+			}
+			return
+		case "/multiple-gzip":
+			var compressed strings.Builder
+			zw := gzip.NewWriter(&compressed)
+			_, _ = zw.Write([]byte("192.0.2.0/24\n198.51.100.0/24"))
+			if err := zw.Close(); err != nil {
+				t.Errorf("compress test response: %v", err)
+			}
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Length", strconv.Itoa(compressed.Len()))
+			reply = compressed.String()
+		case "/names":
+			reply = "domain:remote.example\n"
+		case "/networks":
+			reply = "203.0.113.1/24\n0.0.0.0/0\n"
+		case "/more-networks":
+			reply = "198.51.100.42\n2001:db8::/32\n"
+		case "/failed":
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		default:
+			t.Errorf("unexpected list request: %s", r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		if _, err := fmt.Fprint(w, reply); err != nil {
+			t.Errorf("send list fixture: %v", err)
+		}
+	})}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	useListTestTransport(t, srv.Client().Transport)
+	return srv
+}
+
+func prepareAndSave(t *testing.T, dir string, source Source) (int, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	update, err := Prepare(ctx, source, nil, nil)
+	if err != nil {
+		return 0, err
+	}
+	return update.SaveStored(store.Runtime{Dir: dir})
 }

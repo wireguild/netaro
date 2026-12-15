@@ -121,22 +121,6 @@ func ViewQuery(raw, view string) (url.Values, string, error) {
 	return query, since, nil
 }
 
-type viewJSON struct {
-	data []byte
-	etag string
-}
-
-func encodeView(value data.Object) (viewJSON, error) {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return viewJSON{}, err
-	}
-
-	sum := sha256.Sum256(raw)
-
-	return viewJSON{raw, `"` + hex.EncodeToString(sum[:]) + `"`}, nil
-}
-
 // ViewFrame contains both JSON representations of one observation.
 type ViewFrame struct {
 	revision    string
@@ -192,31 +176,6 @@ func (f *ViewFrame) SnapshotJSON() json.RawMessage { return f.full.data }
 // UpdateJSON returns the encoded incremental representation.
 func (f *ViewFrame) UpdateJSON() json.RawMessage { return f.short.data }
 
-// ViewUpdate extracts the fields used for incremental view updates.
-func ViewUpdate(snapshot data.Object) data.Object {
-	engine := data.Map(snapshot[tokenEngine])
-
-	update := data.Object{
-		"same": true, "tag": snapshot["tag"], "now": snapshot["now"], tokenSystem: snapshot[tokenSystem],
-		"speeds": snapshot["speeds"], "last_reconcile": engine["last_reconcile"], "last_apply": engine["last_apply"],
-	}
-	for _, key := range []string{"overview_telemetry", "exit_rates", "server_dns", "nodeStale", "staleReason", "observedAt"} {
-		if value, ok := snapshot[key]; ok {
-			update[key] = value
-		}
-	}
-
-	return update
-}
-
-func (f *ViewFrame) representation(since string) viewJSON {
-	if since == f.revision {
-		return f.short
-	}
-
-	return f.full
-}
-
 // ServeHTTP serves the requested representation with conditional HTTP support.
 func (f *ViewFrame) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rep := f.representation(r.URL.Query().Get("since"))
@@ -241,6 +200,47 @@ func (f *ViewFrame) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, _ = w.Write(rep.data)
+}
+
+func (f *ViewFrame) representation(since string) viewJSON {
+	if since == f.revision {
+		return f.short
+	}
+
+	return f.full
+}
+
+// ViewUpdate extracts the fields used for incremental view updates.
+func ViewUpdate(snapshot data.Object) data.Object {
+	engine := data.Map(snapshot[tokenEngine])
+
+	update := data.Object{
+		"same": true, "tag": snapshot["tag"], "now": snapshot["now"], tokenSystem: snapshot[tokenSystem],
+		"speeds": snapshot["speeds"], "last_reconcile": engine["last_reconcile"], "last_apply": engine["last_apply"],
+	}
+	for _, key := range []string{"overview_telemetry", "exit_rates", "server_dns", "nodeStale", "staleReason", "observedAt"} {
+		if value, ok := snapshot[key]; ok {
+			update[key] = value
+		}
+	}
+
+	return update
+}
+
+type viewJSON struct {
+	data []byte
+	etag string
+}
+
+func encodeView(value data.Object) (viewJSON, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return viewJSON{}, err
+	}
+
+	sum := sha256.Sum256(raw)
+
+	return viewJSON{raw, `"` + hex.EncodeToString(sum[:]) + `"`}, nil
 }
 
 // ViewCache shares recent samples across readers of the same view.

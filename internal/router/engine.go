@@ -296,18 +296,6 @@ func (e *Engine) discardPreparedExits(ctx context.Context, t *awg.Target, previo
 	e.removeUnusedExits(job, t, previous)
 }
 
-func initialPlan(iface string, config Settings, lists policy.Lists) Plan {
-	global := config.Routing.Policy
-	global.Default = data.Or(global.Default, policy.OutboundDirect)
-
-	return Plan{
-		Interface: iface, DetectDomain: true,
-		Global: global, Clients: map[string]policy.Policy{}, Lists: lists,
-		Exits:   map[string]Exit{},
-		Options: map[string]data.Object{},
-	}
-}
-
 func (e *Engine) prepareTarget(ctx context.Context, t *awg.Target, stage bool) error {
 	var namespace string
 
@@ -389,4 +377,16 @@ func (e *Engine) setOptions(options Options) {
 	}
 
 	e.options = options
+}
+
+func initialPlan(iface string, config Settings, lists policy.Lists) Plan {
+	global := config.Routing.Policy
+	global.Default = data.Or(global.Default, policy.OutboundDirect)
+
+	return Plan{
+		Interface: iface, DetectDomain: true,
+		Global: global, Clients: map[string]policy.Policy{}, Lists: lists,
+		Exits:   map[string]Exit{},
+		Options: map[string]data.Object{},
+	}
 }

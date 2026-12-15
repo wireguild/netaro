@@ -86,6 +86,49 @@ type PanelRoute struct {
 	FormResource
 }
 
+// MaintenanceCommand reports whether path names a maintenance command.
+func MaintenanceCommand(path string) bool {
+	return ResolvePanelRoute(path, http.MethodGet).Maintenance()
+}
+
+// Maintenance reports whether the route requests maintenance.
+func (route PanelRoute) Maintenance() bool {
+	switch route.Kind {
+	case RouteRestart, RouteUpdate, RouteRenewTLS, RouteRestore, RouteEngineInstallation, RouteListRefresh:
+		return route.Methods != ""
+	}
+
+	return false
+}
+
+// NodeResource describes the HTTP methods and delivery policy that a master can forward.
+func NodeResource(path, method string) (FormResource, bool) {
+	route := ResolvePanelRoute(path, method)
+	return route.FormResource, route.Methods != ""
+}
+
+// ResolvePanelRoute is shared by the standalone dispatcher and cluster admission.
+func ResolvePanelRoute(path, method string) PanelRoute {
+	if form, ok := PanelForm(path, method); ok {
+		kind := RouteForm
+		if form.LegacyAction == engineInstallationAction {
+			kind = RouteEngineInstallation
+		}
+
+		return PanelRoute{Kind: kind, FormResource: form}
+	}
+
+	if route, ok := staticPanelRoute(path); ok {
+		return route
+	}
+
+	if _, stream, ok := ViewPath(path); ok && !stream {
+		return PanelRoute{Kind: RouteView, Methods: http.MethodGet}
+	}
+
+	return nestedPanelRoute(path)
+}
+
 func staticPanelRoute(path string) (PanelRoute, bool) {
 	switch path {
 	case protectionResource + "/events":
@@ -131,49 +174,6 @@ func staticPanelRoute(path string) (PanelRoute, bool) {
 	}
 
 	return PanelRoute{}, false
-}
-
-// MaintenanceCommand reports whether path names a maintenance command.
-func MaintenanceCommand(path string) bool {
-	return ResolvePanelRoute(path, http.MethodGet).Maintenance()
-}
-
-// Maintenance reports whether the route requests maintenance.
-func (route PanelRoute) Maintenance() bool {
-	switch route.Kind {
-	case RouteRestart, RouteUpdate, RouteRenewTLS, RouteRestore, RouteEngineInstallation, RouteListRefresh:
-		return route.Methods != ""
-	}
-
-	return false
-}
-
-// NodeResource describes the HTTP methods and delivery policy that a master can forward.
-func NodeResource(path, method string) (FormResource, bool) {
-	route := ResolvePanelRoute(path, method)
-	return route.FormResource, route.Methods != ""
-}
-
-// ResolvePanelRoute is shared by the standalone dispatcher and cluster admission.
-func ResolvePanelRoute(path, method string) PanelRoute {
-	if form, ok := PanelForm(path, method); ok {
-		kind := RouteForm
-		if form.LegacyAction == engineInstallationAction {
-			kind = RouteEngineInstallation
-		}
-
-		return PanelRoute{Kind: kind, FormResource: form}
-	}
-
-	if route, ok := staticPanelRoute(path); ok {
-		return route
-	}
-
-	if _, stream, ok := ViewPath(path); ok && !stream {
-		return PanelRoute{Kind: RouteView, Methods: http.MethodGet}
-	}
-
-	return nestedPanelRoute(path)
 }
 
 func nestedPanelRoute(path string) PanelRoute {

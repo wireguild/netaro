@@ -126,32 +126,6 @@ func (m *Master) nodeReadAccess(r *http.Request, node string, operationHistory b
 	}
 }
 
-func clusterAPIError(w http.ResponseWriter, err error) {
-	if busy, ok := errors.AsType[maintenanceBusy](err); ok {
-		web.WriteError(w, http.StatusConflict, "operation.busy", "", data.Object{keyOperationID: busy.operationID})
-		return
-	}
-
-	status, code := http.StatusInternalServerError, "err.internal"
-
-	switch {
-	case errors.Is(err, auth.ErrUnauthorized):
-		status, code = http.StatusUnauthorized, keyAuth
-	case errors.Is(err, ErrUnknownNode):
-		status, code = http.StatusForbidden, "err.not_found"
-	case errors.Is(err, ErrOffline), errors.Is(err, ErrFenced), errors.Is(err, web.ErrViewBusy):
-		status, code = http.StatusServiceUnavailable, "srv.manager_unavailable"
-	case errors.Is(err, ErrAction):
-		status, code = http.StatusBadRequest, "err.bad_value"
-	case errors.Is(err, errConditionalWriteUnsupported):
-		status, code = http.StatusNotImplemented, conditionalWriteUnsupportedCode
-	case errors.Is(err, ErrConflict):
-		status, code = http.StatusConflict, "err.revision_conflict"
-	}
-
-	web.WriteError(w, status, code, "", nil)
-}
-
 func (m *Master) readNodeView(ctx context.Context, r *http.Request, id, name, query string, fresh bool) (*nodeView, error) {
 	endpoint := "v1/views/" + name
 	key := id + "/" + r.Host + "/" + name + "?" + query
@@ -290,6 +264,32 @@ func (m *Master) saveNodeView(ctx context.Context, id, endpoint string, result *
 			time.AfterFunc(time.Minute, func() { m.viewSaves.Delete(doc) })
 		}
 	}
+}
+
+func clusterAPIError(w http.ResponseWriter, err error) {
+	if busy, ok := errors.AsType[maintenanceBusy](err); ok {
+		web.WriteError(w, http.StatusConflict, "operation.busy", "", data.Object{keyOperationID: busy.operationID})
+		return
+	}
+
+	status, code := http.StatusInternalServerError, "err.internal"
+
+	switch {
+	case errors.Is(err, auth.ErrUnauthorized):
+		status, code = http.StatusUnauthorized, keyAuth
+	case errors.Is(err, ErrUnknownNode):
+		status, code = http.StatusForbidden, "err.not_found"
+	case errors.Is(err, ErrOffline), errors.Is(err, ErrFenced), errors.Is(err, web.ErrViewBusy):
+		status, code = http.StatusServiceUnavailable, "srv.manager_unavailable"
+	case errors.Is(err, ErrAction):
+		status, code = http.StatusBadRequest, "err.bad_value"
+	case errors.Is(err, errConditionalWriteUnsupported):
+		status, code = http.StatusNotImplemented, conditionalWriteUnsupportedCode
+	case errors.Is(err, ErrConflict):
+		status, code = http.StatusConflict, "err.revision_conflict"
+	}
+
+	web.WriteError(w, status, code, "", nil)
 }
 
 func stripNodeMeasurements(view data.Object) {

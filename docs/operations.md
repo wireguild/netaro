@@ -36,7 +36,16 @@ The initial UDP port defaults to `51820`. Set `NETARO_AWG_PORT` to change it.
 
 Edit `netaro.conf` or the file passed to `--config`. To reload settings without restarting, run `docker kill --signal=HUP netaro` with Compose or `kill -HUP <PID>` for a standalone process. Restart the node if you change the data directory or managed AWG server.
 
-For Telegram management, specify the administrator’s private chat ID. You can omit it if this chat already receives notifications. You can send notifications and encrypted backups to a group.
+### Telegram WebApp
+
+Enable Telegram in the panel. Use a publicly reachable HTTPS address with a trusted certificate. Notifications and encrypted backups can still go to a group. For interactive access, open the bot in a private chat and press **Start**, then **Open Netaro**. The chat menu opens the same WebApp. Chat commands and interactive bot cards have been removed.
+
+- **Administrator**. Enable the admin panel in Telegram and specify the administrator’s private chat ID. You may leave it blank if that private chat already receives notifications. Telegram opens the existing Netaro panel. Sign in with your normal panel credentials and any configured second factor. The panel retains its normal session and permission checks.
+- **Client**. Enable the client portal and open a bot invitation. The WebApp uses the same page as a client’s personal link, including traffic, limits, QR code and configuration. It can switch between up to 12 linked profiles per gateway. Revoking a personal link removes access to that profile. Reopen the WebApp if the Telegram launch data expires after 30 minutes.
+
+The administrator role takes precedence. Telegram launch data identifies the destination and never grants a panel session. The standalone launch URL is `/s/mini`. In a cluster, update the master and then each gateway. Configure the public URL on the master. Each gateway uses its own bot and opens `/s/<gateway-id>.mini` on the master. The master routes the request to the selected gateway and opens the cluster panel with that gateway selected for administrators.
+
+A reverse proxy must forward the panel path and `/s/`, including streaming responses and the `X-Telegram-Init-Data` header. Keep this header out of logs.
 
 ## Check a router after a restart
 

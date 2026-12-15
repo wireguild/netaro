@@ -3921,7 +3921,7 @@ export function SettingsPage(tools: PageTools) {
                           : tr("Выключены"),
                       ],
                       [
-                        tr("Управление ботом"),
+                        tr("Панель в Telegram"),
                         telegram.control === true
                           ? tr("Включено")
                           : tr("Выключено"),

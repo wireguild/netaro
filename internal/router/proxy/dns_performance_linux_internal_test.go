@@ -59,34 +59,6 @@ func BenchmarkDNSCacheTurnover(b *testing.B) {
 	b.ReportMetric(100*float64(d.snapshot().Cached-cachedBefore)/float64(b.N), "hit-%")
 }
 
-func startUDPReply(t testing.TB, response []byte) string {
-	t.Helper()
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		var query [512]byte
-		for {
-			n, addr, err := conn.ReadFromUDPAddrPort(query[:])
-			if err != nil {
-				return
-			}
-			if n >= 2 {
-				copy(response, query[:2])
-				_, _ = conn.WriteToUDPAddrPort(response, addr)
-			}
-		}
-	}()
-	t.Cleanup(func() {
-		_ = conn.Close()
-		<-done
-	})
-	return conn.LocalAddr().String()
-}
-
 func TestExchangeDNSUDPReplyRemainsOwnedByCaller(t *testing.T) {
 	const size = 16_384
 	for _, responseSize := range []int{96, size} {
@@ -129,4 +101,32 @@ func BenchmarkExchangeDNSUDP(b *testing.B) {
 			}
 		})
 	}
+}
+
+func startUDPReply(t testing.TB, response []byte) string {
+	t.Helper()
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var query [512]byte
+		for {
+			n, addr, err := conn.ReadFromUDPAddrPort(query[:])
+			if err != nil {
+				return
+			}
+			if n >= 2 {
+				copy(response, query[:2])
+				_, _ = conn.WriteToUDPAddrPort(response, addr)
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		_ = conn.Close()
+		<-done
+	})
+	return conn.LocalAddr().String()
 }

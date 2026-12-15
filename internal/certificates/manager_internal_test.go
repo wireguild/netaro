@@ -25,25 +25,6 @@ type certificateFixture struct {
 	tls          *Manager
 }
 
-func (f *certificateFixture) config() Config {
-	if active := f.activeConfig.Load(); active != nil {
-		return *active
-	}
-	return f.cfg
-}
-
-func openCertificateFixture(t *testing.T) *certificateFixture {
-	t.Helper()
-	dir := t.TempDir()
-	f := &certificateFixture{}
-	f.tls = New(Options{
-		DataDir: dir, Hosts: func() Hosts { return f.hosts }, Job: new(sync.Mutex), Config: f.config,
-		ValidHost:     func(host string) bool { return host == f.cfg.PublicHost },
-		PublishStatus: func() error { return nil }, WarnExpiry: func(time.Time) {}, RequestRenewal: func() {},
-	})
-	return f
-}
-
 func TestRequestedRenewalReportsUnavailableACME(t *testing.T) {
 	fixture := openCertificateFixture(t)
 	fixture.cfg.Mode = LetsEncrypt
@@ -303,4 +284,23 @@ func TestACMEDiagnosticPreservesUTF8(t *testing.T) {
 	if err == nil || !strings.HasSuffix(err.Error(), ": "+prefix) || strings.Contains(err.Error(), "previous") {
 		t.Fatalf("unexpected ACME diagnostic: %q", err)
 	}
+}
+
+func openCertificateFixture(t *testing.T) *certificateFixture {
+	t.Helper()
+	dir := t.TempDir()
+	f := &certificateFixture{}
+	f.tls = New(Options{
+		DataDir: dir, Hosts: func() Hosts { return f.hosts }, Job: new(sync.Mutex), Config: f.config,
+		ValidHost:     func(host string) bool { return host == f.cfg.PublicHost },
+		PublishStatus: func() error { return nil }, WarnExpiry: func(time.Time) {}, RequestRenewal: func() {},
+	})
+	return f
+}
+
+func (f *certificateFixture) config() Config {
+	if active := f.activeConfig.Load(); active != nil {
+		return *active
+	}
+	return f.cfg
 }

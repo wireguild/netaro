@@ -19,37 +19,33 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 )
 
-// Journal serializes operation admission, recovery and completion.
-type Journal struct {
-	mu       sync.Mutex
-	dir      string
-	db       *sql.DB
-	epoch    string
-	retryTTL time.Duration
-}
-
-// New creates a journal backed by db or, if db is nil, by files in dir.
-func New(dir string, db *sql.DB, retryTTL time.Duration) *Journal {
-	return &Journal{dir: dir, db: db, epoch: data.Token(12), retryTTL: retryTTL}
-}
-
-// Epoch returns the identifier for this journal instance.
-func (p *Journal) Epoch() string { return p.epoch }
-
-// BusyError identifies an operation that is already running.
-type BusyError struct{ ID string }
-
-// Error returns a message that includes the active operation ID.
-func (e BusyError) Error() string { return "operation already running: " + e.ID }
-
 // ErrConflict indicates that the same retry key was used for a different request.
 var ErrConflict = errors.New("operation request changed")
 
 // ErrChanged indicates that the operation record changed before the requested transition.
 var ErrChanged = errors.New("operation record changed before completion")
 
+// Journal serializes operation admission, recovery and completion.
+type Journal struct {
+	mu       sync.Mutex
+	docs     store.PanelDocuments
+	epoch    string
+	retryTTL time.Duration
+}
+
+// BusyError identifies an operation that is already running.
+type BusyError struct{ ID string }
+
+// New creates a journal backed by db or, if db is nil, by files in dir.
+func New(dir string, db *sql.DB, retryTTL time.Duration) *Journal {
+	return &Journal{docs: store.PanelDocuments{Dir: dir, DB: db}, epoch: data.Token(12), retryTTL: retryTTL}
+}
+
+// Epoch returns the identifier for this journal instance.
+func (p *Journal) Epoch() string { return p.epoch }
+
 // Dir returns the directory used for file-backed operation records.
-func (p *Journal) Dir() string { return filepath.Join(p.dir, "operations") }
+func (p *Journal) Dir() string { return filepath.Join(p.docs.Dir, "operations") }
 
 // Read loads the stored record for id.
 func (p *Journal) Read(id string) (Record, error) {
@@ -60,22 +56,7 @@ func (p *Journal) Read(id string) (Record, error) {
 		return record, os.ErrInvalid
 	}
 
-	if p.db != nil {
-		raw, err := store.Read[json.RawMessage](context.Background(), p.db, "panel/"+name)
-		if errors.Is(err, sql.ErrNoRows) {
-			return record, os.ErrNotExist
-		}
-
-		if err != nil {
-			return record, err
-		}
-
-		err = json.Unmarshal(raw, &record)
-
-		return record, err
-	}
-
-	raw, err := os.ReadFile(filepath.Join(p.dir, name))
+	raw, err := p.docs.Read(name)
 	if err != nil {
 		return record, err
 	}
@@ -88,19 +69,15 @@ func (p *Journal) Read(id string) (Record, error) {
 // Save writes an operation record to the journal.
 func (p *Journal) Save(op Record) error {
 	name := filepath.Join("operations", op.ID+".json")
-	if p.db != nil {
-		return store.Write(context.Background(), p.db, "panel/"+name, op)
-	}
-
-	return data.Write(filepath.Join(p.dir, name), op)
+	return p.docs.Write(name, op)
 }
 
 // IDs lists the operation IDs stored in the journal.
 func (p *Journal) IDs() ([]string, error) {
 	var ids []string
 
-	if p.db != nil {
-		names, err := store.OperationNames(context.Background(), p.db)
+	if p.docs.DB != nil {
+		names, err := store.OperationNames(context.Background(), p.docs.DB)
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +114,7 @@ func (p *Journal) Begin(legacyID, retryKey, kind, scope string, payload any, con
 	defer p.mu.Unlock()
 
 	dir := p.Dir()
-	if p.db == nil {
+	if p.docs.DB == nil {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return Record{}, false, err
 		}
@@ -207,6 +184,9 @@ func (p *Journal) Begin(legacyID, retryKey, kind, scope string, payload any, con
 
 	return op, false, p.Save(op)
 }
+
+// Error returns a message that includes the active operation ID.
+func (e BusyError) Error() string { return "operation already running: " + e.ID }
 
 func retryOperation(previous Record, fingerprint string, readStatus func(string) (Status, error)) (Record, bool, error) {
 	if previous.Fingerprint != fingerprint {

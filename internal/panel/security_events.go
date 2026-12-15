@@ -187,6 +187,31 @@ func (p *Panel) notifySecurityEvent(e auth.SecurityEvent) {
 	p.addEvent("security."+e.Kind, keyWarn, text)
 }
 
+func (p *Panel) collectFirewallLog(ctx context.Context, now int64) {
+	g := &p.protection
+
+	since := max(g.logSince, now-30)
+	if since >= now {
+		return
+	}
+
+	args := []string{journalCommand, "-k", "--no-pager", "-o", "cat", "-n", "256", "--since", fmt.Sprintf("@%d", since), "--until", fmt.Sprintf("@%d.999999", now-1), "--grep", "netaro:"}
+	if p.cfg.Discovery.Managed || p.cfg.Discovery.Mode == awg.TargetContainer && !p.cfg.Discovery.HostLocal {
+		args = nscmd.Enter(1, nscmd.Native, args...)
+	}
+
+	job, cancel := context.WithTimeout(ctx, 2*time.Second)
+	raw, err := nscmd.Run(job, "", args...)
+
+	cancel()
+
+	if err == nil {
+		p.auth.Audit(firewallEvents(raw)...)
+	}
+
+	g.logSince = now
+}
+
 func (a *alertSettings) enabled(kind string) bool { return a != nil && (*a)[kind] }
 
 func firewallEvents(raw string) []auth.SecurityEvent {
@@ -214,29 +239,4 @@ func firewallEvents(raw string) []auth.SecurityEvent {
 	}
 
 	return events
-}
-
-func (p *Panel) collectFirewallLog(ctx context.Context, now int64) {
-	g := &p.protection
-
-	since := max(g.logSince, now-30)
-	if since >= now {
-		return
-	}
-
-	args := []string{journalCommand, "-k", "--no-pager", "-o", "cat", "-n", "256", "--since", fmt.Sprintf("@%d", since), "--until", fmt.Sprintf("@%d.999999", now-1), "--grep", "netaro:"}
-	if p.cfg.Discovery.Managed || p.cfg.Discovery.Mode == awg.TargetContainer && !p.cfg.Discovery.HostLocal {
-		args = nscmd.Enter(1, nscmd.Native, args...)
-	}
-
-	job, cancel := context.WithTimeout(ctx, 2*time.Second)
-	raw, err := nscmd.Run(job, "", args...)
-
-	cancel()
-
-	if err == nil {
-		p.auth.Audit(firewallEvents(raw)...)
-	}
-
-	g.logSince = now
 }

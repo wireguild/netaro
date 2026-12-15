@@ -62,6 +62,9 @@ func CleanupStoppedContainerSources(ctx context.Context, name, socket string) er
 	return cleanupSourceResources(ctx, &awg.Target{Kind: awg.TargetContainer, Name: name, DockerSocket: socket})
 }
 
+// InitialVPNRules guards a new VPN until the local router applies its policy.
+func InitialVPNRules(iface string) string { return closedRules(iface) + ipv6Guard(iface) }
+
 func (e *Engine) stop() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -151,9 +154,6 @@ func holdFiles(t *awg.Target) [2]string {
 func closedRules(iface string) string {
 	return fmt.Sprintf("table ip %[1]s\nflush table ip %[1]s\ntable ip %[1]s {\n chain closed {\n  type filter hook forward priority -5; policy accept;\n  iifname %[2]q reject\n }\n}\n", routingNFTTable, iface)
 }
-
-// InitialVPNRules guards a new VPN until the local router applies its policy.
-func InitialVPNRules(iface string) string { return closedRules(iface) + ipv6Guard(iface) }
 
 func cleanupNFTables(ctx context.Context, t *awg.Target) error {
 	var changes strings.Builder

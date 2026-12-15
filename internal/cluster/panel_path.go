@@ -47,6 +47,25 @@ func PanelPath(ctx context.Context, db *sql.DB, configured string) (string, erro
 	return base, nil
 }
 
+// UsePanelPath sets the browser routes before starting the installed panel.
+func (m *Master) UsePanelPath(ctx context.Context, configured string) error {
+	base, err := PanelPath(ctx, m.db, configured)
+	if err != nil {
+		return err
+	}
+
+	m.panelBase = base
+
+	return nil
+}
+
+// PanelBase returns the base path used by the browser routes.
+func (m *Master) PanelBase() string { return m.panelBase }
+
+func (m *Master) nodeBase(id string) string {
+	return m.panelBase + "/nodes/" + id
+}
+
 func randomPanelPath() string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -78,23 +97,4 @@ func validPanelPath(base string) bool {
 	}
 
 	return ok && ascii.All(segment, func(c byte) bool { return ascii.Word(c) || c == '-' })
-}
-
-// UsePanelPath sets the browser routes before starting the installed panel.
-func (m *Master) UsePanelPath(ctx context.Context, configured string) error {
-	base, err := PanelPath(ctx, m.db, configured)
-	if err != nil {
-		return err
-	}
-
-	m.panelBase = base
-
-	return nil
-}
-
-// PanelBase returns the base path used by the browser routes.
-func (m *Master) PanelBase() string { return m.panelBase }
-
-func (m *Master) nodeBase(id string) string {
-	return m.panelBase + "/nodes/" + id
 }

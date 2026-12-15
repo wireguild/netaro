@@ -52,10 +52,16 @@ func (p *Panel) sharePage(w http.ResponseWriter, r *http.Request) {
 	route := strings.TrimPrefix(r.URL.Path, "/s/")
 
 	token, api := strings.CutPrefix(route, "api/")
+
+	snapshot := p.shareSnapshot
+	if api && (token == "mini" || token == "mini/stream") {
+		snapshot = func(_ string, _ bool) (data.Object, error) { return p.miniSnapshot(r) }
+	}
+
 	if token, stream := strings.CutSuffix(token, "/stream"); api && stream && r.Method == http.MethodGet {
 		p.shareStreams.Serve(w, r, "share", func(context.Context) error { return nil },
 			func(context.Context) (*web.ViewFrame, error) {
-				value, err := p.shareSnapshot(token, true)
+				value, err := snapshot(token, true)
 				if err != nil {
 					return nil, err
 				}
@@ -72,7 +78,7 @@ func (p *Panel) sharePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	value, err := p.shareSnapshot(token, api)
+	value, err := snapshot(token, api)
 
 	if !api {
 		status := http.StatusOK
@@ -130,13 +136,22 @@ func (p *Panel) shareSnapshot(token string, includeData bool) (data.Object, erro
 		sharedConfig = data.Object{keyConf: profile.Config, "link": profile.Link, "filename": profile.Filename, "warn_host": profile.WarnHost}
 	}
 
-	traffic := trafficView(data.Map(data.Map(p.trafficForView()[keyClients])[pk]))
+	account := data.Map(data.Map(p.trafficForView()[keyClients])[pk])
+	limits := limitView(data.Map(revision.Field(keyLimits, pk)))
+
+	traffic := trafficView(account)
+	if limits[keyPeriod] == limitPeriodTotal && data.Number(limits[keyQuota]) > 0 {
+		// Retention trims the displayed counters but preserves the lifetime debit.
+		_, _, used := limitUsage(limits, account, month())
+		traffic["quota_used"] = used
+	}
+
 	delete(traffic, "by_out")
 
 	return data.Object{
 		keyEnabled: peer.Enabled, "now": data.Now(), "handshake": n.live[pk]["handshake"],
 		keyConfig: sharedConfig, "has_config": config.ValidKey(data.String(data.Map(state["keys"])[pk])),
-		keyTraffic: traffic, keyLimits: limitView(data.Map(revision.Field(keyLimits, pk))),
+		keyTraffic: traffic, keyLimits: limits,
 	}, nil
 }
 

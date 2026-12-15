@@ -78,7 +78,7 @@ export function PickerOption({
   return (
     <SelectItem
       {...props}
-      className="min-h-8 pr-8 wrap-anywhere whitespace-normal"
+      className="min-h-11 md:min-h-8 pr-8 wrap-anywhere whitespace-normal"
       data-value={value}
       value={encode(value)}
     />

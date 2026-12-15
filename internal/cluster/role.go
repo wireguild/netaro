@@ -30,19 +30,6 @@ func Role(ctx context.Context, db store.Queryer) (string, error) {
 	return role, err
 }
 
-func requireRole(ctx context.Context, db store.Queryer, expected string) error {
-	role, err := Role(ctx, db)
-	if err != nil {
-		return err
-	}
-
-	if role != expected {
-		return fmt.Errorf("this installation is in role %q, expected %q", role, expected)
-	}
-
-	return nil
-}
-
 // InitRouter records a standalone installation after the local panel is initialized.
 func InitRouter(ctx context.Context, db *sql.DB) error {
 	return store.Update(ctx, db, roleDocument, func(role *string) error {
@@ -69,4 +56,17 @@ func LocalPanel(ctx context.Context, db store.Queryer, role string) (bool, error
 	}
 
 	return enabled, err
+}
+
+func requireRole(ctx context.Context, db store.Queryer, expected string) error {
+	role, err := Role(ctx, db)
+	if err != nil {
+		return err
+	}
+
+	if role != expected {
+		return fmt.Errorf("this installation is in role %q, expected %q", role, expected)
+	}
+
+	return nil
 }

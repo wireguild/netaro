@@ -25,31 +25,6 @@ import (
 
 const monitoredRouter = "router"
 
-func commandMasterFixture(t *testing.T) (*Master, *sql.DB) {
-	t.Helper()
-	ctx := t.Context()
-	db, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := InitMaster(ctx, db, "fixture master password"); err != nil {
-		t.Fatal(err)
-	}
-	m, err := OpenMaster(ctx, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	invite, err := m.Invite(ctx, "Router")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.enroll(ctx, monitoredRouter, invite); err != nil {
-		t.Fatal(err)
-	}
-	return m, db
-}
-
 func TestCommandReceiptAndRetrySurviveAgentDelayAndMasterRestart(t *testing.T) {
 	ctx := t.Context()
 	m, db := commandMasterFixture(t)
@@ -448,4 +423,29 @@ func TestLocalCommandRetriesResultWriteWithoutExecutingAgain(t *testing.T) {
 			t.Fatalf("result after storage recovered = %+v, %v", result, err)
 		}
 	})
+}
+
+func commandMasterFixture(t *testing.T) (*Master, *sql.DB) {
+	t.Helper()
+	ctx := t.Context()
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := InitMaster(ctx, db, "fixture master password"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := OpenMaster(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite, err := m.Invite(ctx, "Router")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.enroll(ctx, monitoredRouter, invite); err != nil {
+		t.Fatal(err)
+	}
+	return m, db
 }

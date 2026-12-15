@@ -15,6 +15,18 @@ type Access struct {
 	Networks      []string
 }
 
+// CanManage reports whether any peer with a VPN address has SSH and panel access.
+func (p Policy) CanManage(n Network) bool {
+	for id, ips := range n.Peers {
+		a := p.permissions(id)
+		if len(ips) > 0 && (p.Profiles[id] == adminProfile || a.SSH && a.Panel) {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (p Policy) validateAccess() error {
 	const (
 		maxAccessEntries   = 2048
@@ -60,16 +72,26 @@ func (p Policy) permissions(id string) Access {
 	return p.Access[id]
 }
 
-// CanManage reports whether any peer with a VPN address has SSH and panel access.
-func (p Policy) CanManage(n Network) bool {
-	for id, ips := range n.Peers {
-		a := p.permissions(id)
-		if len(ips) > 0 && (p.Profiles[id] == adminProfile || a.SSH && a.Panel) {
-			return true
+func (p Policy) managementRules(n Network) []string {
+	var rules []string
+
+	if n.PID != 0 && p.Isolate {
+		for _, addr := range n.Gateway {
+			if !addr.IsValid() || addr.Zone() != "" || !addr.IsPrivate() {
+				continue
+			}
+
+			for _, dev := range []string{"docker0", "br-*"} {
+				rules = append(rules, fmt.Sprintf("iifname %q %s saddr %s tcp dport %s accept", dev, family(addr), addr, p.managementPorts()))
+			}
 		}
 	}
 
-	return false
+	if p.VPNOnly {
+		rules = append(rules, "tcp dport "+p.managementPorts()+" counter drop")
+	}
+
+	return rules
 }
 
 func (w *writer) access(p Policy, n Network, id string, ip netip.Addr) {
@@ -142,26 +164,4 @@ func (w *writer) access(p Policy, n Network, id string, ip netip.Addr) {
 			w.line("%s%saccept", src, match(cidr, "d"))
 		}
 	}
-}
-
-func (p Policy) managementRules(n Network) []string {
-	var rules []string
-
-	if n.PID != 0 && p.Isolate {
-		for _, addr := range n.Gateway {
-			if !addr.IsValid() || addr.Zone() != "" || !addr.IsPrivate() {
-				continue
-			}
-
-			for _, dev := range []string{"docker0", "br-*"} {
-				rules = append(rules, fmt.Sprintf("iifname %q %s saddr %s tcp dport %s accept", dev, family(addr), addr, p.managementPorts()))
-			}
-		}
-	}
-
-	if p.VPNOnly {
-		rules = append(rules, "tcp dport "+p.managementPorts()+" counter drop")
-	}
-
-	return rules
 }

@@ -22,148 +22,6 @@ import (
 // SubscriptionHistoryLimit excludes the current version.
 const SubscriptionHistoryLimit = 3
 
-func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
-
-// Use the on-disk line encoding for both hashing and persistence.
-func (u Update) writeLines(dst io.Writer) error {
-	w := bufio.NewWriter(dst)
-	for _, entry := range u.entries {
-		if _, err := w.WriteString(entry); err != nil {
-			return err
-		}
-
-		if err := w.WriteByte('\n'); err != nil {
-			return err
-		}
-	}
-
-	if len(u.entries) == 0 {
-		_ = w.WriteByte('\n')
-	}
-
-	return w.Flush()
-}
-
-// Version returns the SHA-256 digest of the entries in their on-disk encoding.
-func (u Update) Version() string {
-	h := sha256.New()
-	_ = u.writeLines(h) // hash.Hash writes never fail.
-
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-func (u Update) writeCache(storage store.Runtime, path string) error {
-	if storage.DB == nil {
-		return atomicfile.WriteStream(filepath.Join(storage.Dir, path), 0o600, u.writeLines)
-	}
-	// SQLite binds the whole BLOB. Allocate its final size once.
-	var raw bytes.Buffer
-
-	size := len(u.entries)
-	for _, entry := range u.entries {
-		size += len(entry)
-	}
-
-	raw.Grow(size)
-
-	if err := u.writeLines(&raw); err != nil {
-		return err
-	}
-
-	return storage.Write(path, raw.Bytes())
-}
-
-func (s Source) historicalPath(version string) string {
-	return cachePath("", s) + "." + version + domainCacheExt
-}
-
-func (s Source) validVersion(version string) bool {
-	if s.Kind != KindSubscription || len(version) != sha256.Size*2 || cachePath("", s) == "" {
-		return false
-	}
-
-	_, err := hex.DecodeString(version)
-
-	return err == nil
-}
-
-// Forget removes the specified historical version from storage.
-func (s Source) Forget(storage store.Runtime, version string) {
-	if s.validVersion(version) {
-		_ = storage.Remove(s.historicalPath(version))
-	}
-}
-
-// A panel revision selects its cache by digest. Older installations kept
-// the active list under an unversioned name. Never use that file for a
-// different revision, even if a previous process stopped mid-refresh.
-func (s Source) readVersion(storage store.Runtime, version string) ([]byte, error) {
-	if !s.validVersion(version) {
-		return nil, errFormat
-	}
-
-	b, err := storage.Read(s.historicalPath(version))
-	if errors.Is(err, os.ErrNotExist) {
-		b, err = storage.Read(cachePath("", s))
-		if err == nil && digest(b) != version {
-			return nil, os.ErrNotExist
-		}
-	}
-
-	return b, err
-}
-
-// Restore verifies a saved version against its digest and returns it as a pending update.
-func (s Source) Restore(storage store.Runtime, version string) (Update, error) {
-	b, err := s.readVersion(storage, version)
-	if err != nil || len(b) < 2 || digest(b) != version {
-		return Update{}, errFormat
-	}
-
-	return Update{source: s, entries: strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")}, nil
-}
-
-// StageSubscription writes only the content-addressed object. The panel
-// publishes it by committing version together with the other list fields.
-// No undo is required if the process exits between these two operations.
-func (u Update) StageSubscription(storage store.Runtime) (string, int, error) {
-	if u.source.Kind != KindSubscription || cachePath("", u.source) == "" || u.partial != nil || len(u.entries) == 0 {
-		return "", 0, errFormat
-	}
-
-	version := u.Version()
-	path := u.source.historicalPath(version)
-	// Reuse committed history and complete writes left by an interrupted
-	// refresh. Verify existing data before making it active again.
-	if matchesVersion(storage, path, version) {
-		return version, len(u.entries), nil
-	}
-
-	if err := u.writeCache(storage, path); err != nil {
-		return "", 0, err
-	}
-
-	return version, len(u.entries), nil
-}
-
-func matchesVersion(storage store.Runtime, path, version string) bool {
-	if storage.DB != nil {
-		b, err := storage.Read(path)
-		return err == nil && digest(b) == version
-	}
-
-	f, err := os.Open(filepath.Join(storage.Dir, path))
-	if err != nil {
-		return false
-	}
-
-	h := sha256.New()
-	_, err = io.Copy(h, f)
-	cleanup.Close(f)
-
-	return err == nil && hex.EncodeToString(h.Sum(nil)) == version
-}
-
 // PruneSubscription runs under the list writer lock after a successful
 // metadata commit. This also collects objects abandoned by earlier crashes.
 func PruneSubscription(storage store.Runtime, row data.Object) error {
@@ -228,6 +86,37 @@ func PruneSubscription(storage store.Runtime, row data.Object) error {
 	}
 }
 
+// Version returns the SHA-256 digest of the entries in their on-disk encoding.
+func (u Update) Version() string {
+	h := sha256.New()
+	_ = u.writeLines(h) // hash.Hash writes never fail.
+
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// StageSubscription writes only the content-addressed object. The panel
+// publishes it by committing version together with the other list fields.
+// No undo is required if the process exits between these two operations.
+func (u Update) StageSubscription(storage store.Runtime) (string, int, error) {
+	if u.source.Kind != KindSubscription || cachePath("", u.source) == "" || u.partial != nil || len(u.entries) == 0 {
+		return "", 0, errFormat
+	}
+
+	version := u.Version()
+	path := u.source.historicalPath(version)
+	// Reuse committed history and complete writes left by an interrupted
+	// refresh. Verify existing data before making it active again.
+	if matchesVersion(storage, path, version) {
+		return version, len(u.entries), nil
+	}
+
+	if err := u.writeCache(storage, path); err != nil {
+		return "", 0, err
+	}
+
+	return version, len(u.entries), nil
+}
+
 // SaveSubscription stores the new version and returns an undo operation for
 // metadata write failures. The caller must serialize updates until commit.
 func (u Update) SaveSubscription(storage store.Runtime) (int, func() error, error) {
@@ -264,6 +153,47 @@ func (u Update) SaveSubscription(storage store.Runtime) (int, func() error, erro
 	}
 
 	return len(u.entries), undo, nil
+}
+
+// Use the on-disk line encoding for both hashing and persistence.
+func (u Update) writeLines(dst io.Writer) error {
+	w := bufio.NewWriter(dst)
+	for _, entry := range u.entries {
+		if _, err := w.WriteString(entry); err != nil {
+			return err
+		}
+
+		if err := w.WriteByte('\n'); err != nil {
+			return err
+		}
+	}
+
+	if len(u.entries) == 0 {
+		_ = w.WriteByte('\n')
+	}
+
+	return w.Flush()
+}
+
+func (u Update) writeCache(storage store.Runtime, path string) error {
+	if storage.DB == nil {
+		return atomicfile.WriteStream(filepath.Join(storage.Dir, path), 0o600, u.writeLines)
+	}
+	// SQLite binds the whole BLOB. Allocate its final size once.
+	var raw bytes.Buffer
+
+	size := len(u.entries)
+	for _, entry := range u.entries {
+		size += len(entry)
+	}
+
+	raw.Grow(size)
+
+	if err := u.writeLines(&raw); err != nil {
+		return err
+	}
+
+	return storage.Write(path, raw.Bytes())
 }
 
 // archivePrevious returns the active path if unchanged, or an empty name
@@ -306,6 +236,76 @@ func (u Update) archivePrevious(storage store.Runtime, path string) (string, err
 	archive := u.source.historicalPath(previous)
 
 	return archive, storage.Write(archive, raw)
+}
+
+// Forget removes the specified historical version from storage.
+func (s Source) Forget(storage store.Runtime, version string) {
+	if s.validVersion(version) {
+		_ = storage.Remove(s.historicalPath(version))
+	}
+}
+
+// Restore verifies a saved version against its digest and returns it as a pending update.
+func (s Source) Restore(storage store.Runtime, version string) (Update, error) {
+	b, err := s.readVersion(storage, version)
+	if err != nil || len(b) < 2 || digest(b) != version {
+		return Update{}, errFormat
+	}
+
+	return Update{source: s, entries: strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")}, nil
+}
+
+func (s Source) historicalPath(version string) string {
+	return cachePath("", s) + "." + version + domainCacheExt
+}
+
+func (s Source) validVersion(version string) bool {
+	if s.Kind != KindSubscription || len(version) != sha256.Size*2 || cachePath("", s) == "" {
+		return false
+	}
+
+	_, err := hex.DecodeString(version)
+
+	return err == nil
+}
+
+// A panel revision selects its cache by digest. Older installations kept
+// the active list under an unversioned name. Never use that file for a
+// different revision, even if a previous process stopped mid-refresh.
+func (s Source) readVersion(storage store.Runtime, version string) ([]byte, error) {
+	if !s.validVersion(version) {
+		return nil, errFormat
+	}
+
+	b, err := storage.Read(s.historicalPath(version))
+	if errors.Is(err, os.ErrNotExist) {
+		b, err = storage.Read(cachePath("", s))
+		if err == nil && digest(b) != version {
+			return nil, os.ErrNotExist
+		}
+	}
+
+	return b, err
+}
+
+func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+
+func matchesVersion(storage store.Runtime, path, version string) bool {
+	if storage.DB != nil {
+		b, err := storage.Read(path)
+		return err == nil && digest(b) == version
+	}
+
+	f, err := os.Open(filepath.Join(storage.Dir, path))
+	if err != nil {
+		return false
+	}
+
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	cleanup.Close(f)
+
+	return err == nil && hex.EncodeToString(h.Sum(nil)) == version
 }
 
 func copyCache(storage store.Runtime, src, dst string) error {

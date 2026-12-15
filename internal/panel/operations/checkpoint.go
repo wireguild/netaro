@@ -28,8 +28,8 @@ func (p *Journal) Complete(ctx context.Context, op Record) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.db != nil {
-		return store.Update(ctx, p.db, "panel/operations/"+op.ID+".json", complete)
+	if p.docs.DB != nil {
+		return store.Update(ctx, p.docs.DB, store.PanelDocumentName("operations/"+op.ID+".json"), complete)
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -130,14 +130,5 @@ func (p *Journal) Expire(start, now time.Time, statusAt func(Record, time.Time) 
 
 func (p *Journal) remove(id string) error {
 	name := filepath.Join("operations", id+".json")
-	if p.db != nil {
-		return store.Delete(context.Background(), p.db, "panel/"+name)
-	}
-
-	err := os.Remove(filepath.Join(p.dir, name))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-
-	return err
+	return p.docs.Remove(name)
 }

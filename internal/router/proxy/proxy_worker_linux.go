@@ -20,7 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/wireguild/netaro/internal/cleanup"
-	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/nscmd"
 	"github.com/wireguild/netaro/internal/router/dnshistory"
 	"github.com/wireguild/netaro/internal/store"
@@ -211,11 +211,11 @@ func serveProxy(ctx context.Context, path string, tcpMark uint32, storage store.
 			}
 
 			if w.listeners[0].dns != nil || w.listeners[1].dns != nil {
-				_ = data.Write(path+DNSStatsSuffix, w.resolver.snapshot())
+				_ = datafile.Write(path+DNSStatsSuffix, w.resolver.snapshot())
 			}
 
 			if w.listeners[0].sni != nil || w.listeners[1].sni != nil {
-				_ = data.Write(path+SNIStatsSuffix, w.stats.snapshot())
+				_ = datafile.Write(path+SNIStatsSuffix, w.stats.snapshot())
 			}
 		}
 	}
@@ -355,40 +355,6 @@ func (w *proxyWorker) startQUIC(ipv6 bool) func(func()) (func(), error) {
 		}
 
 		return func() { cancel(); _ = queue.Close() }, nil
-	}
-}
-
-func (q *quicWorker) ensure(now time.Time, start func(failed func()) (stop func(), err error)) {
-	if q.Load() || now.Before(q.retry) {
-		return
-	}
-
-	q.close()
-	q.retry = now.Add(proxyQUICRetryDelay)
-	// The receive loop can report failure before start returns or after a replacement starts.
-	running := new(atomic.Bool)
-	running.Store(true)
-	q.running = running
-
-	stop, err := start(func() { running.Store(false) })
-	if err != nil {
-		running.Store(false)
-		return
-	}
-
-	q.stop = stop
-}
-
-// Load reports whether the QUIC worker is running.
-func (q *quicWorker) Load() bool { return q.running != nil && q.running.Load() }
-
-func (q *quicWorker) close() {
-	q.running = nil
-
-	q.retry = time.Time{}
-	if q.stop != nil {
-		q.stop()
-		q.stop = nil
 	}
 }
 
@@ -607,41 +573,6 @@ func (w *proxyWorker) closeRetiredListeners() {
 	}
 }
 
-func hasPendingAccept(listener net.Listener) bool {
-	tcp, ok := listener.(*net.TCPListener)
-	if !ok {
-		return true
-	}
-
-	conn, err := tcp.SyscallConn()
-	if err != nil {
-		return true
-	}
-
-	pending := true
-	err = conn.Control(func(fd uintptr) {
-		info, err := unix.GetsockoptTCPInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_INFO)
-		// For a listening socket, Unacked is the number queued for accept().
-		pending = err != nil || info.Unacked > 0
-	})
-
-	return err != nil || pending
-}
-
-func (l proxyListeners) closeExcept(keep proxyListeners) {
-	if l.sni != nil && l.sni != keep.sni {
-		_ = l.sni.Close()
-	}
-
-	if l.dns != nil && l.dns != keep.dns {
-		_ = l.dns.Close()
-	}
-
-	if l.udp != nil && l.udp != keep.udp {
-		_ = l.udp.Close()
-	}
-}
-
 func (w *proxyWorker) accept(l net.Listener, workers chan struct{}, handler func(*workerConfig, net.Conn)) {
 	for {
 		conn, err := l.Accept()
@@ -702,5 +633,74 @@ func (w *proxyWorker) acceptDNS(conn *net.UDPConn) {
 			}()
 		default:
 		}
+	}
+}
+
+func hasPendingAccept(listener net.Listener) bool {
+	tcp, ok := listener.(*net.TCPListener)
+	if !ok {
+		return true
+	}
+
+	conn, err := tcp.SyscallConn()
+	if err != nil {
+		return true
+	}
+
+	pending := true
+	err = conn.Control(func(fd uintptr) {
+		info, err := unix.GetsockoptTCPInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_INFO)
+		// For a listening socket, Unacked is the number queued for accept().
+		pending = err != nil || info.Unacked > 0
+	})
+
+	return err != nil || pending
+}
+
+// Load reports whether the QUIC worker is running.
+func (q *quicWorker) Load() bool { return q.running != nil && q.running.Load() }
+
+func (q *quicWorker) ensure(now time.Time, start func(failed func()) (stop func(), err error)) {
+	if q.Load() || now.Before(q.retry) {
+		return
+	}
+
+	q.close()
+	q.retry = now.Add(proxyQUICRetryDelay)
+	// The receive loop can report failure before start returns or after a replacement starts.
+	running := new(atomic.Bool)
+	running.Store(true)
+	q.running = running
+
+	stop, err := start(func() { running.Store(false) })
+	if err != nil {
+		running.Store(false)
+		return
+	}
+
+	q.stop = stop
+}
+
+func (q *quicWorker) close() {
+	q.running = nil
+
+	q.retry = time.Time{}
+	if q.stop != nil {
+		q.stop()
+		q.stop = nil
+	}
+}
+
+func (l proxyListeners) closeExcept(keep proxyListeners) {
+	if l.sni != nil && l.sni != keep.sni {
+		_ = l.sni.Close()
+	}
+
+	if l.dns != nil && l.dns != keep.dns {
+		_ = l.dns.Close()
+	}
+
+	if l.udp != nil && l.udp != keep.udp {
+		_ = l.udp.Close()
 	}
 }

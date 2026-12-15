@@ -17,6 +17,7 @@ import (
 	"github.com/wireguild/netaro/internal/auth/authtest"
 	"github.com/wireguild/netaro/internal/cluster"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/panel/operations"
 	"github.com/wireguild/netaro/internal/retention"
 )
@@ -432,7 +433,7 @@ func TestV1RoutingViewRevisionIgnoresLiveQuotaMarkers(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := data.Write(filepath.Join(p.cfg.DataDir, trafficFile), data.Object{
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, trafficFile), data.Object{
 		"rules": data.Object{ruleID: data.Object{"months": data.Object{month(): []int{8, 8}}}},
 	}); err != nil {
 		t.Fatal(err)
@@ -848,7 +849,7 @@ func TestClientHistoryIncludesSavedMonthsAndAccessChanges(t *testing.T) {
 	}
 	start := retention.Start(time.Now())
 	first, second := start.Format(retention.MonthLayout), start.AddDate(0, 1, 0).Format(retention.MonthLayout)
-	if err := p.writeStored(trafficFile, data.Object{"clients": data.Object{key: data.Object{
+	if err := p.documents().Write(trafficFile, data.Object{"clients": data.Object{key: data.Object{
 		"months": data.Object{start.AddDate(0, -1, 0).Format(retention.MonthLayout): [2]int{99, 99}, first: [2]int{12, 34}, second: [2]int{56, 78}},
 	}}}); err != nil {
 		t.Fatal(err)

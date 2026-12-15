@@ -11,6 +11,7 @@ import (
 	"github.com/wireguild/netaro/internal/atomicfile"
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 )
 
 func TestKernelInstallerStatusReadsResultAfterLongLog(t *testing.T) {
@@ -71,7 +72,7 @@ add_if() {
 		t.Fatal(err)
 	}
 	marker := target.File(target.EngineMarkerName())
-	if got := data.ReadTrimmed(marker); got != awg.EngineGo {
+	if got := datafile.ReadTrimmed(marker); got != awg.EngineGo {
 		t.Fatalf("engine marker = %q, want %q", got, awg.EngineGo)
 	}
 	st := p.engineSettings()
@@ -88,7 +89,7 @@ add_if() {
 		t.Fatal(err)
 	}
 	p.allowKernelRetry(t.Context(), target)
-	if got := data.ReadTrimmed(marker); got != awg.EngineGo {
+	if got := datafile.ReadTrimmed(marker); got != awg.EngineGo {
 		t.Fatal("failed kernel installation cleared the fallback marker")
 	}
 	if err := atomicfile.Write(log, []byte("exit=0\n"), 0o600); err != nil {

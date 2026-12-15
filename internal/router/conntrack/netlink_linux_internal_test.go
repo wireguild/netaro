@@ -47,16 +47,6 @@ func TestReadFlowDecodesLinuxConntrackAttributes(t *testing.T) {
 	}
 }
 
-func testAttribute(kind uint16, value []byte) []byte {
-	const header = 4
-	length := header + len(value)
-	attr := make([]byte, (length+3)&^3)
-	binary.NativeEndian.PutUint16(attr, uint16(length))
-	binary.NativeEndian.PutUint16(attr[2:], kind)
-	copy(attr[header:], value)
-	return attr
-}
-
 func TestRenewalUsesTheKernelTCPState(t *testing.T) {
 	for _, test := range []struct {
 		state byte
@@ -88,4 +78,14 @@ func TestRunRejectsTrailingChangeBeforeWritingResult(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unexpected data after connection changes") || output.Len() != 0 {
 		t.Errorf("trailing change: err=%v, output=%q, want an error and no result", err, output.String())
 	}
+}
+
+func testAttribute(kind uint16, value []byte) []byte {
+	const header = 4
+	length := header + len(value)
+	attr := make([]byte, (length+3)&^3)
+	binary.NativeEndian.PutUint16(attr, uint16(length))
+	binary.NativeEndian.PutUint16(attr[2:], kind)
+	copy(attr[header:], value)
+	return attr
 }

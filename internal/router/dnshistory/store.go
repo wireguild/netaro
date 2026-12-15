@@ -103,32 +103,6 @@ func Write(ctx context.Context, db *sql.DB, entries []Entry, limit int64) error 
 	return tx.Commit()
 }
 
-func trim(ctx context.Context, db store.Execer, limit int64) error {
-	if limit <= 0 {
-		limit = DefaultLimit
-	}
-	// Expiry by timestamp can leave gaps between insertion IDs. Locate the
-	// first retained row by count, keeping the IDs used as page cursors.
-	_, err := db.ExecContext(ctx, `DELETE FROM dns_queries WHERE id < (
-		SELECT id FROM dns_queries ORDER BY id
-		LIMIT 1 OFFSET max(0, (SELECT count(*) FROM dns_queries) - ?)
-	)`, limit)
-
-	return err
-}
-
-func openExisting(dir string) (*sql.DB, error) {
-	if _, err := os.Stat(filepath.Join(dir, filename)); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-
-		return nil, err
-	}
-
-	return Open(dir)
-}
-
 // TrimStored trims stored history to the configured limit.
 func TrimStored(ctx context.Context, dir string, limit int64) error {
 	db, err := openExisting(dir)
@@ -205,4 +179,30 @@ func Expire(ctx context.Context, dir string, beforeMS int64) error {
 	cleanup.Close(db)
 
 	return err
+}
+
+func trim(ctx context.Context, db store.Execer, limit int64) error {
+	if limit <= 0 {
+		limit = DefaultLimit
+	}
+	// Expiry by timestamp can leave gaps between insertion IDs. Locate the
+	// first retained row by count, keeping the IDs used as page cursors.
+	_, err := db.ExecContext(ctx, `DELETE FROM dns_queries WHERE id < (
+		SELECT id FROM dns_queries ORDER BY id
+		LIMIT 1 OFFSET max(0, (SELECT count(*) FROM dns_queries) - ?)
+	)`, limit)
+
+	return err
+}
+
+func openExisting(dir string) (*sql.DB, error) {
+	if _, err := os.Stat(filepath.Join(dir, filename)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+
+		return nil, err
+	}
+
+	return Open(dir)
 }

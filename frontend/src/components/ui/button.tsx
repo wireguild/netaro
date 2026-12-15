@@ -55,7 +55,14 @@ function Button({
       data-slot="button"
       data-variant={variant}
       data-size={size}
-      className={cn(buttonVariants({ variant, size, className }))}
+      className={cn(
+        buttonVariants({ variant, size }),
+        "max-md:min-h-11 max-md:text-sm",
+        size?.startsWith("icon")
+          ? "max-md:min-w-11"
+          : "max-md:h-auto max-md:max-w-full max-md:wrap-anywhere max-md:whitespace-normal",
+        className
+      )}
       {...props}
     />
   )

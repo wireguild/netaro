@@ -184,6 +184,21 @@ func JobStored(storage store.Runtime, current string) data.Object {
 	return jobStored(storage, current, installjob.LogLines)
 }
 
+// RecoveryInstallerActiveStored reports whether a recovery installer is active.
+func RecoveryInstallerActiveStored(storage store.Runtime, current string) bool {
+	// A panel update can take a moment to start its installer and publish its PID.
+	job, _ := storage.Object(JobFile)
+	started := data.Number(job["started"])
+
+	return started > 0 && data.Now()-started < time.Minute.Seconds() && JobStored(storage, current)["state"] == installjob.Running
+}
+
+// ValidRepository reports whether repo has a supported repository name.
+func ValidRepository(repo string) bool {
+	owner, name, found := strings.Cut(repo, "/")
+	return found && owner != "" && name != "" && ascii.All(owner, repoNameByte) && ascii.All(name, repoNameByte)
+}
+
 func jobStored(storage store.Runtime, current string, readLog func(string) []string) data.Object {
 	const maxDisplayLines = 20
 
@@ -277,21 +292,6 @@ func jobExitState(code int) string {
 	}
 
 	return installjob.Failed
-}
-
-// RecoveryInstallerActiveStored reports whether a recovery installer is active.
-func RecoveryInstallerActiveStored(storage store.Runtime, current string) bool {
-	// A panel update can take a moment to start its installer and publish its PID.
-	job, _ := storage.Object(JobFile)
-	started := data.Number(job["started"])
-
-	return started > 0 && data.Now()-started < time.Minute.Seconds() && JobStored(storage, current)["state"] == installjob.Running
-}
-
-// ValidRepository reports whether repo has a supported repository name.
-func ValidRepository(repo string) bool {
-	owner, name, found := strings.Cut(repo, "/")
-	return found && owner != "" && name != "" && ascii.All(owner, repoNameByte) && ascii.All(name, repoNameByte)
 }
 
 func validReleaseVersion(version string) bool {

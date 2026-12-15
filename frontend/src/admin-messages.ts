@@ -1118,7 +1118,7 @@ export const adminMessages = {
   Оповещения: ["Alerts", "提醒"],
   Включены: ["Enabled", "已启用"],
   Выключены: ["Disabled", "已停用"],
-  "Управление ботом": ["Bot control", "机器人控制"],
+  "Панель в Telegram": ["Admin panel in Telegram", "Telegram 管理面板"],
   "Расписание копий": ["Backup schedule", "备份计划"],
   "Настроить Telegram": ["Configure Telegram", "配置 Telegram"],
   "Найти чат": ["Find chat", "查找聊天"],

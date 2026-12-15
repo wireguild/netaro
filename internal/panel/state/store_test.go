@@ -19,6 +19,7 @@ import (
 	"github.com/wireguild/netaro/internal/atomicfile"
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/panel/state"
 	"github.com/wireguild/netaro/internal/store"
 )
@@ -80,7 +81,7 @@ func TestStoreReloadPublishesOnlyValidState(t *testing.T) {
 		t.Errorf("revision after failed reload = %q, want after", got)
 	}
 	setRevision(t, store, "updated")
-	backup, err := data.Read(path + ".bak")
+	backup, err := datafile.Read(path + ".bak")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,57 +407,6 @@ func TestReloadRejectsWrongConfigurationTypesAndKeepsActiveRouting(t *testing.T)
 	}
 }
 
-func openStore(t *testing.T, dir string) *state.Store {
-	t.Helper()
-	store, err := state.Open(dir)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	return store
-}
-
-func setRevision(t *testing.T, store *state.Store, name string) {
-	t.Helper()
-	if err := store.Update(func(st data.Object) error {
-		data.Map(st["settings"])["revision"] = name
-		return nil
-	}); err != nil {
-		t.Fatalf("commit revision %q: %v", name, err)
-	}
-}
-
-func revision(store *state.Store) string {
-	return data.String(data.Map(store.Snapshot()["settings"])["revision"])
-}
-
-func readStateBytes(t *testing.T, file string) []byte {
-	t.Helper()
-	b, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatalf("read state: %v", err)
-	}
-	return b
-}
-
-func benchmarkStore(b *testing.B, count int) *state.Store {
-	b.Helper()
-	store, err := state.Open(b.TempDir())
-	if err != nil {
-		b.Fatal(err)
-	}
-	clients := make(data.Object, count)
-	for n := range count {
-		clients[fmt.Sprintf("client-%03d", n)] = data.Object{"outbound": "inherit", "rules_mode": "custom", "rules": []any{
-			data.Object{"id": "local", "outbound": "direct", "lists": []string{"local", "services"}, "enabled": true},
-			data.Object{"id": "video", "outbound": "exit1", "lists": []string{"video"}, "enabled": true},
-		}}
-	}
-	if err := store.Update(func(st data.Object) error { st["clients"] = clients; return nil }); err != nil {
-		b.Fatal(err)
-	}
-	return store
-}
-
 func BenchmarkSQLiteState(b *testing.B) {
 	db, err := store.Open(filepath.Join(b.TempDir(), "state.sqlite"))
 	if err != nil {
@@ -634,42 +584,9 @@ func TestConcurrentClientLimitsAfterSQLiteReload(t *testing.T) {
 	}
 }
 
-func sqliteWithLimits(b testing.TB) *sql.DB { return sqliteWithLimitCount(b, 1000) }
-
-func sqliteWithLimitCount(b testing.TB, count int) *sql.DB {
-	b.Helper()
-	db, err := store.Open(filepath.Join(b.TempDir(), "state.sqlite"))
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(func() { cleanup.Close(db) })
-	s, err := state.OpenSQLite(db)
-	if err != nil {
-		b.Fatal(err)
-	}
-	limits := make(data.Object, count)
-	for i := range count {
-		limits[fmt.Sprintf("client-%04d", i)] = data.Object{"quota": 10 << 30, "expires": 1800000000, "period": "month"}
-	}
-	if err := s.Update(func(st data.Object) error { st["limits"] = limits; return nil }); err != nil {
-		b.Fatal(err)
-	}
-	return db
-}
-
 func BenchmarkSQLiteOpenWithLimits(b *testing.B) { benchmarkSQLiteOpen(b, 1000) }
 
 func BenchmarkSQLiteOpenWithLimits10K(b *testing.B) { benchmarkSQLiteOpen(b, 10000) }
-
-func benchmarkSQLiteOpen(b *testing.B, count int) {
-	db := sqliteWithLimitCount(b, count)
-	b.ReportAllocs()
-	for b.Loop() {
-		if _, err := state.OpenSQLite(db); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
 
 func BenchmarkSQLiteStateWithLimits(b *testing.B) {
 	db := sqliteWithLimits(b)
@@ -1361,5 +1278,89 @@ func TestClientRoutesAndSharesFollowRevision(t *testing.T) {
 	}
 	if before.ClientShareToken("a") != "old" || s.Revision().ClientShareToken("a") != "new" || before.ClientShareToken("b") != "" {
 		t.Fatal("share lookup crossed revisions or clients")
+	}
+}
+
+func openStore(t *testing.T, dir string) *state.Store {
+	t.Helper()
+	store, err := state.Open(dir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	return store
+}
+
+func setRevision(t *testing.T, store *state.Store, name string) {
+	t.Helper()
+	if err := store.Update(func(st data.Object) error {
+		data.Map(st["settings"])["revision"] = name
+		return nil
+	}); err != nil {
+		t.Fatalf("commit revision %q: %v", name, err)
+	}
+}
+
+func revision(store *state.Store) string {
+	return data.String(data.Map(store.Snapshot()["settings"])["revision"])
+}
+
+func readStateBytes(t *testing.T, file string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	return b
+}
+
+func benchmarkStore(b *testing.B, count int) *state.Store {
+	b.Helper()
+	store, err := state.Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	clients := make(data.Object, count)
+	for n := range count {
+		clients[fmt.Sprintf("client-%03d", n)] = data.Object{"outbound": "inherit", "rules_mode": "custom", "rules": []any{
+			data.Object{"id": "local", "outbound": "direct", "lists": []string{"local", "services"}, "enabled": true},
+			data.Object{"id": "video", "outbound": "exit1", "lists": []string{"video"}, "enabled": true},
+		}}
+	}
+	if err := store.Update(func(st data.Object) error { st["clients"] = clients; return nil }); err != nil {
+		b.Fatal(err)
+	}
+	return store
+}
+
+func sqliteWithLimits(b testing.TB) *sql.DB { return sqliteWithLimitCount(b, 1000) }
+
+func sqliteWithLimitCount(b testing.TB, count int) *sql.DB {
+	b.Helper()
+	db, err := store.Open(filepath.Join(b.TempDir(), "state.sqlite"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { cleanup.Close(db) })
+	s, err := state.OpenSQLite(db)
+	if err != nil {
+		b.Fatal(err)
+	}
+	limits := make(data.Object, count)
+	for i := range count {
+		limits[fmt.Sprintf("client-%04d", i)] = data.Object{"quota": 10 << 30, "expires": 1800000000, "period": "month"}
+	}
+	if err := s.Update(func(st data.Object) error { st["limits"] = limits; return nil }); err != nil {
+		b.Fatal(err)
+	}
+	return db
+}
+
+func benchmarkSQLiteOpen(b *testing.B, count int) {
+	db := sqliteWithLimitCount(b, count)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := state.OpenSQLite(db); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

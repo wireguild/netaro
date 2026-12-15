@@ -15,10 +15,6 @@ type renewalTarget struct {
 	leaf         *x509.Certificate
 }
 
-func (t renewalTarget) equal(other renewalTarget) bool {
-	return t.server == other.server && t.host == other.host && t.leaf.Equal(other.leaf)
-}
-
 type renewalSchedule struct {
 	target  renewalTarget
 	window  renewalWindow
@@ -164,6 +160,10 @@ func (s *renewalSchedule) update(ctx context.Context, c *Manager) {
 			s.renewAt = window.start.Add(time.Duration(offset.Int64()))
 		}
 	}
+}
+
+func (t renewalTarget) equal(other renewalTarget) bool {
+	return t.server == other.server && t.host == other.host && t.leaf.Equal(other.leaf)
 }
 
 func expiryRenewalTime(leaf *x509.Certificate) time.Time {

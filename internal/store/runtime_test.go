@@ -9,24 +9,6 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 )
 
-func testRuntime(t *testing.T, sqlite bool) store.Runtime {
-	t.Helper()
-	r := store.Runtime{Dir: t.TempDir()}
-	if sqlite {
-		db, err := store.Open(filepath.Join(r.Dir, "state.sqlite"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if err := db.Close(); err != nil {
-				t.Errorf("close runtime database: %v", err)
-			}
-		})
-		r.DB = db
-	}
-	return r
-}
-
 func TestRuntimeRecordLifecycle(t *testing.T) {
 	for _, backend := range []string{"files", "sqlite"} {
 		t.Run(backend, func(t *testing.T) {
@@ -171,4 +153,22 @@ func TestRuntimePruneKeepsOnlySelectedMatches(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testRuntime(t *testing.T, sqlite bool) store.Runtime {
+	t.Helper()
+	r := store.Runtime{Dir: t.TempDir()}
+	if sqlite {
+		db, err := store.Open(filepath.Join(r.Dir, "state.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := db.Close(); err != nil {
+				t.Errorf("close runtime database: %v", err)
+			}
+		})
+		r.DB = db
+	}
+	return r
 }

@@ -240,10 +240,12 @@ func (p *Panel) reminder(event panelEvent, st data.Object, chat, lang string) ur
 		return nil
 	}
 
-	rows := [][]data.Object{{panelbot.Button(panelbot.Text(lang, "b_refresh", "Refresh"), "/my")}}
-	markup, _ := json.Marshal(data.Object{keyInlineKeyboard: rows})
+	fields := url.Values{keyChatID: {chat}, keyText: {text}}
+	if button := miniButton(p.shareBase(st), panelbot.Text(lang, "b_app", "Open Netaro")); button != nil {
+		fields.Set(keyReplyMarkup, launchMarkup(button))
+	}
 
-	return url.Values{keyChatID: {chat}, keyText: {text}, keyReplyMarkup: {string(markup)}}
+	return fields
 }
 
 func (p *Panel) observe(prev, next network) {
@@ -465,7 +467,7 @@ func (p *Panel) appendEvent(event panelEvent, recovery bool) {
 }
 
 func (p *Panel) loadEvents() (eventState, error) {
-	raw, err := p.readStoredBytes(eventsFile)
+	raw, err := p.documents().Read(eventsFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return eventState{}, nil
 	}
@@ -487,7 +489,7 @@ func (p *Panel) loadEvents() (eventState, error) {
 }
 
 func (p *Panel) writeEvents(log eventState) error {
-	err := p.writeStored(eventsFile, log)
+	err := p.documents().Write(eventsFile, log)
 	if err != nil {
 		slog.Warn("write event journal", slog.Any("error", err))
 	}
@@ -496,6 +498,31 @@ func (p *Panel) writeEvents(log eventState) error {
 }
 
 func (p *Panel) eventsPath() string { return filepath.Join(p.cfg.DataDir, eventsFile) }
+
+func (p *Panel) eventChats(event panelEvent, st, cfg data.Object, bot panelbot.Session, token, name string) map[string]url.Values {
+	chats := map[string]url.Values{}
+	if id := chatlink.ChatID(cfg[keyChatID]); id != "" && data.Map(cfg[keyEvents])[event.Kind] != false {
+		chats[id] = url.Values{keyChatID: {id}, keyText: {name + "\n" + event.Text}}
+	}
+
+	if event.Peer != "" && cfg[keyClients] != false && bot.TokenHash == botHash(token) {
+		shares := data.Map(st["shares"])
+		matches := func(link string) bool { return data.Map(shares[link])["pk"] == event.Peer }
+
+		for chat, share := range bot.Links {
+			if chats[chat] != nil || (!matches(share) && !slices.ContainsFunc(bot.OtherLinks[chat], matches)) {
+				continue
+			}
+
+			fields := p.reminder(event, st, chat, bot.Languages[chat])
+			if fields != nil {
+				chats[chat] = fields
+			}
+		}
+	}
+
+	return chats
+}
 
 func botReminderText(hint, lang string, enabled bool, limit, account data.Object, now float64) string {
 	exp, quota := data.Number(limit[keyExpires]), data.Number(limit[keyQuota])
@@ -526,26 +553,4 @@ func botReminderText(hint, lang string, enabled bool, limit, account data.Object
 	}
 
 	return ""
-}
-
-func (p *Panel) eventChats(event panelEvent, st, cfg data.Object, bot panelbot.Session, token, name string) map[string]url.Values {
-	chats := map[string]url.Values{}
-	if id := chatlink.ChatID(cfg[keyChatID]); id != "" && data.Map(cfg[keyEvents])[event.Kind] != false {
-		chats[id] = url.Values{keyChatID: {id}, keyText: {name + "\n" + event.Text}}
-	}
-
-	if event.Peer != "" && cfg[keyClients] != false && bot.TokenHash == botHash(token) {
-		for chat, share := range bot.Links {
-			if chats[chat] != nil || data.Map(data.Map(st["shares"])[share])["pk"] != event.Peer {
-				continue
-			}
-
-			fields := p.reminder(event, st, chat, bot.Languages[chat])
-			if fields != nil {
-				chats[chat] = fields
-			}
-		}
-	}
-
-	return chats
 }

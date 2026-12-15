@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	telegramUpdateTypes = `["message","callback_query","channel_post"]`
+	telegramUpdateTypes = `["message","channel_post"]`
 
 	telegramUpdatePage = 100
 )

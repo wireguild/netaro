@@ -15,6 +15,15 @@ type Relay struct {
 	local, remote net.Conn
 }
 
+// Endpoint returns the relay's local UDP address.
+func (r *Relay) Endpoint() string { return r.local.LocalAddr().String() }
+
+// Start begins forwarding datagrams with the given WARP reserved bytes.
+func (r *Relay) Start(reserved [3]byte) {
+	go forwardWarp(r.local, r.remote, reserved)
+	go forwardWarp(r.remote, r.local, [3]byte{})
+}
+
 // Close closes the relay sockets and shuts down forwarding.
 func (r *Relay) Close() {
 	if r != nil {
@@ -60,13 +69,4 @@ func forwardWarp(src, dst net.Conn, reserved [3]byte) {
 			return
 		}
 	}
-}
-
-// Endpoint returns the relay's local UDP address.
-func (r *Relay) Endpoint() string { return r.local.LocalAddr().String() }
-
-// Start begins forwarding datagrams with the given WARP reserved bytes.
-func (r *Relay) Start(reserved [3]byte) {
-	go forwardWarp(r.local, r.remote, reserved)
-	go forwardWarp(r.remote, r.local, [3]byte{})
 }

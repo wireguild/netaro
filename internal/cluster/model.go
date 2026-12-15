@@ -36,6 +36,8 @@ const (
 	onlineFor         = pollMaxHold + 8*time.Second
 )
 
+const maxResultStatusCode = 599
+
 // Errors returned during node enrollment and cluster operations.
 var (
 	ErrUnknownNode = errors.New("unknown or revoked node")
@@ -82,20 +84,21 @@ type control struct {
 
 // Action describes a request for a node to execute.
 type Action struct {
-	RevokeProfile string          `json:"revoke_profile,omitempty"`
-	Method        string          `json:"method"`
-	Path          string          `json:"path,omitempty"`
-	Command       web.NodeCommand `json:"command,omitzero"`
-	Query         string          `json:"query,omitempty"`
-	Body          json.RawMessage `json:"body,omitempty"`
-	IfMatch       string          `json:"if_match,omitempty"`
-	IfNoneMatch   string          `json:"if_none_match,omitempty"`
-	Session       string          `json:"session,omitempty"`
-	KeyScope      string          `json:"key_scope,omitempty"`
-	RequestKey    string          `json:"request_key,omitempty"`
-	Host          string          `json:"host,omitempty"`
-	ShareBase     string          `json:"share_base,omitempty"`
-	ContentType   *string         `json:"content_type,omitempty"`
+	RevokeProfile    string          `json:"revoke_profile,omitempty"`
+	Method           string          `json:"method"`
+	Path             string          `json:"path,omitempty"`
+	Command          web.NodeCommand `json:"command,omitzero"`
+	Query            string          `json:"query,omitempty"`
+	Body             json.RawMessage `json:"body,omitempty"`
+	IfMatch          string          `json:"if_match,omitempty"`
+	IfNoneMatch      string          `json:"if_none_match,omitempty"`
+	Session          string          `json:"session,omitempty"`
+	KeyScope         string          `json:"key_scope,omitempty"`
+	RequestKey       string          `json:"request_key,omitempty"`
+	Host             string          `json:"host,omitempty"`
+	ShareBase        string          `json:"share_base,omitempty"`
+	TelegramInitData string          `json:"telegram_init_data,omitempty"`
+	ContentType      *string         `json:"content_type,omitempty"`
 }
 
 // Operation tracks an action from scheduling through completion.
@@ -113,8 +116,6 @@ type Operation struct {
 	PanelOperationID string    `json:"panel_operation_id,omitempty"`
 	Dispatched       bool      `json:"dispatched,omitempty"`
 }
-
-const maxResultStatusCode = 599
 
 // Result contains the response to a node action.
 type Result struct {

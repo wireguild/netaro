@@ -677,19 +677,19 @@ export const networkMessages = {
     "Allow a direct connection if the exit fails",
     "出口故障时允许直连",
   ],
-  "Команды бота": ["Bot commands", "机器人命令"],
-  "Управление шлюзом в боте": [
-    "Manage the gateway via the bot",
-    "通过机器人管理网关",
+  "Telegram WebApp": ["Telegram WebApp", "Telegram WebApp"],
+  "Открывать панель администратора в Telegram": [
+    "Open the admin panel in Telegram",
+    "在 Telegram 中打开管理面板",
   ],
   "ID личного чата администратора": ["Admin private chat ID", "管理员私聊 ID"],
   "Оставьте поле пустым, если для уведомлений уже используется личный чат.": [
     "Leave blank if notifications already go to a private chat.",
     "如果通知已发送至私聊，请留空。",
   ],
-  "Выдача клиентских профилей в боте": [
-    "Issue client profiles via the bot",
-    "通过机器人分发客户端配置",
+  "Клиентский кабинет в Telegram": [
+    "Client portal in Telegram",
+    "Telegram 客户端门户",
   ],
   "Категории уведомлений": ["Notification categories", "通知类别"],
   "Расписание резервных копий": ["Backup schedule", "备份计划"],

@@ -72,6 +72,12 @@ func (m *Master) readFinite(ctx context.Context, reads *web.ViewCache[*Result], 
 
 	key := node + "/" + action.Host + "/" + action.Endpoint() + "?" + action.Query
 
+	// The Mini App URL is shared by all clients on this gateway. Only
+	// coalesce requests carrying the same signed Telegram launch data.
+	if action.TelegramInitData != "" {
+		key += "/telegram/" + tokenDigest(action.TelegramInitData)
+	}
+
 	return reads.Read(ctx, key, 0, false, func(ctx context.Context, _ *Result) (*Result, error) {
 		job, err := m.Schedule(ctx, node, action)
 		if err != nil {

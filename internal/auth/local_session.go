@@ -17,6 +17,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/filelock"
 )
 
@@ -50,35 +51,6 @@ func (a *Service) localGeneration(password string) string {
 
 func (a *Service) readLocalSessions() (localSessionState, error) {
 	return a.decodeLocalSessions(false)
-}
-
-// matchesFile checks the entire file, including EOF, without allocating a
-// second copy on a cache hit. A mismatch falls back to a fresh full read.
-func (s *localSessionSnapshot) matchesFile(path string) (bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
-	defer cleanup.Close(f)
-
-	remaining := s.raw
-
-	var buf [4096]byte
-	for {
-		n, err := f.Read(buf[:])
-		if err != nil && err != io.EOF {
-			return false, err
-		}
-
-		if n > len(remaining) || !bytes.Equal(buf[:n], remaining[:n]) {
-			return false, nil
-		}
-
-		remaining = remaining[n:]
-		if err == io.EOF {
-			return len(remaining) == 0, nil
-		}
-	}
 }
 
 // Only read-only lookups may share the decoded map. Always reread the file
@@ -123,7 +95,7 @@ func (a *Service) decodeLocalSessions(readOnly bool) (localSessionState, error) 
 }
 
 func (a *Service) writeLocalSessions(sessions localSessionState) error {
-	return data.Write(filepath.Join(a.dir, boundSessionsFile), sessions)
+	return datafile.Write(filepath.Join(a.dir, boundSessionsFile), sessions)
 }
 
 func (a *Service) lockLocalSessions(ctx context.Context) (*os.File, error) {
@@ -250,4 +222,33 @@ func (a *Service) commitLocalSession(ctx context.Context, password, totp data.Ob
 	sessions.Tokens[sessionDigest(value)] = localSession{Expires: now.Add(ttl), Key: key, Client: client}
 
 	return a.writeLocalSessions(sessions)
+}
+
+// matchesFile checks the entire file, including EOF, without allocating a
+// second copy on a cache hit. A mismatch falls back to a fresh full read.
+func (s *localSessionSnapshot) matchesFile(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer cleanup.Close(f)
+
+	remaining := s.raw
+
+	var buf [4096]byte
+	for {
+		n, err := f.Read(buf[:])
+		if err != nil && err != io.EOF {
+			return false, err
+		}
+
+		if n > len(remaining) || !bytes.Equal(buf[:n], remaining[:n]) {
+			return false, nil
+		}
+
+		remaining = remaining[n:]
+		if err == io.EOF {
+			return len(remaining) == 0, nil
+		}
+	}
 }

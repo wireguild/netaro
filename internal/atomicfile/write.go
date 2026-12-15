@@ -31,16 +31,16 @@ func SyncParent(path string) error {
 	return errors.Join(parent.Sync(), parent.Close())
 }
 
+// WriteStream publishes a file only after write has completed successfully.
+func WriteStream(path string, mode os.FileMode, write func(io.Writer) error) error {
+	return publishStream(path, mode, os.Rename, false, write)
+}
+
 func atomicFile(path string, contents []byte, mode os.FileMode, publish func(string, string) error, requireDirSync bool) error {
 	return publishStream(path, mode, publish, requireDirSync, func(w io.Writer) error {
 		_, err := w.Write(contents)
 		return err
 	})
-}
-
-// WriteStream publishes a file only after write has completed successfully.
-func WriteStream(path string, mode os.FileMode, write func(io.Writer) error) error {
-	return publishStream(path, mode, os.Rename, false, write)
 }
 
 func publishStream(path string, mode os.FileMode, publish func(string, string) error, requireDirSync bool, write func(io.Writer) error) error {

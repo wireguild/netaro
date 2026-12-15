@@ -46,6 +46,11 @@ type result struct {
 	TCPMarks map[uint32]bool `json:"tcp_marks,omitempty"`
 }
 
+type update struct {
+	kind  uint16
+	attrs []byte
+}
+
 // Run reads a routing change and updates conntrack in the process's current network namespace.
 func Run(input io.Reader, output io.Writer) error {
 	var change Request
@@ -148,11 +153,6 @@ func apply(p policy, tcpMarks, keepTCP bool) (stats result, err error) {
 	err = applyUpdates(fd, buffer, updates, &stats)
 
 	return stats, err
-}
-
-type update struct {
-	kind  uint16
-	attrs []byte
 }
 
 func applyUpdates(fd int, buffer []byte, updates []update, stats *result) error {

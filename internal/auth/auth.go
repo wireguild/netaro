@@ -342,16 +342,6 @@ func (a *Service) totpRequired(action Action) bool {
 	return action == DisableTOTP && a.Access().RequireTOTP
 }
 
-func initialPassword(dir, password string) (string, error) {
-	if password != "" {
-		return password, nil
-	}
-
-	return readSecret(dir, "panel_password", func() string {
-		return base64.RawURLEncoding.EncodeToString(data.Random(12))
-	})
-}
-
 func (a *Service) verifyLoginCredentials(ctx context.Context, request LoginRequest) (data.Object, data.Object, credentialChange, error) {
 	if err := a.checkLimits(ctx, request.Remote, false); err != nil {
 		return nil, nil, credentialChange{}, err
@@ -402,6 +392,25 @@ func (a *Service) verifyLoginCredentials(ctx context.Context, request LoginReque
 	return credentials, totp, update, nil
 }
 
+func (a *Service) logout(ctx context.Context, request ChangeRequest) (ChangeResult, error) {
+	err := a.revokeSession(ctx, request.Session)
+	if err == nil {
+		a.Audit(SecurityEvent{Kind: "logout", IP: request.Remote})
+	}
+
+	return ChangeResult{SetSession: true}, err
+}
+
+func initialPassword(dir, password string) (string, error) {
+	if password != "" {
+		return password, nil
+	}
+
+	return readSecret(dir, "panel_password", func() string {
+		return base64.RawURLEncoding.EncodeToString(data.Random(12))
+	})
+}
+
 func ipKeys(remote string) []string {
 	host, _, err := net.SplitHostPort(remote)
 	if err != nil {
@@ -435,12 +444,3 @@ func validPasswordLength(password string) bool {
 }
 
 func base32Raw() *base32.Encoding { return base32.StdEncoding.WithPadding(base32.NoPadding) }
-
-func (a *Service) logout(ctx context.Context, request ChangeRequest) (ChangeResult, error) {
-	err := a.revokeSession(ctx, request.Session)
-	if err == nil {
-		a.Audit(SecurityEvent{Kind: "logout", IP: request.Remote})
-	}
-
-	return ChangeResult{SetSession: true}, err
-}

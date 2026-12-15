@@ -1,3 +1,4 @@
+import { useIsMobile } from "./hooks/use-mobile"
 import { RollbackCountdown } from "./rollback-countdown"
 import {
   Accordion,
@@ -30,7 +31,7 @@ import { Switch } from "@/components/ui/switch"
 import { Templates } from "./protection-templates"
 import { AccessPanel } from "./access-panel"
 import { labels } from "./security-kinds"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import {
   Shield,
@@ -147,6 +148,21 @@ export function Protection({ tools }: { tools: PageTools }) {
     </Resource>
   )
 }
+function RuleValue({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <TableCell className="max-lg:flex max-lg:flex-wrap max-lg:justify-between max-lg:gap-x-2">
+      <span className="text-muted-foreground lg:hidden">{label}</span>
+      <span>{children}</span>
+    </TableCell>
+  )
+}
+
 function Editor({
   tools,
   data,
@@ -158,6 +174,7 @@ function Editor({
   status?: RecordData
   reload: () => void
 }) {
+  const mobile = useIsMobile()
   const trial = !!data.trial
   const [p, set] = useState(() =>
     draftPolicy((data.trial ?? data.policy) as Policy)
@@ -678,7 +695,11 @@ function Editor({
                   ),
                 ],
               ])}
-              <ButtonGroup aria-label={tr("Уровни защиты")}>
+              <ButtonGroup
+                aria-label={tr("Уровни защиты")}
+                orientation={mobile ? "vertical" : "horizontal"}
+                className="max-md:w-full"
+              >
                 {[tr("Базовая"), tr("Рекомендуемая"), tr("Строгая")].map(
                   (label, i) => (
                     <Button
@@ -745,9 +766,9 @@ function Editor({
             <div className="min-w-0 rounded-md border">
               <Table
                 aria-label={tr("Входящие подключения")}
-                className="min-w-[45rem]"
+                className="max-lg:block max-lg:text-sm lg:min-w-[45rem] max-lg:[&_tbody]:block max-lg:[&_td]:min-w-0 max-lg:[&_td]:p-0 max-lg:[&_td]:wrap-anywhere max-lg:[&_td]:whitespace-normal max-lg:[&_td:empty]:hidden max-lg:[&_tfoot]:block max-lg:[&_tr]:grid max-lg:[&_tr]:grid-cols-1 max-lg:[&_tr]:gap-2 max-lg:[&_tr]:p-3"
               >
-                <TableHeader className="bg-muted/50">
+                <TableHeader className="bg-muted/50 max-lg:sr-only">
                   <TableRow>
                     <TableHead scope="col" className="w-18">
                       <span className="sr-only">{tr("Порядок")}</span>
@@ -786,37 +807,41 @@ function Editor({
                     </TableCell>
                   </TableRow>
                   {vpnPort !== undefined && (
-                    <TableRow>
-                      <TableCell>
+                    <TableRow className="max-lg:relative">
+                      <TableCell className="max-lg:absolute max-lg:top-4 max-lg:right-3">
                         <LockKeyhole
                           className="size-4 text-muted-foreground"
                           aria-hidden="true"
                         />
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-lg:pe-6!">
                         <div className="font-medium">AmneziaWG</div>
                         <div className="font-mono text-muted-foreground">
                           {vpnPort}/UDP
                         </div>
                       </TableCell>
-                      <TableCell>
+                      <RuleValue label={tr("Источник")}>
                         {p.Enabled && p.DenyVPN?.length
                           ? tr("С ограничениями по IP")
                           : tr("Любой IP-адрес")}
-                      </TableCell>
-                      <TableCell>{tr("Разрешить")}</TableCell>
-                      <TableCell>{tr("Без срока")}</TableCell>
+                      </RuleValue>
+                      <RuleValue label={tr("Действие")}>
+                        {tr("Разрешить")}
+                      </RuleValue>
+                      <RuleValue label={tr("Срок")}>
+                        {tr("Без срока")}
+                      </RuleValue>
                       <TableCell />
                     </TableRow>
                   )}
-                  <TableRow>
-                    <TableCell>
+                  <TableRow className="max-lg:relative">
+                    <TableCell className="max-lg:absolute max-lg:top-4 max-lg:right-3">
                       <LockKeyhole
                         className="size-4 text-muted-foreground"
                         aria-hidden="true"
                       />
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="max-lg:pe-6!">
                       <div className="flex items-center gap-1">
                         <span className="font-medium">
                           {tr("Автоблокировка SSH")}
@@ -832,18 +857,20 @@ function Editor({
                         {p.SSHPort}/TCP
                       </div>
                     </TableCell>
-                    <TableCell className="text-muted-foreground">
+                    <RuleValue label={tr("Источник")}>
                       {tr("IP из списка блокировок")}
-                    </TableCell>
-                    <TableCell>{tr("Блокировать")}</TableCell>
-                    <TableCell>
+                    </RuleValue>
+                    <RuleValue label={tr("Действие")}>
+                      {tr("Блокировать")}
+                    </RuleValue>
+                    <RuleValue label={tr("Срок")}>
                       <span
                         className="tabular-nums"
                         title={tr("Базовый срок блокировки — {0}", banDuration)}
                       >
                         {banDuration}
                       </span>
-                    </TableCell>
+                    </RuleValue>
                     <TableCell>
                       <div className="flex items-center justify-end gap-2">
                         <Switch
@@ -866,14 +893,14 @@ function Editor({
                       </div>
                     </TableCell>
                   </TableRow>
-                  <TableRow>
-                    <TableCell>
+                  <TableRow className="max-lg:relative">
+                    <TableCell className="max-lg:absolute max-lg:top-4 max-lg:right-3">
                       <LockKeyhole
                         className="size-4 text-muted-foreground"
                         aria-hidden="true"
                       />
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="max-lg:pe-6!">
                       <div className="flex items-center gap-1">
                         <span className="font-medium">
                           {tr("SSH и панель")}
@@ -888,11 +915,13 @@ function Editor({
                         />
                       </div>
                     </TableCell>
-                    <TableCell className="text-muted-foreground">—</TableCell>
-                    <TableCell>{tr("Только через VPN")}</TableCell>
-                    <TableCell>{tr("Без срока")}</TableCell>
+                    <RuleValue label={tr("Источник")}>—</RuleValue>
+                    <RuleValue label={tr("Действие")}>
+                      {tr("Только через VPN")}
+                    </RuleValue>
+                    <RuleValue label={tr("Срок")}>{tr("Без срока")}</RuleValue>
                     <TableCell>
-                      <div className="flex items-center justify-end pe-8">
+                      <div className="flex items-center justify-end lg:pe-8">
                         <Switch
                           aria-label={tr(
                             "Управление SSH и панелью только через VPN"
@@ -918,7 +947,7 @@ function Editor({
                 <TableBody>
                   <TableRow className="bg-muted/25">
                     <TableCell colSpan={6}>
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <h3 className="font-medium">
                           {tr("Пользовательские правила")}
                         </h3>
@@ -1092,10 +1121,10 @@ function Editor({
                           </div>
                         </TableCell>
                         <TableCell>
-                          <div className="grid w-56 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-2">
+                          <div className="grid w-full grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-2 lg:w-56">
                             <Field>
                               <FieldLabel
-                                className="sr-only"
+                                className="lg:sr-only"
                                 htmlFor={`protection-protocol-${r.draftID}`}
                               >
                                 {tr("Протокол")}
@@ -1116,7 +1145,7 @@ function Editor({
                             </Field>
                             <Field>
                               <FieldLabel
-                                className="sr-only"
+                                className="lg:sr-only"
                                 htmlFor={`protection-port-${r.draftID}`}
                               >
                                 {tr("Порт")}
@@ -1145,7 +1174,7 @@ function Editor({
                         <TableCell>
                           <Field>
                             <FieldLabel
-                              className="sr-only"
+                              className="lg:sr-only"
                               htmlFor={`protection-source-${r.draftID}`}
                             >
                               {tr("Источник")}
@@ -1160,9 +1189,10 @@ function Editor({
                               }
                             />
                           </Field>
-                          <div className="mt-1 flex min-w-64 gap-1">
+                          <div className="mt-2 grid min-w-0 gap-2 sm:grid-cols-[auto_minmax(0,1fr)] lg:mt-1 lg:min-w-64 lg:gap-1">
                             <Picker
                               aria-label={tr("Семейство IP")}
+                              className="max-sm:w-full"
                               value={r.Family ?? ""}
                               onValueChange={(Family) =>
                                 patchRule(i, { Family })
@@ -1188,7 +1218,7 @@ function Editor({
                         <TableCell>
                           <Field>
                             <FieldLabel
-                              className="sr-only"
+                              className="lg:sr-only"
                               htmlFor={`protection-action-${r.draftID}`}
                             >
                               {tr("Действие")}
@@ -1213,7 +1243,7 @@ function Editor({
                         <TableCell>
                           <Field>
                             <FieldLabel
-                              className="sr-only"
+                              className="lg:sr-only"
                               htmlFor={`protection-duration-${r.draftID}`}
                             >
                               {tr("Срок")}
@@ -1283,7 +1313,9 @@ function Editor({
                 </TableBody>
                 <TableFooter>
                   <TableRow>
-                    <TableCell className="text-muted-foreground">*</TableCell>
+                    <TableCell className="text-muted-foreground max-lg:hidden">
+                      *
+                    </TableCell>
                     <TableCell colSpan={2}>
                       <div className="flex flex-wrap items-center gap-1">
                         <FieldLabel htmlFor="protection-inbound-default">

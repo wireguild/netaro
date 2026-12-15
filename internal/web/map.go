@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/networkmap"
 	"github.com/wireguild/netaro/internal/web/encoding"
 	"github.com/wireguild/netaro/internal/web/etag"
@@ -160,8 +161,8 @@ func NewMapSnapshot(topology MapTopology, samples []MapRouterSample, month strin
 			return nil, err
 		}
 
-		var fields mapFields
-		if err := json.Unmarshal(raw, &fields); err != nil {
+		fields, err := data.DecodeFloatObjectBytes(raw)
+		if err != nil {
 			return nil, err
 		}
 
@@ -226,7 +227,7 @@ func (h *MapFeed) Serve(w http.ResponseWriter, r *http.Request, streams *ViewStr
 				return StreamEvent{}, err
 			}
 
-			h.remember(scope, snapshot)
+			h.remember(scope, snapshot, "", "")
 
 			if last != nil && last.cursor == snapshot.cursor {
 				return StreamEvent{}, nil
@@ -275,14 +276,13 @@ func (h *MapFeed) Serve(w http.ResponseWriter, r *http.Request, streams *ViewStr
 	}
 
 	if !update {
-		h.remember(scope, snapshot)
+		h.remember(scope, snapshot, "", "")
 		writeMapJSON(w, r, snapshot.payload, snapshot.revision, h.compress)
 
 		return
 	}
 
-	base := h.sample(scope, since, after)
-	h.remember(scope, snapshot)
+	base := h.remember(scope, snapshot, since, after)
 
 	var topology *MapTopology
 	if since != snapshot.revision {
@@ -322,15 +322,35 @@ func (h *MapFeed) compress(payload json.RawMessage, revision string) ([]byte, st
 	return load()
 }
 
-func (h *MapFeed) remember(scope string, snapshot *MapSnapshot) {
+// Resolve the requested base before inserting the new sample, which may evict it.
+func (h *MapFeed) remember(scope string, snapshot *MapSnapshot, revision, cursor string) *MapSnapshot {
 	const maxRevisions, maxSamples = 16, 32
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	found := slices.ContainsFunc(h.samples, func(entry mapSampleEntry) bool {
-		return entry.scope == scope && entry.snapshot.cursor == snapshot.cursor
-	})
+	var base *MapSnapshot
+
+	found := false
+
+	for _, entry := range slices.Backward(h.samples) {
+		if entry.scope != scope {
+			continue
+		}
+
+		if entry.snapshot.cursor == snapshot.cursor {
+			found = true
+		}
+
+		if cursor != "" && entry.snapshot.cursor == cursor && entry.snapshot.revision == revision {
+			base = entry.snapshot
+		}
+
+		if found && (cursor == "" || base != nil) {
+			break
+		}
+	}
+
 	if !found {
 		if len(h.samples) == maxSamples {
 			copy(h.samples, h.samples[1:])
@@ -342,7 +362,7 @@ func (h *MapFeed) remember(scope string, snapshot *MapSnapshot) {
 
 	for _, entry := range h.snapshots {
 		if entry.scope == scope && entry.revision == snapshot.revision {
-			return
+			return base
 		}
 	}
 
@@ -354,6 +374,8 @@ func (h *MapFeed) remember(scope string, snapshot *MapSnapshot) {
 	} else {
 		h.snapshots = append(h.snapshots, entry)
 	}
+
+	return base
 }
 
 func (h *MapFeed) find(scope, revision string) *MapTopology {
@@ -369,21 +391,65 @@ func (h *MapFeed) find(scope, revision string) *MapTopology {
 	return nil
 }
 
-func (h *MapFeed) sample(scope, revision, cursor string) *MapSnapshot {
-	if cursor == "" {
-		return nil
+func (h *MapFeed) updateJSON(snapshot *MapSnapshot, previous *MapTopology, since string, base *MapSnapshot) (json.RawMessage, string, error) {
+	if since == snapshot.revision && base != nil && base.cursor == snapshot.cursor {
+		// Serve has resolved the cursor in the caller's scope. Requests for
+		// this same snapshot can reuse the complete frame and its ETag.
+		cached := &snapshot.currentUpdate
+		cached.once.Do(func() {
+			cached.wire, cached.tag, cached.err = snapshot.encodeUpdate(nil, since, snapshot)
+		})
+
+		return cached.wire, cached.tag, cached.err
 	}
 
+	// Both cursors include the topology revision, month and sample hashes.
+	// Only reuse a frame after resolving the base within the caller's scope.
+	if base == nil || since != snapshot.revision {
+		return snapshot.encodeUpdate(previous, since, base)
+	}
+
+	if frame, ok := h.cachedFrame(base.cursor, snapshot.cursor); ok {
+		return frame.wire, frame.tag, nil
+	}
+
+	wire, tag, err := snapshot.encodeUpdate(previous, since, base)
+	// Cap retained payloads at 256 KiB per feed. Never hold the history
+	// lock while computing a delta or serializing it.
+	const maxCachedFrameBytes = 16 << 10
+	if err == nil && cap(wire) <= maxCachedFrameBytes {
+		h.rememberFrame(mapFrame{from: base.cursor, to: snapshot.cursor, wire: wire, tag: tag})
+	}
+
+	return wire, tag, err
+}
+
+func (h *MapFeed) cachedFrame(from, to string) (mapFrame, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	for _, entry := range h.samples {
-		if entry.scope == scope && entry.snapshot.revision == revision && entry.snapshot.cursor == cursor {
-			return entry.snapshot
+	for _, frame := range h.frames {
+		if frame.from == from && frame.to == to && frame.wire != nil {
+			return frame, true
 		}
 	}
 
-	return nil
+	return mapFrame{}, false
+}
+
+func (h *MapFeed) rememberFrame(frame mapFrame) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	// Concurrent misses must not evict other cursors with duplicate frames.
+	for _, old := range h.frames {
+		if old.from == frame.from && old.to == frame.to {
+			return
+		}
+	}
+
+	h.frames[h.nextFrame] = frame
+	h.nextFrame = (h.nextFrame + 1) % len(h.frames)
 }
 
 // Routers exposes the immutable topology of an observation.
@@ -519,67 +585,6 @@ func (snapshot *MapSnapshot) buildStatsDelta(previous *MapSnapshot) (mapStatsDel
 	return mapStatsDelta{stats: delta}, nil
 }
 
-func (h *MapFeed) updateJSON(snapshot *MapSnapshot, previous *MapTopology, since string, base *MapSnapshot) (json.RawMessage, string, error) {
-	if since == snapshot.revision && base != nil && base.cursor == snapshot.cursor {
-		// Serve has resolved the cursor in the caller's scope. Requests for
-		// this same snapshot can reuse the complete frame and its ETag.
-		cached := &snapshot.currentUpdate
-		cached.once.Do(func() {
-			cached.wire, cached.tag, cached.err = snapshot.encodeUpdate(nil, since, snapshot)
-		})
-
-		return cached.wire, cached.tag, cached.err
-	}
-
-	// Both cursors include the topology revision, month and sample hashes.
-	// Only reuse a frame after resolving the base within the caller's scope.
-	if base == nil || since != snapshot.revision {
-		return snapshot.encodeUpdate(previous, since, base)
-	}
-
-	if frame, ok := h.cachedFrame(base.cursor, snapshot.cursor); ok {
-		return frame.wire, frame.tag, nil
-	}
-
-	wire, tag, err := snapshot.encodeUpdate(previous, since, base)
-	// Cap retained payloads at 256 KiB per feed. Never hold the history
-	// lock while computing a delta or serializing it.
-	const maxCachedFrameBytes = 16 << 10
-	if err == nil && cap(wire) <= maxCachedFrameBytes {
-		h.rememberFrame(mapFrame{from: base.cursor, to: snapshot.cursor, wire: wire, tag: tag})
-	}
-
-	return wire, tag, err
-}
-
-func (h *MapFeed) cachedFrame(from, to string) (mapFrame, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	for _, frame := range h.frames {
-		if frame.from == from && frame.to == to && frame.wire != nil {
-			return frame, true
-		}
-	}
-
-	return mapFrame{}, false
-}
-
-func (h *MapFeed) rememberFrame(frame mapFrame) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	// Concurrent misses must not evict other cursors with duplicate frames.
-	for _, old := range h.frames {
-		if old.from == frame.from && old.to == frame.to {
-			return
-		}
-	}
-
-	h.frames[h.nextFrame] = frame
-	h.nextFrame = (h.nextFrame + 1) % len(h.frames)
-}
-
 func (snapshot *MapSnapshot) encodeUpdate(previous *MapTopology, since string, base *MapSnapshot) (json.RawMessage, string, error) {
 	frame, err := snapshot.updates(previous, since, base)
 	if err != nil {
@@ -597,6 +602,15 @@ func (snapshot *MapSnapshot) encodeUpdate(previous *MapTopology, since string, b
 
 	return wire, mapHash(wire), nil
 }
+
+// MapJSON writes a map response for the given revision.
+func MapJSON(w http.ResponseWriter, r *http.Request, payload json.RawMessage, revision string) {
+	writeMapJSON(w, r, payload, revision, gzipMapPayload)
+}
+
+// A merge patch omits unchanged members and uses null to remove an existing
+// member. Full samples omit unavailable values so zero and absence stay distinct.
+type mapFields map[string]any
 
 func mapQuery(raw string, update, stream bool) (since, after string, err error) {
 	if raw == "" {
@@ -618,11 +632,6 @@ func mapQuery(raw string, update, stream bool) (since, after string, err error) 
 	}
 
 	return query.Get("since"), query.Get("after"), nil
-}
-
-// MapJSON writes a map response for the given revision.
-func MapJSON(w http.ResponseWriter, r *http.Request, payload json.RawMessage, revision string) {
-	writeMapJSON(w, r, payload, revision, gzipMapPayload)
 }
 
 func writeMapJSON(w http.ResponseWriter, r *http.Request, payload json.RawMessage, revision string,
@@ -683,10 +692,6 @@ func sameMapRouter(a, b MapRouter) bool {
 
 	return networkmap.SameShape(a.Shape, b.Shape)
 }
-
-// A merge patch omits unchanged members and uses null to remove an existing
-// member. Full samples omit unavailable values so zero and absence stay distinct.
-type mapFields map[string]any
 
 func mapFieldDelta(before, after mapFields) mapFields {
 	var changed mapFields

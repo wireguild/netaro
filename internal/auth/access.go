@@ -57,23 +57,6 @@ func (a *Service) SessionDuration() time.Duration {
 	return SessionTTL
 }
 
-func (c AccessPolicy) valid() bool {
-	if c.Minutes < 5 || c.Minutes > 240 || c.LoginFailures < 0 || c.LoginFailures > 100 || c.APIFailures < 0 || c.APIFailures > 500 || c.WindowSeconds < 30 || c.WindowSeconds > 86400 || c.BanSeconds < 30 || c.BanSeconds > 86400 || len(c.Allowed)+len(c.VPN) > 256 {
-		return false
-	}
-
-	for _, list := range [][]string{c.Allowed, c.VPN} {
-		for _, s := range list {
-			prefix, err := networkPrefix(s)
-			if err != nil || prefix != prefix.Masked() || prefix.Addr().Is4In6() || prefix.Bits() == 0 {
-				return false
-			}
-		}
-	}
-
-	return true
-}
-
 // SetAccess validates and saves the browser access policy if its revision is current.
 func (a *Service) SetAccess(c AccessPolicy, remote string) error {
 	a.mu.Lock()
@@ -243,6 +226,22 @@ func (a *Service) ConsumeApproval(session, scope string) bool {
 	return expiry.After(time.Now())
 }
 
+// RemoteIP returns the normalized IP address from an IP or host-port string. It returns an
+// empty string for invalid input.
+func RemoteIP(remote string) string {
+	addr, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		addr = remote
+	}
+
+	ip, err := netip.ParseAddr(addr)
+	if err != nil {
+		return ""
+	}
+
+	return ip.Unmap().WithZone("").String()
+}
+
 func (a *Service) initAccess() error {
 	c := AccessPolicy{Minutes: 240, WindowSeconds: 600, BanSeconds: 900, Revision: "initial"}
 
@@ -256,6 +255,23 @@ func (a *Service) initAccess() error {
 	a.access.grants = map[string]time.Time{}
 
 	return nil
+}
+
+func (c AccessPolicy) valid() bool {
+	if c.Minutes < 5 || c.Minutes > 240 || c.LoginFailures < 0 || c.LoginFailures > 100 || c.APIFailures < 0 || c.APIFailures > 500 || c.WindowSeconds < 30 || c.WindowSeconds > 86400 || c.BanSeconds < 30 || c.BanSeconds > 86400 || len(c.Allowed)+len(c.VPN) > 256 {
+		return false
+	}
+
+	for _, list := range [][]string{c.Allowed, c.VPN} {
+		for _, s := range list {
+			prefix, err := networkPrefix(s)
+			if err != nil || prefix != prefix.Masked() || prefix.Addr().Is4In6() || prefix.Bits() == 0 {
+				return false
+			}
+		}
+	}
+
+	return true
 }
 
 func (c AccessPolicy) permits(ip string) bool {
@@ -280,22 +296,6 @@ func (c AccessPolicy) permits(ip string) bool {
 	}
 
 	return false
-}
-
-// RemoteIP returns the normalized IP address from an IP or host-port string. It returns an
-// empty string for invalid input.
-func RemoteIP(remote string) string {
-	addr, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		addr = remote
-	}
-
-	ip, err := netip.ParseAddr(addr)
-	if err != nil {
-		return ""
-	}
-
-	return ip.Unmap().WithZone("").String()
 }
 
 func networkPrefix(s string) (netip.Prefix, error) {

@@ -296,59 +296,6 @@ func (e *Engine) setupTunnel(ctx context.Context, t *awg.Target, iface string, n
 	return nil
 }
 
-func (rt *tunnel) refreshEndpoint(ctx context.Context, t *awg.Target, iface string, config *exitconf.Config, up bool) {
-	if rt.resolved != nil {
-		select {
-		case endpoint := <-rt.resolved:
-			rt.resolved, rt.cancelLookup = nil, nil
-			if !up && endpoint != "" && endpoint != rt.endpoint {
-				var err error
-				if config.WarpReserved != nil {
-					err = rt.connectWarp(ctx, t, iface, config, endpoint)
-				} else {
-					_, err = t.Net(ctx, "", driverFor(config.Kind).tool, "set", iface, "peer", config.Tunnel.Peers[0].Key, "endpoint", endpoint)
-				}
-
-				if err == nil {
-					rt.endpoint = endpoint
-				}
-			}
-		default:
-			return
-		}
-	}
-
-	if up || time.Since(rt.started) < exitConnectingWindow || time.Since(rt.lastResolve) < exitResolveInterval {
-		return
-	}
-
-	host, port, err := net.SplitHostPort(config.Endpoint)
-	if err != nil {
-		return
-	}
-
-	if _, err := netip.ParseAddr(host); err == nil {
-		return
-	}
-
-	rt.lastResolve = time.Now()
-	lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
-	result := make(chan string, 1)
-
-	rt.resolved, rt.cancelLookup = result, cancel
-	go func() {
-		defer cancel()
-
-		ip, err := resolveExitHost(lookup, t, host)
-		if err != nil {
-			result <- ""
-			return
-		}
-
-		result <- net.JoinHostPort(ip, port)
-	}()
-}
-
 func (e *Engine) socksTunnel(ctx context.Context, t *awg.Target, iface string, number int, c *exitconf.Config, rt *tunnel, sourceMark int) error {
 	host, err := resolveExitHost(ctx, t, c.Host)
 	if err != nil {
@@ -497,27 +444,6 @@ func (e *Engine) socksHealth(ctx context.Context, t *awg.Target, rt *tunnel, con
 	return data.Bool(rt.lastHealth[probeOKField]), nil
 }
 
-func (rt *tunnel) observeSOCKS(result data.Object, failuresBeforeDown int) {
-	now := time.Now()
-
-	if data.Bool(result[probeOKField]) {
-		rt.socksFailures, rt.lastHealth = 0, result
-		rt.lastHealthAt = now
-
-		return
-	}
-
-	if rt.socksFailures < failuresBeforeDown {
-		rt.socksFailures++
-	}
-
-	rt.lastCheck = now
-	if rt.socksFailures >= failuresBeforeDown || !data.Bool(rt.lastHealth[probeOKField]) {
-		rt.lastHealth = result
-		rt.lastHealthAt = now
-	}
-}
-
 func prepareRoutes(ctx context.Context, t *awg.Target, e Exit) error {
 	families := []string{"-4"}
 	if e.Address6.IsValid() {
@@ -543,24 +469,6 @@ func prepareRoutes(ctx context.Context, t *awg.Target, e Exit) error {
 	}
 
 	return nil
-}
-
-func (t *tunnel) stop() {
-	t.warp.Close()
-
-	if t.cancelLookup != nil {
-		t.cancelLookup()
-	}
-
-	if t.cancelCheck != nil {
-		t.cancelCheck()
-	}
-
-	if t.dataHealth.cancel != nil {
-		t.dataHealth.cancel()
-	}
-
-	t.worker.stop()
 }
 
 func (e *Engine) checkHealth(ctx context.Context, t *awg.Target, rt *tunnel, iface string, config *exitconf.Config, sourceMark int, socks bool) (bool, error) {
@@ -591,6 +499,80 @@ func (e *Engine) checkHealth(ctx context.Context, t *awg.Target, rt *tunnel, ifa
 	rt.refreshEndpoint(ctx, t, iface, config, up)
 
 	return up, nil
+}
+
+func (rt *tunnel) refreshEndpoint(ctx context.Context, t *awg.Target, iface string, config *exitconf.Config, up bool) {
+	if rt.resolved != nil {
+		select {
+		case endpoint := <-rt.resolved:
+			rt.resolved, rt.cancelLookup = nil, nil
+			if !up && endpoint != "" && endpoint != rt.endpoint {
+				var err error
+				if config.WarpReserved != nil {
+					err = rt.connectWarp(ctx, t, iface, config, endpoint)
+				} else {
+					_, err = t.Net(ctx, "", driverFor(config.Kind).tool, "set", iface, "peer", config.Tunnel.Peers[0].Key, "endpoint", endpoint)
+				}
+
+				if err == nil {
+					rt.endpoint = endpoint
+				}
+			}
+		default:
+			return
+		}
+	}
+
+	if up || time.Since(rt.started) < exitConnectingWindow || time.Since(rt.lastResolve) < exitResolveInterval {
+		return
+	}
+
+	host, port, err := net.SplitHostPort(config.Endpoint)
+	if err != nil {
+		return
+	}
+
+	if _, err := netip.ParseAddr(host); err == nil {
+		return
+	}
+
+	rt.lastResolve = time.Now()
+	lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	result := make(chan string, 1)
+
+	rt.resolved, rt.cancelLookup = result, cancel
+	go func() {
+		defer cancel()
+
+		ip, err := resolveExitHost(lookup, t, host)
+		if err != nil {
+			result <- ""
+			return
+		}
+
+		result <- net.JoinHostPort(ip, port)
+	}()
+}
+
+func (rt *tunnel) observeSOCKS(result data.Object, failuresBeforeDown int) {
+	now := time.Now()
+
+	if data.Bool(result[probeOKField]) {
+		rt.socksFailures, rt.lastHealth = 0, result
+		rt.lastHealthAt = now
+
+		return
+	}
+
+	if rt.socksFailures < failuresBeforeDown {
+		rt.socksFailures++
+	}
+
+	rt.lastCheck = now
+	if rt.socksFailures >= failuresBeforeDown || !data.Bool(rt.lastHealth[probeOKField]) {
+		rt.lastHealth = result
+		rt.lastHealthAt = now
+	}
 }
 
 func (rt *tunnel) startUserspace(ctx context.Context, t *awg.Target, iface, kind string, configure func() error) error {
@@ -632,6 +614,24 @@ func (rt *tunnel) startUserspace(ctx context.Context, t *awg.Target, iface, kind
 	}
 
 	return configure()
+}
+
+func (t *tunnel) stop() {
+	t.warp.Close()
+
+	if t.cancelLookup != nil {
+		t.cancelLookup()
+	}
+
+	if t.cancelCheck != nil {
+		t.cancelCheck()
+	}
+
+	if t.dataHealth.cancel != nil {
+		t.dataHealth.cancel()
+	}
+
+	t.worker.stop()
 }
 
 func resolvedTunnelConfig(c *exitconf.Config, ip, port string) string {

@@ -13,6 +13,13 @@ import (
 
 const mapLeaseDuration = 2*pollMaxHold + 3*time.Second
 
+type agentMapLease struct {
+	target  string
+	token   string
+	epoch   uint64
+	expires time.Time
+}
+
 func (m *Master) requestMapSamples(node string) {
 	if m.mapFeed.Request(node, time.Now()) {
 		m.wakePolls(node)
@@ -26,13 +33,6 @@ func (m *Master) recordMapPublication(ctx context.Context, node string, epoch ui
 	}
 
 	return err
-}
-
-type agentMapLease struct {
-	target  string
-	token   string
-	epoch   uint64
-	expires time.Time
 }
 
 func (m *Master) observeMapHTTP(w http.ResponseWriter, r *http.Request) {

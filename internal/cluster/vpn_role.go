@@ -58,28 +58,6 @@ func ReservePromotion(ctx context.Context, db *sql.DB, dir string) (func(), erro
 	return reserveAgentTransition(ctx, dir)
 }
 
-func reserveAgentTransition(ctx context.Context, dir string) (func(), error) {
-	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
-	gate, err := filelock.Acquire(wait, filepath.Join(dir, promotionLock))
-
-	cancel()
-
-	if err != nil {
-		return nil, fmt.Errorf("reserve VPN agent transition: %w", err)
-	}
-
-	role, err := ReserveRole(ctx, dir)
-	if err != nil {
-		cleanup.Close(gate)
-		return nil, err
-	}
-
-	return func() {
-		cleanup.Close(role)
-		cleanup.Close(gate)
-	}, nil
-}
-
 // WatchVPNRole runs the outbound agent or local revocation worker for the current role.
 // An agent transition asks the watcher to cancel the agent before changing its state.
 func WatchVPNRole(ctx context.Context, db *sql.DB, dir, installationDir string, run func(context.Context, *Agent) error, revokeLocal func(context.Context) error) error {
@@ -120,6 +98,28 @@ func WatchVPNRole(ctx context.Context, db *sql.DB, dir, installationDir string, 
 	}
 
 	return nil
+}
+
+func reserveAgentTransition(ctx context.Context, dir string) (func(), error) {
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	gate, err := filelock.Acquire(wait, filepath.Join(dir, promotionLock))
+
+	cancel()
+
+	if err != nil {
+		return nil, fmt.Errorf("reserve VPN agent transition: %w", err)
+	}
+
+	role, err := ReserveRole(ctx, dir)
+	if err != nil {
+		cleanup.Close(gate)
+		return nil, err
+	}
+
+	return func() {
+		cleanup.Close(role)
+		cleanup.Close(gate)
+	}, nil
 }
 
 func runSlaveAgent(ctx context.Context, db *sql.DB, dir, installationDir string, tick <-chan time.Time, run func(context.Context, *Agent) error) error {

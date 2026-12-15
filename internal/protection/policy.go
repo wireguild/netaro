@@ -160,26 +160,44 @@ func (p Policy) Validate() error {
 	return p.validateAccess()
 }
 
-func validDestination(value string) bool {
-	ip, err := netip.ParseAddr(value)
-	return err == nil && ip.Zone() == "" && !ip.Is4In6() && ip.IsGlobalUnicast() && ip.String() == value
-}
+// ShadowedRule reports the first active rule hidden for its entire lifetime.
+// Check new submissions only so existing policies remain loadable.
+func (p Policy) ShadowedRule(now int64) (int, bool) {
+	for i, r := range p.Rules {
+		if r.Until != 0 && r.Until <= now {
+			continue
+		}
 
-func (r Rule) addressFamily() string {
-	if r.Family != "" {
-		return r.Family
+		tcp, udp := false, false
+
+		for _, prev := range p.Rules[:i] {
+			if prev.Destination != "" && prev.Destination != r.Destination || prev.addressFamily() != "" && prev.addressFamily() != r.addressFamily() {
+				continue
+			}
+
+			if prev.Port != r.Port || (prev.Until != 0 && (r.Until == 0 || prev.Until < r.Until)) {
+				continue
+			}
+
+			if prev.Source != "" && prev.Source != r.Source {
+				a, errA := prefix(prev.Source)
+				b, errB := prefix(r.Source)
+
+				if errA != nil || errB != nil || a.Bits() > b.Bits() || !a.Contains(b.Addr()) {
+					continue
+				}
+			}
+
+			tcp = tcp || prev.Protocol != protocolUDP
+			udp = udp || prev.Protocol != protocolTCP
+		}
+
+		if (tcp || r.Protocol == protocolUDP) && (udp || r.Protocol == protocolTCP) {
+			return i, true
+		}
 	}
 
-	if r.Destination != "" {
-		ip, _ := netip.ParseAddr(r.Destination)
-		return family(ip)
-	}
-
-	if src, err := prefix(r.Source); err == nil {
-		return family(src.Addr())
-	}
-
-	return ""
+	return 0, false
 }
 
 func (p Policy) validateRules() error {
@@ -222,6 +240,34 @@ func (p Policy) validateRules() error {
 	return nil
 }
 
+func (p Policy) trusted(ip netip.Addr) bool {
+	for _, s := range p.Trusted {
+		v, _ := prefix(s)
+		if v.Contains(ip) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (r Rule) addressFamily() string {
+	if r.Family != "" {
+		return r.Family
+	}
+
+	if r.Destination != "" {
+		ip, _ := netip.ParseAddr(r.Destination)
+		return family(ip)
+	}
+
+	if src, err := prefix(r.Source); err == nil {
+		return family(src.Addr())
+	}
+
+	return ""
+}
+
 func (r Rule) validateSource(trusted []string) error {
 	switch r.Source {
 	case "":
@@ -255,55 +301,9 @@ func (r Rule) validateSource(trusted []string) error {
 	return nil
 }
 
-// ShadowedRule reports the first active rule hidden for its entire lifetime.
-// Check new submissions only so existing policies remain loadable.
-func (p Policy) ShadowedRule(now int64) (int, bool) {
-	for i, r := range p.Rules {
-		if r.Until != 0 && r.Until <= now {
-			continue
-		}
-
-		tcp, udp := false, false
-
-		for _, prev := range p.Rules[:i] {
-			if prev.Destination != "" && prev.Destination != r.Destination || prev.addressFamily() != "" && prev.addressFamily() != r.addressFamily() {
-				continue
-			}
-
-			if prev.Port != r.Port || (prev.Until != 0 && (r.Until == 0 || prev.Until < r.Until)) {
-				continue
-			}
-
-			if prev.Source != "" && prev.Source != r.Source {
-				a, errA := prefix(prev.Source)
-				b, errB := prefix(r.Source)
-
-				if errA != nil || errB != nil || a.Bits() > b.Bits() || !a.Contains(b.Addr()) {
-					continue
-				}
-			}
-
-			tcp = tcp || prev.Protocol != protocolUDP
-			udp = udp || prev.Protocol != protocolTCP
-		}
-
-		if (tcp || r.Protocol == protocolUDP) && (udp || r.Protocol == protocolTCP) {
-			return i, true
-		}
-	}
-
-	return 0, false
-}
-
-func (p Policy) trusted(ip netip.Addr) bool {
-	for _, s := range p.Trusted {
-		v, _ := prefix(s)
-		if v.Contains(ip) {
-			return true
-		}
-	}
-
-	return false
+func validDestination(value string) bool {
+	ip, err := netip.ParseAddr(value)
+	return err == nil && ip.Zone() == "" && !ip.Is4In6() && ip.IsGlobalUnicast() && ip.String() == value
 }
 
 // Compile renders the host and VPN nftables tables for n at the given Unix time.

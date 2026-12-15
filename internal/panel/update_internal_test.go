@@ -19,6 +19,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/opstate"
 	"github.com/wireguild/netaro/internal/panel/operations"
 	"github.com/wireguild/netaro/internal/panel/update"
@@ -192,6 +193,64 @@ func TestStagedUpdateRejectsDifferentRelease(t *testing.T) {
 	}
 }
 
+func TestKernelResultIdentity(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "node.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close(db)
+	p := &Panel{cfg: Config{DataDir: dir}, db: db}
+	job := data.Object{"operationId": "first", "started": data.Now()}
+	log := filepath.Join(dir, kernelLogFile)
+	if err := p.saveEngine(data.Object{"job": job}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, []byte("exit=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.engineJob(); got[keyExit] != 1 {
+		t.Fatalf("first installer result = %v", got)
+	}
+	if err := os.WriteFile(log, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.engineJob(); got[keyExit] != 1 {
+		t.Fatalf("missing cached result = %v", got)
+	}
+	job["operationId"] = "second"
+	if err := p.saveEngine(data.Object{"job": job}); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.engineJob(); got[keyState] != "running" || got[keyExit] != nil {
+		t.Fatalf("second installer result = %v", got)
+	}
+}
+
+func TestKernelJobChangesDuringLogRead(t *testing.T) {
+	p := &Panel{cfg: Config{DataDir: t.TempDir()}}
+	started := data.Now()
+	save := func(id string) {
+		t.Helper()
+		if err := p.saveEngine(data.Object{"job": data.Object{"operationId": id, "started": started}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("previous")
+	changed := false
+	got := p.engineJobWithLog(func(string) []string {
+		if !changed {
+			changed = true
+			save("next")
+			return []string{"exit=1"}
+		}
+		return []string{"Starting"}
+	})
+	if got["operationId"] != "next" || got[keyState] != "running" || got[keyExit] != nil {
+		t.Fatalf("job changed during log read: %v", got)
+	}
+}
+
 func checkUpdateJob(t *testing.T, release string) {
 	t.Helper()
 	branch := "stable"
@@ -239,7 +298,7 @@ func checkUpdateJob(t *testing.T, release string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := data.Write(filepath.Join(runtimeDir, update.CheckFile), data.Object{"latest": "999.0.0", "repository": "fixture/netaro", "branch": branch, "release_tag": "v999.0.0"}); err != nil {
+	if err := datafile.Write(filepath.Join(runtimeDir, update.CheckFile), data.Object{"latest": "999.0.0", "repository": "fixture/netaro", "branch": branch, "release_tag": "v999.0.0"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.store.Update(func(st data.Object) error {
@@ -306,63 +365,5 @@ printf '%s\n' "${@: -5}" >"$NETARO_TEST_UPDATE_JOB/source"
 	}
 	if source, err := os.ReadFile(filepath.Join(dir, "job", "source")); err != nil || string(source) != "/opt/netaro\n/srv/netaro/data/runtime/update.log\nfixture/netaro\n"+branch+"\n127.0.0.1\n" {
 		t.Errorf("installer source = %q, err=%v", source, err)
-	}
-}
-
-func TestKernelResultIdentity(t *testing.T) {
-	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "node.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup.Close(db)
-	p := &Panel{cfg: Config{DataDir: dir}, db: db}
-	job := data.Object{"operationId": "first", "started": data.Now()}
-	log := filepath.Join(dir, kernelLogFile)
-	if err := p.saveEngine(data.Object{"job": job}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(log, []byte("exit=1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := p.engineJob(); got[keyExit] != 1 {
-		t.Fatalf("first installer result = %v", got)
-	}
-	if err := os.WriteFile(log, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := p.engineJob(); got[keyExit] != 1 {
-		t.Fatalf("missing cached result = %v", got)
-	}
-	job["operationId"] = "second"
-	if err := p.saveEngine(data.Object{"job": job}); err != nil {
-		t.Fatal(err)
-	}
-	if got := p.engineJob(); got[keyState] != "running" || got[keyExit] != nil {
-		t.Fatalf("second installer result = %v", got)
-	}
-}
-
-func TestKernelJobChangesDuringLogRead(t *testing.T) {
-	p := &Panel{cfg: Config{DataDir: t.TempDir()}}
-	started := data.Now()
-	save := func(id string) {
-		t.Helper()
-		if err := p.saveEngine(data.Object{"job": data.Object{"operationId": id, "started": started}}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	save("previous")
-	changed := false
-	got := p.engineJobWithLog(func(string) []string {
-		if !changed {
-			changed = true
-			save("next")
-			return []string{"exit=1"}
-		}
-		return []string{"Starting"}
-	})
-	if got["operationId"] != "next" || got[keyState] != "running" || got[keyExit] != nil {
-		t.Fatalf("job changed during log read: %v", got)
 	}
 }

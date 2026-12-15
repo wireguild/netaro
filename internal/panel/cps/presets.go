@@ -11,17 +11,6 @@ import (
 	"github.com/wireguild/netaro/internal/data"
 )
 
-// ValidationError identifies the field and message for an invalid CPS setting.
-type ValidationError struct {
-	Label, Field string
-	Params       data.Object
-}
-
-// Error returns the validation message label.
-func (e ValidationError) Error() string { return e.Label }
-
-func invalid(label, field string) ValidationError { return ValidationError{Label: label, Field: field} }
-
 const maxCPSPacketBytes = 1400
 
 const (
@@ -47,10 +36,17 @@ var cpsI1 = map[string]string{ //nolint:gochecknoglobals // Share the immutable 
 	presetNone: "",
 }
 
+// ValidationError identifies the field and message for an invalid CPS setting.
+type ValidationError struct {
+	Label, Field string
+	Params       data.Object
+}
+
+// Error returns the validation message label.
+func (e ValidationError) Error() string { return e.Label }
+
 // Keys returns the supported CPS configuration fields in order.
 func Keys() []string { return []string{"I1", "I2", "I3", "I4", "I5"} }
-
-func cpsOrder() []string { return []string{presetICloud, "stun", "quic", "dns", "sip", presetNone} }
 
 // Catalog returns the built-in CPS presets, their field values, and their packet sizes.
 func Catalog() []data.Object {
@@ -178,6 +174,10 @@ func Entry(preset string, values any) (data.Object, error) {
 
 	return data.Object{"preset": preset}, nil
 }
+
+func invalid(label, field string) ValidationError { return ValidationError{Label: label, Field: field} }
+
+func cpsOrder() []string { return []string{presetICloud, "stun", "quic", "dns", "sip", presetNone} }
 
 func cpsValues(preset string) map[string]string {
 	value, ok := cpsI1[preset]

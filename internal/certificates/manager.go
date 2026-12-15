@@ -29,6 +29,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/atomicfile"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/store"
 )
 
@@ -228,38 +229,6 @@ func (c *Manager) ServingCertificate(*tls.ClientHelloInfo) (*tls.Certificate, er
 	return pair, nil
 }
 
-func (c *Manager) useFallbackLocked(host, domain string) error {
-	issue := c.issue
-	err := c.useSelfSignedLocked(host, domain)
-	c.issue = issue
-
-	return err
-}
-
-func (c *Manager) certificateAvailableLocked(cfg Config) bool {
-	now := time.Now()
-
-	return c.pair != nil && c.pair.Leaf != nil &&
-		!now.Before(c.pair.Leaf.NotBefore) && now.Before(c.pair.Leaf.NotAfter) &&
-		(c.active != SelfSignedMode || cfg.Mode == SelfSignedMode || cfg.ACMEFallbackSelfSigned)
-}
-
-func selectedCertificates(cfg Config, primary *tls.Certificate, source string, standby *tls.Certificate) Certificates {
-	if source == SelfSignedMode && cfg.Mode != SelfSignedMode && !cfg.ACMEFallbackSelfSigned {
-		primary = nil
-	}
-
-	if !cfg.ACMEFallbackSelfSigned {
-		standby = nil
-	}
-
-	return Certificates{Primary: primary, Fallback: standby}
-}
-
-func (c *Manager) selectedCertificatesLocked() Certificates {
-	return selectedCertificates(c.options.Config(), c.pair, c.active, c.standby)
-}
-
 // Status returns certificate status for the current hosts.
 func (c *Manager) Status() data.Object {
 	return c.StatusFrom(c.hosts())
@@ -315,7 +284,7 @@ func (c *Manager) CustomPair(cert, key, host string) (*tls.Certificate, error) {
 				return "", errors.New("invalid certificate file")
 			}
 
-			return data.ReadTrimmed(file), nil
+			return datafile.ReadTrimmed(file), nil
 		}
 
 		var err error
@@ -337,23 +306,6 @@ func (c *Manager) ReloadCustom() error {
 	defer c.mu.Unlock()
 
 	return c.useCustomLocked(c.Settings())
-}
-
-func (c *Manager) useCustomLocked(settings data.Object) error {
-	if settings[keySource] != Custom {
-		return nil
-	}
-
-	pair, err := c.CustomPair(data.String(settings[keyCert]), data.String(settings[keyPrivateKey]), c.HostForDomain(data.String(settings[keyDomain])))
-	if err != nil {
-		c.issue = err.Error()
-		return fmt.Errorf("load custom TLS certificate: %w", err)
-	}
-
-	c.pair, c.active, c.issue = pair, Custom, ""
-	c.warnExpiryLocked()
-
-	return nil
 }
 
 // WatchCustom monitors custom certificate files until cancellation.
@@ -393,6 +345,128 @@ func (c *Manager) RenewRequested(ctx context.Context) error {
 	if c.options.RequestRenewal != nil {
 		c.options.RequestRenewal()
 	}
+
+	return nil
+}
+
+// Host returns the configured certificate host.
+func (c *Manager) Host() string {
+	return c.HostForDomain(data.String(c.Settings()[keyDomain]))
+}
+
+// HostForDomain selects the certificate host for domain.
+func (c *Manager) HostForDomain(domain string) string {
+	return certificateHost(c.options.Config(), c.hosts(), domain)
+}
+
+// ACMEDir returns the directory for ACME state.
+func (c *Manager) ACMEDir(server string) string {
+	dir := filepath.Join(c.options.DataDir, "acme")
+	if server == DefaultACMEServer {
+		return dir
+	}
+
+	return filepath.Join(dir, "servers", fmt.Sprintf("%x", sha256.Sum256([]byte(server))))
+}
+
+// WithCertificates publishes a coherent view while the certificate state is locked.
+func (c *Manager) WithCertificates(action func(Certificates)) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	action(c.selectedCertificatesLocked())
+}
+
+// RefreshStandby refreshes the standby certificate.
+func (c *Manager) RefreshStandby() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.refreshStandbyLocked()
+}
+
+// ValidChallenge reports whether the HTTPS settings support the challenge.
+func ValidChallenge(challenge string) bool {
+	return challenge == HTTPChallenge || challenge == DNSChallenge || challenge == ALPNChallenge
+}
+
+// SelfSigned creates a self-signed certificate.
+func SelfSigned(host string, alternate ...string) ([]byte, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	now := time.Now()
+
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	c := x509.Certificate{
+		SerialNumber: serial, Subject: pkix.Name{CommonName: host},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(2, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		c.IPAddresses = []net.IP{ip}
+	} else {
+		c.DNSNames = []string{host}
+	}
+
+	for _, name := range alternate {
+		if ip := net.ParseIP(name); ip != nil {
+			c.IPAddresses = append(c.IPAddresses, ip)
+		}
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, &c, &c, key.Public(), key)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	k, err := x509.MarshalPKCS8PrivateKey(key)
+
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k}), err
+}
+
+// ValidSource reports whether the certificate source is supported.
+func ValidSource(v string) bool { return v == Custom || v == LetsEncrypt || v == Cloudflare }
+
+func (c *Manager) useFallbackLocked(host, domain string) error {
+	issue := c.issue
+	err := c.useSelfSignedLocked(host, domain)
+	c.issue = issue
+
+	return err
+}
+
+func (c *Manager) certificateAvailableLocked(cfg Config) bool {
+	now := time.Now()
+
+	return c.pair != nil && c.pair.Leaf != nil &&
+		!now.Before(c.pair.Leaf.NotBefore) && now.Before(c.pair.Leaf.NotAfter) &&
+		(c.active != SelfSignedMode || cfg.Mode == SelfSignedMode || cfg.ACMEFallbackSelfSigned)
+}
+
+func (c *Manager) selectedCertificatesLocked() Certificates {
+	return selectedCertificates(c.options.Config(), c.pair, c.active, c.standby)
+}
+
+func (c *Manager) useCustomLocked(settings data.Object) error {
+	if settings[keySource] != Custom {
+		return nil
+	}
+
+	pair, err := c.CustomPair(data.String(settings[keyCert]), data.String(settings[keyPrivateKey]), c.HostForDomain(data.String(settings[keyDomain])))
+	if err != nil {
+		c.issue = err.Error()
+		return fmt.Errorf("load custom TLS certificate: %w", err)
+	}
+
+	c.pair, c.active, c.issue = pair, Custom, ""
+	c.warnExpiryLocked()
 
 	return nil
 }
@@ -627,7 +701,7 @@ func (c *Manager) prepareSelfSigned(host, alt string, cached *tls.Certificate) (
 	}
 
 	certFile, keyFile := c.paths()
-	if pair, err := certificatePair(data.ReadTrimmed(certFile), data.ReadTrimmed(keyFile), host); err == nil && usable(pair) {
+	if pair, err := certificatePair(datafile.ReadTrimmed(certFile), datafile.ReadTrimmed(keyFile), host); err == nil && usable(pair) {
 		return preparedSelfSigned{pair: pair}, nil
 	}
 
@@ -715,16 +789,6 @@ func (c *Manager) paths() (string, string) {
 	return filepath.Join(c.options.DataDir, "tls", "self.crt"), filepath.Join(c.options.DataDir, "tls", "self.key")
 }
 
-// Host returns the configured certificate host.
-func (c *Manager) Host() string {
-	return c.HostForDomain(data.String(c.Settings()[keyDomain]))
-}
-
-// HostForDomain selects the certificate host for domain.
-func (c *Manager) HostForDomain(domain string) string {
-	return certificateHost(c.options.Config(), c.hosts(), domain)
-}
-
 func (c *Manager) hosts() Hosts {
 	if c.options.Hosts == nil {
 		return Hosts{}
@@ -733,12 +797,62 @@ func (c *Manager) hosts() Hosts {
 	return c.options.Hosts()
 }
 
-func certificateHost(config Config, hosts Hosts, domain string) string {
-	return data.Or(domain, config.Domain, hosts.Public, config.PublicHost, "localhost")
-}
-
 func (c *Manager) alternateHost(host, domain string) string {
 	return certificateAlternateHost(host, domain, c.options.Config(), c.hosts())
+}
+
+func (c *Manager) loadACMELocked(host, server string) error {
+	pair, err := c.acmePair(host, server)
+	if err != nil {
+		return err
+	}
+
+	c.pair, c.active, c.issue = pair, LetsEncrypt, ""
+
+	return nil
+}
+
+func (c *Manager) acmePair(host, server string) (*tls.Certificate, error) {
+	name := strings.ReplaceAll(host, ":", "-")
+	dir := filepath.Join(c.ACMEDir(server), "certificates")
+
+	return certificatePair(datafile.ReadTrimmed(filepath.Join(dir, name+".crt")), datafile.ReadTrimmed(filepath.Join(dir, name+".key")), host)
+}
+
+func (c *Manager) httpChallenge(ctx context.Context, host, port string, web data.Object) ([]string, bool, error) {
+	root := data.String(web["webroot"])
+	if web["host"] == host && c.options.ValidWebPath(root) {
+		path, err := c.options.HostPath(root)
+		return []string{"--http.webroot", path}, true, err
+	}
+
+	if port == "80" {
+		if info := c.options.WebInfo(ctx, host); info["busy"] == true {
+			c.mu.Lock()
+			c.port80 = info
+			c.mu.Unlock()
+
+			return nil, false, errors.New("HTTP port 80 is already in use")
+		}
+	}
+
+	return []string{"--http.address", ":" + port}, false, nil
+}
+
+func selectedCertificates(cfg Config, primary *tls.Certificate, source string, standby *tls.Certificate) Certificates {
+	if source == SelfSignedMode && cfg.Mode != SelfSignedMode && !cfg.ACMEFallbackSelfSigned {
+		primary = nil
+	}
+
+	if !cfg.ACMEFallbackSelfSigned {
+		standby = nil
+	}
+
+	return Certificates{Primary: primary, Fallback: standby}
+}
+
+func certificateHost(config Config, hosts Hosts, domain string) string {
+	return data.Or(domain, config.Domain, hosts.Public, config.PublicHost, "localhost")
 }
 
 func certificateAlternateHost(host, domain string, config Config, hosts Hosts) string {
@@ -766,39 +880,6 @@ func challengeFor(config Config, settings data.Object) string {
 	return data.Or(data.String(settings["challenge"]), config.ACMEChallenge, HTTPChallenge)
 }
 
-// ValidChallenge reports whether the HTTPS settings support the challenge.
-func ValidChallenge(challenge string) bool {
-	return challenge == HTTPChallenge || challenge == DNSChallenge || challenge == ALPNChallenge
-}
-
-// ACMEDir returns the directory for ACME state.
-func (c *Manager) ACMEDir(server string) string {
-	dir := filepath.Join(c.options.DataDir, "acme")
-	if server == DefaultACMEServer {
-		return dir
-	}
-
-	return filepath.Join(dir, "servers", fmt.Sprintf("%x", sha256.Sum256([]byte(server))))
-}
-
-func (c *Manager) loadACMELocked(host, server string) error {
-	pair, err := c.acmePair(host, server)
-	if err != nil {
-		return err
-	}
-
-	c.pair, c.active, c.issue = pair, LetsEncrypt, ""
-
-	return nil
-}
-
-func (c *Manager) acmePair(host, server string) (*tls.Certificate, error) {
-	name := strings.ReplaceAll(host, ":", "-")
-	dir := filepath.Join(c.ACMEDir(server), "certificates")
-
-	return certificatePair(data.ReadTrimmed(filepath.Join(dir, name+".crt")), data.ReadTrimmed(filepath.Join(dir, name+".key")), host)
-}
-
 func certificatePair(cert, key, host string) (*tls.Certificate, error) {
 	p, err := tls.X509KeyPair([]byte(cert), []byte(key))
 	if err != nil {
@@ -823,66 +904,6 @@ func certificatePair(cert, key, host string) (*tls.Certificate, error) {
 	return &p, nil
 }
 
-// SelfSigned creates a self-signed certificate.
-func SelfSigned(host string, alternate ...string) ([]byte, []byte, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	now := time.Now()
-
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return nil, nil, err
-	}
-
-	c := x509.Certificate{
-		SerialNumber: serial, Subject: pkix.Name{CommonName: host},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(2, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		c.IPAddresses = []net.IP{ip}
-	} else {
-		c.DNSNames = []string{host}
-	}
-
-	for _, name := range alternate {
-		if ip := net.ParseIP(name); ip != nil {
-			c.IPAddresses = append(c.IPAddresses, ip)
-		}
-	}
-
-	der, err := x509.CreateCertificate(rand.Reader, &c, &c, key.Public(), key)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	k, err := x509.MarshalPKCS8PrivateKey(key)
-
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k}), err
-}
-
-// ValidSource reports whether the certificate source is supported.
-func ValidSource(v string) bool { return v == Custom || v == LetsEncrypt || v == Cloudflare }
-
-// WithCertificates publishes a coherent view while the certificate state is locked.
-func (c *Manager) WithCertificates(action func(Certificates)) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	action(c.selectedCertificatesLocked())
-}
-
-// RefreshStandby refreshes the standby certificate.
-func (c *Manager) RefreshStandby() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return c.refreshStandbyLocked()
-}
-
 func runACME(ctx context.Context, args, env []string, token string) error {
 	cmd := exec.CommandContext(ctx, "lego", args...)
 	cmd.Env = env
@@ -903,24 +924,4 @@ func runACME(ctx context.Context, args, env []string, token string) error {
 	}
 
 	return err
-}
-
-func (c *Manager) httpChallenge(ctx context.Context, host, port string, web data.Object) ([]string, bool, error) {
-	root := data.String(web["webroot"])
-	if web["host"] == host && c.options.ValidWebPath(root) {
-		path, err := c.options.HostPath(root)
-		return []string{"--http.webroot", path}, true, err
-	}
-
-	if port == "80" {
-		if info := c.options.WebInfo(ctx, host); info["busy"] == true {
-			c.mu.Lock()
-			c.port80 = info
-			c.mu.Unlock()
-
-			return nil, false, errors.New("HTTP port 80 is already in use")
-		}
-	}
-
-	return []string{"--http.address", ":" + port}, false, nil
 }

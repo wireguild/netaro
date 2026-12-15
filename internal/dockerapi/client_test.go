@@ -20,32 +20,6 @@ import (
 	"github.com/wireguild/netaro/internal/dockerapi"
 )
 
-func engineSocket(t *testing.T, handler http.HandlerFunc) string {
-	t.Helper()
-	// Keep the socket name below the OS limit, even with a long test name.
-	dir, err := os.MkdirTemp("", "netaro-sock-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(dir); err != nil {
-			t.Errorf("remove socket directory: %v", err)
-		}
-	})
-	socket := filepath.Join(dir, "engine.sock")
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
-	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
-		t.Skipf("Unix socket bind unavailable: %v", err)
-	}
-	if err != nil {
-		t.Fatalf("listen on Unix socket: %v", err)
-	}
-	srv := &httptest.Server{Listener: listener, Config: &http.Server{Handler: handler}}
-	srv.Start()
-	t.Cleanup(srv.Close)
-	return socket
-}
-
 func TestDoUsesUnixSocketAndPreservesEngineErrors(t *testing.T) {
 	socket := engineSocket(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -176,4 +150,30 @@ func TestWatchTopologyKeepsCompleteEventsOnStreamError(t *testing.T) {
 	if err == nil || len(got) != 1 || got[0].Actor.ID != "abc" || got[0].TimeNano != 9007199254740993 || got[0].Action != "connect" {
 		t.Fatalf("events=%v, error=%v", got, err)
 	}
+}
+
+func engineSocket(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	// Keep the socket name below the OS limit, even with a long test name.
+	dir, err := os.MkdirTemp("", "netaro-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove socket directory: %v", err)
+		}
+	})
+	socket := filepath.Join(dir, "engine.sock")
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+		t.Skipf("Unix socket bind unavailable: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("listen on Unix socket: %v", err)
+	}
+	srv := &httptest.Server{Listener: listener, Config: &http.Server{Handler: handler}}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return socket
 }

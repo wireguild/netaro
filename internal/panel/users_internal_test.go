@@ -3,6 +3,7 @@ package panel
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -16,9 +17,7 @@ func TestClientMetadataWritesRejectDeletedPeer(t *testing.T) {
 	client.login(t)
 	key := client.addPeer(t, "Deleted fixture")
 	client.editConfiguration(t, http.MethodDelete, "/secret/api/v1/clients/"+peerID(key), nil, http.StatusOK)
-	if err := p.extendClientQuota(key, botAddQuotaGiB); !errors.Is(err, errClientNotFound) {
-		t.Errorf("quota update after delete = %v, want client not found", err)
-	}
+	checkRemovedClientQuota(t, p, key)
 	if err := p.updateClientState(key, func(data.Object) error { return nil }); !errors.Is(err, errClientNotFound) {
 		t.Errorf("route update after delete = %v, want client not found", err)
 	}
@@ -61,9 +60,7 @@ func TestRestorePublishesNewPeersBeforeAcceptingClientChanges(t *testing.T) {
 	if p.current().config.Peer(key) != nil {
 		t.Error("removed peer is still visible after restore committed")
 	}
-	if err := p.extendClientQuota(key, botAddQuotaGiB); !errors.Is(err, errClientNotFound) {
-		t.Errorf("quota update after restore = %v, want client not found", err)
-	}
+	checkRemovedClientQuota(t, p, key)
 }
 
 func TestClientLifecycleThroughBackupAndShare(t *testing.T) {
@@ -220,5 +217,16 @@ func TestDeletedClientArchiveRetainsHistoryWithoutAccess(t *testing.T) {
 	}
 	for _, suffix := range []string{"", "/history", "/profile", "/configuration"} {
 		client.do(t, http.MethodGet, path+suffix, nil, http.StatusNotFound)
+	}
+}
+
+func checkRemovedClientQuota(t *testing.T, p *Panel, key string) {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/", strings.NewReader(`{"limits":{"quota_gb":10}}`))
+	r.Header.Set("If-Match", `"previous"`)
+	r.Header.Set("Content-Type", "application/json")
+	_, _, err := p.patchClientConfiguration(httptest.NewRecorder(), r, key)
+	if failure, ok := errors.AsType[apiError](err); !ok || failure.status != http.StatusNotFound {
+		t.Fatalf("quota update on removed client = %v, want 404", err)
 	}
 }

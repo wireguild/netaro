@@ -19,15 +19,6 @@ func conflict(c control, node string, report Report) bool {
 		c.Epoch > 1 && report.AppliedEpoch < c.Epoch && report.AppliedVersion > max(c.RestoredVersion, c.Reconciled[node])
 }
 
-func (c *control) markReconciled(node string, version uint64) {
-	if c.Reconciled == nil {
-		c.Reconciled = make(map[string]uint64)
-	}
-
-	c.Reconciled[node] = version
-	delete(c.RestoreConflicts, node)
-}
-
 func (m *Master) recordReport(ctx context.Context, id string, report Report) (control, string, error) {
 	c, err := m.readSyncControl(ctx)
 	if err != nil {
@@ -213,6 +204,15 @@ func (m *Master) recordResult(ctx context.Context, node string, c control, repor
 	}
 
 	return nil
+}
+
+func (c *control) markReconciled(node string, version uint64) {
+	if c.Reconciled == nil {
+		c.Reconciled = make(map[string]uint64)
+	}
+
+	c.Reconciled[node] = version
+	delete(c.RestoreConflicts, node)
 }
 
 // Reports and local checkpoints recovered during promotion must update

@@ -13,24 +13,6 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 )
 
-func testJournal(t *testing.T, backend string) *operations.Journal {
-	t.Helper()
-	dir := t.TempDir()
-	if backend == "files" {
-		return operations.New(dir, nil, time.Hour)
-	}
-	db, err := store.Open(filepath.Join(dir, "journal.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	return operations.New(dir, db, time.Hour)
-}
-
 func TestJournal_StartBackup(t *testing.T) {
 	for _, backend := range []string{"files", "sqlite"} {
 		t.Run(backend, func(t *testing.T) {
@@ -107,4 +89,22 @@ func TestJournal_Expire(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testJournal(t *testing.T, backend string) *operations.Journal {
+	t.Helper()
+	dir := t.TempDir()
+	if backend == "files" {
+		return operations.New(dir, nil, time.Hour)
+	}
+	db, err := store.Open(filepath.Join(dir, "journal.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return operations.New(dir, db, time.Hour)
 }

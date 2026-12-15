@@ -49,183 +49,6 @@ func InitPanel(ctx context.Context, db *sql.DB, password func() (string, error),
 	return exportInitialKey(ctx, db, password, export, true)
 }
 
-func exportInitialKey(ctx context.Context, db *sql.DB, password func() (string, error), export func([]byte) error, local bool) error {
-	role, err := Role(ctx, db)
-	if err != nil {
-		return err
-	}
-
-	if (role == "" || role == RoleRouter) && password != nil {
-		value, err := password()
-		if err != nil {
-			return err
-		}
-
-		if _, err := initMaster(ctx, db, value, true, local, nil); err != nil {
-			return err
-		}
-	} else if role != RoleMaster {
-		return fmt.Errorf("cannot export an initial recovery key in role %q", role)
-	}
-
-	pending, err := store.Read[bool](ctx, db, recoveryExportDocument)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !pending {
-		if password != nil {
-			return errors.New("master already initialized")
-		}
-
-		return nil
-	}
-
-	if err != nil {
-		return err
-	}
-
-	key, err := KeyForRecovery(ctx, db)
-	if err != nil {
-		return err
-	}
-
-	if err := export(key); err != nil {
-		return err
-	}
-
-	err = store.Delete(ctx, db, recoveryExportDocument)
-
-	return err
-}
-
-func (r Replica) associatedData(version int) []byte {
-	return fmt.Appendf(nil, "netaro-recovery-v%d:%s:%d:%d", version, r.Cluster, r.Epoch, r.Version)
-}
-
-func recoveryCipher(key []byte) (cipher.AEAD, error) {
-	if len(key) != recoveryKeySize {
-		return nil, errors.New("invalid recovery key length")
-	}
-
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-
-	return cipher.NewGCMWithRandomNonce(block)
-}
-
-func (m *Master) replica(ctx context.Context, requested control) (*Replica, error) {
-	m.backupMu.Lock()
-	defer m.backupMu.Unlock()
-
-	if cached := m.cached; cached != nil && cached.Epoch == requested.Epoch && cached.Version == requested.Version {
-		return cached, nil
-	}
-
-	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer store.Rollback(tx)
-
-	c, err := readControl(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-
-	if c.ID != requested.ID || c.Epoch != requested.Epoch || c.Version < requested.Version {
-		return nil, ErrFenced
-	}
-
-	password, err := store.Read[json.RawMessage](ctx, tx, auth.PasswordDocument)
-	if err != nil {
-		return nil, err
-	}
-
-	totp, err := store.Read[json.RawMessage](ctx, tx, auth.TOTPDocument)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-
-	passkeys, err := store.Read[json.RawMessage](ctx, tx, auth.PasskeysDocument)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-
-	limits, err := store.Read[json.RawMessage](ctx, tx, auth.LimitsDocument)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	// Preserve accepted one-off commands for monitoring without replaying them after promotion.
-	for node, operations := range c.Operations {
-		durable := operations[:0]
-		for _, op := range operations {
-			if op.Version != 0 {
-				durable = append(durable, op)
-			} else if op.Command {
-				if op.Result == nil && (!op.Action.telegramBackup() || op.Dispatched) {
-					op.Result = &Result{Code: http.StatusConflict, Body: json.RawMessage(interruptedOperationBody)}
-				}
-
-				durable = append(durable, op)
-			}
-		}
-
-		c.Operations[node] = durable
-	}
-
-	var tlsSettings json.RawMessage
-
-	tlsSettings, err = store.ReadRuntime(ctx, tx, certificates.SettingsFile)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-
-	archive, err := replicaArchive(ctx, tx, c.Version)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-
-	raw, err := json.Marshal(recoveryState{Control: c, Password: password, TOTP: totp, Passkeys: passkeys, Limits: limits, TLS: tlsSettings, Archive: archive})
-	if err != nil {
-		return nil, err
-	}
-
-	aead, err := recoveryCipher(m.key)
-	if err != nil {
-		return nil, err
-	}
-
-	replica := &Replica{Cluster: c.ID, Epoch: c.Epoch, Version: c.Version}
-	replica.Ciphertext = aead.Seal(nil, nil, raw, replica.associatedData(securityReplicaVersion)) //nolint:gosec // NewGCMWithRandomNonce requires an empty nonce.
-	m.cached = replica
-
-	return replica, nil
-}
-
-func (replica Replica) decrypt(key []byte) ([]byte, int, error) {
-	aead, err := recoveryCipher(key)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	version := securityReplicaVersion
-
-	raw, err := aead.Open(nil, nil, replica.Ciphertext, replica.associatedData(version))
-	for err != nil && version > 1 {
-		version--
-		raw, err = aead.Open(nil, nil, replica.Ciphertext, replica.associatedData(version))
-	}
-
-	if err != nil {
-		return nil, 0, errors.New("recovery key or replica is invalid")
-	}
-
-	return raw, version, nil
-}
-
 // Promote restores master state on a node from a replica.
 func Promote(ctx context.Context, db *sql.DB, replica Replica, key []byte, password string) error {
 	raw, version, err := replica.decrypt(key)
@@ -328,6 +151,239 @@ func Promote(ctx context.Context, db *sql.DB, replica Replica, key []byte, passw
 	}
 
 	return tx.Commit()
+}
+
+// LatestReplica returns the latest available cluster replica.
+func LatestReplica(ctx context.Context, db *sql.DB) (Replica, error) {
+	node, err := store.Read[nodeState](ctx, db, nodeDocument)
+	if err != nil {
+		return Replica{}, err
+	}
+
+	latest, err := readReplicaRevision(ctx, db, node.Cluster)
+	if err != nil {
+		return Replica{}, err
+	}
+
+	if latest.newer(node.Replica.revision()) {
+		var replica Replica
+
+		replica.Cluster = node.Cluster
+		replica.Epoch, replica.Version, replica.Ciphertext, err = store.Replica(ctx, db, node.Cluster)
+
+		return replica, err
+	}
+
+	if node.Replica == nil {
+		return Replica{}, errNoRecoveryReplica
+	}
+
+	return *node.Replica, nil
+}
+
+func exportInitialKey(ctx context.Context, db *sql.DB, password func() (string, error), export func([]byte) error, local bool) error {
+	role, err := Role(ctx, db)
+	if err != nil {
+		return err
+	}
+
+	if (role == "" || role == RoleRouter) && password != nil {
+		value, err := password()
+		if err != nil {
+			return err
+		}
+
+		if _, err := initMaster(ctx, db, value, true, local, nil); err != nil {
+			return err
+		}
+	} else if role != RoleMaster {
+		return fmt.Errorf("cannot export an initial recovery key in role %q", role)
+	}
+
+	pending, err := store.Read[bool](ctx, db, recoveryExportDocument)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !pending {
+		if password != nil {
+			return errors.New("master already initialized")
+		}
+
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	key, err := KeyForRecovery(ctx, db)
+	if err != nil {
+		return err
+	}
+
+	if err := export(key); err != nil {
+		return err
+	}
+
+	err = store.Delete(ctx, db, recoveryExportDocument)
+
+	return err
+}
+
+func recoveryCipher(key []byte) (cipher.AEAD, error) {
+	if len(key) != recoveryKeySize {
+		return nil, errors.New("invalid recovery key length")
+	}
+
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+// Fence stops the master from accepting changes and produces its final recovery copy.
+func (m *Master) Fence(ctx context.Context) (*Replica, error) {
+	if err := m.fence(ctx); err != nil {
+		return nil, err
+	}
+
+	c, err := readControl(ctx, m.db)
+	if err != nil {
+		return nil, err
+	}
+
+	return m.replica(ctx, c)
+}
+
+func (m *Master) fence(ctx context.Context) error {
+	c, err := readControl(ctx, m.db)
+	if err != nil || c.Fenced {
+		return err
+	}
+
+	err = m.changeControl(ctx, func(c *control) error { c.Fenced = true; return nil })
+	if errors.Is(err, ErrFenced) {
+		return nil
+	}
+
+	return err
+}
+
+func (m *Master) replica(ctx context.Context, requested control) (*Replica, error) {
+	m.backupMu.Lock()
+	defer m.backupMu.Unlock()
+
+	if cached := m.cached; cached != nil && cached.Epoch == requested.Epoch && cached.Version == requested.Version {
+		return cached, nil
+	}
+
+	tx, err := m.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer store.Rollback(tx)
+
+	c, err := readControl(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+
+	if c.ID != requested.ID || c.Epoch != requested.Epoch || c.Version < requested.Version {
+		return nil, ErrFenced
+	}
+
+	password, err := store.Read[json.RawMessage](ctx, tx, auth.PasswordDocument)
+	if err != nil {
+		return nil, err
+	}
+
+	totp, err := store.Read[json.RawMessage](ctx, tx, auth.TOTPDocument)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	passkeys, err := store.Read[json.RawMessage](ctx, tx, auth.PasskeysDocument)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	limits, err := store.Read[json.RawMessage](ctx, tx, auth.LimitsDocument)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	// Preserve accepted one-off commands for monitoring without replaying them after promotion.
+	for node, operations := range c.Operations {
+		durable := operations[:0]
+		for _, op := range operations {
+			if op.Version != 0 {
+				durable = append(durable, op)
+			} else if op.Command {
+				if op.Result == nil && (!op.Action.telegramBackup() || op.Dispatched) {
+					op.Result = &Result{Code: http.StatusConflict, Body: json.RawMessage(interruptedOperationBody)}
+				}
+
+				durable = append(durable, op)
+			}
+		}
+
+		c.Operations[node] = durable
+	}
+
+	var tlsSettings json.RawMessage
+
+	tlsSettings, err = store.ReadRuntime(ctx, tx, certificates.SettingsFile)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	archive, err := replicaArchive(ctx, tx, c.Version)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	raw, err := json.Marshal(recoveryState{Control: c, Password: password, TOTP: totp, Passkeys: passkeys, Limits: limits, TLS: tlsSettings, Archive: archive})
+	if err != nil {
+		return nil, err
+	}
+
+	aead, err := recoveryCipher(m.key)
+	if err != nil {
+		return nil, err
+	}
+
+	replica := &Replica{Cluster: c.ID, Epoch: c.Epoch, Version: c.Version}
+	replica.Ciphertext = aead.Seal(nil, nil, raw, replica.associatedData(securityReplicaVersion)) //nolint:gosec // NewGCMWithRandomNonce requires an empty nonce.
+	m.cached = replica
+
+	return replica, nil
+}
+
+func (r Replica) associatedData(version int) []byte {
+	return fmt.Appendf(nil, "netaro-recovery-v%d:%s:%d:%d", version, r.Cluster, r.Epoch, r.Version)
+}
+
+func (replica Replica) decrypt(key []byte) ([]byte, int, error) {
+	aead, err := recoveryCipher(key)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	version := securityReplicaVersion
+
+	raw, err := aead.Open(nil, nil, replica.Ciphertext, replica.associatedData(version))
+	for err != nil && version > 1 {
+		version--
+		raw, err = aead.Open(nil, nil, replica.Ciphertext, replica.associatedData(version))
+	}
+
+	if err != nil {
+		return nil, 0, errors.New("recovery key or replica is invalid")
+	}
+
+	return raw, version, nil
 }
 
 func (c *control) resetForEmergencyPromotion() {
@@ -435,60 +491,4 @@ func restorePromotedNodeResult(ctx context.Context, tx *sql.Tx, c *control, node
 	}
 
 	return nil
-}
-
-// Fence stops the master from accepting changes and produces its final recovery copy.
-func (m *Master) Fence(ctx context.Context) (*Replica, error) {
-	if err := m.fence(ctx); err != nil {
-		return nil, err
-	}
-
-	c, err := readControl(ctx, m.db)
-	if err != nil {
-		return nil, err
-	}
-
-	return m.replica(ctx, c)
-}
-
-func (m *Master) fence(ctx context.Context) error {
-	c, err := readControl(ctx, m.db)
-	if err != nil || c.Fenced {
-		return err
-	}
-
-	err = m.changeControl(ctx, func(c *control) error { c.Fenced = true; return nil })
-	if errors.Is(err, ErrFenced) {
-		return nil
-	}
-
-	return err
-}
-
-// LatestReplica returns the latest available cluster replica.
-func LatestReplica(ctx context.Context, db *sql.DB) (Replica, error) {
-	node, err := store.Read[nodeState](ctx, db, nodeDocument)
-	if err != nil {
-		return Replica{}, err
-	}
-
-	latest, err := readReplicaRevision(ctx, db, node.Cluster)
-	if err != nil {
-		return Replica{}, err
-	}
-
-	if latest.newer(node.Replica.revision()) {
-		var replica Replica
-
-		replica.Cluster = node.Cluster
-		replica.Epoch, replica.Version, replica.Ciphertext, err = store.Replica(ctx, db, node.Cluster)
-
-		return replica, err
-	}
-
-	if node.Replica == nil {
-		return Replica{}, errNoRecoveryReplica
-	}
-
-	return *node.Replica, nil
 }

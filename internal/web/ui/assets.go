@@ -108,6 +108,23 @@ func Page(w http.ResponseWriter, name string) {
 	PageStatus(w, name, http.StatusOK)
 }
 
+// MiniAppPage confines the Telegram SDK and Web client embedding to the Mini App.
+func MiniAppPage(w http.ResponseWriter) {
+	policy := w.Header().Get("Content-Security-Policy")
+	policy = strings.Replace(policy, "script-src 'self';", "script-src 'self' https://telegram.org/js/telegram-web-app.js;", 1)
+	policy = strings.Replace(policy, "frame-ancestors 'none';", "frame-ancestors https://web.telegram.org;", 1)
+
+	w.Header().Set("Content-Security-Policy", policy)
+
+	b, _ := embedded.ReadFile("static/share.html")
+	page := strings.Replace(string(b), "<!-- mini-app -->", `<script src="https://telegram.org/js/telegram-web-app.js?65"></script>`, 1)
+
+	w.Header().Set("Content-Type", web.HTMLContentType)
+	w.Header().Set("Cache-Control", "no-store")
+
+	_, _ = w.Write([]byte(pageAssetReplacer().Replace(page)))
+}
+
 // PageStatus writes a named page with the supplied HTTP status.
 func PageStatus(w http.ResponseWriter, name string, status int) {
 	b, _ := embedded.ReadFile("static/" + name)
@@ -135,8 +152,16 @@ func DashboardPage(w http.ResponseWriter, r *http.Request, base, workspace strin
 	fmt.Fprintf(&scripts, "<script>%s</script>", dashboardReconnect)
 
 	if policy := w.Header().Get("Content-Security-Policy"); policy != "" {
+		if r.URL.Query().Get("telegram") == "1" && r.URL.Path == base+"/" {
+			// Pin the reviewed SDK bytes on the authenticated console.
+			const integrity = "sha384-Vfd/BDDodKSHihoWEYUp7viIzknmkv8bWNw7o3LJsq4ziOpCagWvXEZLJH5cAgh0"
+			fmt.Fprintf(&scripts, `<script src="https://telegram.org/js/telegram-web-app.js?65" integrity="%s" crossorigin="anonymous"></script>`, integrity)
+			policy = strings.Replace(policy, "script-src 'self';", "script-src 'self' '"+integrity+"';", 1)
+			policy = strings.Replace(policy, "frame-ancestors 'none';", "frame-ancestors https://web.telegram.org;", 1)
+		}
+
 		digest := sha256.Sum256([]byte(dashboardReconnect))
-		w.Header().Set("Content-Security-Policy", strings.Replace(policy, "script-src 'self';", "script-src 'self' 'sha256-"+base64.StdEncoding.EncodeToString(digest[:])+"';", 1))
+		w.Header().Set("Content-Security-Policy", strings.Replace(policy, "script-src 'self'", "script-src 'self' 'sha256-"+base64.StdEncoding.EncodeToString(digest[:])+"'", 1))
 	}
 
 	fmt.Fprintf(&scripts, `<link rel="manifest" href="%s/static/manifest.webmanifest">`, html.EscapeString(base))

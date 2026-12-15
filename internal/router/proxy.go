@@ -17,6 +17,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	proxyworker "github.com/wireguild/netaro/internal/router/proxy"
 )
 
@@ -98,8 +99,6 @@ func (e *Engine) configureProxy(p *Plan, settings NetworkSettings, c *config.Con
 	}
 }
 
-func (u proxyUpdate) path() string { return filepath.Join(u.dir, "plan.json") }
-
 func (e *Engine) prepareProxy(ctx context.Context, t *awg.Target, p *Plan) (proxyUpdate, error) {
 	if p.ProxyPort == 0 && p.DNSPort == 0 && e.proxy == nil {
 		return proxyUpdate{}, nil
@@ -166,8 +165,8 @@ func (e *Engine) prepareProxy(ctx context.Context, t *awg.Target, p *Plan) (prox
 	p.proxyListenerMark = reply.TCPMark
 	p.QUIC = p.ProxyPort != 0 && reply.QUIC
 	p.quic6Revision = reply.QUIC6Revision
-	p.DNSStats, _ = data.Read(next.path() + proxyworker.DNSStatsSuffix)
-	p.SNIStats, _ = data.Read(next.path() + proxyworker.SNIStatsSuffix)
+	p.DNSStats, _ = datafile.Read(next.path() + proxyworker.DNSStatsSuffix)
+	p.SNIStats, _ = datafile.Read(next.path() + proxyworker.SNIStatsSuffix)
 
 	return next, nil
 }
@@ -193,16 +192,6 @@ func waitProxy(ctx context.Context, next proxyUpdate) error {
 			return fmt.Errorf("wait for proxy: %w", job.Err())
 		case <-tick.C:
 		}
-	}
-}
-
-func (u proxyUpdate) abort(ctx context.Context) {
-	if u.started {
-		u.process.stop()
-		_ = os.RemoveAll(u.dir)
-	} else if u.prepared {
-		_, _ = proxyworker.Call(context.WithoutCancel(ctx), u.path(), proxyworker.Command{Action: proxyworker.ActionAbort})
-		_ = os.Remove(u.path() + proxyworker.StagedSuffix)
 	}
 }
 
@@ -251,4 +240,16 @@ func (e *Engine) startProxy(ctx context.Context, t *awg.Target, next *proxyUpdat
 	}
 
 	return err
+}
+
+func (u proxyUpdate) path() string { return filepath.Join(u.dir, "plan.json") }
+
+func (u proxyUpdate) abort(ctx context.Context) {
+	if u.started {
+		u.process.stop()
+		_ = os.RemoveAll(u.dir)
+	} else if u.prepared {
+		_, _ = proxyworker.Call(context.WithoutCancel(ctx), u.path(), proxyworker.Command{Action: proxyworker.ActionAbort})
+		_ = os.Remove(u.path() + proxyworker.StagedSuffix)
+	}
 }

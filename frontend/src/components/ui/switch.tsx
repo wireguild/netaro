@@ -7,7 +7,7 @@ export function Switch({
   label?: ReactNode
 }) {
   return (
-    <label className="relative inline-flex min-h-6 min-w-0 cursor-pointer touch-manipulation items-center gap-2 has-disabled:cursor-not-allowed has-disabled:opacity-60">
+    <label className="relative inline-flex min-h-11 min-w-0 md:min-h-6 cursor-pointer touch-manipulation items-center gap-2 has-disabled:cursor-not-allowed has-disabled:opacity-60">
       <input
         {...props}
         type="checkbox"

@@ -121,6 +121,17 @@ func (c *Config) AssignIPv6() (bool, error) {
 	return addNetwork || len(assigned) != 0, nil
 }
 
+// IPv6 returns the peer’s IPv6 address.
+func (p Peer) IPv6() netip.Addr {
+	for prefix := range ipv6Prefixes(p.Allowed) {
+		if prefix.IsSingleIP() && prefix.Addr().IsGlobalUnicast() {
+			return prefix.Addr()
+		}
+	}
+
+	return netip.Addr{}
+}
+
 // A broad server prefix can contain ranges rejected by Peer.IPv6.
 // Skip whole ranges even when a peer route ends just before one.
 func unusableIPv6Ranges(network netip.Prefix) []netip.Prefix {
@@ -138,17 +149,6 @@ func unusableIPv6Ranges(network netip.Prefix) []netip.Prefix {
 	}
 
 	return ranges
-}
-
-// IPv6 returns the peer’s IPv6 address.
-func (p Peer) IPv6() netip.Addr {
-	for prefix := range ipv6Prefixes(p.Allowed) {
-		if prefix.IsSingleIP() && prefix.Addr().IsGlobalUnicast() {
-			return prefix.Addr()
-		}
-	}
-
-	return netip.Addr{}
 }
 
 func ipv6Prefixes(list string) iter.Seq[netip.Prefix] {

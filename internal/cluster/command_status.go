@@ -53,69 +53,6 @@ func (m *Master) commandStatus(ctx context.Context, c control, node, id string) 
 	return entry.Operation, err
 }
 
-func commandView(job Operation) data.Object {
-	kind := strings.TrimPrefix(job.Action.Endpoint(), "v1/")
-	if job.Action.RevokeProfile != "" {
-		kind = "clients/profile-revocations"
-	}
-
-	if kind == web.RoutingPolicyResource {
-		kind = opstate.RoutingApplyKind
-	}
-
-	out := data.Object{keyOperationID: job.ID, keyKind: kind, "startedAt": job.Submitted, "state": opstate.Queued}
-	if job.Running {
-		out["state"] = opstate.Running
-	}
-
-	out["gatewayAccepted"] = job.Running || job.Result != nil
-	if job.PanelOperationID != "" {
-		out["panelOperationId"] = job.PanelOperationID
-	}
-
-	if job.Result == nil {
-		if job.monitorExpired(time.Now()) {
-			if job.Action.telegramBackup() && !job.Dispatched {
-				out["state"], out["code"] = opstate.Failed, web.TelegramBackupExpiredCode
-			} else {
-				out["state"], out["code"] = opstate.Unknown, opstate.TrackingLostCode
-			}
-		}
-
-		return out
-	}
-
-	var reply data.Object
-
-	_ = json.Unmarshal(job.Result.Body, &reply)
-	if id := data.String(reply[keyOperationID]); id != "" {
-		out["panelOperationId"] = id
-	}
-
-	state := data.String(reply["state"])
-	switch {
-	case state == opstate.Unknown:
-		out["state"], out["code"] = opstate.Unknown, data.Or(data.String(reply["code"]), opstate.InterruptedCode)
-	case job.Result.Code >= http.StatusOK && job.Result.Code < http.StatusMultipleChoices:
-		out["state"] = opstate.Succeeded
-
-		out["result"] = reply
-		if reply[keyOperationID] != nil {
-			out["result"] = reply["result"]
-		}
-	default:
-		out["state"], out["code"] = opstate.Failed, data.Or(data.String(reply["code"]), opstate.FailedCode)
-	}
-
-	for _, name := range []string{"finishedAt", "savedRevision", "appliedRevision", "params", "fieldErrors"} {
-		if value, ok := reply[name]; ok {
-			out[name] = value
-		}
-	}
-
-	return out
-}
-
 func (m *Master) writeCommandReceipt(w http.ResponseWriter, node string, job Operation) {
 	location := m.nodeBase(node) + "/api/" + operationsAPIPath + "/" + job.ID
 	w.Header().Set("Location", location)
@@ -210,4 +147,67 @@ func (m *Master) serveCommandStatus(w http.ResponseWriter, r *http.Request, c co
 	}, fail)
 
 	return true
+}
+
+func commandView(job Operation) data.Object {
+	kind := strings.TrimPrefix(job.Action.Endpoint(), "v1/")
+	if job.Action.RevokeProfile != "" {
+		kind = "clients/profile-revocations"
+	}
+
+	if kind == web.RoutingPolicyResource {
+		kind = opstate.RoutingApplyKind
+	}
+
+	out := data.Object{keyOperationID: job.ID, keyKind: kind, "startedAt": job.Submitted, "state": opstate.Queued}
+	if job.Running {
+		out["state"] = opstate.Running
+	}
+
+	out["gatewayAccepted"] = job.Running || job.Result != nil
+	if job.PanelOperationID != "" {
+		out["panelOperationId"] = job.PanelOperationID
+	}
+
+	if job.Result == nil {
+		if job.monitorExpired(time.Now()) {
+			if job.Action.telegramBackup() && !job.Dispatched {
+				out["state"], out["code"] = opstate.Failed, web.TelegramBackupExpiredCode
+			} else {
+				out["state"], out["code"] = opstate.Unknown, opstate.TrackingLostCode
+			}
+		}
+
+		return out
+	}
+
+	var reply data.Object
+
+	_ = json.Unmarshal(job.Result.Body, &reply)
+	if id := data.String(reply[keyOperationID]); id != "" {
+		out["panelOperationId"] = id
+	}
+
+	state := data.String(reply["state"])
+	switch {
+	case state == opstate.Unknown:
+		out["state"], out["code"] = opstate.Unknown, data.Or(data.String(reply["code"]), opstate.InterruptedCode)
+	case job.Result.Code >= http.StatusOK && job.Result.Code < http.StatusMultipleChoices:
+		out["state"] = opstate.Succeeded
+
+		out["result"] = reply
+		if reply[keyOperationID] != nil {
+			out["result"] = reply["result"]
+		}
+	default:
+		out["state"], out["code"] = opstate.Failed, data.Or(data.String(reply["code"]), opstate.FailedCode)
+	}
+
+	for _, name := range []string{"finishedAt", "savedRevision", "appliedRevision", "params", "fieldErrors"} {
+		if value, ok := reply[name]; ok {
+			out[name] = value
+		}
+	}
+
+	return out
 }

@@ -543,18 +543,6 @@ func (t *Target) syncConfig(ctx context.Context, path string, config *config.Con
 
 func (t *Target) runtime() store.Runtime { return store.Runtime{Dir: t.DataDir, DB: t.Database} }
 
-func managedHostConfig(raw []byte) []byte {
-	cfg := config.Parse(string(raw))
-	before := len(cfg.Interface)
-
-	cfg.Interface = slices.DeleteFunc(cfg.Interface, func(field config.Field) bool { return field.Key == "SaveConfig" })
-	if len(cfg.Interface) == before {
-		return raw
-	}
-
-	return []byte(cfg.Render(false))
-}
-
 func (t *Target) matchesRunningContainer(status containerStatus) bool {
 	return status.ID != "" && (t.ContainerID == "" || status.ID == t.ContainerID) &&
 		status.State.Running && !status.State.Paused && status.State.PID == t.PID
@@ -694,6 +682,18 @@ func InstallHost(ctx context.Context, t *Target) error {
 	_, err = t.Native(ctx, "", "systemctl", "enable", "awg-quick@"+t.Interface)
 
 	return err
+}
+
+func managedHostConfig(raw []byte) []byte {
+	cfg := config.Parse(string(raw))
+	before := len(cfg.Interface)
+
+	cfg.Interface = slices.DeleteFunc(cfg.Interface, func(field config.Field) bool { return field.Key == "SaveConfig" })
+	if len(cfg.Interface) == before {
+		return raw
+	}
+
+	return []byte(cfg.Render(false))
 }
 
 func hostInstallFiles(t *Target) ([]hostFile, error) {

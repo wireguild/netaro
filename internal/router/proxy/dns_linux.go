@@ -64,19 +64,6 @@ const (
 	quad9DNSName       = "dns.quad9.net"
 )
 
-func dnsProvider(server string) string {
-	switch server {
-	case CloudflareSecondaryDNS, CloudflarePrimaryDNS:
-		return CloudflareDNSName
-	case GooglePrimaryDNS, googleSecondaryDNS:
-		return GoogleDNSName
-	case quad9PrimaryDNS, quad9SecondaryDNS:
-		return quad9DNSName
-	default:
-		return ""
-	}
-}
-
 type dnsCacheEntry struct {
 	reply          []byte
 	failure        dnsmessage.RCode
@@ -135,6 +122,13 @@ type dnsDirectPath struct {
 type dnsServerHealth struct {
 	lastOK, lastFail, retry time.Time
 	probing                 bool
+}
+
+type dnsQueryRoute struct {
+	key, config         string
+	servers             []string
+	mark                int
+	direct, hasFallback bool
 }
 
 func (d *dnsResolver) stream(p *workerConfig, c net.Conn) {
@@ -296,13 +290,6 @@ func (d *dnsResolver) resolveQuery(p *workerConfig, client string, query []byte,
 	answer, cached = d.resolveMiss(p, client, name, query, tcp, q, upstream, route)
 
 	return answer
-}
-
-type dnsQueryRoute struct {
-	key, config         string
-	servers             []string
-	mark                int
-	direct, hasFallback bool
 }
 
 func (d *dnsResolver) resolveMiss(p *workerConfig, client, name string, query []byte, tcp bool, q, upstream dnsmessage.Message, route dnsQueryRoute) ([]byte, bool) {
@@ -569,6 +556,19 @@ func (f *dnsFlight) notifyJoined() {
 	case <-f.joined:
 	default:
 		close(f.joined)
+	}
+}
+
+func dnsProvider(server string) string {
+	switch server {
+	case CloudflareSecondaryDNS, CloudflarePrimaryDNS:
+		return CloudflareDNSName
+	case GooglePrimaryDNS, googleSecondaryDNS:
+		return GoogleDNSName
+	case quad9PrimaryDNS, quad9SecondaryDNS:
+		return quad9DNSName
+	default:
+		return ""
 	}
 }
 
@@ -1384,6 +1384,11 @@ func DNSDefaults(input []string, mode string) []string {
 	return out
 }
 
+// QueryServer queries a DNS server.
+func QueryServer(ctx context.Context, server string, mark int, query []byte) ([]byte, error) {
+	return queryServerTransport(ctx, server, mark, query, false, nil)
+}
+
 func markedResolverFor(dialer *net.Dialer, ipv6 bool) *net.Resolver {
 	server, transport := CloudflarePrimaryDNS, "tcp4"
 	if ipv6 {
@@ -1446,11 +1451,6 @@ func markedQUIC(ctx context.Context, addr string, tlsConfig *tls.Config, config 
 	*sockets = append(*sockets, socket)
 
 	return conn, nil
-}
-
-// QueryServer queries a DNS server.
-func QueryServer(ctx context.Context, server string, mark int, query []byte) ([]byte, error) {
-	return queryServerTransport(ctx, server, mark, query, false, nil)
 }
 
 func queryServerTransport(ctx context.Context, server string, mark int, query []byte, tcp bool, buffers *sync.Pool) ([]byte, error) {

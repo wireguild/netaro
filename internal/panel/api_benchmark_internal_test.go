@@ -35,7 +35,7 @@ func BenchmarkAdminRead(b *testing.B) {
 			}); err != nil {
 				b.Fatal(err)
 			}
-			if err := p.writeStored(trafficFile, data.Object{keyClients: accounts}); err != nil {
+			if err := p.documents().Write(trafficFile, data.Object{keyClients: accounts}); err != nil {
 				b.Fatal(err)
 			}
 			signer := authtest.New(b)
@@ -79,35 +79,6 @@ func BenchmarkAdminRead(b *testing.B) {
 func BenchmarkClientCatalogLimits(b *testing.B) { benchmarkClientCatalogLimits(b, 1000) }
 
 func BenchmarkClientCatalogLimits10K(b *testing.B) { benchmarkClientCatalogLimits(b, 10000) }
-
-func benchmarkClientCatalogLimits(b *testing.B, peers int) {
-	for _, limited := range []bool{false, true} {
-		b.Run(fmt.Sprintf("limits-%t", limited), func(b *testing.B) {
-			p := benchmarkPanel(b, peers, 100)
-			n := p.current()
-			if limited {
-				if err := p.store.Update(func(st data.Object) error {
-					limits := data.Map(st["limits"])
-					for _, peer := range n.config.Peers {
-						limits[peer.Key] = data.Object{"quota": 10 << 30, "period": "month", "expires": 1800000000}
-					}
-					return nil
-				}); err != nil {
-					b.Fatal(err)
-				}
-			}
-			revision := p.store.Revision()
-			query := catalogQuery{limit: 20, sort: "ip"}
-			b.ReportAllocs()
-			for b.Loop() {
-				page, err := p.pickClientPage(query, n, revision, nil, 1799900000)
-				if err != nil || len(page.addresses) != 20 {
-					b.Fatalf("page size=%d err=%v", len(page.addresses), err)
-				}
-			}
-		})
-	}
-}
 
 func BenchmarkClientCatalogCursor(b *testing.B) {
 	p := benchmarkPanel(b, 1000, 100)
@@ -173,6 +144,111 @@ func BenchmarkCatalogInsertSparse(b *testing.B) {
 type catalogPageBenchmark struct {
 	repeat, insert, withTraffic bool
 	unlimited                   int
+}
+
+// BenchmarkCatalogRevision measures a SQLite edit followed by a burst of
+// first-page readers. The burst metric excludes the write and worker setup.
+func BenchmarkCatalogRevision(b *testing.B) {
+	for _, changeLimits := range []bool{false, true} {
+		b.Run(fmt.Sprintf("limits-%t", changeLimits), func(b *testing.B) { benchmarkCatalogRevision(b, changeLimits, 1000) })
+	}
+}
+
+func BenchmarkCatalogRevision10K(b *testing.B) {
+	benchmarkCatalogRevision(b, true, 10000)
+}
+
+func BenchmarkCatalogInsert(b *testing.B) {
+	for _, count := range []int{1000, 10000} {
+		b.Run(fmt.Sprintf("limits-%d", count), func(b *testing.B) {
+			const batch = 32
+			const now = 1799900000
+			p := benchmarkPanel(b, count+batch, 100)
+			n := p.current()
+			db, err := store.Open(filepath.Join(b.TempDir(), "state.sqlite"))
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer cleanup.Close(db)
+			s, err := state.OpenSQLite(db)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err := s.Update(func(st data.Object) error {
+				limits := data.Map(st["limits"])
+				for _, peer := range n.config.Peers[:count] {
+					limits[peer.Key] = data.Object{"quota": 10 << 30, "period": "month", "expires": now - 1}
+				}
+				return nil
+			}); err != nil {
+				b.Fatal(err)
+			}
+			query := catalogQuery{limit: 20, sort: "ip"}
+			s.Revision().ClientLimits()
+			var writes, bursts time.Duration
+			i := 0
+			b.ReportAllocs()
+			for b.Loop() {
+				if i == batch {
+					b.StopTimer()
+					if err := s.Update(func(st data.Object) error {
+						for _, peer := range n.config.Peers[count:] {
+							delete(data.Map(st["limits"]), peer.Key)
+						}
+						return nil
+					}); err != nil {
+						b.Fatal(err)
+					}
+					s.Revision().ClientLimits()
+					i = 0
+					b.StartTimer()
+				}
+				key := n.config.Peers[count+i].Key
+				start := time.Now()
+				err := s.UpdateClientLimit(key, func(_ state.Revision, rule data.Object) error {
+					rule["expires"] = now + 1
+					return nil
+				})
+				writes += time.Since(start)
+				if err != nil {
+					b.Fatal(err)
+				}
+				i++
+				bursts += benchmarkCatalogBurst(b, p, n, s.Revision(), query, now, 12, i)
+			}
+			b.ReportMetric(float64(writes.Nanoseconds())/float64(b.N), "ns/write")
+			b.ReportMetric(float64(bursts.Nanoseconds())/float64(b.N), "ns/burst")
+		})
+	}
+}
+
+func benchmarkClientCatalogLimits(b *testing.B, peers int) {
+	for _, limited := range []bool{false, true} {
+		b.Run(fmt.Sprintf("limits-%t", limited), func(b *testing.B) {
+			p := benchmarkPanel(b, peers, 100)
+			n := p.current()
+			if limited {
+				if err := p.store.Update(func(st data.Object) error {
+					limits := data.Map(st["limits"])
+					for _, peer := range n.config.Peers {
+						limits[peer.Key] = data.Object{"quota": 10 << 30, "period": "month", "expires": 1800000000}
+					}
+					return nil
+				}); err != nil {
+					b.Fatal(err)
+				}
+			}
+			revision := p.store.Revision()
+			query := catalogQuery{limit: 20, sort: "ip"}
+			b.ReportAllocs()
+			for b.Loop() {
+				page, err := p.pickClientPage(query, n, revision, nil, 1799900000)
+				if err != nil || len(page.addresses) != 20 {
+					b.Fatalf("page size=%d err=%v", len(page.addresses), err)
+				}
+			}
+		})
+	}
 }
 
 func benchmarkSQLiteCatalogPage(b *testing.B, count int, mode catalogPageBenchmark) {
@@ -257,18 +333,6 @@ func benchmarkSQLiteCatalogPage(b *testing.B, count int, mode catalogPageBenchma
 	b.ReportMetric(float64(pages.Nanoseconds())/float64(b.N), "ns/first-page")
 }
 
-// BenchmarkCatalogRevision measures a SQLite edit followed by a burst of
-// first-page readers. The burst metric excludes the write and worker setup.
-func BenchmarkCatalogRevision(b *testing.B) {
-	for _, changeLimits := range []bool{false, true} {
-		b.Run(fmt.Sprintf("limits-%t", changeLimits), func(b *testing.B) { benchmarkCatalogRevision(b, changeLimits, 1000) })
-	}
-}
-
-func BenchmarkCatalogRevision10K(b *testing.B) {
-	benchmarkCatalogRevision(b, true, 10000)
-}
-
 func benchmarkCatalogRevision(b *testing.B, changeLimits bool, peers int) {
 	for _, readers := range []int{1, 4, 12} {
 		b.Run(fmt.Sprintf("readers-%d", readers), func(b *testing.B) {
@@ -349,68 +413,4 @@ func benchmarkCatalogBurst(b *testing.B, p *Panel, n network, rev state.Revision
 	close(start)
 	done.Wait()
 	return time.Since(at)
-}
-
-func BenchmarkCatalogInsert(b *testing.B) {
-	for _, count := range []int{1000, 10000} {
-		b.Run(fmt.Sprintf("limits-%d", count), func(b *testing.B) {
-			const batch = 32
-			const now = 1799900000
-			p := benchmarkPanel(b, count+batch, 100)
-			n := p.current()
-			db, err := store.Open(filepath.Join(b.TempDir(), "state.sqlite"))
-			if err != nil {
-				b.Fatal(err)
-			}
-			defer cleanup.Close(db)
-			s, err := state.OpenSQLite(db)
-			if err != nil {
-				b.Fatal(err)
-			}
-			if err := s.Update(func(st data.Object) error {
-				limits := data.Map(st["limits"])
-				for _, peer := range n.config.Peers[:count] {
-					limits[peer.Key] = data.Object{"quota": 10 << 30, "period": "month", "expires": now - 1}
-				}
-				return nil
-			}); err != nil {
-				b.Fatal(err)
-			}
-			query := catalogQuery{limit: 20, sort: "ip"}
-			s.Revision().ClientLimits()
-			var writes, bursts time.Duration
-			i := 0
-			b.ReportAllocs()
-			for b.Loop() {
-				if i == batch {
-					b.StopTimer()
-					if err := s.Update(func(st data.Object) error {
-						for _, peer := range n.config.Peers[count:] {
-							delete(data.Map(st["limits"]), peer.Key)
-						}
-						return nil
-					}); err != nil {
-						b.Fatal(err)
-					}
-					s.Revision().ClientLimits()
-					i = 0
-					b.StartTimer()
-				}
-				key := n.config.Peers[count+i].Key
-				start := time.Now()
-				err := s.UpdateClientLimit(key, func(_ state.Revision, rule data.Object) error {
-					rule["expires"] = now + 1
-					return nil
-				})
-				writes += time.Since(start)
-				if err != nil {
-					b.Fatal(err)
-				}
-				i++
-				bursts += benchmarkCatalogBurst(b, p, n, s.Revision(), query, now, 12, i)
-			}
-			b.ReportMetric(float64(writes.Nanoseconds())/float64(b.N), "ns/write")
-			b.ReportMetric(float64(bursts.Nanoseconds())/float64(b.N), "ns/burst")
-		})
-	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 )
 
 func TestClientLimitUnderflowDoesNotClearQuota(t *testing.T) {
@@ -134,7 +135,7 @@ func TestUnreadableTrafficDoesNotReleaseQuotaRestriction(t *testing.T) {
 	overQuota := client.addPeer(t, "over quota")
 	expiring := client.addPeer(t, "expiring")
 	path := filepath.Join(p.cfg.DataDir, trafficFile)
-	if err := data.Write(path, data.Object{"clients": data.Object{overQuota: data.Object{
+	if err := datafile.Write(path, data.Object{"clients": data.Object{overQuota: data.Object{
 		"total": []int{8, 8},
 	}}}); err != nil {
 		t.Fatal(err)

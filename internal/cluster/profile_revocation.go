@@ -76,6 +76,45 @@ func (m *Master) revokeUserAccess(w http.ResponseWriter, r *http.Request, device
 	writeJSON(w, http.StatusOK, data.Object{"ok": true})
 }
 
+// An archived owner cannot request a manual retry. Requeue failed removals
+// with a new version only when due, preserving the agent's write order.
+func (m *Master) retryDeletedProfiles(ctx context.Context, node string, now int64) error {
+	return m.updateControl(ctx, func(tx *sql.Tx, c *control) error {
+		retries := c.RevocationRetries[node]
+		for _, u := range c.Users {
+			if u.DeletedAt == 0 {
+				continue
+			}
+
+			for _, d := range u.Devices {
+				p := d.Profiles[node]
+				if at, ok := retries[p.Removal]; !ok || at > now || !p.Revoked || p.Removed {
+					continue
+				}
+
+				grant, err := profileResult(ctx, tx, *c, node, p.Operation)
+				if err != nil {
+					return err
+				}
+
+				startProfileRevocation(c, d.Profiles, node, p, grant)
+			}
+		}
+
+		for id, at := range retries {
+			if at <= now {
+				delete(retries, id)
+			}
+		}
+
+		if len(retries) == 0 {
+			delete(c.RevocationRetries, node)
+		}
+
+		return nil
+	})
+}
+
 func (c *control) revokeDeviceProfiles(ctx context.Context, tx *sql.Tx, d Device, selected string) error {
 	for node, p := range d.Profiles {
 		if p.Removed || selected != "" && selected != node {
@@ -143,45 +182,6 @@ func revocationDue(c control, node string, now int64) bool {
 	}
 
 	return false
-}
-
-// An archived owner cannot request a manual retry. Requeue failed removals
-// with a new version only when due, preserving the agent's write order.
-func (m *Master) retryDeletedProfiles(ctx context.Context, node string, now int64) error {
-	return m.updateControl(ctx, func(tx *sql.Tx, c *control) error {
-		retries := c.RevocationRetries[node]
-		for _, u := range c.Users {
-			if u.DeletedAt == 0 {
-				continue
-			}
-
-			for _, d := range u.Devices {
-				p := d.Profiles[node]
-				if at, ok := retries[p.Removal]; !ok || at > now || !p.Revoked || p.Removed {
-					continue
-				}
-
-				grant, err := profileResult(ctx, tx, *c, node, p.Operation)
-				if err != nil {
-					return err
-				}
-
-				startProfileRevocation(c, d.Profiles, node, p, grant)
-			}
-		}
-
-		for id, at := range retries {
-			if at <= now {
-				delete(retries, id)
-			}
-		}
-
-		if len(retries) == 0 {
-			delete(c.RevocationRetries, node)
-		}
-
-		return nil
-	})
 }
 
 func peerRemovalConfirmed(result *Result) bool {

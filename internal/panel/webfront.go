@@ -18,6 +18,12 @@ import (
 
 type webExit int
 
+// ExitCode returns the process exit status.
+func (e webExit) ExitCode() int { return int(e) }
+
+// Error describes the web process failure.
+func (e webExit) Error() string { return "web setup status" }
+
 // WebCommand names the web process command.
 func (p *Panel) WebCommand(ctx context.Context, args []string) error {
 	if len(args) != 2 || !validHost(args[1]) {
@@ -178,9 +184,3 @@ func (p *Panel) hostPath(path string) (string, error) {
 
 	return filepath.Join(root, strings.Join(resolved, "/")), nil
 }
-
-// ExitCode returns the process exit status.
-func (e webExit) ExitCode() int { return int(e) }
-
-// Error describes the web process failure.
-func (e webExit) Error() string { return "web setup status" }

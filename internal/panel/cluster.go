@@ -15,6 +15,7 @@ import (
 	"github.com/wireguild/netaro/internal/cluster"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/retention"
+	"github.com/wireguild/netaro/internal/telegram"
 	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/etag"
 )
@@ -30,6 +31,35 @@ type clusterResponse struct {
 	body   bytes.Buffer
 	code   int
 	limit  bool
+}
+
+// Header returns the response headers for the master.
+func (r *clusterResponse) Header() http.Header { return r.header }
+
+// WriteHeader records the response status code.
+func (r *clusterResponse) WriteHeader(code int) { r.code = code }
+
+// Write captures the response body for the master.
+func (r *clusterResponse) Write(value []byte) (int, error) {
+	if r.body.Len()+len(value) > 64<<20 {
+		r.limit = true
+		return len(value), nil
+	}
+
+	return r.body.Write(value)
+}
+
+func (r *clusterResponse) result() cluster.Result {
+	body := json.RawMessage(r.body.Bytes())
+	if !json.Valid(body) || r.limit {
+		return cluster.Result{Code: http.StatusBadGateway, Body: json.RawMessage(`{"error":"invalid node response"}`)}
+	}
+
+	return cluster.Result{
+		Code: r.code, Body: body, ETag: r.header.Get(etag.ETagHeader),
+		Location: r.header.Get("Location"), Allow: r.header.Get("Allow"),
+		ContentType: r.header.Get("Content-Type"),
+	}
 }
 
 // RunVPN runs the VPN manager alongside the cluster worker.
@@ -116,6 +146,9 @@ func (p *Panel) clusterAction(ctx context.Context, action cluster.Action) cluste
 	}
 
 	r.Host = action.Host
+	if endpoint == "share/mini" {
+		r.Header.Set(telegram.MiniAppInitHeader, action.TelegramInitData)
+	}
 
 	r.TLS = &tls.ConnectionState{}
 	if contentType := action.RequestContentType(); contentType != "" {
@@ -146,33 +179,4 @@ func (p *Panel) clusterAction(ctx context.Context, action cluster.Action) cluste
 	}
 
 	return capture.result()
-}
-
-// Header returns the response headers for the master.
-func (r *clusterResponse) Header() http.Header { return r.header }
-
-// WriteHeader records the response status code.
-func (r *clusterResponse) WriteHeader(code int) { r.code = code }
-
-// Write captures the response body for the master.
-func (r *clusterResponse) Write(value []byte) (int, error) {
-	if r.body.Len()+len(value) > 64<<20 {
-		r.limit = true
-		return len(value), nil
-	}
-
-	return r.body.Write(value)
-}
-
-func (r *clusterResponse) result() cluster.Result {
-	body := json.RawMessage(r.body.Bytes())
-	if !json.Valid(body) || r.limit {
-		return cluster.Result{Code: http.StatusBadGateway, Body: json.RawMessage(`{"error":"invalid node response"}`)}
-	}
-
-	return cluster.Result{
-		Code: r.code, Body: body, ETag: r.header.Get(etag.ETagHeader),
-		Location: r.header.Get("Location"), Allow: r.header.Get("Allow"),
-		ContentType: r.header.Get("Content-Type"),
-	}
 }

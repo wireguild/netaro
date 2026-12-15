@@ -15,6 +15,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/router/conntrack"
 	"github.com/wireguild/netaro/internal/router/policy"
 	"github.com/wireguild/netaro/internal/router/routelist"
@@ -257,7 +258,7 @@ func TestSourceSlotsDoNotReuseForeignRoutingTables(t *testing.T) {
 	dir := t.TempDir()
 	e := New(dir, Options{})
 	e.last.Sources = map[string]SourceRoute{oldIP: {Number: 1}}
-	if err := data.Write(filepath.Join(dir, "source-slots.json"), map[string]int{newIP: 2}); err != nil {
+	if err := datafile.Write(filepath.Join(dir, "source-slots.json"), map[string]int{newIP: 2}); err != nil {
 		t.Fatal(err)
 	}
 	slots, err := e.sourceSlots([]string{oldIP, newIP}, map[int]bool{1: true, 2: true}, true)

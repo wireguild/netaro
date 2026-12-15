@@ -105,6 +105,16 @@ func (addresses Addresses) Prepare(ctx context.Context, input Source, route *Dow
 	return Update{source: input, entries: b.entries, partial: b.partial, manualFirst: b.manualFirst}, nil
 }
 
+// Download retrieves a routing list through the selected route.
+func Download(ctx context.Context, target string, route *DownloadRoute) (string, error) {
+	return download(ctx, target, route, nil)
+}
+
+// DownloadFeed retrieves a subscription feed through the selected route.
+func DownloadFeed(ctx context.Context, target string, route *DownloadRoute) (string, error) {
+	return download(ctx, target, route, &snapshot{})
+}
+
 func (b *listBuilder) addEntry(v string) {
 	if !b.seen[v] {
 		b.seen[v] = true
@@ -387,16 +397,6 @@ func networkBatch(data []byte, atEOF bool) (int, []byte, error) {
 	}
 
 	return 0, nil, nil
-}
-
-// Download retrieves a routing list through the selected route.
-func Download(ctx context.Context, target string, route *DownloadRoute) (string, error) {
-	return download(ctx, target, route, nil)
-}
-
-// DownloadFeed retrieves a subscription feed through the selected route.
-func DownloadFeed(ctx context.Context, target string, route *DownloadRoute) (string, error) {
-	return download(ctx, target, route, &snapshot{})
 }
 
 func download(ctx context.Context, target string, route *DownloadRoute, previous *snapshot) (string, error) {

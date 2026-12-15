@@ -214,25 +214,6 @@ func (p Manager) installWebLink(w webFront) (string, error) {
 	return "", e
 }
 
-// Compare in the web server's filesystem, before mapping host paths.
-func (w webFront) readWebLink(link string) (string, error) {
-	target, err := os.Readlink(link)
-	if err != nil {
-		return "", err
-	}
-
-	path := target
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(filepath.Dir(w.link), path)
-	}
-
-	if filepath.Clean(path) != w.file {
-		return "", errors.New("web server link is managed externally")
-	}
-
-	return target, nil
-}
-
 func (p Manager) writeWebSnippet(w webFront, host string) (string, []byte, error) {
 	file, e := p.HostPath(w.file)
 	if e != nil {
@@ -253,4 +234,23 @@ func (p Manager) writeWebSnippet(w webFront, host string) (string, []byte, error
 	}
 
 	return file, old, nil
+}
+
+// Compare in the web server's filesystem, before mapping host paths.
+func (w webFront) readWebLink(link string) (string, error) {
+	target, err := os.Readlink(link)
+	if err != nil {
+		return "", err
+	}
+
+	path := target
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(filepath.Dir(w.link), path)
+	}
+
+	if filepath.Clean(path) != w.file {
+		return "", errors.New("web server link is managed externally")
+	}
+
+	return target, nil
 }

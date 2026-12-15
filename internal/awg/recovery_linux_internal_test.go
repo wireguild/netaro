@@ -23,6 +23,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/store"
 )
 
@@ -263,7 +264,7 @@ func TestRecoverPortReplacementFindsUnrecordedIdentity(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			journal := filepath.Join(dir, portChangeFile)
-			if err := data.Write(journal, data.Object{"old": old, "name": "custom-vpn", "original_id": "original",
+			if err := datafile.Write(journal, data.Object{"old": old, "name": "custom-vpn", "original_id": "original",
 				"replacement_port": 51821, "replacement_token": token, "iface": "awg0"}); err != nil {
 				t.Fatal(err)
 			}
@@ -319,7 +320,7 @@ func TestRecoverCommittedPortReplacementRetriesCleanup(t *testing.T) {
 	const old = "custom-vpn-old-20261129-100000"
 	dir := t.TempDir()
 	journal := filepath.Join(dir, portChangeFile)
-	if err := data.Write(journal, data.Object{"old": old, "name": "custom-vpn", "original_id": "original",
+	if err := datafile.Write(journal, data.Object{"old": old, "name": "custom-vpn", "original_id": "original",
 		"replacement_id": "replacement", "replacement_port": 51821, "committed": true, "iface": "awg0"}); err != nil {
 		t.Fatal(err)
 	}
@@ -651,7 +652,7 @@ func testChangePort(t *testing.T, responseLost, startFail, transferFail, managed
 	dockerPolicy := "always"
 	if transferFail {
 		dockerPolicy = "no"
-		if err := data.Write(externalFile, externalRestart{ID: originalID, Name: "custom-vpn", DockerRoot: dir, Policy: originalPolicy}); err != nil {
+		if err := datafile.Write(externalFile, externalRestart{ID: originalID, Name: "custom-vpn", DockerRoot: dir, Policy: originalPolicy}); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Mkdir(externalFile+".lock", 0o700); err != nil {
@@ -679,7 +680,7 @@ func testChangePort(t *testing.T, responseLost, startFail, transferFail, managed
 			if managed {
 				t.Error("managed AWG must not generate a Docker image")
 			}
-			marker, err := data.Read(filepath.Join(dir, portChangeFile))
+			marker, err := datafile.Read(filepath.Join(dir, portChangeFile))
 			if query := r.URL.Query(); err != nil || query.Get("repo") != portSnapshotRepository || query.Get("tag") != marker["replacement_token"] ||
 				query.Get("tag") == "" || query.Get("container") != originalID || query.Get("pause") != "true" {
 				t.Errorf("Docker commit has no durable provenance: %v, journal error: %v", query, err)

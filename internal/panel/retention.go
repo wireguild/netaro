@@ -32,7 +32,7 @@ func (p *Panel) expireAccounts(now time.Time) error {
 	// Commit the traffic first. If state persistence fails, the tombstone
 	// remains available for a safe retry.
 	if len(tr) > 0 {
-		if err := p.writeStored(trafficFile, tr); err != nil {
+		if err := p.documents().Write(trafficFile, tr); err != nil {
 			return err
 		}
 

@@ -14,6 +14,12 @@ import (
 	"github.com/wireguild/netaro/internal/web/etag"
 )
 
+const (
+	defaultResultWindow = 8 * time.Second
+	previewResultWindow = 15 * time.Second
+	previewTimeoutCode  = "cluster.preview_no_reply"
+)
+
 func (m *Master) nodeHTTP(w http.ResponseWriter, r *http.Request) {
 	id, path := r.PathValue("id"), r.PathValue("path")
 
@@ -149,12 +155,6 @@ func (m *Master) nodeResourceHTTP(w http.ResponseWriter, r *http.Request, id, en
 
 	m.nodeActionHTTP(w, r, id, action)
 }
-
-const (
-	defaultResultWindow = 8 * time.Second
-	previewResultWindow = 15 * time.Second
-	previewTimeoutCode  = "cluster.preview_no_reply"
-)
 
 func (m *Master) nodeResultWindow(r *http.Request, id, endpoint string, versioned bool) time.Duration {
 	window := defaultResultWindow

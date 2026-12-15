@@ -2,7 +2,6 @@ package panel
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"slices"
@@ -16,7 +15,6 @@ import (
 	"github.com/wireguild/netaro/internal/router"
 	"github.com/wireguild/netaro/internal/router/accounting"
 	"github.com/wireguild/netaro/internal/router/policy"
-	"github.com/wireguild/netaro/internal/store"
 )
 
 const (
@@ -44,18 +42,8 @@ type routingUsage struct {
 }
 
 func (p *Panel) readTraffic() data.Object {
-	v, _ := p.readStored(trafficFile)
+	v, _ := p.documents().Object(trafficFile)
 	return v
-}
-
-func (p *Panel) trafficBytes(previous []byte) ([]byte, bool, error) {
-	if p.db != nil {
-		return store.ReadRawIfChanged(context.Background(), p.db, "panel/"+trafficFile, previous)
-	}
-
-	raw, err := p.readStoredBytes(trafficFile)
-
-	return raw, !bytes.Equal(previous, raw), err
 }
 
 // trafficForView returns a read-only snapshot after checking the actual file
@@ -68,7 +56,7 @@ func (p *Panel) trafficForView() data.Object {
 		previous = cached.raw
 	}
 
-	raw, changed, err := p.trafficBytes(previous)
+	raw, changed, err := p.documents().ReadIfChanged(trafficFile, previous)
 	if err != nil {
 		p.trafficView.CompareAndSwap(cached, nil)
 		return nil
@@ -90,7 +78,7 @@ func (p *Panel) trafficForView() data.Object {
 }
 
 func (p *Panel) trafficForUpdate() (data.Object, error) {
-	value, err := p.readStored(trafficFile)
+	value, err := p.documents().Object(trafficFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return data.Object{}, nil
 	}
@@ -110,7 +98,7 @@ func (p *Panel) sampleTraffic(live map[string]data.Object) error {
 
 	accountClientTraffic(v, live, month())
 
-	return p.writeStored(trafficFile, v)
+	return p.documents().Write(trafficFile, v)
 }
 
 func accountClientTraffic(v data.Object, live map[string]data.Object, currentMonth string) {
@@ -192,7 +180,7 @@ func (p *Panel) sampleExits(plan router.Plan, conf *config.Config) error {
 		sampleRules(tr, plan, clientOf, currentMonth)
 	}
 
-	return p.writeStored(trafficFile, tr)
+	return p.documents().Write(trafficFile, tr)
 }
 
 func trafficClients(conf *config.Config) map[string]string {

@@ -10,6 +10,8 @@ import (
 	"github.com/wireguild/netaro/internal/cleanup"
 )
 
+const benchmarkExitID = "benchmark-exit"
+
 func TestExitHistoryStoresRatesHealthAndRetention(t *testing.T) {
 	dir := t.TempDir()
 	history, err := Open(dir)
@@ -247,8 +249,6 @@ func TestMinuteHistoryKeepsNewestLatencyMeasurement(t *testing.T) {
 		t.Fatalf("latency = %g at %d, want 12 at 100", *p.Latency, *p.LatencyAt)
 	}
 }
-
-const benchmarkExitID = "benchmark-exit"
 
 func BenchmarkExitHistory(b *testing.B) {
 	for _, workload := range []struct {

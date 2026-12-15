@@ -31,45 +31,32 @@ type udpPublication struct {
 	HostPort string
 }
 
-func ingressRules(publications []udpPublication) string {
-	var matches strings.Builder
-
-	ports := make(map[int]bool)
-
-	for _, binding := range publications {
-		port, err := strconv.Atoi(binding.HostPort)
-		if err != nil || !config.ValidPort(port) {
-			continue
-		}
-
-		ip, err := netip.ParseAddr(binding.HostIP)
-		switch {
-		case binding.HostIP == "" || err == nil && ip.IsUnspecified():
-			ports[port] = true
-		case err == nil && ip.Zone() == "":
-			ip = ip.Unmap()
-
-			family := "ip"
-			if ip.Is6() {
-				family = "ip6"
-			}
-
-			_, _ = fmt.Fprintf(&matches, "  fib daddr type local %s daddr %s udp dport %d drop\n", family, ip, port)
-		}
+// HasSavedIngress reports whether the configured runtime still contains an ingress guard.
+func (d Discovery) HasSavedIngress() (bool, error) {
+	_, err := d.runtime().Updated(ingressFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
 
-	for _, port := range slices.Sorted(maps.Keys(ports)) {
-		_, _ = fmt.Fprintf(&matches, "  fib daddr type local udp dport %d drop\n", port)
+	return err == nil, err
+}
+
+// RestoreBootIngress applies the last saved host guard before Docker starts.
+func (d Discovery) RestoreBootIngress(ctx context.Context) error {
+	raw, err := d.runtime().Read(ingressFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
 
-	if matches.Len() == 0 {
-		return ""
+	if err != nil {
+		return err
 	}
 
-	return "table inet " + ingressTable + "\nflush table inet " + ingressTable +
-		"\ntable inet " + ingressTable + " {\n" +
-		" chain gate { type filter hook prerouting priority -110; policy accept;\n" + matches.String() + " }\n" +
-		" chain local_gate { type filter hook output priority -110; policy accept;\n" + matches.String() + " }\n}\n"
+	if len(raw) == 0 {
+		return errors.New("AWG host ingress rules are empty")
+	}
+
+	return installIngress(string(raw), ctx)
 }
 
 // GateIngress closes published UDP ingress until the routing revision is ready.
@@ -335,6 +322,47 @@ func (t *Target) writeIngressFile(rules string) error {
 	return t.runtime().Write(ingressFile, raw)
 }
 
+func ingressRules(publications []udpPublication) string {
+	var matches strings.Builder
+
+	ports := make(map[int]bool)
+
+	for _, binding := range publications {
+		port, err := strconv.Atoi(binding.HostPort)
+		if err != nil || !config.ValidPort(port) {
+			continue
+		}
+
+		ip, err := netip.ParseAddr(binding.HostIP)
+		switch {
+		case binding.HostIP == "" || err == nil && ip.IsUnspecified():
+			ports[port] = true
+		case err == nil && ip.Zone() == "":
+			ip = ip.Unmap()
+
+			family := "ip"
+			if ip.Is6() {
+				family = "ip6"
+			}
+
+			_, _ = fmt.Fprintf(&matches, "  fib daddr type local %s daddr %s udp dport %d drop\n", family, ip, port)
+		}
+	}
+
+	for _, port := range slices.Sorted(maps.Keys(ports)) {
+		_, _ = fmt.Fprintf(&matches, "  fib daddr type local udp dport %d drop\n", port)
+	}
+
+	if matches.Len() == 0 {
+		return ""
+	}
+
+	return "table inet " + ingressTable + "\nflush table inet " + ingressTable +
+		"\ntable inet " + ingressTable + " {\n" +
+		" chain gate { type filter hook prerouting priority -110; policy accept;\n" + matches.String() + " }\n" +
+		" chain local_gate { type filter hook output priority -110; policy accept;\n" + matches.String() + " }\n}\n"
+}
+
 func installIngress(rules string, ctx context.Context) error {
 	host := Target{HostLocal: true}
 	if _, err := host.Net(ctx, rules, "nft", "-f", "-"); err != nil {
@@ -342,32 +370,4 @@ func installIngress(rules string, ctx context.Context) error {
 	}
 
 	return nil
-}
-
-// HasSavedIngress reports whether the configured runtime still contains an ingress guard.
-func (d Discovery) HasSavedIngress() (bool, error) {
-	_, err := d.runtime().Updated(ingressFile)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-
-	return err == nil, err
-}
-
-// RestoreBootIngress applies the last saved host guard before Docker starts.
-func (d Discovery) RestoreBootIngress(ctx context.Context) error {
-	raw, err := d.runtime().Read(ingressFile)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-
-	if err != nil {
-		return err
-	}
-
-	if len(raw) == 0 {
-		return errors.New("AWG host ingress rules are empty")
-	}
-
-	return installIngress(string(raw), ctx)
 }

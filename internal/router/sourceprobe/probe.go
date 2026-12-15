@@ -75,15 +75,6 @@ func Run(ctx context.Context, in io.Reader, out io.Writer) error {
 	return json.NewEncoder(out).Encode(result)
 }
 
-func sourceProviders() []sourceProvider {
-	return []sourceProvider{
-		{"1.1.1.1", "/cdn-cgi/trace"},
-		{"ipinfo.io", "/json"},
-		{"ifconfig.me", "/ip"},
-		{"one.one.one.one", "/cdn-cgi/trace"},
-	}
-}
-
 // Check measures a bound source and the selected marked route on the AWG target.
 func Check(ctx context.Context, target *awg.Target, local string, slot int, staged bool) Observation {
 	bin, err := os.Executable()
@@ -114,6 +105,37 @@ func Bound(ctx context.Context, ip string) Observation {
 	return observeSourceAddress(ctx, ip, func(_ int, _ netip.Addr, result sourceProbeResponse) Observation {
 		return Observation{Bound: result.IP, Marked: result.IP, Country: result.Country}
 	})
+}
+
+// UsableIPv4 reports whether value is an eligible IPv4 source address.
+func UsableIPv4(value string) bool {
+	ip, err := netip.ParseAddr(value)
+	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
+		return false
+	}
+
+	bytes := ip.As4()
+
+	return bytes[0] != 0 && bytes[0] < 224
+}
+
+// Usable reports whether value is an eligible source address.
+func Usable(value string) bool {
+	ip := policy.SourceIP(value)
+	if ip.Is6() {
+		return ip.IsGlobalUnicast()
+	}
+
+	return UsableIPv4(value)
+}
+
+func sourceProviders() []sourceProvider {
+	return []sourceProvider{
+		{"1.1.1.1", "/cdn-cgi/trace"},
+		{"ipinfo.io", "/json"},
+		{"ifconfig.me", "/ip"},
+		{"one.one.one.one", "/cdn-cgi/trace"},
+	}
 }
 
 func observeSourceAddress(ctx context.Context, local string, check func(int, netip.Addr, sourceProbeResponse) Observation) Observation {
@@ -237,26 +259,4 @@ func decodePublicIP(raw []byte) (sourceProbeResponse, error) {
 	result.IP = ip.String()
 
 	return result, nil
-}
-
-// UsableIPv4 reports whether value is an eligible IPv4 source address.
-func UsableIPv4(value string) bool {
-	ip, err := netip.ParseAddr(value)
-	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
-		return false
-	}
-
-	bytes := ip.As4()
-
-	return bytes[0] != 0 && bytes[0] < 224
-}
-
-// Usable reports whether value is an eligible source address.
-func Usable(value string) bool {
-	ip := policy.SourceIP(value)
-	if ip.Is6() {
-		return ip.IsGlobalUnicast()
-	}
-
-	return UsableIPv4(value)
 }

@@ -46,6 +46,17 @@ type (
 	}
 )
 
+type quicHandler struct {
+	queue *nfqueue.Nfqueue
+	plan  *atomic.Pointer[workerConfig]
+	stats *proxyStats
+	ipv6  bool
+
+	lock    sync.Mutex
+	pending map[quicFlow]*initialFlight
+	cache   map[quicFlow]quicDecision
+}
+
 func (d quicDecision) matches(plan *workerConfig, flow quicFlow) bool {
 	return d.plan == plan || d.path == plan.connectionPath(flow.src.Addr().String(), d.name, flow.dst.Addr())
 }
@@ -99,17 +110,6 @@ func openQUIC(ctx context.Context, plan *atomic.Pointer[workerConfig], stats *pr
 	go handler.expire(ctx)
 
 	return queue, nil
-}
-
-type quicHandler struct {
-	queue *nfqueue.Nfqueue
-	plan  *atomic.Pointer[workerConfig]
-	stats *proxyStats
-	ipv6  bool
-
-	lock    sync.Mutex
-	pending map[quicFlow]*initialFlight
-	cache   map[quicFlow]quicDecision
 }
 
 func (q *quicHandler) verdict(id uint32, mark int, revision uint32) {

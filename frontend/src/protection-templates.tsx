@@ -103,7 +103,7 @@ export function Templates({ tools, policy, targets, load }: Props) {
       <AccordionContent>
         <FieldSet
           disabled={busy}
-          className="grid min-w-0 grid-cols-1 gap-3 wrap-anywhere [&_button]:h-auto [&_button]:min-h-8 [&_button]:max-w-full [&_button]:whitespace-normal"
+          className="grid min-w-0 grid-cols-1 gap-3 wrap-anywhere [&_button]:h-auto md:[&_button]:min-h-8 [&_button]:max-w-full [&_button]:whitespace-normal"
         >
           {source.error && <Notice error={source.error} />}
           <p className="text-muted-foreground">

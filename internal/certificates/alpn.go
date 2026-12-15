@@ -99,6 +99,32 @@ func (c *Manager) ServeALPNRelay(ctx context.Context, listener net.Listener) {
 	}
 }
 
+// ALPNAddress returns the private lego listener for the active challenge job.
+func (c *Manager) ALPNAddress() string {
+	if address := c.alpnAddress.Load(); address != nil {
+		return *address
+	}
+
+	return ""
+}
+
+func (c *Manager) startALPN(ctx context.Context) (string, func(), error) {
+	socket, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, err
+	}
+
+	address := socket.Addr().String()
+	// The lego CLI binds its own socket once the CA returns the challenge.
+	if err := socket.Close(); err != nil {
+		return "", nil, err
+	}
+
+	c.alpnAddress.Store(&address)
+
+	return address, func() { c.alpnAddress.Store(nil) }, nil
+}
+
 func relayALPN(ctx context.Context, conn net.Conn, network, address string, prefix []byte) {
 	peer, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, network, address)
 	if err != nil {
@@ -131,30 +157,4 @@ func relayALPN(ctx context.Context, conn net.Conn, network, address string, pref
 	_, _ = io.Copy(conn, peer)
 	cleanup.Close(conn)
 	<-done
-}
-
-// ALPNAddress returns the private lego listener for the active challenge job.
-func (c *Manager) ALPNAddress() string {
-	if address := c.alpnAddress.Load(); address != nil {
-		return *address
-	}
-
-	return ""
-}
-
-func (c *Manager) startALPN(ctx context.Context) (string, func(), error) {
-	socket, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
-	if err != nil {
-		return "", nil, err
-	}
-
-	address := socket.Addr().String()
-	// The lego CLI binds its own socket once the CA returns the challenge.
-	if err := socket.Close(); err != nil {
-		return "", nil, err
-	}
-
-	c.alpnAddress.Store(&address)
-
-	return address, func() { c.alpnAddress.Store(nil) }, nil
 }

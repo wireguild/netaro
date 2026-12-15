@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -326,6 +327,31 @@ func TestVPNLinkContainsExportedProfile(t *testing.T) {
 	}
 	if last.Config != conf || last.HostName != profile.Host || last.Port != 51820 {
 		t.Fatal("last_config does not match the exported profile")
+	}
+}
+
+func TestConcurrentProfileExports(t *testing.T) {
+	t.Parallel()
+
+	server, _ := config.Keys()
+	c := config.Parse("[Interface]\nPrivateKey = " + server + "\nAddress = 10.8.1.1/24\nListenPort = 51820\n")
+	for i := range 12 {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			private, public := config.Keys()
+			peer := config.Peer{Key: public, Allowed: fmt.Sprintf("10.8.1.%d/32", i+2)}
+			profile := config.Profile{Host: "vpn.example", Name: fmt.Sprintf("router-%d", i)}
+			_, want, err := config.ClientConfig(c, peer, private, profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 8 {
+				_, link, err := config.ClientConfig(c, peer, private, profile)
+				if err != nil || link != want {
+					t.Fatalf("inconsistent profile export, err=%v", err)
+				}
+			}
+		})
 	}
 }
 

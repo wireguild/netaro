@@ -38,6 +38,7 @@ type protectionRecord struct {
 	Cleared  map[string]int64
 	Bans     []protection.Ban
 }
+
 type gatewayProtection struct {
 	notifications atomic.Pointer[alertSettings]
 	logSince      int64
@@ -60,8 +61,52 @@ type protectionCommand struct {
 	Policy                      *protection.Policy
 }
 
+// BootProtection restores the confirmed host policy before Docker starts.
+func BootProtection(ctx context.Context, db *sql.DB) error {
+	p := &Panel{db: db}
+	if err := p.loadProtection(); err != nil {
+		return err
+	}
+
+	rec := p.protection.record
+	if !rec.Policy.Enabled {
+		return nil
+	}
+
+	port, err := awg.ManagedVPNPort(ctx, db)
+	if errors.Is(err, sql.ErrNoRows) {
+		port = rec.Port
+	} else if err != nil {
+		return err
+	}
+
+	return protection.Boot(ctx, nscmd.Run, port, p.protection.plan())
+}
+
+// ResetProtection is for the host console with the VPN manager stopped.
+func ResetProtection(ctx context.Context, db *sql.DB) error {
+	p := &Panel{db: db}
+
+	rec := protectionRecord{Policy: protection.Default(), Revision: data.Token(16)}
+	if err := p.runtimeStorage().WriteJSON(protectionFile, rec); err != nil {
+		return err
+	}
+
+	if err := protection.Remove(ctx, nscmd.Run, protection.Network{}); err != nil {
+		return err
+	}
+
+	auth.AuditRecovery(db)
+
+	return nil
+}
+
 func (g *gatewayProtection) plan() protection.Plan {
 	return protection.Plan{Current: g.record.Policy, Trial: g.trial, Deadline: g.deadline, Bans: g.record.Bans}
+}
+
+func (g *gatewayProtection) canConfirm(r *http.Request) bool {
+	return sessionValue(r) != "" && g.initiator != configTag("session", sessionValue(r))
 }
 
 func (p *Panel) loadProtection() error {
@@ -399,7 +444,7 @@ func (p *Panel) protectionAPI(w http.ResponseWriter, r *http.Request) (int, any,
 	if n.config != nil {
 		port = n.config.Port()
 		for _, peer := range n.config.Peers {
-			peers = append(peers, data.Object{"id": peerID(peer.Key), "name": data.String(n.names[peer.Key]["clientName"]), "ip": peer.IP().String(), "enabled": peer.Enabled})
+			peers = append(peers, data.Object{"id": peerID(peer.Key), keyName: data.String(n.names[peer.Key]["clientName"]), "ip": peer.IP().String(), "enabled": peer.Enabled})
 		}
 	}
 
@@ -481,70 +526,6 @@ func (p *Panel) applyProtectionCommand(ctx context.Context, n network, cmd prote
 	return nil
 }
 
-func (rec *protectionRecord) clearBan(address string, now int64) error {
-	ip, err := netip.ParseAddr(address)
-	if err != nil || !slices.ContainsFunc(rec.Bans, func(b protection.Ban) bool { return b.IP == ip }) {
-		return invalid("err.bad_value", "IP")
-	}
-
-	rec.Bans = slices.DeleteFunc(slices.Clone(rec.Bans), func(b protection.Ban) bool { return b.IP == ip })
-
-	rec.Cleared = maps.Clone(rec.Cleared)
-	for k, t := range rec.Cleared {
-		if t < now-691200 {
-			delete(rec.Cleared, k)
-		}
-	}
-
-	rec.Cleared[ip.String()] = now
-
-	return nil
-}
-
-func (g *gatewayProtection) canConfirm(r *http.Request) bool {
-	return sessionValue(r) != "" && g.initiator != configTag("session", sessionValue(r))
-}
-
-// BootProtection restores the confirmed host policy before Docker starts.
-func BootProtection(ctx context.Context, db *sql.DB) error {
-	p := &Panel{db: db}
-	if err := p.loadProtection(); err != nil {
-		return err
-	}
-
-	rec := p.protection.record
-	if !rec.Policy.Enabled {
-		return nil
-	}
-
-	port, err := awg.ManagedVPNPort(ctx, db)
-	if errors.Is(err, sql.ErrNoRows) {
-		port = rec.Port
-	} else if err != nil {
-		return err
-	}
-
-	return protection.Boot(ctx, nscmd.Run, port, p.protection.plan())
-}
-
-// ResetProtection is for the host console with the VPN manager stopped.
-func ResetProtection(ctx context.Context, db *sql.DB) error {
-	p := &Panel{db: db}
-
-	rec := protectionRecord{Policy: protection.Default(), Revision: data.Token(16)}
-	if err := p.runtimeStorage().WriteJSON(protectionFile, rec); err != nil {
-		return err
-	}
-
-	if err := protection.Remove(ctx, nscmd.Run, protection.Network{}); err != nil {
-		return err
-	}
-
-	auth.AuditRecovery(db)
-
-	return nil
-}
-
 // Only expose global sshd switches. Match blocks can override these defaults.
 func (p *Panel) sshSettings(ctx context.Context) map[string]string {
 	args := []string{"/usr/sbin/sshd", "-T"}
@@ -571,4 +552,24 @@ func (p *Panel) sshSettings(ctx context.Context) map[string]string {
 	}
 
 	return settings
+}
+
+func (rec *protectionRecord) clearBan(address string, now int64) error {
+	ip, err := netip.ParseAddr(address)
+	if err != nil || !slices.ContainsFunc(rec.Bans, func(b protection.Ban) bool { return b.IP == ip }) {
+		return invalid("err.bad_value", "IP")
+	}
+
+	rec.Bans = slices.DeleteFunc(slices.Clone(rec.Bans), func(b protection.Ban) bool { return b.IP == ip })
+
+	rec.Cleared = maps.Clone(rec.Cleared)
+	for k, t := range rec.Cleared {
+		if t < now-691200 {
+			delete(rec.Cleared, k)
+		}
+	}
+
+	rec.Cleared[ip.String()] = now
+
+	return nil
 }

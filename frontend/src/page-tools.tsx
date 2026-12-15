@@ -1,3 +1,5 @@
+import { useIsMobile } from "./hooks/use-mobile"
+import { Picker, PickerOption } from "./components/ui/picker"
 import { tr } from "./locale"
 import { useState, type ReactNode } from "react"
 import { ChevronDown, Copy } from "lucide-react"
@@ -44,8 +46,32 @@ export function PageSections({
   sections: readonly (readonly [string, string])[]
   children: (section: string) => ReactNode
 }) {
+  const mobile = useIsMobile()
   const first = sections[0][0]
   const section = sections.find(([id]) => id === tools.id)?.[0] ?? first
+  if (mobile)
+    return (
+      <div
+        data-page-section={page}
+        className="flex min-w-0 flex-col gap-4 text-sm"
+      >
+        <Picker
+          aria-label={label}
+          className="w-full"
+          value={section}
+          onValueChange={(value) =>
+            tools.go(page, value === first ? undefined : value)
+          }
+        >
+          {sections.map(([key, title]) => (
+            <PickerOption key={key} value={key}>
+              {title}
+            </PickerOption>
+          ))}
+        </Picker>
+        {children(section)}
+      </div>
+    )
   return (
     <Tabs
       value={section}

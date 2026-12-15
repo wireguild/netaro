@@ -5,12 +5,6 @@ import (
 	"strings"
 )
 
-// Provider describes a built-in download endpoint. The format is fixed even
-// when a gateway uses its own mirror.
-type Provider struct {
-	Key, Label, Format, Default string
-}
-
 const (
 	countryBackupProvider = "countryBackup"
 	countryIPv4Provider   = "country4"
@@ -19,6 +13,12 @@ const (
 )
 
 const runet = "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/"
+
+// Provider describes a built-in download endpoint. The format is fixed even
+// when a gateway uses its own mirror.
+type Provider struct {
+	Key, Label, Format, Default string
+}
 
 // Addresses maps provider keys to download URL templates.
 type Addresses map[string]string

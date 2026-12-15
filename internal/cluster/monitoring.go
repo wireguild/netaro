@@ -24,15 +24,15 @@ const (
 	monitoringScope       = "nodes:read"
 )
 
+//go:embed monitoring.openapi.json
+var monitoringOpenAPI []byte
+
 type monitoringToken struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	Digest    string    `json:"digest,omitempty"`
 }
-
-//go:embed monitoring.openapi.json
-var monitoringOpenAPI []byte
 
 func (m *Master) monitoringRoutes(mux *http.ServeMux, handlePanel func(string, http.HandlerFunc)) {
 	mux.HandleFunc("GET /api/v1/openapi.json", func(w http.ResponseWriter, _ *http.Request) {

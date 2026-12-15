@@ -749,6 +749,71 @@ func TestEnrollmentQueueAndPromotion(t *testing.T) {
 	}
 }
 
+func TestMiniAppConcurrentProfilesOnLocalGateway(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close(db)
+	node := data.Token(32)
+	c := newControl()
+	c.Nodes[node] = Node{ID: node}
+	if err := store.Write(ctx, db, masterDocument, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write(ctx, db, "cluster/report/"+node, Report{LastSeen: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	m := &Master{db: db, localID: node, live: map[string]map[string]Operation{}}
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	m.localExecutor.Store(&localExecutor{ctx: ctx, execute: func(run context.Context, action Action) Result {
+		started <- action.TelegramInitData
+		select {
+		case <-release:
+		case <-run.Done():
+		}
+		body, _ := json.Marshal(map[string]string{"role": "client", "profile": action.TelegramInitData})
+		return Result{Code: http.StatusOK, Body: body}
+	}})
+	handler := m.Handler()
+	replies := make(map[string]chan string)
+	for _, user := range []string{"one", "two"} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/s/api/"+node+".mini", nil)
+		req.Header.Set("X-Telegram-Init-Data", user)
+		done := make(chan string, 1)
+		replies[user] = done
+		go func() {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			done <- rec.Body.String()
+		}()
+		select {
+		case got := <-started:
+			if got != user {
+				t.Fatalf("expected %q, got %q", user, got)
+			}
+		case res := <-done:
+			t.Fatalf("unexpected early response: %s", res)
+		case <-ctx.Done():
+			t.Fatal("expected separate gateway reads for concurrent clients")
+		}
+	}
+	close(release)
+	for user, done := range replies {
+		select {
+		case got := <-done:
+			if got != `{"profile":"`+user+`","role":"client"}` {
+				t.Fatalf("wrong profile for %s: %s", user, got)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}
+
 func pqMasterCertificate(t *testing.T) tls.Certificate {
 	t.Helper()
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())

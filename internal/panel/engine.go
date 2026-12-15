@@ -14,6 +14,7 @@ import (
 	"github.com/wireguild/netaro/internal/atomicfile"
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	installjob "github.com/wireguild/netaro/internal/installer/job"
 	"github.com/wireguild/netaro/internal/panel/webfront"
 	"github.com/wireguild/netaro/internal/web"
@@ -324,7 +325,7 @@ func kernelJobView(started float64, id string, exit any, rebootBoot string, log 
 	switch {
 	case exit == 0:
 		view[keyState] = installjob.Done
-		view[keyReboot] = rebootBoot != "" && rebootBoot == data.ReadTrimmed("/proc/sys/kernel/random/boot_id")
+		view[keyReboot] = rebootBoot != "" && rebootBoot == datafile.ReadTrimmed("/proc/sys/kernel/random/boot_id")
 	case exit != nil || data.Now()-started > installjob.KernelInstallationTimeout.Seconds():
 		view[keyState] = installjob.Failed
 	default:
@@ -335,7 +336,7 @@ func kernelJobView(started float64, id string, exit any, rebootBoot string, log 
 }
 
 func (p *Panel) engineSettings() data.Object {
-	st, _ := p.readStored(engineFile)
+	st, _ := p.documents().Object(engineFile)
 	if st == nil {
 		st = data.Object{}
 	}
@@ -344,7 +345,7 @@ func (p *Panel) engineSettings() data.Object {
 }
 
 func (p *Panel) saveEngine(st data.Object) error {
-	return p.writeStored(engineFile, st)
+	return p.documents().Write(engineFile, st)
 }
 
 func (p *Panel) kernelFit() bool {
@@ -363,7 +364,7 @@ func (p *Panel) kernelFit() bool {
 
 	fields := map[string]string{}
 
-	for line := range strings.SplitSeq(data.ReadTrimmed(path), "\n") {
+	for line := range strings.SplitSeq(datafile.ReadTrimmed(path), "\n") {
 		if k, v, ok := strings.Cut(line, "="); ok {
 			fields[k] = strings.Trim(v, "\"'")
 		}
@@ -398,14 +399,14 @@ func moduleInfo() data.Object {
 }
 
 func moduleInfoAt(dir string) data.Object {
-	v := data.ReadTrimmed(filepath.Join(dir, keyVersion))
+	v := datafile.ReadTrimmed(filepath.Join(dir, keyVersion))
 	_, err := os.Stat(dir)
 	major, _, _ := strings.Cut(strings.TrimPrefix(v, "v"), ".")
 	n, _ := strconv.Atoi(major)
 
 	optimized := v == netaroKernelVersion
 	for _, name := range []string{"udp_gso", "udp_gro", "rx_gro_batch", "rx_tx_gso"} {
-		if !optimized || data.ReadTrimmed(filepath.Join(dir, "parameters", name)) != "Y" {
+		if !optimized || datafile.ReadTrimmed(filepath.Join(dir, "parameters", name)) != "Y" {
 			optimized = false
 			break
 		}

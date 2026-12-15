@@ -13,7 +13,6 @@ require (
 	github.com/mdlayher/netlink v1.11.2
 	github.com/quic-go/quic-go v0.66.0
 	github.com/rs/xid v1.6.1-0.20260912182727-34d39051ca0d
-	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/crypto v0.61.0
 	golang.org/x/net v0.65.0

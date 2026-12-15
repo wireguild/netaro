@@ -52,36 +52,6 @@ func (p *Panel) RunMaster(ctx context.Context, m *cluster.Master) error {
 	return p.runListener(ctx, m)
 }
 
-func (p *Panel) runListener(ctx context.Context, m *cluster.Master) error {
-	_ = p.runtimeStorage().Remove(statusFile)
-
-	tlsConfig, err := p.tls.TLSConfig()
-	if err != nil {
-		return err
-	}
-
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort(p.cfg.Host, p.cfg.Port))
-	if err != nil {
-		return err
-	}
-	defer cleanup.Close(listener)
-
-	site := &panelHTTP{listener: listener, handler: p.Handler(), tlsConfig: tlsConfig}
-	if m == nil {
-		return p.run(ctx, site, nil)
-	}
-
-	agent, err := m.LocalAgent(ctx)
-	if err != nil {
-		return err
-	}
-
-	m.UsePanelTLS(p.tls, p.renew, tlsConfig)
-	site.handler = p.withReadiness(m.Handler())
-
-	return p.run(ctx, site, func(ctx context.Context) error { return p.RunAgent(ctx, agent) })
-}
-
 // Uninstall removes managed VPN resources.
 func (p *Panel) Uninstall(ctx context.Context) error {
 	if err := p.removeProtection(ctx); err != nil {
@@ -121,35 +91,6 @@ func (p *Panel) Uninstall(ctx context.Context) error {
 	}
 
 	return errors.Join(t.ReadyIngress(ctx, 0, true), webErr, findErr)
-}
-
-// startPanelTask keeps an HTTP-triggered job alive after the response, while
-// sharing the server's cancellation and shutdown with the other workers.
-func startPanelTask(ctx context.Context, job func(context.Context)) bool {
-	run, ok := ctx.Value(panelRunKey{}).(*panelRun)
-	if !ok {
-		go job(context.WithoutCancel(ctx))
-		return true
-	}
-
-	run.mu.Lock()
-	defer run.mu.Unlock()
-
-	if run.ctx.Err() != nil {
-		return false
-	}
-
-	run.workers.Go(func() { job(run.ctx) })
-
-	return true
-}
-
-func panelLifetime(ctx context.Context) context.Context {
-	if run, ok := ctx.Value(panelRunKey{}).(*panelRun); ok {
-		return run.ctx
-	}
-
-	return ctx
 }
 
 func (p *Panel) run(ctx context.Context, local *panelHTTP, agent func(context.Context) error) error {
@@ -260,4 +201,63 @@ func (p *Panel) run(ctx context.Context, local *panelHTTP, agent func(context.Co
 	}
 
 	return serveErr
+}
+
+func (p *Panel) runListener(ctx context.Context, m *cluster.Master) error {
+	_ = p.runtimeStorage().Remove(statusFile)
+
+	tlsConfig, err := p.tls.TLSConfig()
+	if err != nil {
+		return err
+	}
+
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort(p.cfg.Host, p.cfg.Port))
+	if err != nil {
+		return err
+	}
+	defer cleanup.Close(listener)
+
+	site := &panelHTTP{listener: listener, handler: p.Handler(), tlsConfig: tlsConfig}
+	if m == nil {
+		return p.run(ctx, site, nil)
+	}
+
+	agent, err := m.LocalAgent(ctx)
+	if err != nil {
+		return err
+	}
+
+	m.UsePanelTLS(p.tls, p.renew, tlsConfig)
+	site.handler = p.withReadiness(m.Handler())
+
+	return p.run(ctx, site, func(ctx context.Context) error { return p.RunAgent(ctx, agent) })
+}
+
+// startPanelTask keeps an HTTP-triggered job alive after the response, while
+// sharing the server's cancellation and shutdown with the other workers.
+func startPanelTask(ctx context.Context, job func(context.Context)) bool {
+	run, ok := ctx.Value(panelRunKey{}).(*panelRun)
+	if !ok {
+		go job(context.WithoutCancel(ctx))
+		return true
+	}
+
+	run.mu.Lock()
+	defer run.mu.Unlock()
+
+	if run.ctx.Err() != nil {
+		return false
+	}
+
+	run.workers.Go(func() { job(run.ctx) })
+
+	return true
+}
+
+func panelLifetime(ctx context.Context) context.Context {
+	if run, ok := ctx.Value(panelRunKey{}).(*panelRun); ok {
+		return run.ctx
+	}
+
+	return ctx
 }

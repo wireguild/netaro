@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 )
 
 func TestMonthlyReportRetriesWithReadableTrafficHistory(t *testing.T) {
@@ -22,7 +23,7 @@ func TestMonthlyReportRetriesWithReadableTrafficHistory(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	previous := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0).Format("2006-01")
-	if err := data.Write(p.eventsPath(), eventState{Month: previous}); err != nil {
+	if err := datafile.Write(p.eventsPath(), eventState{Month: previous}); err != nil {
 		t.Fatal(err)
 	}
 	trafficPath := filepath.Join(p.cfg.DataDir, trafficFile)
@@ -33,7 +34,7 @@ func TestMonthlyReportRetriesWithReadableTrafficHistory(t *testing.T) {
 	if state, err := p.loadEvents(); err != nil || state.Month != previous || len(state.Events) != 0 {
 		t.Errorf("report was marked as sent with unreadable counters: %+v, %v", state, err)
 	}
-	if err := data.Write(trafficPath, data.Object{"clients": data.Object{
+	if err := datafile.Write(trafficPath, data.Object{"clients": data.Object{
 		"client1": data.Object{"months": data.Object{previous: []int{30, 40}}},
 		"client2": data.Object{"months": data.Object{previous: []int{70, 60}}},
 	}}); err != nil {

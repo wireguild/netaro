@@ -23,6 +23,20 @@ type srsReader struct {
 	bad  bool
 }
 
+// ReadByte reads the next byte of the rule set.
+func (r *srsReader) ReadByte() (byte, error) {
+	if r.bad || r.left == 0 {
+		r.bad = true
+		return 0, errFormat
+	}
+
+	b, err := r.in.ReadByte()
+	r.left--
+	r.bad = err != nil
+
+	return b, err
+}
+
 func (r *srsReader) take(n int) []byte {
 	if r.bad || n < 0 || n > r.left {
 		r.bad = true
@@ -46,20 +60,6 @@ func (r *srsReader) take(n int) []byte {
 	r.left -= n
 
 	return b
-}
-
-// ReadByte reads the next byte of the rule set.
-func (r *srsReader) ReadByte() (byte, error) {
-	if r.bad || r.left == 0 {
-		r.bad = true
-		return 0, errFormat
-	}
-
-	b, err := r.in.ReadByte()
-	r.left--
-	r.bad = err != nil
-
-	return b, err
 }
 
 func (r *srsReader) octet() byte {

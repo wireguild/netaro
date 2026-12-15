@@ -23,6 +23,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/store"
 )
 
@@ -498,27 +499,6 @@ func (a *Service) readPasskeys(ctx context.Context, db store.Queryer) (passkeySt
 	return state, err
 }
 
-func passkeyRP(origin string) (*webauthn.WebAuthn, error) {
-	u, err := url.Parse(origin)
-	if err != nil || origin == "" || u.Hostname() == "" {
-		return nil, ErrPasskeyOrigin
-	}
-
-	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
-		return nil, ErrPasskeyOrigin
-	}
-
-	timeout := webauthn.TimeoutConfig{Enforce: true, Timeout: passkeyTTL}
-
-	return webauthn.New(&webauthn.Config{
-		Timeouts: webauthn.TimeoutsConfig{Login: timeout, Registration: timeout},
-		RPID:     u.Hostname(), RPDisplayName: "Netaro", RPOrigins: []string{origin},
-		AuthenticatorSelection: protocol.AuthenticatorSelection{
-			ResidentKey: protocol.ResidentKeyRequirementRequired, UserVerification: protocol.VerificationRequired,
-		},
-	})
-}
-
 func (a *Service) issuePasskey(exchange passkeyExchange, options any) (PasskeyOptions, error) {
 	now := time.Now()
 	for id, previous := range a.passkeyPending {
@@ -555,35 +535,6 @@ func (a *Service) takePasskey(id, purpose, scope, origin, generation string) (pa
 	}
 
 	return record, nil
-}
-
-func validatePasskey(origin string, ceremony webauthn.SessionData, state passkeyState, raw []byte) (passkeyState, error) {
-	rp, err := passkeyRP(origin)
-	if err != nil {
-		return state, err
-	}
-
-	parsed, err := protocol.ParseCredentialRequestResponseBytes(raw)
-	if err != nil || parsed.Response.CollectedClientData.CrossOrigin {
-		return state, ErrPasskeyInvalid
-	}
-
-	key, err := rp.ValidateLogin(state, ceremony, parsed)
-	if err != nil || !key.Flags.UserVerified || key.Authenticator.CloneWarning && !key.Flags.BackupEligible {
-		return state, ErrPasskeyInvalid
-	}
-
-	state.Keys = slices.Clone(state.Keys)
-	for i, saved := range state.Keys {
-		if bytes.Equal(saved.Credential.ID, key.ID) {
-			now := time.Now().UTC()
-			state.Keys[i].Credential, state.Keys[i].Used = *key, &now
-
-			break
-		}
-	}
-
-	return state, nil
 }
 
 func (a *Service) validateSessionPasskeys(ctx context.Context, db store.Queryer, current string, change credentialChange) error {
@@ -723,5 +674,55 @@ func (a *Service) writeLocalPasskeys(ctx context.Context, session string, old, n
 		}
 	}
 
-	return data.Write(filepath.Join(a.dir, passkeyFile), next)
+	return datafile.Write(filepath.Join(a.dir, passkeyFile), next)
+}
+
+func passkeyRP(origin string) (*webauthn.WebAuthn, error) {
+	u, err := url.Parse(origin)
+	if err != nil || origin == "" || u.Hostname() == "" {
+		return nil, ErrPasskeyOrigin
+	}
+
+	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
+		return nil, ErrPasskeyOrigin
+	}
+
+	timeout := webauthn.TimeoutConfig{Enforce: true, Timeout: passkeyTTL}
+
+	return webauthn.New(&webauthn.Config{
+		Timeouts: webauthn.TimeoutsConfig{Login: timeout, Registration: timeout},
+		RPID:     u.Hostname(), RPDisplayName: "Netaro", RPOrigins: []string{origin},
+		AuthenticatorSelection: protocol.AuthenticatorSelection{
+			ResidentKey: protocol.ResidentKeyRequirementRequired, UserVerification: protocol.VerificationRequired,
+		},
+	})
+}
+
+func validatePasskey(origin string, ceremony webauthn.SessionData, state passkeyState, raw []byte) (passkeyState, error) {
+	rp, err := passkeyRP(origin)
+	if err != nil {
+		return state, err
+	}
+
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(raw)
+	if err != nil || parsed.Response.CollectedClientData.CrossOrigin {
+		return state, ErrPasskeyInvalid
+	}
+
+	key, err := rp.ValidateLogin(state, ceremony, parsed)
+	if err != nil || !key.Flags.UserVerified || key.Authenticator.CloneWarning && !key.Flags.BackupEligible {
+		return state, ErrPasskeyInvalid
+	}
+
+	state.Keys = slices.Clone(state.Keys)
+	for i, saved := range state.Keys {
+		if bytes.Equal(saved.Credential.ID, key.ID) {
+			now := time.Now().UTC()
+			state.Keys[i].Credential, state.Keys[i].Used = *key, &now
+
+			break
+		}
+	}
+
+	return state, nil
 }

@@ -63,15 +63,6 @@ func (c *proofCache) expire(now int64) {
 	}
 }
 
-func proofDigest(id string, key ed25519.PublicKey) [sha256.Size]byte {
-	var identity [ed25519.PublicKeySize + (proofIDSize*8+5)/6]byte
-
-	copy(identity[:], key)
-	copy(identity[ed25519.PublicKeySize:], id)
-
-	return sha256.Sum256(identity[:])
-}
-
 func (c *proofCache) reserve(id string, key ed25519.PublicKey, expires int64) (int64, error) {
 	digest := proofDigest(id, key)
 
@@ -132,4 +123,13 @@ func (c *proofCache) reserveLocked(digest [sha256.Size]byte, now, expires int64)
 	c.stats.Peak = max(c.stats.Peak, len(c.seen))
 
 	return 0, nil
+}
+
+func proofDigest(id string, key ed25519.PublicKey) [sha256.Size]byte {
+	var identity [ed25519.PublicKeySize + (proofIDSize*8+5)/6]byte
+
+	copy(identity[:], key)
+	copy(identity[ed25519.PublicKeySize:], id)
+
+	return sha256.Sum256(identity[:])
 }

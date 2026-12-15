@@ -22,15 +22,6 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 )
 
-func testBackup(t *testing.T, p *Panel) data.Object {
-	t.Helper()
-	doc, err := p.makeBackup(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return doc
-}
-
 func TestBackupRestoresSparseSQLiteBeforeFirstEdit(t *testing.T) {
 	p, _ := openSparseSQLitePanel(t, false)
 	before := p.store.Revision()
@@ -478,7 +469,7 @@ func TestRestorePreviewAndApplyRequireRequestedVPNConfiguration(t *testing.T) {
 
 func TestBackupRequiresReadableTraffic(t *testing.T) {
 	p := openDemoPanel(t)
-	if err := p.removeStored(trafficFile); err != nil {
+	if err := p.documents().Remove(trafficFile); err != nil {
 		t.Fatal(err)
 	}
 	if doc := testBackup(t, p); data.Map(doc[keyTraffic]) != nil {
@@ -505,7 +496,7 @@ func TestRestoreTrafficSection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := openDemoPanel(t)
-			if err := p.writeStored(trafficFile, data.Object{"marker": "original"}); err != nil {
+			if err := p.documents().Write(trafficFile, data.Object{"marker": "original"}); err != nil {
 				t.Fatal(err)
 			}
 			doc := testBackup(t, p)
@@ -574,4 +565,13 @@ func TestRestoreViaAPIPreservesExtensionNumber(t *testing.T) {
 	if got := p.store.Revision().Field(keySettings, "extension_counter"); got != exact {
 		t.Fatalf("restored counter = %v, want %v", got, exact)
 	}
+}
+
+func testBackup(t *testing.T, p *Panel) data.Object {
+	t.Helper()
+	doc, err := p.makeBackup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
 }

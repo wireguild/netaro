@@ -58,6 +58,88 @@ func (d *Policy) Snapshot(ctx context.Context, target *awg.Target, allow bool) (
 	return p, nil
 }
 
+// WriteSets emits the address sets required by the Docker policy.
+func (p Policy) WriteSets(ipv6 bool, line func(string, ...any)) {
+	_, suffix, nets, hosts, dns := p.family(ipv6)
+
+	address := "ipv" + suffix + "_addr"
+	if len(nets) != 0 {
+		line("set docker_networks { type %s; flags interval; auto-merge; elements = { %s }; }", address, strings.Join(nets, ", "))
+	}
+
+	if len(hosts) != 0 {
+		line("set docker_hosts { type %s; elements = { %s }; }", address, strings.Join(hosts, ", "))
+	}
+
+	if len(dns) != 0 && !p.Allow {
+		line("set docker_dns { type %s; elements = { %s }; }", address, strings.Join(dns, ", "))
+	}
+}
+
+// WriteBypass emits exceptions for destinations that need local Docker routing.
+func (p Policy) WriteBypass(ipv6 bool, line func(string, ...any)) {
+	family, _, networks, hosts, _ := p.family(ipv6)
+	if len(hosts) != 0 {
+		line("%s daddr @docker_hosts return", family)
+	}
+
+	if len(networks) != 0 {
+		line("%s daddr @docker_networks return", family)
+	}
+}
+
+// WriteDNAT emits the rule that clears routing marks for traffic already redirected to a
+// Docker network.
+func (p Policy) WriteDNAT(iface string, routingMarkMask, blockMark uint32, ipv6 bool, line func(string, ...any)) {
+	family, networks := "ip", p.Networks4
+	if ipv6 {
+		family, networks = "ip6", p.Networks6
+	}
+
+	if len(networks) == 0 {
+		return
+	}
+
+	line("chain docker_dnat { type filter hook prerouting priority dstnat + 10; policy accept;")
+	line("iifname %q ct status dnat %s daddr @docker_networks meta mark & 0x%x != 0x%x meta mark set meta mark & 0x%x",
+		iface, family, routingMarkMask, blockMark, ^routingMarkMask)
+	line("}")
+}
+
+// WriteGuard emits forwarding rules that enforce VPN access to Docker networks.
+func (p Policy) WriteGuard(iface string, dnsPort int, ipv6 bool, line func(string, ...any)) {
+	family, _, networks, hosts, dns := p.family(ipv6)
+	if len(hosts) != 0 {
+		line("%s daddr @docker_hosts return", family)
+	}
+
+	if len(networks) == 0 {
+		return
+	}
+
+	if p.Allow {
+		line("%s daddr @docker_networks return", family)
+		return
+	}
+	// With overlapping subnets, preserve routes to VPN peers only when
+	// the kernel is actually sending the packet back through the tunnel.
+	line("oifname %q %s daddr @docker_networks return", iface, family)
+	line("ct status dnat %s daddr @docker_networks return", family)
+
+	if len(dns) != 0 {
+		line("%s daddr @docker_dns meta l4proto { tcp, udp } th dport %d return", family, dnsPort)
+	}
+
+	line("%s daddr @docker_networks reject", family)
+}
+
+// Invalidate clears the cached Docker discovery data.
+func (d *Policy) Invalidate() {
+	if !d.refresh.IsZero() {
+		d.refresh = time.Now()
+	}
+}
+
 func readDockerPolicy(ctx context.Context, socket string) (Policy, error) {
 	var raw []struct {
 		Driver string
@@ -155,86 +237,4 @@ func (p Policy) family(ipv6 bool) (family, suffix string, nets, hosts, dns []str
 	}
 
 	return "ip", "4", p.Networks4, p.Hosts4, p.DNS4
-}
-
-// WriteSets emits the address sets required by the Docker policy.
-func (p Policy) WriteSets(ipv6 bool, line func(string, ...any)) {
-	_, suffix, nets, hosts, dns := p.family(ipv6)
-
-	address := "ipv" + suffix + "_addr"
-	if len(nets) != 0 {
-		line("set docker_networks { type %s; flags interval; auto-merge; elements = { %s }; }", address, strings.Join(nets, ", "))
-	}
-
-	if len(hosts) != 0 {
-		line("set docker_hosts { type %s; elements = { %s }; }", address, strings.Join(hosts, ", "))
-	}
-
-	if len(dns) != 0 && !p.Allow {
-		line("set docker_dns { type %s; elements = { %s }; }", address, strings.Join(dns, ", "))
-	}
-}
-
-// WriteBypass emits exceptions for destinations that need local Docker routing.
-func (p Policy) WriteBypass(ipv6 bool, line func(string, ...any)) {
-	family, _, networks, hosts, _ := p.family(ipv6)
-	if len(hosts) != 0 {
-		line("%s daddr @docker_hosts return", family)
-	}
-
-	if len(networks) != 0 {
-		line("%s daddr @docker_networks return", family)
-	}
-}
-
-// WriteDNAT emits the rule that clears routing marks for traffic already redirected to a
-// Docker network.
-func (p Policy) WriteDNAT(iface string, routingMarkMask, blockMark uint32, ipv6 bool, line func(string, ...any)) {
-	family, networks := "ip", p.Networks4
-	if ipv6 {
-		family, networks = "ip6", p.Networks6
-	}
-
-	if len(networks) == 0 {
-		return
-	}
-
-	line("chain docker_dnat { type filter hook prerouting priority dstnat + 10; policy accept;")
-	line("iifname %q ct status dnat %s daddr @docker_networks meta mark & 0x%x != 0x%x meta mark set meta mark & 0x%x",
-		iface, family, routingMarkMask, blockMark, ^routingMarkMask)
-	line("}")
-}
-
-// WriteGuard emits forwarding rules that enforce VPN access to Docker networks.
-func (p Policy) WriteGuard(iface string, dnsPort int, ipv6 bool, line func(string, ...any)) {
-	family, _, networks, hosts, dns := p.family(ipv6)
-	if len(hosts) != 0 {
-		line("%s daddr @docker_hosts return", family)
-	}
-
-	if len(networks) == 0 {
-		return
-	}
-
-	if p.Allow {
-		line("%s daddr @docker_networks return", family)
-		return
-	}
-	// With overlapping subnets, preserve routes to VPN peers only when
-	// the kernel is actually sending the packet back through the tunnel.
-	line("oifname %q %s daddr @docker_networks return", iface, family)
-	line("ct status dnat %s daddr @docker_networks return", family)
-
-	if len(dns) != 0 {
-		line("%s daddr @docker_dns meta l4proto { tcp, udp } th dport %d return", family, dnsPort)
-	}
-
-	line("%s daddr @docker_networks reject", family)
-}
-
-// Invalidate clears the cached Docker discovery data.
-func (d *Policy) Invalidate() {
-	if !d.refresh.IsZero() {
-		d.refresh = time.Now()
-	}
 }

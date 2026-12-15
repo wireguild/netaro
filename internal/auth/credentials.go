@@ -16,6 +16,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/atomicfile"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/kdf"
 	"github.com/wireguild/netaro/internal/store"
 )
@@ -75,6 +76,42 @@ func RecoveryPassword(ctx context.Context, password string, prior json.RawMessag
 	return newPasswordRecord(ctx, password)
 }
 
+// MigratePanelSettings copies the persisted administrator settings to the
+// new controller transaction. Browser sessions stay with the old listener.
+func MigratePanelSettings(ctx context.Context, src *sql.DB, dst *sql.Tx) error {
+	for _, name := range []string{PasswordDocument, TOTPDocument, PasskeysDocument, LimitsDocument} {
+		raw, err := store.ReadRaw(ctx, src, name)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) && name != PasswordDocument {
+				continue
+			}
+
+			return err
+		}
+
+		if err = store.Insert(ctx, dst, name, raw); err != nil {
+			return err
+		}
+	}
+
+	for _, name := range []string{accessFile, templatesFile} {
+		raw, err := (store.Runtime{DB: src}).Read(name)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+
+			return err
+		}
+
+		if err = store.InsertRuntime(ctx, dst, name, raw); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func (a *Service) checkPassword(ctx context.Context, pw string, custom data.Object) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -110,7 +147,7 @@ func (a *Service) readUsing(ctx context.Context, db store.Queryer, name string) 
 	if a.db != nil {
 		doc, err = store.Read[data.Object](ctx, db, documentPrefix+name)
 	} else {
-		doc, err = data.Read(filepath.Join(a.dir, name))
+		doc, err = datafile.Read(filepath.Join(a.dir, name))
 	}
 
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, sql.ErrNoRows) || (err == nil && doc == nil) {
@@ -139,6 +176,19 @@ func (a *Service) readUsing(ctx context.Context, db store.Queryer, name string) 
 	return doc, nil
 }
 
+func (a *Service) writeLocalCredential(name string, value data.Object) error {
+	path := filepath.Join(a.dir, name)
+	if value == nil {
+		if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+
+		return nil
+	}
+
+	return datafile.Write(path, value)
+}
+
 func newPasswordRecord(ctx context.Context, password string) (data.Object, error) {
 	salt := data.Random(kdf.SaltSize)
 
@@ -161,19 +211,6 @@ func credentialInt(v any) (int64, bool) {
 	return value, err == nil
 }
 
-func (a *Service) writeLocalCredential(name string, value data.Object) error {
-	path := filepath.Join(a.dir, name)
-	if value == nil {
-		if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-
-		return nil
-	}
-
-	return data.Write(path, value)
-}
-
 func readSecret(dir, name string, gen func() string) (string, error) {
 	path := filepath.Join(dir, name)
 
@@ -189,40 +226,4 @@ func readSecret(dir, name string, gen func() string) (string, error) {
 	value := gen()
 
 	return value, atomicfile.Write(path, []byte(value), 0o600)
-}
-
-// MigratePanelSettings copies the persisted administrator settings to the
-// new controller transaction. Browser sessions stay with the old listener.
-func MigratePanelSettings(ctx context.Context, src *sql.DB, dst *sql.Tx) error {
-	for _, name := range []string{PasswordDocument, TOTPDocument, PasskeysDocument, LimitsDocument} {
-		raw, err := store.ReadRaw(ctx, src, name)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) && name != PasswordDocument {
-				continue
-			}
-
-			return err
-		}
-
-		if err = store.Insert(ctx, dst, name, raw); err != nil {
-			return err
-		}
-	}
-
-	for _, name := range []string{accessFile, templatesFile} {
-		raw, err := (store.Runtime{DB: src}).Read(name)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-
-			return err
-		}
-
-		if err = store.InsertRuntime(ctx, dst, name, raw); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }

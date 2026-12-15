@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/wireguild/netaro/internal/ascii"
@@ -57,6 +58,9 @@ var canonical = func() map[string]string {
 	return m
 }()
 
+//nolint:gochecknoglobals // Reuse the compressor workspace across independent exports.
+var profileWriters = sync.Pool{New: func() any { return zlib.NewWriter(nil) }}
+
 // Config holds interface fields and peer sections.
 type Config struct {
 	Interface    []Field
@@ -90,10 +94,6 @@ func Parameters() []string {
 		FieldHeaderProtectionKey, fieldContentPaddingAddition, FieldRekeyAfterTime, "RekeyTimeout", "RejectAfterTime", "KeepaliveTimeout",
 		"MaxHandshakeAttempts", FieldRandomTrailers, FieldDisableCookies,
 	}
-}
-
-func quickFields() []string {
-	return []string{FieldAddress, "MTU", fieldDNS, fieldPreUp, fieldPostUp, fieldPreDown, fieldPostDown, "Table", "SaveConfig"}
 }
 
 // Parse reads interface and peer sections from raw configuration text.
@@ -560,9 +560,17 @@ func ClientConfig(c *Config, p Peer, private string, profile Profile) (string, s
 	}
 
 	_ = binary.Write(&packed, binary.BigEndian, uint32(size))
-	w := zlib.NewWriter(&packed)
+
+	w, ok := profileWriters.Get().(*zlib.Writer)
+	if !ok {
+		panic("unexpected profile writer pool entry")
+	}
+
+	w.Reset(&packed)
 	_, _ = w.Write(raw)
 	_ = w.Close()
+	w.Reset(nil) // Release the destination before pooling.
+	profileWriters.Put(w)
 
 	return conf, VPNLinkPrefix + base64.RawURLEncoding.EncodeToString(packed.Bytes()), nil
 }
@@ -706,6 +714,10 @@ func ValidInterface(v string) bool {
 	}
 
 	return ascii.All(v, func(c byte) bool { return ascii.Word(c) || c == '.' || c == '-' })
+}
+
+func quickFields() []string {
+	return []string{FieldAddress, "MTU", fieldDNS, fieldPreUp, fieldPostUp, fieldPreDown, fieldPostDown, "Table", "SaveConfig"}
 }
 
 func decodeKey(key string) ([]byte, error) {

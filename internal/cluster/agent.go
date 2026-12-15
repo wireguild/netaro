@@ -90,6 +90,11 @@ type liveReadResult struct {
 // Execute runs a node action and returns its result.
 type Execute func(context.Context, Action) Result
 
+type configurationSnapshot struct {
+	State  json.RawMessage `json:"state"`
+	Server json.RawMessage `json:"server"`
+}
+
 // SetupNode enrolls a node with the master.
 func SetupNode(ctx context.Context, db *sql.DB, address, caFile, code string) error {
 	return setupNode(ctx, db, address, caFile, code, false)
@@ -515,52 +520,6 @@ func (a *Agent) ShareBase() string {
 	return a.shareBase
 }
 
-func (a *Agent) updateShareBase(origin string) {
-	if origin == "" {
-		a.publicShare.Store(nil)
-		return
-	}
-
-	_, suffix, ok := strings.Cut(a.shareBase, "/s/")
-	if !ok {
-		return
-	}
-
-	base := origin + "/s/" + suffix
-	if base != a.ShareBase() {
-		a.publicShare.Store(&base)
-	}
-}
-
-func (a *Agent) exchange(ctx context.Context, target string, request any) (response, error) {
-	var reply response
-
-	body, err := json.Marshal(request)
-	if err != nil {
-		return reply, err
-	}
-
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
-	if err != nil {
-		return reply, err
-	}
-
-	r.Header.Set("Content-Type", web.JSONMediaType)
-
-	res, err := a.http.Do(r)
-	if err != nil {
-		return reply, err
-	}
-	defer func() { cleanup.ReportClose(res.Body, res.Body.Close()) }()
-
-	if res.StatusCode != http.StatusOK {
-		message, _ := io.ReadAll(io.LimitReader(res.Body, 512))
-		return reply, fmt.Errorf("master returned %s: %s", res.Status, strings.TrimSpace(string(message)))
-	}
-
-	return data.DecodeBounded[response](res.Body, maxSyncReply)
-}
-
 // Run exchanges reports and actions until cancellation.
 func (a *Agent) Run(ctx context.Context, execute Execute, measureTraffic func(time.Time) *MonthlyTraffic, observeMap func(context.Context) networkmap.Observation) error {
 	if a.http != nil {
@@ -683,6 +642,52 @@ func (a *Agent) Step(ctx context.Context, execute Execute) error {
 	}
 
 	return err
+}
+
+func (a *Agent) updateShareBase(origin string) {
+	if origin == "" {
+		a.publicShare.Store(nil)
+		return
+	}
+
+	_, suffix, ok := strings.Cut(a.shareBase, "/s/")
+	if !ok {
+		return
+	}
+
+	base := origin + "/s/" + suffix
+	if base != a.ShareBase() {
+		a.publicShare.Store(&base)
+	}
+}
+
+func (a *Agent) exchange(ctx context.Context, target string, request any) (response, error) {
+	var reply response
+
+	body, err := json.Marshal(request)
+	if err != nil {
+		return reply, err
+	}
+
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return reply, err
+	}
+
+	r.Header.Set("Content-Type", web.JSONMediaType)
+
+	res, err := a.http.Do(r)
+	if err != nil {
+		return reply, err
+	}
+	defer func() { cleanup.ReportClose(res.Body, res.Body.Close()) }()
+
+	if res.StatusCode != http.StatusOK {
+		message, _ := io.ReadAll(io.LimitReader(res.Body, 512))
+		return reply, fmt.Errorf("master returned %s: %s", res.Status, strings.TrimSpace(string(message)))
+	}
+
+	return data.DecodeBounded[response](res.Body, maxSyncReply)
 }
 
 func (a *Agent) step(ctx context.Context, execute Execute, wait bool, traffic *MonthlyTraffic, offerReplica func(replicaOffer)) (bool, error) {
@@ -1024,11 +1029,6 @@ func finishNodeOperation(ctx context.Context, node *nodeState, result Result, ex
 	node.ResultID, node.Result = node.Running, &result
 	node.Running, node.PanelOperation, node.RunningVersion, node.RunningEpoch = "", "", 0, 0
 	node.RunningReconcile = false
-}
-
-type configurationSnapshot struct {
-	State  json.RawMessage `json:"state"`
-	Server json.RawMessage `json:"server"`
 }
 
 // Older nodes may omit state. If supplied, it must be a JSON object.

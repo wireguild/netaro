@@ -25,6 +25,8 @@ func ServeAssets(w http.ResponseWriter, r *http.Request, base string) bool {
 		if !Asset(w, r, strings.TrimPrefix(path, base+"/static/"), false) {
 			web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
 		}
+	case path == "/s/mini":
+		MiniAppPage(w)
 	case strings.HasPrefix(path, "/s/assets/"):
 		if !Asset(w, r, strings.TrimPrefix(path, "/s/assets/"), true) {
 			web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)

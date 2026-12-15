@@ -9,35 +9,8 @@ import (
 	"time"
 )
 
-// Model two minutes with a full TTL for every accepted request.
-func proofWindow(b *testing.B, limit, rate int) {
-	key := make(ed25519.PublicKey, 32)
-	var peak int
-	var rejected uint64
-	b.ReportAllocs()
-	for b.Loop() {
-		c := proofCache{limit: limit}
-		var id [16]byte
-		for i := range 120 * rate {
-			binary.BigEndian.PutUint64(id[:], uint64(i))
-			now := int64(100000 + i/rate)
-			digest := proofDigest(string(id[:]), key)
-			c.mu.Lock()
-			_, err := c.reserveLocked(digest, now, now+int64(proofTTL/time.Second))
-			c.mu.Unlock()
-			if err != nil && !errors.Is(err, ErrProofCacheFull) {
-				b.Fatal(err)
-			}
-		}
-		peak, rejected = c.stats.Peak, c.stats.Saturated
-		if peak != min(limit, rate*60) || rejected != uint64(2*max(0, rate*60-limit)) {
-			b.Fatalf("stats %+v", c.stats)
-		}
-	}
-	b.ReportMetric(float64(peak), "peak")
-	b.ReportMetric(float64(rejected), "rejected")
-}
 func BenchmarkProofWindow(b *testing.B) { proofWindow(b, maxProofs, 400) }
+
 func BenchmarkProofCapacity(b *testing.B) {
 	for _, limit := range []int{32768, 65536, 131072} {
 		for _, rate := range []int{1000, 1200} {
@@ -72,4 +45,33 @@ func TestProofCacheExpiryAndSaturation(t *testing.T) {
 	if len(c.seen) != 1 || c.stats.Peak != 2 || c.stats.Saturated != 2 || c.stats.Accepted != 4 || c.stats.Expired != 3 || c.stats.Replayed != 2 {
 		t.Fatalf("stats %+v", c.stats)
 	}
+}
+
+// Model two minutes with a full TTL for every accepted request.
+func proofWindow(b *testing.B, limit, rate int) {
+	key := make(ed25519.PublicKey, 32)
+	var peak int
+	var rejected uint64
+	b.ReportAllocs()
+	for b.Loop() {
+		c := proofCache{limit: limit}
+		var id [16]byte
+		for i := range 120 * rate {
+			binary.BigEndian.PutUint64(id[:], uint64(i))
+			now := int64(100000 + i/rate)
+			digest := proofDigest(string(id[:]), key)
+			c.mu.Lock()
+			_, err := c.reserveLocked(digest, now, now+int64(proofTTL/time.Second))
+			c.mu.Unlock()
+			if err != nil && !errors.Is(err, ErrProofCacheFull) {
+				b.Fatal(err)
+			}
+		}
+		peak, rejected = c.stats.Peak, c.stats.Saturated
+		if peak != min(limit, rate*60) || rejected != uint64(2*max(0, rate*60-limit)) {
+			b.Fatalf("stats %+v", c.stats)
+		}
+	}
+	b.ReportMetric(float64(peak), "peak")
+	b.ReportMetric(float64(rejected), "rejected")
 }

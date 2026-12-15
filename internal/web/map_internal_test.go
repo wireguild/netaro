@@ -99,7 +99,7 @@ func TestMapGETUsesFieldDeltaOnlyWithMatchingScopeAndCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	var feed MapFeed
-	feed.remember("correct", before)
+	feed.remember("correct", before, "", "")
 	read := func(scope, cursor string) (mapUpdate, string) {
 		t.Helper()
 		path := "/api/v1/map/updates?since=" + before.revision + "&after=" + cursor
@@ -455,34 +455,28 @@ func TestMapDeltaDistinguishesZeroRAMAndUnavailable(t *testing.T) {
 	}
 }
 
-func benchmarkMapData(count int) (MapTopology, []MapRouterSample, []MapRouterSample) {
-	topology := MapTopology{Routers: make([]MapRouter, count)}
-	before, after := make([]MapRouterSample, count), make([]MapRouterSample, count)
-	memory, latency, throughput := 47.8, 24.9, 34982.7
-	for i := range topology.Routers {
-		cpu, updatedCPU := float64(i%100)+0.01, float64(i%100)+0.12
-		shape := &networkmap.RouterShape{Address: "192.0.2.1", Interface: "eth0", Clients: 8, Direct: true}
-		stats := networkmap.RouterStats{
-			Status: "online", CPU: &cpu, Memory: &memory, ClientsOnline: 5,
-			Clients: networkmap.Rates{RxBps: &throughput, TxBps: &throughput},
-			Direct:  networkmap.ExitStats{Status: "online", LatencyMs: &latency},
-			Exits:   make(map[string]networkmap.ExitStats),
-		}
-		for j := range 4 {
-			id := fmt.Sprintf("exit-%d", j)
-			shape.Exits = append(shape.Exits, networkmap.Exit{ID: id, Name: "SOCKS " + id, Kind: "socks5", Enabled: true})
-			stats.Exits[id] = networkmap.ExitStats{
-				Status: "online", Address: "192.0.2.2", LatencyMs: &latency,
-				RxBps: &throughput, TxBps: &throughput,
-			}
-		}
-		topology.Routers[i] = MapRouter{ID: fmt.Sprintf("router-%d", i), Name: fmt.Sprintf("Router %d", i), Shape: shape}
-		before[i] = MapRouterSample{Online: true, Seen: true, Runtime: &stats}
-		updatedStats := stats
-		updatedStats.CPU = &updatedCPU
-		after[i] = MapRouterSample{Online: true, Seen: true, Runtime: &updatedStats}
+func TestMapHistoryResolvesBaseBeforeEviction(t *testing.T) {
+	var feed MapFeed
+	first := &MapSnapshot{cursor: "first", revision: "r"}
+	if got := feed.remember("A", first, "r", "first"); got != nil {
+		t.Fatal("a new sample resolved its own cursor")
 	}
-	return topology, before, after
+	if got := feed.remember("B", first, "r", "first"); got != nil {
+		t.Fatal("cursor crossed scopes")
+	}
+	for i := range 30 {
+		feed.remember("A", &MapSnapshot{cursor: strconv.Itoa(i), revision: "r"}, "", "")
+	}
+	next := &MapSnapshot{cursor: "next", revision: "r"}
+	if got := feed.remember("A", next, "r", "first"); got != first {
+		t.Fatal("oldest base was evicted before lookup")
+	}
+	if got := feed.remember("A", next, "r", "first"); got != nil {
+		t.Fatal("evicted cursor resolved")
+	}
+	if got := feed.remember("A", next, "other", "next"); got != nil {
+		t.Fatal("cursor crossed revisions")
+	}
 }
 
 func BenchmarkMapFeed(b *testing.B) {
@@ -514,7 +508,7 @@ func BenchmarkMapFeed(b *testing.B) {
 					if err != nil {
 						b.Fatal(err)
 					}
-					feed.remember("workspace", other)
+					feed.remember("workspace", other, "", "")
 					requests[i] = httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/api/v1/map/updates?since="+other.revision+"&after="+other.cursor, nil)
 					requests[i].Header.Set("Accept-Encoding", "gzip")
 				}
@@ -533,7 +527,7 @@ func BenchmarkMapFeed(b *testing.B) {
 			})
 			b.Run("Fallback", func(b *testing.B) {
 				var feed MapFeed
-				feed.remember("workspace", before)
+				feed.remember("workspace", before, "", "")
 				req := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/api/v1/map/updates?since="+before.revision+"&after="+before.cursor, nil)
 				req.Header.Set("Accept-Encoding", "gzip")
 				authorize := func(context.Context) error { return nil }
@@ -569,7 +563,7 @@ func BenchmarkMapMixedCursors(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
-				feed.remember("workspace", before)
+				feed.remember("workspace", before, "", "")
 				requests[i] = httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/map/updates?since="+before.revision+"&after="+before.cursor, nil)
 				requests[i].Header.Set("Accept-Encoding", "gzip")
 			}
@@ -599,7 +593,7 @@ func BenchmarkMapCurrentCursor(b *testing.B) {
 		b.Fatal(err)
 	}
 	var feed MapFeed
-	feed.remember("workspace", snapshot)
+	feed.remember("workspace", snapshot, "", "")
 	req := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/map/updates?since="+snapshot.revision+"&after="+snapshot.cursor, nil)
 	req.Header.Set("Accept-Encoding", "gzip")
 	authorize := func(context.Context) error { return nil }
@@ -650,7 +644,7 @@ func TestMapHTTPSoak(t *testing.T) {
 	current.Store(first)
 	var feed MapFeed
 	var active ViewStreams
-	feed.remember(scope, first)
+	feed.remember(scope, first, "", "")
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		feed.Serve(w, r, &active, interval, scope, func(context.Context) error { return nil },
 			func(context.Context) (*MapSnapshot, error) { return current.Load(), nil },
@@ -841,4 +835,34 @@ func TestMapHTTPSoak(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func benchmarkMapData(count int) (MapTopology, []MapRouterSample, []MapRouterSample) {
+	topology := MapTopology{Routers: make([]MapRouter, count)}
+	before, after := make([]MapRouterSample, count), make([]MapRouterSample, count)
+	memory, latency, throughput := 47.8, 24.9, 34982.7
+	for i := range topology.Routers {
+		cpu, updatedCPU := float64(i%100)+0.01, float64(i%100)+0.12
+		shape := &networkmap.RouterShape{Address: "192.0.2.1", Interface: "eth0", Clients: 8, Direct: true}
+		stats := networkmap.RouterStats{
+			Status: "online", CPU: &cpu, Memory: &memory, ClientsOnline: 5,
+			Clients: networkmap.Rates{RxBps: &throughput, TxBps: &throughput},
+			Direct:  networkmap.ExitStats{Status: "online", LatencyMs: &latency},
+			Exits:   make(map[string]networkmap.ExitStats),
+		}
+		for j := range 4 {
+			id := fmt.Sprintf("exit-%d", j)
+			shape.Exits = append(shape.Exits, networkmap.Exit{ID: id, Name: "SOCKS " + id, Kind: "socks5", Enabled: true})
+			stats.Exits[id] = networkmap.ExitStats{
+				Status: "online", Address: "192.0.2.2", LatencyMs: &latency,
+				RxBps: &throughput, TxBps: &throughput,
+			}
+		}
+		topology.Routers[i] = MapRouter{ID: fmt.Sprintf("router-%d", i), Name: fmt.Sprintf("Router %d", i), Shape: shape}
+		before[i] = MapRouterSample{Online: true, Seen: true, Runtime: &stats}
+		updatedStats := stats
+		updatedStats.CPU = &updatedCPU
+		after[i] = MapRouterSample{Online: true, Seen: true, Runtime: &updatedStats}
+	}
+	return topology, before, after
 }

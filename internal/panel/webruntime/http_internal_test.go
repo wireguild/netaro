@@ -43,12 +43,6 @@ func TestListenerHealthRequiresLocalReadiness(t *testing.T) {
 	}
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
 func TestWebProxyUsesConnectionAddressAndFixedTransport(t *testing.T) {
 	calls := 0
 	web := Handler("/secret", roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -127,4 +121,10 @@ func TestStagedWebConfigBecomesVisibleOnlyOnCommit(t *testing.T) {
 	if got, err := ReadConfig(dir); err != nil || got != next {
 		t.Fatalf("commit did not publish the listener configuration: %+v, %v", got, err)
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
 }

@@ -35,6 +35,34 @@ type telegramChallenge struct {
 	chat                          data.Object
 }
 
+// Begin creates a short-lived discovery challenge. It returns false when the registry has
+// reached capacity.
+func (p *Registry) Begin(session, hash, via, username string) (string, bool) {
+	code := challengePrefix + data.Token(8)
+
+	p.telegramFindMu.Lock()
+	if p.telegramFind == nil {
+		p.telegramFind = make(map[string]*telegramChallenge)
+	}
+
+	now := time.Now()
+	for key, existing := range p.telegramFind {
+		if now.Sub(existing.start) >= telegramFindTTL || existing.session == session && existing.token == hash {
+			delete(p.telegramFind, key)
+		}
+	}
+
+	if len(p.telegramFind) >= maxPendingChallenges {
+		p.telegramFindMu.Unlock()
+		return "", false
+	}
+
+	p.telegramFind[code] = &telegramChallenge{session: session, token: hash, via: via, username: username, start: now}
+	p.telegramFindMu.Unlock()
+
+	return code, true
+}
+
 // BeginPoll acquires the polling slot for bot and reports whether it was available.
 func (p *Registry) BeginPoll(bot string) bool {
 	p.telegramPollMu.Lock()
@@ -119,6 +147,30 @@ func (p *Registry) Observe(token string, update data.Object, linked map[string]s
 	return true
 }
 
+// ChatID normalizes a textual or numeric Telegram chat ID to a string.
+func ChatID(value any) string {
+	id, _ := ParseChatID(value)
+	return id
+}
+
+// ParseChatID distinguishes an unset chat from a malformed numeric ID.
+func ParseChatID(value any) (string, bool) {
+	if value == nil {
+		return "", true
+	}
+
+	if s, ok := value.(string); ok {
+		return s, true
+	}
+
+	n, ok := data.Integer(value)
+	if !ok || n == 0 {
+		return "", ok
+	}
+
+	return strconv.FormatInt(n, 10), true
+}
+
 func detectionChat(update data.Object, linked map[string]string) data.Object {
 	if update["callback_query"] != nil {
 		return nil
@@ -150,56 +202,4 @@ func detectionChat(update data.Object, linked map[string]string) data.Object {
 	name := strings.TrimSpace(data.String(chat["first_name"]) + " " + data.String(chat["last_name"]))
 
 	return data.Object{"id": id, "title": data.Or(data.String(chat["title"]), name, data.String(chat["username"]))}
-}
-
-// ChatID normalizes a textual or numeric Telegram chat ID to a string.
-func ChatID(value any) string {
-	id, _ := ParseChatID(value)
-	return id
-}
-
-// ParseChatID distinguishes an unset chat from a malformed numeric ID.
-func ParseChatID(value any) (string, bool) {
-	if value == nil {
-		return "", true
-	}
-
-	if s, ok := value.(string); ok {
-		return s, true
-	}
-
-	n, ok := data.Integer(value)
-	if !ok || n == 0 {
-		return "", ok
-	}
-
-	return strconv.FormatInt(n, 10), true
-}
-
-// Begin creates a short-lived discovery challenge. It returns false when the registry has
-// reached capacity.
-func (p *Registry) Begin(session, hash, via, username string) (string, bool) {
-	code := challengePrefix + data.Token(8)
-
-	p.telegramFindMu.Lock()
-	if p.telegramFind == nil {
-		p.telegramFind = make(map[string]*telegramChallenge)
-	}
-
-	now := time.Now()
-	for key, existing := range p.telegramFind {
-		if now.Sub(existing.start) >= telegramFindTTL || existing.session == session && existing.token == hash {
-			delete(p.telegramFind, key)
-		}
-	}
-
-	if len(p.telegramFind) >= maxPendingChallenges {
-		p.telegramFindMu.Unlock()
-		return "", false
-	}
-
-	p.telegramFind[code] = &telegramChallenge{session: session, token: hash, via: via, username: username, start: now}
-	p.telegramFindMu.Unlock()
-
-	return code, true
 }

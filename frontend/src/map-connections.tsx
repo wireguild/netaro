@@ -1,3 +1,4 @@
+import { useIsMobile } from "./hooks/use-mobile"
 import { Hint } from "@/components/ui/hint"
 import {
   memo,
@@ -351,7 +352,7 @@ const PointButton = memo(function PointButton({
         <span className="grid min-w-0 flex-1">
           <strong className="truncate text-xs/4 font-semibold">{label}</strong>
           {detailed && (
-            <small className="truncate font-mono text-[11px]/4 text-muted-foreground">
+            <small className="truncate font-mono text-[11px]/4 text-muted-foreground @max-[100px]:line-clamp-2 @max-[100px]:leading-3 @max-[100px]:whitespace-normal">
               {detail}
             </small>
           )}
@@ -383,8 +384,9 @@ const PointLane = memo(function PointLane({
     Math.max(1, Math.floor((layoutWidth - 4) / cellWidth))
   )
   const rows = Math.ceil(points.length / columns)
+  const mobile = useIsMobile()
   const pitch = Math.max(
-    detailed ? 56 : symbols ? 32 : 36,
+    detailed ? 56 : mobile ? 48 : symbols ? 32 : 36,
     height / Math.max(1, rows)
   )
   const index = points.findIndex((point) => point.id === selected)
@@ -397,7 +399,10 @@ const PointLane = memo(function PointLane({
     ? Math.max(0, Math.floor((offset - height) / pitch) * columns)
     : 0
   const markerEnd = windowMarkers
-    ? Math.min(points.length, Math.ceil((offset + 2 * height) / pitch) * columns)
+    ? Math.min(
+        points.length,
+        Math.ceil((offset + 2 * height) / pitch) * columns
+      )
     : points.length
 
   useLayoutEffect(() => {

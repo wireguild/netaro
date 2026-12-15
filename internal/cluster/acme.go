@@ -55,6 +55,44 @@ func (m *Master) RunACME(ctx context.Context, address, dir, domain, email, port,
 	return m.serveWithCertificates(ctx, address, manager, nil, true)
 }
 
+// CheckACMEChallenge validates the master bootstrap challenge and identifier.
+func CheckACMEChallenge(host, challenge string, dns bool) (string, error) {
+	switch challenge {
+	case "", certificates.HTTPChallenge:
+	case certificates.ALPNChallenge:
+		if dns || !certificates.PublicIP(host) {
+			return "", errors.New("TLS-ALPN-01 requires a public IP address and no DNS-01 token")
+		}
+	default:
+		return "", errors.New("invalid ACME challenge")
+	}
+
+	return ACMEHost(host, dns)
+}
+
+// ACMEHost validates the certificate identifier, which never contains a port.
+func ACMEHost(raw string, dns bool) (string, error) {
+	host := strings.ToLower(strings.TrimSpace(raw))
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if dns {
+			return "", errors.New("ACME for IP addresses supports HTTP-01 or TLS-ALPN-01")
+		}
+
+		if !certificates.PublicIP(host) {
+			return "", errors.New("ACME requires a public IP address")
+		}
+
+		return ip.String(), nil
+	}
+
+	host = strings.TrimSuffix(host, ".")
+	if !validDNSName(host) {
+		return "", errors.New("ACME requires a public DNS name or IP address without a port")
+	}
+
+	return host, nil
+}
+
 func (m *Master) prepareCertificates(dir, webroot string, base certificates.Config) *certificates.Manager {
 	manager := certificates.New(certificates.Options{
 		DataDir: dir, Job: &sync.Mutex{}, Storage: store.Runtime{Dir: dir, DB: m.db}, Config: func() certificates.Config { return base },
@@ -125,42 +163,4 @@ func (m *Master) requestTLSRenewal() {
 		default:
 		}
 	}
-}
-
-// CheckACMEChallenge validates the master bootstrap challenge and identifier.
-func CheckACMEChallenge(host, challenge string, dns bool) (string, error) {
-	switch challenge {
-	case "", certificates.HTTPChallenge:
-	case certificates.ALPNChallenge:
-		if dns || !certificates.PublicIP(host) {
-			return "", errors.New("TLS-ALPN-01 requires a public IP address and no DNS-01 token")
-		}
-	default:
-		return "", errors.New("invalid ACME challenge")
-	}
-
-	return ACMEHost(host, dns)
-}
-
-// ACMEHost validates the certificate identifier, which never contains a port.
-func ACMEHost(raw string, dns bool) (string, error) {
-	host := strings.ToLower(strings.TrimSpace(raw))
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if dns {
-			return "", errors.New("ACME for IP addresses supports HTTP-01 or TLS-ALPN-01")
-		}
-
-		if !certificates.PublicIP(host) {
-			return "", errors.New("ACME requires a public IP address")
-		}
-
-		return ip.String(), nil
-	}
-
-	host = strings.TrimSuffix(host, ".")
-	if !validDNSName(host) {
-		return "", errors.New("ACME requires a public DNS name or IP address without a port")
-	}
-
-	return host, nil
 }

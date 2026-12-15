@@ -11,6 +11,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/router/exitconf"
 	"github.com/wireguild/netaro/internal/router/sourceprobe"
 )
@@ -375,7 +376,7 @@ func (f gatewayFixture) checkMark(plan Plan, slot int) {
 
 func (f gatewayFixture) checkSavedSlot(slot int) {
 	f.t.Helper()
-	saved, err := data.Read(filepath.Join(f.dir, "source-slots.json"))
+	saved, err := datafile.Read(filepath.Join(f.dir, "source-slots.json"))
 	if err != nil || int(data.Number(saved[gatewaySourceIP])) != slot {
 		f.t.Fatalf("persisted slot = %v, %v, want %d", saved, err, slot)
 	}

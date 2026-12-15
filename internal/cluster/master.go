@@ -126,6 +126,20 @@ func (m *Master) ResetPasskeys(ctx context.Context, password string) error {
 	return m.auth.ResetPasskeys(ctx, password)
 }
 
+// Result looks up the result of a node operation.
+func (m *Master) Result(ctx context.Context, node, id string) (*Result, error) {
+	if op, ok := m.liveResult(node, id); ok {
+		return op.Result, nil
+	}
+
+	c, err := readControl(ctx, m.db)
+	if err != nil {
+		return nil, err
+	}
+
+	return operationResult(ctx, m.db, c, node, id)
+}
+
 func initMaster(ctx context.Context, db *sql.DB, password string, exportPending, local bool, prior *sql.DB) ([]byte, error) {
 	role, err := Role(ctx, db)
 	if err != nil {
@@ -226,18 +240,4 @@ func updateMasterAuth(ctx context.Context, tx *sql.Tx, changed bool) error {
 	}
 
 	return nil
-}
-
-// Result looks up the result of a node operation.
-func (m *Master) Result(ctx context.Context, node, id string) (*Result, error) {
-	if op, ok := m.liveResult(node, id); ok {
-		return op.Result, nil
-	}
-
-	c, err := readControl(ctx, m.db)
-	if err != nil {
-		return nil, err
-	}
-
-	return operationResult(ctx, m.db, c, node, id)
 }

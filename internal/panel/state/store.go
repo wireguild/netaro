@@ -20,6 +20,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/atomicfile"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/router/policy"
 	"github.com/wireguild/netaro/internal/store"
 )
@@ -31,6 +32,8 @@ const (
 	stateFile = "state.json"
 	keyLimits = "limits"
 )
+
+const limitsPerPage = 128
 
 // Store publishes immutable revisions of panel settings.
 type Store struct {
@@ -47,6 +50,41 @@ type storedState struct {
 	version int64
 	// A non-nil overlay marks a snapshot backed by individual SQLite rows.
 	edits data.Object
+}
+
+// Revision identifies an immutable snapshot. Revisions can be compared when
+// work prepared from a snapshot needs to be checked against the current state.
+type Revision struct{ state *storedState }
+
+// ClientLimit contains the scalar fields used to evaluate a client's quota
+// and expiry without copying the full settings map.
+type ClientLimit struct {
+	Expires, Quota float64
+	Total          bool
+}
+
+type limitPage [limitsPerPage]ClientLimit
+
+// ClientLimits provides read-only lookups during a catalog scan.
+// Positions stay fixed while the set of keys is unchanged. Revisions share
+// the position map and all pages except the one containing an edited rule.
+type ClientLimits struct {
+	byKey map[string]int
+	added *addedPositions
+	pages []*limitPage
+}
+
+// A shallow copy on an unchanged SQLite reload shares the same initializer.
+// Only a revision actually scanned by a reader primes the next write.
+type limitIndex struct {
+	once  sync.Once
+	used  atomic.Bool
+	value ClientLimits
+}
+
+// ReloadCandidate holds settings before and after a proposed reload.
+type ReloadCandidate struct {
+	before, after Revision
 }
 
 // Open opens file-backed settings in dir.
@@ -97,10 +135,6 @@ func OpenSQLite(db *sql.DB) (*Store, error) {
 	return s, nil
 }
 
-// Revision identifies an immutable snapshot. Revisions can be compared when
-// work prepared from a snapshot needs to be checked against the current state.
-type Revision struct{ state *storedState }
-
 // Snapshot returns a detached copy of this revision.
 func (r Revision) Snapshot() data.Object {
 	result := cloneObject(r.state.object)
@@ -109,14 +143,6 @@ func (r Revision) Snapshot() data.Object {
 	}
 
 	return result
-}
-
-func (s *storedState) limit(key string) any {
-	if rule, ok := s.edits[key]; ok {
-		return rule
-	}
-
-	return data.Map(s.object[keyLimits])[key]
 }
 
 // Field returns a detached value at path from the same immutable revision.
@@ -173,16 +199,27 @@ func (r Revision) ClientRoutes() data.Object {
 	return routes
 }
 
-// ClientLimit contains the scalar fields used to evaluate a client's quota
-// and expiry without copying the full settings map.
-type ClientLimit struct {
-	Expires, Quota float64
-	Total          bool
-}
-
 // ClientLimit returns quota and expiration settings for a client.
 func (r Revision) ClientLimit(key string) ClientLimit {
 	return parseClientLimit(r.state.limit(key))
+}
+
+// ClientLimits returns the immutable index for this revision.
+func (r Revision) ClientLimits() ClientLimits {
+	index := r.state.limits
+	if index == nil {
+		return ClientLimits{}
+	}
+
+	index.once.Do(func() {
+		if index.value.byKey == nil {
+			index.value = buildLimits(data.Map(r.state.object[keyLimits]), r.state.edits)
+		}
+
+		index.used.Store(true)
+	})
+
+	return index.value
 }
 
 func parseClientLimit(raw any) ClientLimit {
@@ -213,19 +250,6 @@ func limitNumber(value any) float64 {
 	}
 
 	return data.Number(value)
-}
-
-const limitsPerPage = 128
-
-type limitPage [limitsPerPage]ClientLimit
-
-// ClientLimits provides read-only lookups during a catalog scan.
-// Positions stay fixed while the set of keys is unchanged. Revisions share
-// the position map and all pages except the one containing an edited rule.
-type ClientLimits struct {
-	byKey map[string]int
-	added *addedPositions
-	pages []*limitPage
 }
 
 // Get returns the zero value for a client without limits.
@@ -269,66 +293,6 @@ func (limits ClientLimits) with(key string, value ClientLimit) ClientLimits {
 	limits.pages[page][pos%limitsPerPage] = value
 
 	return limits
-}
-
-// A shallow copy on an unchanged SQLite reload shares the same initializer.
-// Only a revision actually scanned by a reader primes the next write.
-type limitIndex struct {
-	once  sync.Once
-	used  atomic.Bool
-	value ClientLimits
-}
-
-// ClientLimits returns the immutable index for this revision.
-func (r Revision) ClientLimits() ClientLimits {
-	index := r.state.limits
-	if index == nil {
-		return ClientLimits{}
-	}
-
-	index.once.Do(func() {
-		if index.value.byKey == nil {
-			index.value = buildLimits(data.Map(r.state.object[keyLimits]), r.state.edits)
-		}
-
-		index.used.Store(true)
-	})
-
-	return index.value
-}
-
-func buildLimits(raw, edits data.Object) ClientLimits {
-	count := len(raw)
-	for key := range edits {
-		if _, ok := raw[key]; !ok {
-			count++
-		}
-	}
-
-	pages := (count + limitsPerPage - 1) / limitsPerPage
-
-	result := ClientLimits{byKey: make(map[string]int, count), pages: make([]*limitPage, pages)}
-	for i := range result.pages {
-		result.pages[i] = new(limitPage)
-	}
-
-	for key, item := range raw {
-		pos := len(result.byKey)
-		result.byKey[key] = pos
-		result.pages[pos/limitsPerPage][pos%limitsPerPage] = parseClientLimit(item)
-	}
-
-	for key, item := range edits {
-		pos, ok := result.byKey[key]
-		if !ok {
-			pos = len(result.byKey)
-			result.byKey[key] = pos
-		}
-
-		result.pages[pos/limitsPerPage][pos%limitsPerPage] = parseClientLimit(item)
-	}
-
-	return result
 }
 
 // Reuse the immutable index for unrelated edits. A generic update can
@@ -379,6 +343,48 @@ func (previous ClientLimits) refresh(raw data.Object) ClientLimits {
 	return previous
 }
 
+func buildLimits(raw, edits data.Object) ClientLimits {
+	count := len(raw)
+	for key := range edits {
+		if _, ok := raw[key]; !ok {
+			count++
+		}
+	}
+
+	pages := (count + limitsPerPage - 1) / limitsPerPage
+
+	result := ClientLimits{byKey: make(map[string]int, count), pages: make([]*limitPage, pages)}
+	for i := range result.pages {
+		result.pages[i] = new(limitPage)
+	}
+
+	for key, item := range raw {
+		pos := len(result.byKey)
+		result.byKey[key] = pos
+		result.pages[pos/limitsPerPage][pos%limitsPerPage] = parseClientLimit(item)
+	}
+
+	for key, item := range edits {
+		pos, ok := result.byKey[key]
+		if !ok {
+			pos = len(result.byKey)
+			result.byKey[key] = pos
+		}
+
+		result.pages[pos/limitsPerPage][pos%limitsPerPage] = parseClientLimit(item)
+	}
+
+	return result
+}
+
+func (s *storedState) limit(key string) any {
+	if rule, ok := s.edits[key]; ok {
+		return rule
+	}
+
+	return data.Map(s.object[keyLimits])[key]
+}
+
 func (next *storedState) canReuseLimits(previous *storedState) bool {
 	return next.limits != nil && previous.limits != nil && next.limits != previous.limits && previous.limits.used.Load()
 }
@@ -387,16 +393,11 @@ func (next *storedState) reuseLimits(previous *storedState) {
 	next.limits.value = previous.limits.value.refresh(data.Map(next.object[keyLimits]))
 }
 
-// publish runs under the store writer lock. Never wait for a cold reader
-// or retain a reference to the previous revision.
-func (s *Store) publish(next *storedState) {
-	previous := s.state.Load()
-	if next.canReuseLimits(previous) {
-		next.reuseLimits(previous)
-	}
+// Snapshot returns a copy of the proposed settings.
+func (r ReloadCandidate) Snapshot() data.Object { return r.after.Snapshot() }
 
-	s.state.Store(next)
-}
+// PreviousSnapshot returns a copy of the settings before the proposed reload.
+func (r ReloadCandidate) PreviousSnapshot() data.Object { return r.before.Snapshot() }
 
 // Revision returns the current immutable revision.
 func (s *Store) Revision() Revision { return Revision{s.state.Load()} }
@@ -422,17 +423,6 @@ func (s *Store) Reload() error {
 
 	return nil
 }
-
-// ReloadCandidate holds settings before and after a proposed reload.
-type ReloadCandidate struct {
-	before, after Revision
-}
-
-// Snapshot returns a copy of the proposed settings.
-func (r ReloadCandidate) Snapshot() data.Object { return r.after.Snapshot() }
-
-// PreviousSnapshot returns a copy of the settings before the proposed reload.
-func (r ReloadCandidate) PreviousSnapshot() data.Object { return r.before.Snapshot() }
 
 // PrepareReload reads the candidate without blocking application writers.
 func (s *Store) PrepareReload() (ReloadCandidate, error) {
@@ -505,45 +495,6 @@ func (s *Store) Update(change func(data.Object) error) error {
 	return nil
 }
 
-// Only serialize the detached root. Reuse the immutable rule tree, edits and
-// lazy index, never a value the callback may still hold.
-func (s *Store) updateSettings(previous *storedState, current data.Object) error {
-	root := maps.Clone(current)
-	delete(root, keyLimits)
-
-	raw, err := json.Marshal(root)
-	if err != nil {
-		return err
-	}
-
-	next, err := decodeState(raw)
-	if err != nil {
-		return err
-	}
-
-	next.version, err = s.repo.SaveSettings(context.Background(), previous.version, next.object)
-	if err != nil {
-		return err
-	}
-
-	next.raw = nil
-	next.object[keyLimits] = previous.object[keyLimits]
-	next.edits = previous.edits
-	next.limits = previous.limits
-	s.state.Store(next)
-
-	return nil
-}
-
-func (s *Store) marshal(current data.Object) ([]byte, error) {
-	if s.repo != nil {
-		// Match the compact bytes read back on SQLite reload.
-		return json.Marshal(current)
-	}
-
-	return json.MarshalIndent(current, "", "  ")
-}
-
 // UpdateClientLimit edits only one client's rule. The callback sees the same
 // immutable revision that will be updated, so preconditions run under the lock.
 func (s *Store) UpdateClientLimit(key string, change func(Revision, data.Object) error) error {
@@ -589,6 +540,96 @@ func (s *Store) UpdateClientLimit(key string, change func(Revision, data.Object)
 	s.state.Store(next)
 
 	return nil
+}
+
+// Replace saves next as the new settings revision.
+func (s *Store) Replace(next data.Object) error {
+	if next == nil {
+		return errMissingState
+	}
+
+	return s.Update(func(current data.Object) error {
+		clear(current)
+
+		for k, v := range next {
+			current[k] = cloneValue(v)
+		}
+
+		return nil
+	})
+}
+
+// ReplaceSQLite stores next and runs extra in the same SQLite transaction.
+func (s *Store) ReplaceSQLite(ctx context.Context, next data.Object, extra func(*sql.Tx) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	prepared, err := prepareState(cloneObject(next))
+	if err != nil {
+		return err
+	}
+
+	prepared.version, err = s.repo.Replace(ctx, s.state.Load().version, prepared.object, extra)
+	if err != nil {
+		return err
+	}
+
+	prepared.edits = data.Object{}
+	prepared.raw = nil
+
+	s.publish(prepared)
+
+	return nil
+}
+
+// publish runs under the store writer lock. Never wait for a cold reader
+// or retain a reference to the previous revision.
+func (s *Store) publish(next *storedState) {
+	previous := s.state.Load()
+	if next.canReuseLimits(previous) {
+		next.reuseLimits(previous)
+	}
+
+	s.state.Store(next)
+}
+
+// Only serialize the detached root. Reuse the immutable rule tree, edits and
+// lazy index, never a value the callback may still hold.
+func (s *Store) updateSettings(previous *storedState, current data.Object) error {
+	root := maps.Clone(current)
+	delete(root, keyLimits)
+
+	raw, err := json.Marshal(root)
+	if err != nil {
+		return err
+	}
+
+	next, err := decodeState(raw)
+	if err != nil {
+		return err
+	}
+
+	next.version, err = s.repo.SaveSettings(context.Background(), previous.version, next.object)
+	if err != nil {
+		return err
+	}
+
+	next.raw = nil
+	next.object[keyLimits] = previous.object[keyLimits]
+	next.edits = previous.edits
+	next.limits = previous.limits
+	s.state.Store(next)
+
+	return nil
+}
+
+func (s *Store) marshal(current data.Object) ([]byte, error) {
+	if s.repo != nil {
+		// Match the compact bytes read back on SQLite reload.
+		return json.Marshal(current)
+	}
+
+	return json.MarshalIndent(current, "", "  ")
 }
 
 func (s *Store) limitRevision(previous *storedState, key string, edited data.Object) (*storedState, error) {
@@ -655,55 +696,6 @@ func (s *Store) save(previous, next *storedState, limitKey *string, encoded []by
 	return atomicfile.Write(path, next.raw, 0o600)
 }
 
-// Replace saves next as the new settings revision.
-func (s *Store) Replace(next data.Object) error {
-	if next == nil {
-		return errMissingState
-	}
-
-	return s.Update(func(current data.Object) error {
-		clear(current)
-
-		for k, v := range next {
-			current[k] = cloneValue(v)
-		}
-
-		return nil
-	})
-}
-
-// ReplaceSQLite stores next and runs extra in the same SQLite transaction.
-func (s *Store) ReplaceSQLite(ctx context.Context, next data.Object, extra func(*sql.Tx) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	prepared, err := prepareState(cloneObject(next))
-	if err != nil {
-		return err
-	}
-
-	prepared.version, err = s.repo.Replace(ctx, s.state.Load().version, prepared.object, extra)
-	if err != nil {
-		return err
-	}
-
-	prepared.edits = data.Object{}
-	prepared.raw = nil
-
-	s.publish(prepared)
-
-	return nil
-}
-
-func readState(path string) (*storedState, error) {
-	doc, err := data.Read(path)
-	if err != nil {
-		return nil, err
-	}
-
-	return prepareState(doc)
-}
-
 func (s *Store) read() (*storedState, error) {
 	if s.repo == nil {
 		return readState(filepath.Join(s.dir, stateFile))
@@ -741,6 +733,15 @@ func (s *Store) read() (*storedState, error) {
 	}
 
 	return current, nil
+}
+
+func readState(path string) (*storedState, error) {
+	doc, err := datafile.Read(path)
+	if err != nil {
+		return nil, err
+	}
+
+	return prepareState(doc)
 }
 
 func prepareState(state data.Object) (*storedState, error) {

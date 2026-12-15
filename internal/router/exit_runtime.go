@@ -349,22 +349,6 @@ func (setup *exitSetup) start(ctx context.Context, e *Engine, x *Exit, pc *exitc
 	return setup.probe(ctx, e, x, pc, source, unchanged, mustBeReady, signature)
 }
 
-func (rt *tunnel) setSourceMark(ctx context.Context, target *awg.Target, iface, kind string, mark int) error {
-	if rt.warp != nil {
-		if err := rt.warp.SetMark(mark); err != nil {
-			return err
-		}
-
-		rt.sourceMark = mark
-
-		return nil
-	}
-
-	_, err := target.Net(ctx, "", driverFor(kind).tool, "set", iface, "fwmark", fmt.Sprintf("0x%x", mark))
-
-	return err
-}
-
 func (setup *exitSetup) probe(ctx context.Context, e *Engine, x *Exit, pc *exitconf.Config, source string, unchanged, mustBeReady bool, signature [sha256.Size]byte) error {
 	id, n := x.ID, x.Number
 	old, rt := e.last.Exits[id], e.running[n]
@@ -440,6 +424,22 @@ func (setup *exitSetup) probe(ctx context.Context, e *Engine, x *Exit, pc *exitc
 	x.setRuntimeState(connecting)
 
 	return nil
+}
+
+func (rt *tunnel) setSourceMark(ctx context.Context, target *awg.Target, iface, kind string, mark int) error {
+	if rt.warp != nil {
+		if err := rt.warp.SetMark(mark); err != nil {
+			return err
+		}
+
+		rt.sourceMark = mark
+
+		return nil
+	}
+
+	_, err := target.Net(ctx, "", driverFor(kind).tool, "set", iface, "fwmark", fmt.Sprintf("0x%x", mark))
+
+	return err
 }
 
 func occupiedExitSlots(ctx context.Context, t *awg.Target, stage bool, count int) (map[int]bool, error) {

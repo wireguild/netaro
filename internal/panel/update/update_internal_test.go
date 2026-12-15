@@ -11,6 +11,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/atomicfile"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	installjob "github.com/wireguild/netaro/internal/installer/job"
 	"github.com/wireguild/netaro/internal/store"
 )
@@ -26,7 +27,7 @@ func TestJobUsesOnlyCompleteLogLinesAtTailBoundary(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := data.Write(filepath.Join(dir, JobFile), data.Object{"started": data.Now()}); err != nil {
+			if err := datafile.Write(filepath.Join(dir, JobFile), data.Object{"started": data.Now()}); err != nil {
 				t.Fatal(err)
 			}
 			log := tt.prefix + marker + strings.Repeat("\n", tailLimit-len(marker))
@@ -183,14 +184,6 @@ func TestReleaseLookupFallsBackOnlyWhenNoReleaseExists(t *testing.T) {
 	}
 }
 
-type testTransport func(*http.Request) (*http.Response, error)
-
-func (f testTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-type errorReader struct{ err error }
-
-func (r errorReader) Read([]byte) (int, error) { return 0, r.err }
-
 func TestJobStoredDistinguishesOperationsStartedInSameMillisecond(t *testing.T) {
 	dir := t.TempDir()
 	db, err := store.Open(filepath.Join(dir, "node.sqlite"))
@@ -254,3 +247,11 @@ func TestAvailableBuildVersions(t *testing.T) {
 		}
 	}
 }
+
+type testTransport func(*http.Request) (*http.Response, error)
+
+func (f testTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type errorReader struct{ err error }
+
+func (r errorReader) Read([]byte) (int, error) { return 0, r.err }

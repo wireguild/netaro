@@ -88,15 +88,6 @@ func InitManagedVPN(ctx context.Context, db *sql.DB, port int, imported, rules s
 	return err
 }
 
-func parseManagedConfig(raw []byte) (*config.Config, error) {
-	c := config.Parse(string(raw))
-	if !c.HasInterface || !config.ValidKey(c.Get(config.FieldPrivateKey)) || !config.ValidPort(c.Port()) || !c.Network().IsValid() {
-		return nil, errors.New("invalid managed AmneziaWG configuration")
-	}
-
-	return c, nil
-}
-
 // ManagedVPNPort reads the configured port for Docker's initial publication.
 func ManagedVPNPort(ctx context.Context, db *sql.DB) (int, error) {
 	v, err := store.Read[managedVPN](ctx, db, managedDocument)
@@ -161,18 +152,6 @@ func PrepareManagedVPN(ctx context.Context, db *sql.DB) error {
 	}
 
 	return atomicfile.Write(filepath.Join(ManagedRunDir, DefaultInterface+configExtension), []byte(v.Config), 0o600)
-}
-
-func writeEngineMarker(path, engine string) error {
-	if engine == EngineGo {
-		return atomicfile.Write(path, []byte(EngineGo+"\n"), 0o600)
-	}
-
-	if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-
-	return nil
 }
 
 // SaveStartupRules persists the network rules to apply at startup.
@@ -302,23 +281,6 @@ func (t *Target) WriteServerFile(ctx context.Context, name string, raw []byte) e
 	})
 }
 
-func writeManagedConfig(ctx context.Context, db *sql.DB, raw []byte) error {
-	raw = managedHostConfig(raw)
-	if _, err := parseManagedConfig(raw); err != nil {
-		return err
-	}
-
-	return store.Update(ctx, db, managedDocument, func(v *managedVPN) error {
-		if v.Config == "" {
-			return errors.New("managed VPN configuration is missing")
-		}
-
-		v.Config = string(raw)
-
-		return nil
-	})
-}
-
 func (t *Target) saveManagedConfig(ctx context.Context, next *config.Config, restart bool) error {
 	previous, err := t.ReadServerFile(ctx, t.ConfigName())
 	if err != nil {
@@ -358,4 +320,42 @@ func (t *Target) saveManagedConfig(ctx context.Context, next *config.Config, res
 	}
 
 	return nil
+}
+
+func parseManagedConfig(raw []byte) (*config.Config, error) {
+	c := config.Parse(string(raw))
+	if !c.HasInterface || !config.ValidKey(c.Get(config.FieldPrivateKey)) || !config.ValidPort(c.Port()) || !c.Network().IsValid() {
+		return nil, errors.New("invalid managed AmneziaWG configuration")
+	}
+
+	return c, nil
+}
+
+func writeEngineMarker(path, engine string) error {
+	if engine == EngineGo {
+		return atomicfile.Write(path, []byte(EngineGo+"\n"), 0o600)
+	}
+
+	if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	return nil
+}
+
+func writeManagedConfig(ctx context.Context, db *sql.DB, raw []byte) error {
+	raw = managedHostConfig(raw)
+	if _, err := parseManagedConfig(raw); err != nil {
+		return err
+	}
+
+	return store.Update(ctx, db, managedDocument, func(v *managedVPN) error {
+		if v.Config == "" {
+			return errors.New("managed VPN configuration is missing")
+		}
+
+		v.Config = string(raw)
+
+		return nil
+	})
 }

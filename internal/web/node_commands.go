@@ -2,13 +2,6 @@ package web
 
 import "strings"
 
-// NodeCommand identifies a queued operation independently of its HTTP path.
-// Kind values belong to the cluster protocol. ID names the target, if needed.
-type NodeCommand struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id,omitempty"`
-}
-
 // CreateClientCommand and RestoreNodeCommand identify commands stored in the node operation
 // queue.
 const (
@@ -48,6 +41,13 @@ var nodeCommandRoutes = map[string]string{ //nolint:gochecknoglobals // Static t
 	"tls.renew":               TLSRenewalResource,
 	"telegram.configure":      TelegramNotificationsResource,
 	"telegram.backup":         TelegramBackupsResource,
+}
+
+// NodeCommand identifies a queued operation independently of its HTTP path.
+// Kind values belong to the cluster protocol. ID names the target, if needed.
+type NodeCommand struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id,omitempty"`
 }
 
 // ResolveNodeCommand translates an admitted panel route into a queue command.

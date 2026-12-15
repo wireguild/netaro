@@ -12,6 +12,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/router"
 	"github.com/wireguild/netaro/internal/router/accounting"
 	"github.com/wireguild/netaro/internal/router/policy"
@@ -31,7 +32,7 @@ func TestSampleExitsAccumulatesMultipleClientsForSharedCounters(t *testing.T) {
 		"outs":  data.Object{"shared": data.Object{"total": []int{100, 200}, "months": data.Object{currentMonth: []int{20, 40}}}},
 		"rules": data.Object{"global": data.Object{"months": data.Object{currentMonth: []int{50, 60}}}},
 	}
-	if err := data.Write(filepath.Join(p.cfg.DataDir, trafficFile), before); err != nil {
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, trafficFile), before); err != nil {
 		t.Fatal(err)
 	}
 	plan := router.Plan{
@@ -124,7 +125,7 @@ printf '{"nftables":[
 			"other": data.Object{"total": []int{7, 11}},
 		},
 	}
-	if err := p.writeStored(trafficFile, before); err != nil {
+	if err := p.documents().Write(trafficFile, before); err != nil {
 		t.Fatal(err)
 	}
 	checkPair := func(name string, pair any, up, down float64) {
@@ -297,7 +298,7 @@ func BenchmarkRuleTop(b *testing.B) {
 			for i, peer := range p.current().config.Peers {
 				accounts[peer.Key] = data.Object{"by_rule": data.Object{period: data.Object{"fixture": []int{i % 17, i * 37 % 1000}}}}
 			}
-			if err := p.writeStored(trafficFile, data.Object{keyClients: accounts}); err != nil {
+			if err := p.documents().Write(trafficFile, data.Object{keyClients: accounts}); err != nil {
 				b.Fatal(err)
 			}
 			b.ReportAllocs()
@@ -329,7 +330,7 @@ func TestRuleTopOrdersTiesAndRefreshesTraffic(t *testing.T) {
 			}
 			accounts[peers[i].Key] = data.Object{"by_rule": data.Object{month(): data.Object{"fixture": []int{rx, tx}}}}
 		}
-		if err := p.writeStored(trafficFile, data.Object{keyClients: accounts}); err != nil {
+		if err := p.documents().Write(trafficFile, data.Object{keyClients: accounts}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -367,7 +368,7 @@ func BenchmarkSQLiteTrafficView(b *testing.B) {
 			for i := range peers {
 				accounts[fmt.Sprintf("peer-%d", i)] = data.Object{"months": data.Object{"2026-12": []int{i, 2 * i}}}
 			}
-			if err := p.writeStored(trafficFile, data.Object{keyClients: accounts}); err != nil {
+			if err := p.documents().Write(trafficFile, data.Object{keyClients: accounts}); err != nil {
 				b.Fatal(err)
 			}
 			p.trafficForView()
@@ -385,7 +386,7 @@ func TestSQLiteTrafficViewTracksReplacement(t *testing.T) {
 	p, _ := openSparseSQLitePanel(t, false)
 	write := func(value string) {
 		t.Helper()
-		if _, err := p.db.ExecContext(t.Context(), "INSERT OR REPLACE INTO documents(name, value) VALUES (?, ?)", "panel/"+trafficFile, []byte(value)); err != nil {
+		if _, err := p.db.ExecContext(t.Context(), "INSERT OR REPLACE INTO documents(name, value) VALUES (?, ?)", store.PanelDocumentName(trafficFile), []byte(value)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -403,7 +404,7 @@ func TestSQLiteTrafficViewTracksReplacement(t *testing.T) {
 	if data.Number(p.trafficForView()["counter"]) != 44 {
 		t.Fatal("traffic did not recover")
 	}
-	if err := p.removeStored(trafficFile); err != nil || p.trafficForView() != nil {
+	if err := p.documents().Remove(trafficFile); err != nil || p.trafficForView() != nil {
 		t.Fatalf("traffic after deletion: %v", err)
 	}
 }

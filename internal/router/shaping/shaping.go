@@ -133,6 +133,16 @@ func (s *State) Apply(ctx context.Context, t *awg.Target, plan Plan, layout Exit
 	return shapeStatus(plan, err)
 }
 
+// Cleanup removes traffic shaping resources for the exit layout.
+func (layout ExitLayout) Cleanup(ctx context.Context, t *awg.Target) error {
+	return applyShaping(ctx, t, Plan{}, map[string][sha256.Size]byte{}, layout)
+}
+
+// Megabits converts a configured rate to megabits per second.
+func Megabits(v any) float64 {
+	return limitRate(data.Number(v))
+}
+
 func shapeStatus(plan Plan, err error) data.Object {
 	if err != nil {
 		return data.Object{tokenState: "error", "error": err.Error()}
@@ -143,11 +153,6 @@ func shapeStatus(plan Plan, err error) data.Object {
 	}
 
 	return nil
-}
-
-// Cleanup removes traffic shaping resources for the exit layout.
-func (layout ExitLayout) Cleanup(ctx context.Context, t *awg.Target) error {
-	return applyShaping(ctx, t, Plan{}, map[string][sha256.Size]byte{}, layout)
 }
 
 func applyShaping(ctx context.Context, t *awg.Target, p Plan, installed map[string][sha256.Size]byte, layout ExitLayout) error {
@@ -221,11 +226,6 @@ func applyShaping(ctx context.Context, t *awg.Target, p Plan, installed map[stri
 	problems = append(problems, redirectIngress(ctx, t, p, ready, ingress, ownedIfbs)...)
 
 	return errors.Join(problems...)
-}
-
-// Megabits converts a configured rate to megabits per second.
-func Megabits(v any) float64 {
-	return limitRate(data.Number(v))
 }
 
 func limitRate(n float64) float64 {

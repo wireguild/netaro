@@ -16,23 +16,6 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 )
 
-func legacyPanel(t *testing.T, raw []byte) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "old.sqlite")
-	db, err := sqlite.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup.Close(db)
-	if _, err := db.ExecContext(t.Context(), `PRAGMA user_version=2; CREATE TABLE documents(name TEXT PRIMARY KEY,value BLOB NOT NULL) STRICT`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO documents VALUES('panel/state',?)`, raw); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
 func TestMigration001LegacyPanel(t *testing.T) {
 	ctx := t.Context()
 	const doc = "panel/state"
@@ -271,4 +254,21 @@ CREATE TRIGGER panel_document_update AFTER UPDATE ON documents WHEN NEW.name='pa
 	if err != nil || got.Split || got.Object["limits"] != nil || got.Object["external"] != true {
 		t.Fatalf("external document update: %+v %v", got, err)
 	}
+}
+
+func legacyPanel(t *testing.T, raw []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "old.sqlite")
+	db, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close(db)
+	if _, err := db.ExecContext(t.Context(), `PRAGMA user_version=2; CREATE TABLE documents(name TEXT PRIMARY KEY,value BLOB NOT NULL) STRICT`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO documents VALUES('panel/state',?)`, raw); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

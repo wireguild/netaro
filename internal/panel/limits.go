@@ -13,7 +13,6 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
-	"github.com/wireguild/netaro/internal/panel/state"
 	"github.com/wireguild/netaro/internal/router/shaping"
 )
 
@@ -138,41 +137,6 @@ func limitUsage(rule, account data.Object, currentMonth string) (string, string,
 	rx, tx := sumPair(data.Map(account["months"])[currentMonth])
 
 	return limitPeriodMonth, currentMonth, rx + tx
-}
-
-func (p *Panel) updateClientLimits(key string, apply func(data.Object) error) error {
-	var previous, saved data.Object
-
-	err := p.withClient(key, func() error {
-		return p.store.UpdateClientLimit(key, func(_ state.Revision, current data.Object) error {
-			previous = data.Object{keyLimits: limitView(current)}
-			if err := apply(current); err != nil {
-				return err
-			}
-
-			saved = data.Object{keyLimits: limitView(current)}
-
-			return nil
-		})
-	})
-	if err == nil {
-		p.recordClientConfiguration(key, "telegram", previous, saved)
-		p.wake()
-	}
-
-	return err
-}
-
-func (p *Panel) extendClientExpiry(key string, days int) error {
-	return p.updateClientLimits(key, func(current data.Object) error {
-		return setClientExpiry(current, max(data.Now(), data.Number(current[keyExpires]))+float64(days*secondsPerDay))
-	})
-}
-
-func (p *Panel) extendClientQuota(key string, gib int) error {
-	return p.updateClientLimits(key, func(current data.Object) error {
-		return setClientQuota(current, data.Number(current[keyQuota])/quotaGiB+float64(gib))
-	})
 }
 
 func patchClientLimits(current, body data.Object) error {

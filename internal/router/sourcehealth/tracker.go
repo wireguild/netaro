@@ -13,6 +13,26 @@ import (
 
 const sourceHealthFile = "source-health.json"
 
+// Health states for an outbound source address.
+const (
+	SourceChecking = "checking"
+	SourceOK       = "ok"
+	SourceFailed   = "failed"
+	SourceBad      = "bad"
+)
+
+const (
+	sourceProbeHealthyInterval = 5 * time.Minute
+	sourceProbeSecondAttempt   = 20 * time.Second
+	sourceProbeFailedInterval  = time.Minute
+	sourceProbeBadInterval     = 15 * time.Minute
+	sourceProbeTimeout         = 25 * time.Second
+	sourceProbeFailureLimit    = 2
+	maxConcurrentSourceProbes  = 8
+	maxSourceHistory           = 64
+	sourceCheckpointLifetime   = sourceProbeHealthyInterval + sourceProbeSecondAttempt + 2*sourceProbeTimeout
+)
+
 // Tracker is serialized by the routing engine. Probe goroutines only send observations.
 type Tracker struct {
 	storage           store.Runtime
@@ -41,26 +61,6 @@ type Route struct {
 	Path
 	Prepared bool
 }
-
-// Health states for an outbound source address.
-const (
-	SourceChecking = "checking"
-	SourceOK       = "ok"
-	SourceFailed   = "failed"
-	SourceBad      = "bad"
-)
-
-const (
-	sourceProbeHealthyInterval = 5 * time.Minute
-	sourceProbeSecondAttempt   = 20 * time.Second
-	sourceProbeFailedInterval  = time.Minute
-	sourceProbeBadInterval     = 15 * time.Minute
-	sourceProbeTimeout         = 25 * time.Second
-	sourceProbeFailureLimit    = 2
-	maxConcurrentSourceProbes  = 8
-	maxSourceHistory           = 64
-	sourceCheckpointLifetime   = sourceProbeHealthyInterval + sourceProbeSecondAttempt + 2*sourceProbeTimeout
-)
 
 // Retry retries addresses after the server address configuration is saved.
 func (e *Tracker) Retry() {
@@ -169,27 +169,6 @@ func (e *Tracker) Status(ctx context.Context, route Route) Status {
 	}
 
 	return result
-}
-
-func (e *Tracker) saveSourceHistory() {
-	_ = e.storage.WriteJSON(sourceHealthFile, e.sourceHistory)
-}
-
-func (e *Tracker) trimSourceHistory() {
-	for len(e.sourceHistory) > maxSourceHistory {
-		var oldest string
-		for ip, record := range e.sourceHistory {
-			if e.sourceHealth[ip] == nil && (oldest == "" || record.VerifiedAt.Before(e.sourceHistory[oldest].VerifiedAt)) {
-				oldest = ip
-			}
-		}
-
-		if oldest == "" {
-			break
-		}
-
-		delete(e.sourceHistory, oldest)
-	}
 }
 
 // Remaining returns the number of available probe slots shared by sources and replacements.
@@ -337,5 +316,26 @@ func (e *Tracker) Prune(keep func(string) (bool, bool)) {
 
 	if changed {
 		e.saveSourceHistory()
+	}
+}
+
+func (e *Tracker) saveSourceHistory() {
+	_ = e.storage.WriteJSON(sourceHealthFile, e.sourceHistory)
+}
+
+func (e *Tracker) trimSourceHistory() {
+	for len(e.sourceHistory) > maxSourceHistory {
+		var oldest string
+		for ip, record := range e.sourceHistory {
+			if e.sourceHealth[ip] == nil && (oldest == "" || record.VerifiedAt.Before(e.sourceHistory[oldest].VerifiedAt)) {
+				oldest = ip
+			}
+		}
+
+		if oldest == "" {
+			break
+		}
+
+		delete(e.sourceHistory, oldest)
 	}
 }

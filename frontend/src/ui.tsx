@@ -1,3 +1,4 @@
+import { useIsMobile } from "./hooks/use-mobile"
 import { ValidatedForm } from "./validated-form"
 import { Hint } from "@/components/ui/hint"
 import { Emergency } from "./emergency"
@@ -18,6 +19,8 @@ import {
   AlertCircle,
   CircleHelp,
   ArrowLeft,
+  ArrowUp,
+  ArrowDown,
   ArrowRight,
   Inbox,
   MoreHorizontal,
@@ -42,6 +45,14 @@ import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Card, CardFooter } from "@/components/ui/card"
 import { Switch } from "@/components/ui/switch"
+import {
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
@@ -334,7 +345,7 @@ export function Actions({
   )
 }
 
-function activateRow(event: React.MouseEvent<HTMLTableRowElement>) {
+function activateRow(event: React.MouseEvent<HTMLElement>) {
   const target = event.target
   const row = event.currentTarget
   if (
@@ -440,9 +451,98 @@ export function DataTable({
         next={navigate(local.next)}
       />
     ))
+  const mobile = useIsMobile()
   const dragIndex = entries.findIndex((row) => rowKey(row) === dragging)
   const targetIndex = entries.findIndex((row) => rowKey(row) === dropTarget)
   const dropEdge = dragIndex < targetIndex ? "after" : "before"
+  function renderCell(row: RecordData, column: Column, i: number) {
+    return inspect && i === 0 ? (
+      <Button
+        type="button"
+        data-row-primary=""
+        variant="link"
+        className="h-auto p-0 text-start whitespace-normal"
+        onClick={() => setDetailKey(rowKey(row))}
+      >
+        {column.render(row)}
+      </Button>
+    ) : (
+      column.render(row)
+    )
+  }
+  function renderActions(row: RecordData) {
+    return (
+      actions &&
+      row !== endRow && (
+        <Actions
+          items={actions(row)}
+          label={tr("Действия: {0}", str(row.name, str(row.id)))}
+        />
+      )
+    )
+  }
+  function renderCard(row: RecordData) {
+    return (
+      <Card
+        key={rowKey(row)}
+        size="sm"
+        onClick={activateRow}
+        className={cn(
+          "min-w-0 gap-2 wrap-anywhere",
+          row === endRow && "border-t-2 border-dashed bg-muted/40",
+          rowClassName?.(row)
+        )}
+      >
+        <dl className="flex flex-col gap-2 px-3">
+          {columns.map((column, i) => (
+            <div
+              key={column.label}
+              className="grid grid-cols-[minmax(0,35%)_minmax(0,1fr)] items-center gap-2"
+            >
+              <dt className="text-[13px] text-muted-foreground">
+                {column.label}
+              </dt>
+              <dd className="min-w-0 *:max-w-full *:min-w-0 *:whitespace-normal">
+                {renderCell(row, column, i)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        {(actions || onReorder) && row !== endRow && (
+          <CardFooter className="justify-between gap-2 border-t">
+            {onReorder && (
+              <div className="flex gap-2">
+                {[-1, 1].map((offset) => {
+                  const neighbor = entries[entries.indexOf(row) + offset]
+                  return (
+                    <Button
+                      key={offset}
+                      type="button"
+                      size="icon"
+                      variant="outline"
+                      aria-label={
+                        offset < 0
+                          ? tr("Переместить выше")
+                          : tr("Переместить ниже")
+                      }
+                      disabled={!canReorder || !neighbor}
+                      onClick={() =>
+                        neighbor && void move(rowKey(row), rowKey(neighbor))
+                      }
+                    >
+                      {offset < 0 ? <ArrowUp /> : <ArrowDown />}
+                    </Button>
+                  )
+                })}
+              </div>
+            )}
+
+            <div className="ms-auto">{renderActions(row)}</div>
+          </CardFooter>
+        )}
+      </Card>
+    )
+  }
   const actionCell =
     "sticky end-0 z-10 w-1 border-s bg-card lg:static lg:border-s-0 lg:bg-transparent"
   return (
@@ -469,7 +569,9 @@ export function DataTable({
                   "Отпустите, чтобы переместить на позицию {0}",
                   targetIndex + 1
                 )
-              : tr("Перетащите строку. Клавиши ↑ и ↓ меняют порядок.")}
+              : mobile
+                ? tr("Меняйте порядок кнопками со стрелками.")
+                : tr("Перетащите строку. Клавиши ↑ и ↓ меняют порядок.")}
         </div>
       )}
       {feedback && <div className="p-3">{feedback}</div>}
@@ -478,7 +580,11 @@ export function DataTable({
           <Notice error={reorderError} />
         </div>
       )}
-      {displayed.length ? (
+      {displayed.length && mobile ? (
+        <div className="flex flex-col gap-3 bg-muted/30 p-2">
+          {displayed.map(renderCard)}
+        </div>
+      ) : displayed.length ? (
         <Table>
           <TableHeader className="bg-muted/50">
             <TableRow>
@@ -616,29 +722,12 @@ export function DataTable({
                 )}
                 {columns.map((column, i) => (
                   <TableCell key={column.label} className={column.className}>
-                    {inspect && i === 0 ? (
-                      <Button
-                        type="button"
-                        data-row-primary=""
-                        variant="link"
-                        className="h-auto p-0 text-start whitespace-normal"
-                        onClick={() => setDetailKey(rowKey(row))}
-                      >
-                        {column.render(row)}
-                      </Button>
-                    ) : (
-                      column.render(row)
-                    )}
+                    {renderCell(row, column, i)}
                   </TableCell>
                 ))}
                 {actions && (
                   <TableCell className={actionCell}>
-                    {row !== endRow && (
-                      <Actions
-                        items={actions(row)}
-                        label={tr("Действия: {0}", str(row.name, str(row.id)))}
-                      />
-                    )}
+                    {renderActions(row)}
                   </TableCell>
                 )}
               </TableRow>
@@ -802,6 +891,9 @@ export function EditorDialog({
   spec: DialogSpec
   close: () => void
 }) {
+  // Keep the mounted form and its draft intact when rotating the device.
+  const mobile = useIsMobile()
+  const [openedOnMobile] = useState(mobile)
   const { resolvedTheme } = useTheme()
   const [submitted, setSubmitted] = useState<DialogResult>()
   const [selections, setSelections] = useState<RecordData>(spec.values ?? {})
@@ -960,19 +1052,496 @@ export function EditorDialog({
   const fieldLayout = spec.stackedFields
     ? "flex-col gap-3"
     : "gap-x-4 gap-y-3 sm:flex-row sm:flex-wrap sm:items-start"
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (open || (busy && !spec.cancelWhileSubmitting) || discard) return
-        if (busy) {
-          cancel()
-          return
+  const fullscreen =
+    grouped || columns || spec.wide || (spec.fields?.length ?? 0) > 2
+  const drawer = openedOnMobile && !fullscreen && !emergency
+  const EditorHeader = drawer ? DrawerHeader : DialogHeader
+  const EditorTitle = drawer ? DrawerTitle : DialogTitle
+  const EditorDescription = drawer ? DrawerDescription : DialogDescription
+  const EditorFooter = drawer ? DrawerFooter : DialogFooter
+  function onOpenChange(open: boolean) {
+    if (open || (busy && !spec.cancelWhileSubmitting) || discard) return
+    if (busy) {
+      cancel()
+      return
+    }
+    if (hasDraft()) setDiscard(true)
+    else cancel()
+  }
+  const content = (
+    <>
+      <EditorHeader
+        className={cn(
+          "max-h-[30dvh] shrink-0 overflow-y-auto p-4",
+          !drawer && "pe-14"
+        )}
+      >
+        <EditorTitle className="wrap-anywhere max-md:text-base">
+          {spec.title}
+        </EditorTitle>
+        <EditorDescription
+          className={cn("wrap-anywhere", !spec.description && "sr-only")}
+        >
+          {spec.description ?? spec.title}
+        </EditorDescription>
+      </EditorHeader>
+      <div
+        data-editor-body=""
+        className={
+          spec.content || spec.fields?.length
+            ? "flex min-h-0 scroll-py-4 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pb-4 wrap-anywhere max-md:grow md:min-h-20 [&>*]:shrink-0"
+            : "hidden"
         }
-        if (hasDraft()) setDiscard(true)
-        else cancel()
-      }}
-    >
+      >
+        {spec.content}
+        {spec.submit && (
+          <ValidatedForm
+            ref={captureForm}
+            report={(text, field) => setError({ text, field })}
+            id={formId}
+            onSubmit={submit}
+            onFocusCapture={(event) => {
+              lastField.current = event.target
+            }}
+            onChange={(event) => {
+              if (
+                error?.field &&
+                event.target.getAttribute("name") === error.field
+              )
+                setError(undefined)
+            }}
+            className={spec.fields?.length ? "min-w-0" : "hidden"}
+          >
+            <FieldGroup
+              className={cn(grouped && "gap-5", columns && fieldLayout)}
+            >
+              {[...sections].map(([section, fields]) => {
+                const renderedFields = fields.map((field) => {
+                  const hidden =
+                    field.visibleWhen && !field.visibleWhen(selections)
+                  const id = formId + "-" + field.key
+                  const initial = spec.values?.[field.key]
+                  const fieldError =
+                    error?.field === field.key ? error.text : undefined
+                  const defaultValue =
+                    initial == null
+                      ? ""
+                      : field.type === "json"
+                        ? JSON.stringify(initial, null, 2)
+                        : String(initial)
+                  const attrs = {
+                    id,
+                    name: field.key,
+                    required: field.required,
+                    disabled:
+                      busy ||
+                      hidden ||
+                      Boolean(
+                        typeof field.disabled === "function"
+                          ? field.disabled(selections)
+                          : field.disabled
+                      ),
+                    defaultValue,
+                    placeholder: field.placeholder,
+                    "aria-describedby":
+                      [field.help && id + "-help", fieldError && id + "-error"]
+                        .filter(Boolean)
+                        .join(" ") || undefined,
+                    "aria-invalid": Boolean(fieldError) || undefined,
+                  }
+                  const relatedAction = field.relatedAction && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="w-fit! max-w-full self-start whitespace-normal"
+                      disabled={busy}
+                      onClick={(event) => {
+                        const form = event.currentTarget.form
+                        if (!form) return
+                        try {
+                          field.relatedAction?.open(
+                            readValues(new FormData(form))
+                          )
+                        } catch (reason) {
+                          reportError(reason)
+                        }
+                      }}
+                    >
+                      {field.relatedAction.label}
+                    </Button>
+                  )
+                  if (field.type === "multiple")
+                    return (
+                      <FieldSet
+                        key={field.key}
+                        id={id}
+                        style={hidden ? { display: "none" } : undefined}
+                        tabIndex={-1}
+                        aria-invalid={attrs["aria-invalid"]}
+                        aria-describedby={attrs["aria-describedby"]}
+                        className="w-full min-w-0 gap-2"
+                        data-invalid={Boolean(fieldError) || undefined}
+                      >
+                        <FieldLegend
+                          variant="label"
+                          className={
+                            relatedAction && spec.collapsibleSections
+                              ? "w-full"
+                              : undefined
+                          }
+                        >
+                          {relatedAction && spec.collapsibleSections ? (
+                            <span className="flex flex-wrap items-center justify-between gap-2">
+                              {field.label}
+                              {relatedAction}
+                            </span>
+                          ) : (
+                            field.label
+                          )}
+                        </FieldLegend>
+                        {!spec.collapsibleSections && relatedAction}
+                        {field.options?.length ? (
+                          <FieldGroup className="grid gap-0 rounded-lg border p-3 sm:grid-cols-2 md:max-h-52 md:gap-3 md:overflow-auto">
+                            {field.options?.map((option, index) => {
+                              const optionId = `${id}-${index}`
+                              return (
+                                <Field
+                                  key={option.value}
+                                  orientation="horizontal"
+                                  data-disabled={attrs.disabled || undefined}
+                                >
+                                  <Checkbox
+                                    id={optionId}
+                                    name={field.key}
+                                    value={option.value}
+                                    disabled={attrs.disabled}
+                                    defaultChecked={
+                                      Array.isArray(initial) &&
+                                      initial.includes(option.value)
+                                    }
+                                  />
+                                  <FieldLabel
+                                    htmlFor={optionId}
+                                    className="min-w-0 cursor-pointer wrap-anywhere max-md:min-h-11 max-md:items-center"
+                                  >
+                                    {option.label}
+                                  </FieldLabel>
+                                </Field>
+                              )
+                            })}
+                          </FieldGroup>
+                        ) : (
+                          !field.relatedAction && (
+                            <p className="text-sm text-muted-foreground">
+                              {tr("Нет доступных вариантов")}
+                            </p>
+                          )
+                        )}
+                        {field.help && (
+                          <FieldDescription id={id + "-help"}>
+                            {field.help}
+                          </FieldDescription>
+                        )}
+                        {fieldError && (
+                          <FieldError id={id + "-error"}>
+                            {fieldError}
+                          </FieldError>
+                        )}
+                      </FieldSet>
+                    )
+                  return (
+                    <Field
+                      key={field.key}
+                      style={hidden ? { display: "none" } : undefined}
+                      className={cn(
+                        field.type === "switch"
+                          ? field.help
+                            ? "min-w-0 flex-wrap gap-y-1 [&>p]:w-full [&>p]:ps-10"
+                            : "min-h-8 w-auto! max-w-full self-end pb-0.5"
+                          : field.type === "checkbox"
+                            ? "min-w-0 flex-wrap gap-y-1 [&>p]:w-full [&>p]:ps-6"
+                            : ["textarea", "json", "file"].includes(
+                                  field.type ?? ""
+                                )
+                              ? "min-w-0"
+                              : section || columns || spec.collapsibleSections
+                                ? "min-w-0 sm:grow sm:basis-[calc(50%-0.5rem)]"
+                                : "min-w-0"
+                      )}
+                      data-disabled={attrs.disabled || undefined}
+                      data-invalid={Boolean(fieldError) || undefined}
+                      orientation={
+                        field.type === "checkbox" || field.type === "switch"
+                          ? "horizontal"
+                          : "vertical"
+                      }
+                    >
+                      {field.type === "checkbox" && (
+                        <Checkbox
+                          id={id}
+                          name={field.key}
+                          defaultChecked={initial === true}
+                          disabled={attrs.disabled}
+                          onCheckedChange={(checked) =>
+                            setSelections((previous) => ({
+                              ...previous,
+                              [field.key]: checked === true,
+                            }))
+                          }
+                          required={field.required}
+                          aria-describedby={attrs["aria-describedby"]}
+                          aria-invalid={attrs["aria-invalid"]}
+                        />
+                      )}
+                      {field.type === "switch" && (
+                        <Switch
+                          id={id}
+                          name={field.key}
+                          defaultChecked={initial === true}
+                          disabled={attrs.disabled}
+                          onChange={(event) => {
+                            const checked = event.currentTarget.checked
+                            setSelections((previous) => ({
+                              ...previous,
+                              [field.key]: checked,
+                            }))
+                          }}
+                          required={field.required}
+                          aria-describedby={attrs["aria-describedby"]}
+                          aria-invalid={attrs["aria-invalid"]}
+                        />
+                      )}
+                      <div
+                        className={
+                          relatedAction && spec.collapsibleSections
+                            ? "flex flex-wrap items-center justify-between gap-2"
+                            : "contents"
+                        }
+                      >
+                        <FieldLabel
+                          className={
+                            field.type === "checkbox" || field.type === "switch"
+                              ? "min-h-6 min-w-0 flex-1 cursor-pointer wrap-anywhere"
+                              : undefined
+                          }
+                          htmlFor={id}
+                        >
+                          {field.label}
+                          {field.required && (
+                            <span
+                              aria-hidden="true"
+                              className="text-destructive"
+                            >
+                              *
+                            </span>
+                          )}
+                        </FieldLabel>
+                        {spec.collapsibleSections && relatedAction}
+                      </div>
+                      {field.type === "select" && (
+                        <Picker
+                          className="w-full"
+                          id={id}
+                          name={field.key}
+                          required={field.required}
+                          disabled={attrs.disabled}
+                          aria-describedby={attrs["aria-describedby"]}
+                          aria-invalid={attrs["aria-invalid"]}
+                          value={
+                            field.options?.find(
+                              (option) =>
+                                option.value ===
+                                String(selections[field.key] ?? "")
+                            )?.value ??
+                            field.options?.[0]?.value ??
+                            ""
+                          }
+                          onValueChange={(value) => {
+                            if (fieldError) setError(undefined)
+                            setSelections((previous) => ({
+                              ...previous,
+                              [field.key]: value,
+                            }))
+                          }}
+                        >
+                          {field.options?.map((option) => (
+                            <PickerOption
+                              value={option.value}
+                              key={option.value}
+                            >
+                              {option.label}
+                            </PickerOption>
+                          ))}
+                        </Picker>
+                      )}
+                      {(field.type === "textarea" || field.type === "json") && (
+                        <Textarea
+                          {...attrs}
+                          className={cn(
+                            "max-h-64 resize-y",
+                            field.type === "json" && "font-mono"
+                          )}
+                          rows={5}
+                        />
+                      )}
+                      {field.type === "file" && (
+                        <Input
+                          type="file"
+                          id={id}
+                          name={field.key}
+                          accept={field.accept}
+                          required={field.required}
+                          disabled={busy || hidden}
+                          aria-describedby={attrs["aria-describedby"]}
+                          aria-invalid={attrs["aria-invalid"]}
+                        />
+                      )}
+                      {(!field.type ||
+                        ["text", "number", "password", "date"].includes(
+                          field.type
+                        )) && (
+                        <Input
+                          {...attrs}
+                          readOnly={Boolean(submitted)}
+                          type={field.type ?? "text"}
+                          autoComplete={
+                            field.autoComplete ??
+                            (field.type === "password" ? "off" : undefined)
+                          }
+                          step={field.step}
+                          min={field.min}
+                          max={field.max}
+                        />
+                      )}
+                      {!spec.collapsibleSections && relatedAction}
+                      {field.help && (
+                        <FieldDescription id={id + "-help"}>
+                          {field.help}
+                        </FieldDescription>
+                      )}
+                      {fieldError && (
+                        <FieldError id={id + "-error"}>{fieldError}</FieldError>
+                      )}
+                    </Field>
+                  )
+                })
+                if (
+                  section &&
+                  spec.collapsibleSections &&
+                  section in spec.collapsibleSections
+                )
+                  return (
+                    <details
+                      key={section}
+                      open={spec.collapsibleSections[section] || undefined}
+                      className="group rounded-lg border bg-muted/15"
+                    >
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+                        {section}
+                        <ChevronDown
+                          className="size-4 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
+                          aria-hidden="true"
+                        />
+                      </summary>
+                      <FieldGroup className={cn(fieldLayout, "border-t p-3")}>
+                        {renderedFields}
+                      </FieldGroup>
+                    </details>
+                  )
+                if (!section && spec.collapsibleSections)
+                  return (
+                    <FieldGroup key="" className={fieldLayout}>
+                      {renderedFields}
+                    </FieldGroup>
+                  )
+                return section ? (
+                  <FieldSet key={section} className="min-w-0 gap-2">
+                    <FieldLegend className="w-full border-b pb-2">
+                      {section}
+                    </FieldLegend>
+                    <FieldGroup className={fieldLayout}>
+                      {renderedFields}
+                    </FieldGroup>
+                  </FieldSet>
+                ) : (
+                  renderedFields
+                )
+              })}
+            </FieldGroup>
+          </ValidatedForm>
+        )}
+        {submitted?.content}
+      </div>
+      {error && !error.field && (
+        <div className="max-h-[22dvh] shrink-0 overflow-y-auto px-4 pb-3">
+          <Notice error={error.text} />
+        </div>
+      )}
+      <EditorFooter className="shrink-0 flex-wrap px-4 pb-4 max-md:flex-row max-md:border-t max-md:py-2.5 [&>button]:h-auto [&>button]:wrap-anywhere [&>button]:whitespace-normal max-md:[&>button]:flex-[1_1_100px] md:[&>button]:min-h-8">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy && !spec.cancelWhileSubmitting}
+          onClick={cancel}
+        >
+          {spec.submit && !submitted ? tr("Отмена") : tr("Закрыть")}
+        </Button>
+        {submitted ? submitted.footerActions : spec.footerActions}
+        {spec.submit && !submitted && (
+          <Button
+            type="submit"
+            form={formId}
+            variant={spec.danger ? "destructive" : "default"}
+            disabled={busy}
+          >
+            {busy && <Spinner data-icon="inline-start" aria-hidden="true" />}
+            <span aria-live="polite">
+              {busy ? tr("Выполняется…") : (spec.action ?? tr("Сохранить"))}
+            </span>
+          </Button>
+        )}
+      </EditorFooter>
+      <AlertDialog open={discard} onOpenChange={setDiscard}>
+        <AlertDialogContent
+          className="max-h-[94dvh] w-[calc(100%-2rem)] overflow-y-auto data-[size=default]:sm:max-w-lg"
+          onCloseAutoFocus={focusEditor}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {tr("Закрыть без сохранения изменений?")}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="wrap-anywhere">
+              {spec.title}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="sm:flex-wrap [&>button]:h-auto [&>button]:wrap-anywhere [&>button]:whitespace-normal md:[&>button]:min-h-8">
+            <AlertDialogCancel>
+              {tr("Продолжить редактирование")}
+            </AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={cancel}>
+              {tr("Закрыть без сохранения")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+  if (drawer)
+    return (
+      <Drawer
+        open
+        onOpenChange={onOpenChange}
+        dismissible={!discard && (!busy || !!spec.cancelWhileSubmitting)}
+        repositionInputs={false}
+      >
+        <DrawerContent resetDrag={discard} data-editor="" className="text-sm">
+          {content}
+        </DrawerContent>
+      </Drawer>
+    )
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
         data-editor=""
         data-emergency={emergency || undefined}
@@ -984,469 +1553,17 @@ export function EditorDialog({
           ) : undefined
         }
         className={cn(
-          "flex max-h-[min(94dvh,56rem)] flex-col gap-0 overflow-y-auto p-0",
+          "flex max-h-[min(94dvh,56rem)] flex-col gap-0 overflow-y-auto p-0 max-md:top-[calc(var(--visible-top,0px)+var(--edge-top))] max-md:left-(--edge-left) max-md:h-[calc(var(--window-height)-var(--edge-top))] max-md:max-h-none max-md:w-[calc(100%-var(--edge-left)-var(--edge-right))] max-md:max-w-none max-md:translate-none max-md:rounded-none max-md:bg-background max-md:pb-(--edge-bottom) max-md:text-sm",
           grouped || columns || spec.wide
-            ? "sm:max-w-[min(46rem,94vw)]"
-            : "sm:max-w-sm"
+            ? "md:max-w-[min(46rem,94vw)]"
+            : "md:max-w-sm"
         )}
         showCloseButton={!busy || spec.cancelWhileSubmitting}
-        onOpenAutoFocus={focusEditor}
+        onOpenAutoFocus={
+          mobile ? (event) => event.preventDefault() : focusEditor
+        }
       >
-        <DialogHeader className="max-h-[30dvh] shrink-0 overflow-y-auto p-4 pe-12">
-          <DialogTitle className="wrap-anywhere">{spec.title}</DialogTitle>
-          <DialogDescription
-            className={cn("wrap-anywhere", !spec.description && "sr-only")}
-          >
-            {spec.description ?? spec.title}
-          </DialogDescription>
-        </DialogHeader>
-        <div
-          data-editor-body=""
-          className={
-            spec.content || spec.fields?.length
-              ? "flex min-h-20 scroll-py-4 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pb-4 wrap-anywhere [&>*]:shrink-0"
-              : "hidden"
-          }
-        >
-          {spec.content}
-          {spec.submit && (
-            <ValidatedForm
-              ref={captureForm}
-              report={(text, field) => setError({ text, field })}
-              id={formId}
-              onSubmit={submit}
-              onFocusCapture={(event) => {
-                lastField.current = event.target
-              }}
-              onChange={(event) => {
-                if (
-                  error?.field &&
-                  event.target.getAttribute("name") === error.field
-                )
-                  setError(undefined)
-              }}
-              className={spec.fields?.length ? "min-w-0" : "hidden"}
-            >
-              <FieldGroup
-                className={cn(grouped && "gap-5", columns && fieldLayout)}
-              >
-                {[...sections].map(([section, fields]) => {
-                  const renderedFields = fields.map((field) => {
-                    const hidden =
-                      field.visibleWhen && !field.visibleWhen(selections)
-                    const id = formId + "-" + field.key
-                    const initial = spec.values?.[field.key]
-                    const fieldError =
-                      error?.field === field.key ? error.text : undefined
-                    const defaultValue =
-                      initial == null
-                        ? ""
-                        : field.type === "json"
-                          ? JSON.stringify(initial, null, 2)
-                          : String(initial)
-                    const attrs = {
-                      id,
-                      name: field.key,
-                      required: field.required,
-                      disabled:
-                        busy ||
-                        hidden ||
-                        Boolean(
-                          typeof field.disabled === "function"
-                            ? field.disabled(selections)
-                            : field.disabled
-                        ),
-                      defaultValue,
-                      placeholder: field.placeholder,
-                      "aria-describedby":
-                        [
-                          field.help && id + "-help",
-                          fieldError && id + "-error",
-                        ]
-                          .filter(Boolean)
-                          .join(" ") || undefined,
-                      "aria-invalid": Boolean(fieldError) || undefined,
-                    }
-                    const relatedAction = field.relatedAction && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="w-fit! max-w-full self-start whitespace-normal"
-                        disabled={busy}
-                        onClick={(event) => {
-                          const form = event.currentTarget.form
-                          if (!form) return
-                          try {
-                            field.relatedAction?.open(
-                              readValues(new FormData(form))
-                            )
-                          } catch (reason) {
-                            reportError(reason)
-                          }
-                        }}
-                      >
-                        {field.relatedAction.label}
-                      </Button>
-                    )
-                    if (field.type === "multiple")
-                      return (
-                        <FieldSet
-                          key={field.key}
-                          id={id}
-                          style={hidden ? { display: "none" } : undefined}
-                          tabIndex={-1}
-                          aria-invalid={attrs["aria-invalid"]}
-                          aria-describedby={attrs["aria-describedby"]}
-                          className="w-full min-w-0 gap-2"
-                          data-invalid={Boolean(fieldError) || undefined}
-                        >
-                          <FieldLegend
-                            variant="label"
-                            className={
-                              relatedAction && spec.collapsibleSections
-                                ? "w-full"
-                                : undefined
-                            }
-                          >
-                            {relatedAction && spec.collapsibleSections ? (
-                              <span className="flex flex-wrap items-center justify-between gap-2">
-                                {field.label}
-                                {relatedAction}
-                              </span>
-                            ) : (
-                              field.label
-                            )}
-                          </FieldLegend>
-                          {!spec.collapsibleSections && relatedAction}
-                          {field.options?.length ? (
-                            <FieldGroup className="grid max-h-52 gap-3 overflow-auto rounded-lg border p-3 sm:grid-cols-2">
-                              {field.options?.map((option, index) => {
-                                const optionId = `${id}-${index}`
-                                return (
-                                  <Field
-                                    key={option.value}
-                                    orientation="horizontal"
-                                    data-disabled={attrs.disabled || undefined}
-                                  >
-                                    <Checkbox
-                                      id={optionId}
-                                      name={field.key}
-                                      value={option.value}
-                                      disabled={attrs.disabled}
-                                      defaultChecked={
-                                        Array.isArray(initial) &&
-                                        initial.includes(option.value)
-                                      }
-                                    />
-                                    <FieldLabel
-                                      htmlFor={optionId}
-                                      className="min-w-0 cursor-pointer wrap-anywhere"
-                                    >
-                                      {option.label}
-                                    </FieldLabel>
-                                  </Field>
-                                )
-                              })}
-                            </FieldGroup>
-                          ) : (
-                            !field.relatedAction && (
-                              <p className="text-sm text-muted-foreground">
-                                {tr("Нет доступных вариантов")}
-                              </p>
-                            )
-                          )}
-                          {field.help && (
-                            <FieldDescription id={id + "-help"}>
-                              {field.help}
-                            </FieldDescription>
-                          )}
-                          {fieldError && (
-                            <FieldError id={id + "-error"}>
-                              {fieldError}
-                            </FieldError>
-                          )}
-                        </FieldSet>
-                      )
-                    return (
-                      <Field
-                        key={field.key}
-                        style={hidden ? { display: "none" } : undefined}
-                        className={cn(
-                          field.type === "switch"
-                            ? field.help
-                              ? "min-w-0 flex-wrap gap-y-1 [&>p]:w-full [&>p]:ps-10"
-                              : "min-h-8 w-auto! max-w-full self-end pb-0.5"
-                            : field.type === "checkbox"
-                              ? "min-w-0 flex-wrap gap-y-1 [&>p]:w-full [&>p]:ps-6"
-                              : ["textarea", "json", "file"].includes(
-                                    field.type ?? ""
-                                  )
-                                ? "min-w-0"
-                                : section || columns || spec.collapsibleSections
-                                  ? "min-w-0 sm:grow sm:basis-[calc(50%-0.5rem)]"
-                                  : "min-w-0"
-                        )}
-                        data-disabled={attrs.disabled || undefined}
-                        data-invalid={Boolean(fieldError) || undefined}
-                        orientation={
-                          field.type === "checkbox" || field.type === "switch"
-                            ? "horizontal"
-                            : "vertical"
-                        }
-                      >
-                        {field.type === "checkbox" && (
-                          <Checkbox
-                            id={id}
-                            name={field.key}
-                            defaultChecked={initial === true}
-                            disabled={attrs.disabled}
-                            onCheckedChange={(checked) =>
-                              setSelections((previous) => ({
-                                ...previous,
-                                [field.key]: checked === true,
-                              }))
-                            }
-                            required={field.required}
-                            aria-describedby={attrs["aria-describedby"]}
-                            aria-invalid={attrs["aria-invalid"]}
-                          />
-                        )}
-                        {field.type === "switch" && (
-                          <Switch
-                            id={id}
-                            name={field.key}
-                            defaultChecked={initial === true}
-                            disabled={attrs.disabled}
-                            onChange={(event) => {
-                              const checked = event.currentTarget.checked
-                              setSelections((previous) => ({
-                                ...previous,
-                                [field.key]: checked,
-                              }))
-                            }}
-                            required={field.required}
-                            aria-describedby={attrs["aria-describedby"]}
-                            aria-invalid={attrs["aria-invalid"]}
-                          />
-                        )}
-                        <div
-                          className={
-                            relatedAction && spec.collapsibleSections
-                              ? "flex flex-wrap items-center justify-between gap-2"
-                              : "contents"
-                          }
-                        >
-                          <FieldLabel
-                            className={
-                              field.type === "checkbox" ||
-                              field.type === "switch"
-                                ? "min-h-6 min-w-0 flex-1 cursor-pointer wrap-anywhere"
-                                : undefined
-                            }
-                            htmlFor={id}
-                          >
-                            {field.label}
-                            {field.required && (
-                              <span
-                                aria-hidden="true"
-                                className="text-destructive"
-                              >
-                                *
-                              </span>
-                            )}
-                          </FieldLabel>
-                          {spec.collapsibleSections && relatedAction}
-                        </div>
-                        {field.type === "select" && (
-                          <Picker
-                            className="w-full"
-                            id={id}
-                            name={field.key}
-                            required={field.required}
-                            disabled={attrs.disabled}
-                            aria-describedby={attrs["aria-describedby"]}
-                            aria-invalid={attrs["aria-invalid"]}
-                            value={
-                              field.options?.find(
-                                (option) =>
-                                  option.value ===
-                                  String(selections[field.key] ?? "")
-                              )?.value ??
-                              field.options?.[0]?.value ??
-                              ""
-                            }
-                            onValueChange={(value) => {
-                              if (fieldError) setError(undefined)
-                              setSelections((previous) => ({
-                                ...previous,
-                                [field.key]: value,
-                              }))
-                            }}
-                          >
-                            {field.options?.map((option) => (
-                              <PickerOption
-                                value={option.value}
-                                key={option.value}
-                              >
-                                {option.label}
-                              </PickerOption>
-                            ))}
-                          </Picker>
-                        )}
-                        {(field.type === "textarea" ||
-                          field.type === "json") && (
-                          <Textarea
-                            {...attrs}
-                            className={cn(
-                              "max-h-64 resize-y",
-                              field.type === "json" && "font-mono"
-                            )}
-                            rows={5}
-                          />
-                        )}
-                        {field.type === "file" && (
-                          <Input
-                            type="file"
-                            id={id}
-                            name={field.key}
-                            accept={field.accept}
-                            required={field.required}
-                            disabled={busy || hidden}
-                            aria-describedby={attrs["aria-describedby"]}
-                            aria-invalid={attrs["aria-invalid"]}
-                          />
-                        )}
-                        {(!field.type ||
-                          ["text", "number", "password", "date"].includes(
-                            field.type
-                          )) && (
-                          <Input
-                            {...attrs}
-                            readOnly={Boolean(submitted)}
-                            type={field.type ?? "text"}
-                            autoComplete={
-                              field.autoComplete ??
-                              (field.type === "password" ? "off" : undefined)
-                            }
-                            step={field.step}
-                            min={field.min}
-                            max={field.max}
-                          />
-                        )}
-                        {!spec.collapsibleSections && relatedAction}
-                        {field.help && (
-                          <FieldDescription id={id + "-help"}>
-                            {field.help}
-                          </FieldDescription>
-                        )}
-                        {fieldError && (
-                          <FieldError id={id + "-error"}>
-                            {fieldError}
-                          </FieldError>
-                        )}
-                      </Field>
-                    )
-                  })
-                  if (
-                    section &&
-                    spec.collapsibleSections &&
-                    section in spec.collapsibleSections
-                  )
-                    return (
-                      <details
-                        key={section}
-                        open={spec.collapsibleSections[section] || undefined}
-                        className="group rounded-lg border bg-muted/15"
-                      >
-                        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-                          {section}
-                          <ChevronDown
-                            className="size-4 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
-                            aria-hidden="true"
-                          />
-                        </summary>
-                        <FieldGroup className={cn(fieldLayout, "border-t p-3")}>
-                          {renderedFields}
-                        </FieldGroup>
-                      </details>
-                    )
-                  if (!section && spec.collapsibleSections)
-                    return (
-                      <FieldGroup key="" className={fieldLayout}>
-                        {renderedFields}
-                      </FieldGroup>
-                    )
-                  return section ? (
-                    <FieldSet key={section} className="min-w-0 gap-2">
-                      <FieldLegend className="w-full border-b pb-2">
-                        {section}
-                      </FieldLegend>
-                      <FieldGroup className={fieldLayout}>
-                        {renderedFields}
-                      </FieldGroup>
-                    </FieldSet>
-                  ) : (
-                    renderedFields
-                  )
-                })}
-              </FieldGroup>
-            </ValidatedForm>
-          )}
-          {submitted?.content}
-        </div>
-        {error && !error.field && (
-          <div className="max-h-[22dvh] shrink-0 overflow-y-auto px-4 pb-3">
-            <Notice error={error.text} />
-          </div>
-        )}
-        <DialogFooter className="shrink-0 px-4 pb-4 sm:flex-wrap [&>button]:h-auto [&>button]:min-h-8 [&>button]:wrap-anywhere [&>button]:whitespace-normal">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy && !spec.cancelWhileSubmitting}
-            onClick={cancel}
-          >
-            {spec.submit && !submitted ? tr("Отмена") : tr("Закрыть")}
-          </Button>
-          {submitted ? submitted.footerActions : spec.footerActions}
-          {spec.submit && !submitted && (
-            <Button
-              type="submit"
-              form={formId}
-              variant={spec.danger ? "destructive" : "default"}
-              disabled={busy}
-            >
-              {busy && <Spinner data-icon="inline-start" aria-hidden="true" />}
-              <span aria-live="polite">
-                {busy ? tr("Выполняется…") : (spec.action ?? tr("Сохранить"))}
-              </span>
-            </Button>
-          )}
-        </DialogFooter>
-        <AlertDialog open={discard} onOpenChange={setDiscard}>
-          <AlertDialogContent
-            className="max-h-[94dvh] w-[calc(100%-2rem)] overflow-y-auto data-[size=default]:sm:max-w-lg"
-            onCloseAutoFocus={focusEditor}
-          >
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {tr("Закрыть без сохранения изменений?")}
-              </AlertDialogTitle>
-              <AlertDialogDescription className="wrap-anywhere">
-                {spec.title}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter className="sm:flex-wrap [&>button]:h-auto [&>button]:min-h-8 [&>button]:wrap-anywhere [&>button]:whitespace-normal">
-              <AlertDialogCancel>
-                {tr("Продолжить редактирование")}
-              </AlertDialogCancel>
-              <AlertDialogAction variant="destructive" onClick={cancel}>
-                {tr("Закрыть без сохранения")}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        {content}
       </DialogContent>
     </Dialog>
   )

@@ -58,24 +58,14 @@ func ParsePublicURL(raw string) (string, error) {
 	return "https://" + name, nil
 }
 
-func invitationWarning(origin string) string {
-	u, err := url.Parse(origin)
-	if err != nil || u.Scheme != schemeHTTPS {
-		return schemeHTTP
+// SetPublicURL updates the public address of the shared panel.
+func (m *Master) SetPublicURL(raw string) error {
+	origin, err := ParsePublicURL(raw)
+	if err == nil {
+		m.installURL = origin
 	}
 
-	host := strings.ToLower(u.Hostname())
-	ip, _ := netip.ParseAddr(host)
-	ip = ip.Unmap()
-
-	switch {
-	case ip.IsLoopback(), host == "localhost", strings.HasSuffix(host, ".localhost"):
-		return "loopback"
-	case ip.IsPrivate(), ip.IsLinkLocalUnicast(), netip.MustParsePrefix("100.64.0.0/10").Contains(ip):
-		return "private"
-	}
-
-	return ""
+	return err
 }
 
 func (m *Master) invitationPreview(w http.ResponseWriter, r *http.Request) {
@@ -140,6 +130,26 @@ func (m *Master) setPublicURL(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, data.Object{keyURL: effective})
 }
 
+func invitationWarning(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != schemeHTTPS {
+		return schemeHTTP
+	}
+
+	host := strings.ToLower(u.Hostname())
+	ip, _ := netip.ParseAddr(host)
+	ip = ip.Unmap()
+
+	switch {
+	case ip.IsLoopback(), host == "localhost", strings.HasSuffix(host, ".localhost"):
+		return "loopback"
+	case ip.IsPrivate(), ip.IsLinkLocalUnicast(), netip.MustParsePrefix("100.64.0.0/10").Contains(ip):
+		return "private"
+	}
+
+	return ""
+}
+
 func validDNSName(host string) bool {
 	if len(host) > ascii.MaxDomainNameBytes || !strings.Contains(host, ".") {
 		return false
@@ -154,14 +164,4 @@ func validDNSName(host string) bool {
 	last := host[strings.LastIndexByte(host, '.')+1:]
 
 	return last[0] >= 'a' && last[0] <= 'z' && !strings.HasPrefix(last, "0x")
-}
-
-// SetPublicURL updates the public address of the shared panel.
-func (m *Master) SetPublicURL(raw string) error {
-	origin, err := ParsePublicURL(raw)
-	if err == nil {
-		m.installURL = origin
-	}
-
-	return err
 }

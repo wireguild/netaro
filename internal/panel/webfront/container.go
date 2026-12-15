@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/dockerapi"
 )
 
@@ -20,7 +21,7 @@ func webAncestors(matches []webProcess) map[int]bool {
 			ancestors[pid] = true
 			parent := 0
 
-			for line := range strings.SplitSeq(data.ReadTrimmed(fmt.Sprintf("/proc/%d/status", pid)), "\n") {
+			for line := range strings.SplitSeq(datafile.ReadTrimmed(fmt.Sprintf("/proc/%d/status", pid)), "\n") {
 				if value, ok := strings.CutPrefix(line, "PPid:"); ok {
 					parent, _ = strconv.Atoi(strings.TrimSpace(value))
 					break

@@ -43,13 +43,6 @@ func TestListFallbackPassesHTTPSURLThroughWorkerValidation(t *testing.T) {
 	}
 }
 
-func unavailableListRoute() *routelist.DownloadRoute {
-	dialer := &net.Dialer{Control: func(string, string, syscall.RawConn) error {
-		return errors.New("test direct connection unavailable")
-	}}
-	return &routelist.DownloadRoute{Dialer: dialer, Network: "tcp4"}
-}
-
 func TestListFetchWorkerRejectsNonHTTPSAndMalformedURLs(t *testing.T) {
 	for _, address := range []string{"http://example.test/networks", "https:///networks", "https:networks", "HTTPS://["} {
 		t.Run(address, func(t *testing.T) {
@@ -66,4 +59,11 @@ func TestListFetchWorkerRejectsNonHTTPSAndMalformedURLs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func unavailableListRoute() *routelist.DownloadRoute {
+	dialer := &net.Dialer{Control: func(string, string, syscall.RawConn) error {
+		return errors.New("test direct connection unavailable")
+	}}
+	return &routelist.DownloadRoute{Dialer: dialer, Network: "tcp4"}
 }

@@ -120,6 +120,19 @@ func (p Plan) ruleGroupAt(ip string, slot int) string {
 	return pol.Choice(slot).Group
 }
 
+func (p Plan) ruleLabel(slot, bucket, mark int) string {
+	if !p.RulesEnabled || mark == blockMark || slotBits(slot) == 0 {
+		return ""
+	}
+
+	label := fmt.Sprintf("ct label set %d ", slot)
+	if bucket >= 0 {
+		label += fmt.Sprintf("ct label set %d ct label set %d ", bucketFirstLabel+bucket, bucketPresentLabel)
+	}
+
+	return label
+}
+
 func (e *Engine) selectRules(p *Plan, usage map[string]float64, addresses map[string]string) {
 	keys := make([]string, 0, len(addresses))
 	for ip := range addresses {
@@ -225,6 +238,49 @@ func (e *Engine) selectRules(p *Plan, usage map[string]float64, addresses map[st
 	p.RuleAssignments = choices
 }
 
+func (e *Engine) recordRuleSamples(p *Plan, addresses map[string]string, groups map[string]*ruleGroup, hasBalance bool) {
+	previous := e.ruleCounters
+	if p.RuleCounts != nil {
+		e.ruleCounters = p.RuleCounts
+	}
+	// Each counter belongs to one group in the previously applied policy.
+	// Index deltas once, then keep samples from clients and exits still in that group.
+	if hasBalance {
+		for ip, counts := range p.RuleCounts {
+			pk := addresses[ip]
+			if pk == "" {
+				continue
+			}
+
+			oldPolicy := e.last.Clients[ip]
+			for slot, now := range counts {
+				if slot < 0 || slot >= len(oldPolicy.Rules) {
+					continue
+				}
+
+				id := e.last.ruleGroupAt(ip, slot)
+
+				g := groups[id]
+				if g == nil || len(g.row.Balance) == 0 {
+					continue
+				}
+
+				// Most groups receive one sample per current client. Membership
+				// can change between passes, so this is only a capacity hint.
+				if g.recent == nil {
+					g.recent = make([]balance.Sample, 0, min(len(g.clients), len(p.RuleCounts)))
+				}
+
+				before := previous[ip][slot]
+				g.recent = append(g.recent, balance.Sample{
+					Client: pk, Exit: oldPolicy.Choice(slot).Outbound,
+					Upload: max(0, now[0]-before[0]), Download: max(0, now[1]-before[1]),
+				})
+			}
+		}
+	}
+}
+
 func slotBits(slot int) int {
 	if slot == DefaultRuleSlot {
 		return DefaultRuleSlot << slotShift
@@ -235,19 +291,6 @@ func slotBits(slot int) int {
 	}
 
 	return 0
-}
-
-func (p Plan) ruleLabel(slot, bucket, mark int) string {
-	if !p.RulesEnabled || mark == blockMark || slotBits(slot) == 0 {
-		return ""
-	}
-
-	label := fmt.Sprintf("ct label set %d ", slot)
-	if bucket >= 0 {
-		label += fmt.Sprintf("ct label set %d ct label set %d ", bucketFirstLabel+bucket, bucketPresentLabel)
-	}
-
-	return label
 }
 
 func writeRuleChains(p Plan, line func(string, ...any)) {
@@ -444,49 +487,6 @@ func collectRuleGroups(p *Plan, keys []string, addresses map[string]string) (map
 	}
 
 	return groups, hasBalance
-}
-
-func (e *Engine) recordRuleSamples(p *Plan, addresses map[string]string, groups map[string]*ruleGroup, hasBalance bool) {
-	previous := e.ruleCounters
-	if p.RuleCounts != nil {
-		e.ruleCounters = p.RuleCounts
-	}
-	// Each counter belongs to one group in the previously applied policy.
-	// Index deltas once, then keep samples from clients and exits still in that group.
-	if hasBalance {
-		for ip, counts := range p.RuleCounts {
-			pk := addresses[ip]
-			if pk == "" {
-				continue
-			}
-
-			oldPolicy := e.last.Clients[ip]
-			for slot, now := range counts {
-				if slot < 0 || slot >= len(oldPolicy.Rules) {
-					continue
-				}
-
-				id := e.last.ruleGroupAt(ip, slot)
-
-				g := groups[id]
-				if g == nil || len(g.row.Balance) == 0 {
-					continue
-				}
-
-				// Most groups receive one sample per current client. Membership
-				// can change between passes, so this is only a capacity hint.
-				if g.recent == nil {
-					g.recent = make([]balance.Sample, 0, min(len(g.clients), len(p.RuleCounts)))
-				}
-
-				before := previous[ip][slot]
-				g.recent = append(g.recent, balance.Sample{
-					Client: pk, Exit: oldPolicy.Choice(slot).Outbound,
-					Upload: max(0, now[0]-before[0]), Download: max(0, now[1]-before[1]),
-				})
-			}
-		}
-	}
 }
 
 func chooseRules(in policy.Policy, client string, own bool, buckets map[string]int, defaults map[string]string, choices map[string]map[string]string, usage map[string]float64) policy.Policy {

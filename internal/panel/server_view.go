@@ -46,10 +46,6 @@ func gatewayIPs(n network) []string {
 	return slices.Compact(ips)
 }
 
-func (p *Panel) serverView() data.Object {
-	return p.serverViewAt(p.current(), p.store.Snapshot())
-}
-
 func (p *Panel) serverViewAt(n network, raw data.Object) data.Object {
 	if n.config == nil {
 		view := data.Object{keyExists: false}

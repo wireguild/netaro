@@ -20,6 +20,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/certificates"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/networkmap"
 	panelbot "github.com/wireguild/netaro/internal/panel/bot"
 	"github.com/wireguild/netaro/internal/router"
@@ -226,7 +227,7 @@ func TestStateUsesTLSSettingsWithoutExposingSecrets(t *testing.T) {
 			t.Error("TLS settings were included in the public settings")
 		}
 	}
-	if err := data.Write(filepath.Join(p.cfg.DataDir, certificates.SettingsFile), data.Object{"domain": "current.example.test", "key": "current-private-key", "cf_token": "fixture-secret"}); err != nil {
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, certificates.SettingsFile), data.Object{"domain": "current.example.test", "key": "current-private-key", "cf_token": "fixture-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	check("current.example.test", true)
@@ -245,7 +246,7 @@ func TestPanelStateShowsTelegramStatusAndClientInvitation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := data.Write(filepath.Join(p.cfg.DataDir, telegramBotFile), panelbot.Session{TokenHash: botHash(botToken), Username: botUser, State: "ok"}); err != nil {
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, telegramBotFile), panelbot.Session{TokenHash: botHash(botToken), Username: botUser, State: "ok"}); err != nil {
 		t.Fatal(err)
 	}
 	token := shareToken(p.store.Snapshot(), key)
@@ -310,7 +311,7 @@ func BenchmarkPanelStateWithSharing(b *testing.B) {
 			}); err != nil {
 				b.Fatal(err)
 			}
-			if err := data.Write(filepath.Join(p.cfg.DataDir, telegramBotFile), bot); err != nil {
+			if err := datafile.Write(filepath.Join(p.cfg.DataDir, telegramBotFile), bot); err != nil {
 				b.Fatal(err)
 			}
 			r := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/api/state", nil)
@@ -397,127 +398,6 @@ func BenchmarkPanelStateManyExits(b *testing.B) {
 	}
 }
 
-func benchmarkStateManyExits(b testing.TB, exits int) *Panel {
-	b.Helper()
-	p := benchmarkReferencePanel(b)
-	if err := p.store.Update(func(st data.Object) error {
-		ups := make([]any, 0, exits)
-		for i := range exits {
-			ups = append(ups, data.Object{
-				"id": fmt.Sprintf("exit%d", i), "name": fmt.Sprintf("Exit %d", i),
-				"num": i + 1, "config": fmt.Sprintf("socks5://127.0.0.1:%d", 10000+i), "enabled": true,
-			})
-		}
-		st["upstreams"] = ups
-		for i, peer := range p.current().config.Peers {
-			if i%2 == 0 {
-				client := data.Map(data.Map(st["clients"])[peer.Key])
-				client["outbound"] = fmt.Sprintf("exit%d", i%exits)
-				data.Rows(client["rules"])[0]["outbound"] = fmt.Sprintf("exit%d", (i+1)%exits)
-			}
-		}
-		data.Map(st["routing"])["balance"] = data.Object{"on": true}
-		return nil
-	}); err != nil {
-		b.Fatal(err)
-	}
-	clients := make(data.Object)
-	for i, peer := range p.current().config.Peers {
-		clients[peer.Key] = data.Object{
-			"total":  []int{(i + 1) * 1024, i * 2048},
-			"months": data.Object{month(): []int{i * 512, i * 1024}},
-		}
-	}
-	if err := data.Write(filepath.Join(p.cfg.DataDir, trafficFile), data.Object{"clients": clients}); err != nil {
-		b.Fatal(err)
-	}
-	p.Reconcile(b.Context())
-	return p
-}
-
-func benchmarkReferencePanel(b testing.TB) *Panel {
-	b.Helper()
-	p := benchmarkPanel(b, 300, 6000)
-	if err := p.store.Update(func(st data.Object) error {
-		lists := data.Array(st["lists"])
-		for i := range 40 {
-			lists = append(lists, data.Object{"id": fmt.Sprintf("list%d", i), "kind": "manual", "source": fmt.Sprintf("198.51.%d.0/24", i)})
-		}
-		st["lists"] = lists
-		for _, raw := range data.Map(st["clients"]) {
-			client := data.Map(raw)
-			rules := make([]any, 0, 3)
-			for j := range 3 {
-				rules = append(rules, data.Object{
-					"id":    fmt.Sprintf("rule%d", j),
-					"lists": []string{fmt.Sprintf("list%d", j), fmt.Sprintf("list%d", j+10)}, "outbound": "block",
-				})
-			}
-			client["rules_mode"], client["rules"] = "custom", rules
-		}
-		return nil
-	}); err != nil {
-		b.Fatal(err)
-	}
-	p.Reconcile(b.Context())
-	return p
-}
-
-func benchmarkPanel(b testing.TB, peers, networks int) *Panel {
-	b.Helper()
-	return benchmarkPanelWithPeer(b, peers, networks, "")
-}
-
-func benchmarkPanelWithPeer(b testing.TB, peers, networks int, lastKey string) *Panel {
-	b.Helper()
-	dir := b.TempDir()
-	p, err := Open(Config{
-		DataDir: dir, Host: "127.0.0.1", Port: "8080", Password: "benchmark-fixture", PublicHost: "vpn.example.test", TLSMode: "off",
-		Discovery: awg.Discovery{Demo: true, DataDir: dir},
-	})
-	if err != nil {
-		b.Fatal(err)
-	}
-	target, err := p.cfg.Discovery.Find(b.Context())
-	if err != nil {
-		b.Fatal(err)
-	}
-	raw, err := os.ReadFile(target.File(target.ConfigName()))
-	if err != nil {
-		b.Fatal(err)
-	}
-	var conf strings.Builder
-	conf.WriteString(strings.Replace(string(raw), "10.8.1.1/24", "10.8.0.1/16", 1))
-	clients := make(data.Object, peers)
-	for n := range peers {
-		var id [32]byte
-		binary.BigEndian.PutUint32(id[:], uint32(n+1))
-		key := base64.StdEncoding.EncodeToString(id[:])
-		if n == peers-1 && lastKey != "" {
-			key = lastKey
-		}
-		fmt.Fprintf(&conf, "\n[Peer]\nPublicKey = %s\nAllowedIPs = 10.8.%d.%d/32\n", key, (n+2)>>8, (n+2)&255)
-		clients[key] = data.Object{"outbound": "inherit", "rules_mode": "inherit"}
-	}
-	if err := os.WriteFile(target.File(target.ConfigName()), []byte(conf.String()), 0o600); err != nil {
-		b.Fatal(err)
-	}
-	var source strings.Builder
-	for n := range networks {
-		fmt.Fprintf(&source, "198.%d.%d.0/25\n", n>>8, n&255)
-	}
-	if err := p.store.Update(func(st data.Object) error {
-		st["clients"] = clients
-		st["lists"] = []any{data.Object{"id": "net", "kind": "manual", "source": source.String(), "name": "Network fixture"}}
-		data.Map(st["routing"])["rules"] = []any{data.Object{"id": "fixture", "lists": []string{"net"}, "outbound": "block", "enabled": true}}
-		return nil
-	}); err != nil {
-		b.Fatal(err)
-	}
-	p.Reconcile(b.Context())
-	return p
-}
-
 func TestClientRowRuntimeLimitsStayOutsideRevision(t *testing.T) {
 	p := benchmarkPanel(t, 1, 1)
 	n := p.current()
@@ -575,7 +455,7 @@ func TestClientRuleQuotaRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	traffic := data.Object{"by_rule": data.Object{month(): data.Object{id: []int{8, 8}}}}
-	if err := p.writeStored(trafficFile, data.Object{keyClients: data.Object{key: traffic}}); err != nil {
+	if err := p.documents().Write(trafficFile, data.Object{keyClients: data.Object{key: traffic}}); err != nil {
 		t.Fatal(err)
 	}
 	view, err := p.buildView(t.Context(), keyClients, false, false, nil)
@@ -676,4 +556,125 @@ func TestMapExitAddresses(t *testing.T) {
 	if got.Address != exit.Endpoint || got.TunnelIPv4 != exit.Address || got.TunnelIPv6 != "fd00::10" {
 		t.Fatalf("wrong map addresses: %+v", got)
 	}
+}
+
+func benchmarkStateManyExits(b testing.TB, exits int) *Panel {
+	b.Helper()
+	p := benchmarkReferencePanel(b)
+	if err := p.store.Update(func(st data.Object) error {
+		ups := make([]any, 0, exits)
+		for i := range exits {
+			ups = append(ups, data.Object{
+				"id": fmt.Sprintf("exit%d", i), "name": fmt.Sprintf("Exit %d", i),
+				"num": i + 1, "config": fmt.Sprintf("socks5://127.0.0.1:%d", 10000+i), "enabled": true,
+			})
+		}
+		st["upstreams"] = ups
+		for i, peer := range p.current().config.Peers {
+			if i%2 == 0 {
+				client := data.Map(data.Map(st["clients"])[peer.Key])
+				client["outbound"] = fmt.Sprintf("exit%d", i%exits)
+				data.Rows(client["rules"])[0]["outbound"] = fmt.Sprintf("exit%d", (i+1)%exits)
+			}
+		}
+		data.Map(st["routing"])["balance"] = data.Object{"on": true}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	clients := make(data.Object)
+	for i, peer := range p.current().config.Peers {
+		clients[peer.Key] = data.Object{
+			"total":  []int{(i + 1) * 1024, i * 2048},
+			"months": data.Object{month(): []int{i * 512, i * 1024}},
+		}
+	}
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, trafficFile), data.Object{"clients": clients}); err != nil {
+		b.Fatal(err)
+	}
+	p.Reconcile(b.Context())
+	return p
+}
+
+func benchmarkReferencePanel(b testing.TB) *Panel {
+	b.Helper()
+	p := benchmarkPanel(b, 300, 6000)
+	if err := p.store.Update(func(st data.Object) error {
+		lists := data.Array(st["lists"])
+		for i := range 40 {
+			lists = append(lists, data.Object{"id": fmt.Sprintf("list%d", i), "kind": "manual", "source": fmt.Sprintf("198.51.%d.0/24", i)})
+		}
+		st["lists"] = lists
+		for _, raw := range data.Map(st["clients"]) {
+			client := data.Map(raw)
+			rules := make([]any, 0, 3)
+			for j := range 3 {
+				rules = append(rules, data.Object{
+					"id":    fmt.Sprintf("rule%d", j),
+					"lists": []string{fmt.Sprintf("list%d", j), fmt.Sprintf("list%d", j+10)}, "outbound": "block",
+				})
+			}
+			client["rules_mode"], client["rules"] = "custom", rules
+		}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	p.Reconcile(b.Context())
+	return p
+}
+
+func benchmarkPanel(b testing.TB, peers, networks int) *Panel {
+	b.Helper()
+	return benchmarkPanelWithPeer(b, peers, networks, "")
+}
+
+func benchmarkPanelWithPeer(b testing.TB, peers, networks int, lastKey string) *Panel {
+	b.Helper()
+	dir := b.TempDir()
+	p, err := Open(Config{
+		DataDir: dir, Host: "127.0.0.1", Port: "8080", Password: "benchmark-fixture", PublicHost: "vpn.example.test", TLSMode: "off",
+		Discovery: awg.Discovery{Demo: true, DataDir: dir},
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	target, err := p.cfg.Discovery.Find(b.Context())
+	if err != nil {
+		b.Fatal(err)
+	}
+	raw, err := os.ReadFile(target.File(target.ConfigName()))
+	if err != nil {
+		b.Fatal(err)
+	}
+	var conf strings.Builder
+	conf.WriteString(strings.Replace(string(raw), "10.8.1.1/24", "10.8.0.1/16", 1))
+	clients := make(data.Object, peers)
+	for n := range peers {
+		var id [32]byte
+		binary.BigEndian.PutUint32(id[:], uint32(n+1))
+		key := base64.StdEncoding.EncodeToString(id[:])
+		if n == peers-1 && lastKey != "" {
+			key = lastKey
+		}
+		fmt.Fprintf(&conf, "\n[Peer]\nPublicKey = %s\nAllowedIPs = 10.8.%d.%d/32\n", key, (n+2)>>8, (n+2)&255)
+		clients[key] = data.Object{"outbound": "inherit", "rules_mode": "inherit"}
+	}
+	if err := os.WriteFile(target.File(target.ConfigName()), []byte(conf.String()), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	var source strings.Builder
+	for n := range networks {
+		fmt.Fprintf(&source, "198.%d.%d.0/25\n", n>>8, n&255)
+	}
+	if err := p.store.Update(func(st data.Object) error {
+		st["clients"] = clients
+		st["lists"] = []any{data.Object{"id": "net", "kind": "manual", "source": source.String(), "name": "Network fixture"}}
+		data.Map(st["routing"])["rules"] = []any{data.Object{"id": "fixture", "lists": []string{"net"}, "outbound": "block", "enabled": true}}
+		return nil
+	}); err != nil {
+		b.Fatal(err)
+	}
+	p.Reconcile(b.Context())
+	return p
 }

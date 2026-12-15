@@ -12,6 +12,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/certificates"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 )
 
 func TestTLSSettingsRejectReusingTokenRotatedDuringValidation(t *testing.T) {
@@ -22,7 +23,7 @@ func TestTLSSettingsRejectReusingTokenRotatedDuringValidation(t *testing.T) {
 	const old = "fixture_old_cloudflare_token"
 	const next = "fixture_new_cloudflare_token"
 	const host = "new.example.test"
-	if err := data.Write(filepath.Join(p.cfg.DataDir, certificates.SettingsFile), data.Object{"domain": host, "cf_token": old}); err != nil {
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, certificates.SettingsFile), data.Object{"domain": host, "cf_token": old}); err != nil {
 		t.Fatal(err)
 	}
 	validating, release := make(chan struct{}), make(chan struct{})
@@ -146,7 +147,7 @@ func TestTLSSettingsValidateCertificateAgainstNewEffectiveHost(t *testing.T) {
 	client := &testPanelClient{panel: openDemoPanel(t)}
 	client.login(t)
 	p := client.panel
-	if err := data.Write(filepath.Join(p.cfg.DataDir, "tls.json"), data.Object{
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, "tls.json"), data.Object{
 		"domain": "old.example.test",
 		"web":    data.Object{"host": "old.example.test", "webroot": "/old/acme"},
 	}); err != nil {

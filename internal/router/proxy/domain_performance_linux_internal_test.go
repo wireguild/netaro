@@ -14,24 +14,6 @@ import (
 	"github.com/wireguild/netaro/internal/router/policy"
 )
 
-func prepareDomainTestPlan(t testing.TB, plan Plan) *workerConfig {
-	t.Helper()
-	plan.Version = PlanVersion
-	path := filepath.Join(t.TempDir(), "proxy.json")
-	raw, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	w := proxyWorker{ctx: t.Context()}
-	if err := w.prepare(path); err != nil {
-		t.Fatal(err)
-	}
-	return w.staged.config
-}
-
 func BenchmarkDNSLearnUnlistedDomain(b *testing.B) {
 	domains := make([]string, 20_000)
 	for i := range domains {
@@ -88,4 +70,22 @@ func TestDNSLearningMatchesOnlyDomainsReferencedByPolicy(t *testing.T) {
 			t.Errorf("domainMatched(%q)=%t, want %t", name, got, want)
 		}
 	}
+}
+
+func prepareDomainTestPlan(t testing.TB, plan Plan) *workerConfig {
+	t.Helper()
+	plan.Version = PlanVersion
+	path := filepath.Join(t.TempDir(), "proxy.json")
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := proxyWorker{ctx: t.Context()}
+	if err := w.prepare(path); err != nil {
+		t.Fatal(err)
+	}
+	return w.staged.config
 }

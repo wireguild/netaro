@@ -100,7 +100,7 @@ func registerWarp(ctx context.Context, client *http.Client) (warpDevice, string,
 	private, public := config.Keys()
 
 	payload, err := json.Marshal(map[string]string{
-		"key": public, "type": "PC", "model": defaultProductName, "name": defaultProductName,
+		"key": public, "type": "PC", "model": defaultProductName, keyName: defaultProductName,
 		"tos": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 	})
 	if err != nil {

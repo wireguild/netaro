@@ -127,6 +127,27 @@ func (s Lists) ContainsDomain(id, name string) bool {
 	return false
 }
 
+// DisjointPrefixes sorts masked prefixes in place and removes nested ranges.
+func DisjointPrefixes(sorted []netip.Prefix) []netip.Prefix {
+	slices.SortFunc(sorted, func(a, b netip.Prefix) int {
+		if order := a.Addr().Compare(b.Addr()); order != 0 {
+			return order
+		}
+
+		return a.Bits() - b.Bits()
+	})
+	// CIDR blocks in address order are either disjoint or nested. Drop the
+	// nested ones so that a lookup only needs the last start at or below it.
+	disjoint := sorted[:0]
+	for _, prefix := range sorted {
+		if n := len(disjoint); n == 0 || !disjoint[n-1].Contains(prefix.Addr()) {
+			disjoint = append(disjoint, prefix)
+		}
+	}
+
+	return disjoint
+}
+
 func indexIPv4(prefixes []netip.Prefix, count int) []ipv4Range {
 	if count == 0 {
 		return nil
@@ -171,27 +192,6 @@ func indexIPv6(prefixes []netip.Prefix, count int) []netip.Prefix {
 	}
 
 	return DisjointPrefixes(sorted)
-}
-
-// DisjointPrefixes sorts masked prefixes in place and removes nested ranges.
-func DisjointPrefixes(sorted []netip.Prefix) []netip.Prefix {
-	slices.SortFunc(sorted, func(a, b netip.Prefix) int {
-		if order := a.Addr().Compare(b.Addr()); order != 0 {
-			return order
-		}
-
-		return a.Bits() - b.Bits()
-	})
-	// CIDR blocks in address order are either disjoint or nested. Drop the
-	// nested ones so that a lookup only needs the last start at or below it.
-	disjoint := sorted[:0]
-	for _, prefix := range sorted {
-		if n := len(disjoint); n == 0 || !disjoint[n-1].Contains(prefix.Addr()) {
-			disjoint = append(disjoint, prefix)
-		}
-	}
-
-	return disjoint
 }
 
 func ipv4Number(addr netip.Addr) uint32 {

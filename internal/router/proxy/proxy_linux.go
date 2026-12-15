@@ -42,6 +42,40 @@ type proxyDial struct {
 	socket net.Conn
 }
 
+func (s *proxyStats) snapshot() data.Object {
+	counts := map[string]uint64{}
+
+	s.byList.Range(func(key, value any) bool {
+		list, valid := key.(string)
+		if counter, ok := value.(*atomic.Uint64); valid && ok {
+			counts[list] = counter.Load()
+		}
+
+		return true
+	})
+
+	return data.Object{
+		"conns": s.conns.Load(), "active": s.active.Load(), "matched": s.matched.Load(),
+		"errors": s.failures.Load(), "by_list": counts, "quic_matched": s.quicMatched.Load(),
+	}
+}
+
+// Read supplies the buffered ClientHello bytes to the TLS parser.
+func (c helloConn) Read(b []byte) (int, error) { return c.r.Read(b) }
+
+// Write discards TLS output because this connection only parses the ClientHello.
+func (c helloConn) Write(b []byte) (int, error) { return len(b), nil }
+
+// DialContext opens a connection using the proxy’s routing settings.
+func (d *proxyDial) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	conn, err := d.Dialer.DialContext(ctx, network, addr)
+	if err == nil {
+		d.socket = conn
+	}
+
+	return conn, err
+}
+
 func relay(c net.Conn, stats *proxyStats, sessions *relaySessions) {
 	tcp, ok := c.(*net.TCPConn)
 	if !ok {
@@ -174,24 +208,6 @@ func copyRelay(client, dest, socket net.Conn) {
 	<-done
 }
 
-func (s *proxyStats) snapshot() data.Object {
-	counts := map[string]uint64{}
-
-	s.byList.Range(func(key, value any) bool {
-		list, valid := key.(string)
-		if counter, ok := value.(*atomic.Uint64); valid && ok {
-			counts[list] = counter.Load()
-		}
-
-		return true
-	})
-
-	return data.Object{
-		"conns": s.conns.Load(), "active": s.active.Load(), "matched": s.matched.Load(),
-		"errors": s.failures.Load(), "by_list": counts, "quic_matched": s.quicMatched.Load(),
-	}
-}
-
 func remoteIP(a net.Addr) string {
 	h, _, _ := net.SplitHostPort(a.String())
 	return h
@@ -258,12 +274,6 @@ func original(c *net.TCPConn) (netip.AddrPort, error) {
 	return netip.AddrPortFrom(ip, binary.BigEndian.Uint16(b[2:4])), nil
 }
 
-// Read supplies the buffered ClientHello bytes to the TLS parser.
-func (c helloConn) Read(b []byte) (int, error) { return c.r.Read(b) }
-
-// Write discards TLS output because this connection only parses the ClientHello.
-func (c helloConn) Write(b []byte) (int, error) { return len(b), nil }
-
 func firstName(conn net.Conn, port uint16) (string, []byte) {
 	var seen bytes.Buffer
 
@@ -289,14 +299,4 @@ func firstName(conn net.Conn, port uint16) (string, []byte) {
 	}
 
 	return name, seen.Bytes()
-}
-
-// DialContext opens a connection using the proxy’s routing settings.
-func (d *proxyDial) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	conn, err := d.Dialer.DialContext(ctx, network, addr)
-	if err == nil {
-		d.socket = conn
-	}
-
-	return conn, err
 }

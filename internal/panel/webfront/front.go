@@ -17,14 +17,6 @@ import (
 	"github.com/wireguild/netaro/internal/nscmd"
 )
 
-// Manager discovers the external web server and manages its ACME configuration.
-type Manager struct {
-	Demo                   bool
-	ACMEPort, DockerSocket string
-	HostPath               func(string) (string, error)
-	HostCommand            func(context.Context, ...string) (string, error)
-}
-
 const (
 	apache       = "apache"
 	caddy        = "caddy"
@@ -46,6 +38,14 @@ const (
 )
 
 const nginxSpace = " \t\n\r\f"
+
+// Manager discovers the external web server and manages its ACME configuration.
+type Manager struct {
+	Demo                   bool
+	ACMEPort, DockerSocket string
+	HostPath               func(string) (string, error)
+	HostCommand            func(context.Context, ...string) (string, error)
+}
 
 type webFront struct {
 	kind, process, container, file, link, webroot, rootIn string
@@ -194,6 +194,18 @@ func (p Manager) webCommand(ctx context.Context, front webFront, args ...string)
 	return p.HostCommand(ctx, args...)
 }
 
+// NameByte reports whether c is an ASCII word character, a dot, or a hyphen.
+func NameByte(c byte) bool { return ascii.Word(c) || c == '.' || c == '-' }
+
+// ValidPath reports whether path begins with a slash followed by 1 through limit allowed
+// bytes.
+func ValidPath(path string, limit int) bool {
+	return len(path) >= 2 && len(path) <= limit+1 && path[0] == '/' && ascii.All(path[1:], pathByte)
+}
+
+// ValidWebPath checks path against the web server path limit.
+func ValidWebPath(path string) bool { return ValidPath(path, 250) }
+
 func webProcesses(output string) []webProcess {
 	var processes []webProcess
 
@@ -224,16 +236,4 @@ func webProcesses(output string) []webProcess {
 	}
 }
 
-// NameByte reports whether c is an ASCII word character, a dot, or a hyphen.
-func NameByte(c byte) bool { return ascii.Word(c) || c == '.' || c == '-' }
-
 func pathByte(c byte) bool { return NameByte(c) || c == '/' }
-
-// ValidPath reports whether path begins with a slash followed by 1 through limit allowed
-// bytes.
-func ValidPath(path string, limit int) bool {
-	return len(path) >= 2 && len(path) <= limit+1 && path[0] == '/' && ascii.All(path[1:], pathByte)
-}
-
-// ValidWebPath checks path against the web server path limit.
-func ValidWebPath(path string) bool { return ValidPath(path, 250) }

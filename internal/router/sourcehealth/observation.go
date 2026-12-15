@@ -28,6 +28,16 @@ type sourceHealth struct {
 	completed   <-chan sourceprobe.Observation
 }
 
+// Issue builds a source-health error with a message label and optional detail.
+func Issue(label, detail string) data.Object {
+	msg := data.Object{"$t": label}
+	if detail != "" {
+		msg["p"] = data.Object{"detail": detail}
+	}
+
+	return msg
+}
+
 func (key Path) identity() string {
 	if key.Scope == "" || key.Index <= 0 {
 		return ""
@@ -71,16 +81,6 @@ func (h *sourceHealth) observe(now time.Time, observation sourceprobe.Observatio
 	}
 
 	h.Failures, h.Working = h.failures, h.state == SourceOK
-}
-
-// Issue builds a source-health error with a message label and optional detail.
-func Issue(label, detail string) data.Object {
-	msg := data.Object{"$t": label}
-	if detail != "" {
-		msg["p"] = data.Object{"detail": detail}
-	}
-
-	return msg
 }
 
 func (h *sourceHealth) start(ctx context.Context, observe func(context.Context) sourceprobe.Observation) {

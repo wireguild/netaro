@@ -206,21 +206,6 @@ func ReadSource(list data.Object) Source {
 	return Source{ID: data.String(list["id"]), Kind: data.String(list["kind"]), Text: data.String(list["source"])}
 }
 
-// NeedsNetwork reports whether the source requires a download.
-func (s Source) NeedsNetwork() bool {
-	if s.Kind == KindDomains {
-		urls, _ := DomainSources(s.Text)
-		return len(urls) > 0
-	}
-
-	switch s.Kind {
-	case KindCountry, KindASN, KindURL, KindSubscription:
-		return true
-	default:
-		return false
-	}
-}
-
 // SaveStored keeps an existing domain cache when at least one of its sources failed.
 func (u Update) SaveStored(storage store.Runtime) (int, error) {
 	path := cachePath("", u.source)
@@ -309,6 +294,56 @@ func (u Update) Compare(current Entry) (added, removed int) {
 // Complete reports whether all network sources were downloaded.
 func (u Update) Complete() error { return u.partial }
 
+// ApplyTo overlays this update on a private copy for route previews.
+func (u Update) ApplyTo(active policy.Lists) policy.Lists {
+	id := u.source.ID
+	entry := listInput{
+		id: id, kind: u.source.Kind, text: u.source.Text,
+		cached: strings.Join(u.entries, "\n"), cachePresent: true,
+	}.entry()
+
+	return active.WithList(id, entry.Networks, entry.Domains)
+}
+
+// NeedsNetwork reports whether the source requires a download.
+func (s Source) NeedsNetwork() bool {
+	if s.Kind == KindDomains {
+		urls, _ := DomainSources(s.Text)
+		return len(urls) > 0
+	}
+
+	switch s.Kind {
+	case KindCountry, KindASN, KindURL, KindSubscription:
+		return true
+	default:
+		return false
+	}
+}
+
+// HasCache reports whether the source has a cached file.
+func (s Source) HasCache(dir string) bool {
+	path := cachePath(dir, s)
+	if path == "" {
+		return false
+	}
+
+	info, err := os.Stat(path)
+
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
+
+// HasStoredCache reports whether the source has cached data in storage.
+func (s Source) HasStoredCache(storage store.Runtime) bool {
+	return hasCachePath(storage, cachePath("", s))
+}
+
+// RemoveStoredCache removes the source’s cached data.
+func (s Source) RemoveStoredCache(storage store.Runtime) {
+	if path := cachePath("", s); path != "" {
+		_ = storage.Remove(path)
+	}
+}
+
 // Remove deletes a list from the data directory.
 func Remove(dir, listID string) {
 	if !routeid.Valid(listID) {
@@ -329,38 +364,6 @@ func Remove(dir, listID string) {
 // IsDomain reports whether kind represents a domain list.
 func IsDomain(kind string) bool {
 	return kind == KindDomains || kind == KindSubscription
-}
-
-func cachePath(dir string, source Source) string {
-	if !routeid.Valid(source.ID) {
-		return ""
-	}
-	// Keep the last working subscription active while a new definition downloads.
-	// The refresh job verifies the full source before publishing its result.
-	if source.Kind == KindSubscription {
-		source.Text = ""
-	}
-
-	digest := sha256.Sum256([]byte(source.Kind + "\x00" + source.Text))
-
-	ext := networkCacheExt
-	if IsDomain(source.Kind) {
-		ext = domainCacheExt
-	}
-
-	return filepath.Join(dir, "lists", fmt.Sprintf("%s.%x%s", source.ID, digest, ext))
-}
-
-// HasCache reports whether the source has a cached file.
-func (s Source) HasCache(dir string) bool {
-	path := cachePath(dir, s)
-	if path == "" {
-		return false
-	}
-
-	info, err := os.Stat(path)
-
-	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
 // RemoveStored removes a list from runtime storage.
@@ -395,9 +398,24 @@ func HasStoredList(storage store.Runtime, row data.Object) bool {
 	return s.HasStoredCache(storage)
 }
 
-// HasStoredCache reports whether the source has cached data in storage.
-func (s Source) HasStoredCache(storage store.Runtime) bool {
-	return hasCachePath(storage, cachePath("", s))
+func cachePath(dir string, source Source) string {
+	if !routeid.Valid(source.ID) {
+		return ""
+	}
+	// Keep the last working subscription active while a new definition downloads.
+	// The refresh job verifies the full source before publishing its result.
+	if source.Kind == KindSubscription {
+		source.Text = ""
+	}
+
+	digest := sha256.Sum256([]byte(source.Kind + "\x00" + source.Text))
+
+	ext := networkCacheExt
+	if IsDomain(source.Kind) {
+		ext = domainCacheExt
+	}
+
+	return filepath.Join(dir, "lists", fmt.Sprintf("%s.%x%s", source.ID, digest, ext))
 }
 
 func hasCachePath(storage store.Runtime, path string) bool {
@@ -406,22 +424,4 @@ func hasCachePath(storage store.Runtime, path string) bool {
 	}
 
 	return storage.NonEmpty(path)
-}
-
-// RemoveStoredCache removes the source’s cached data.
-func (s Source) RemoveStoredCache(storage store.Runtime) {
-	if path := cachePath("", s); path != "" {
-		_ = storage.Remove(path)
-	}
-}
-
-// ApplyTo overlays this update on a private copy for route previews.
-func (u Update) ApplyTo(active policy.Lists) policy.Lists {
-	id := u.source.ID
-	entry := listInput{
-		id: id, kind: u.source.Kind, text: u.source.Text,
-		cached: strings.Join(u.entries, "\n"), cachePresent: true,
-	}.entry()
-
-	return active.WithList(id, entry.Networks, entry.Domains)
 }

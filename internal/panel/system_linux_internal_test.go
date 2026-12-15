@@ -15,6 +15,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/certificates"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/panel/webfront"
 	"github.com/wireguild/netaro/internal/panel/webruntime"
 )
@@ -25,7 +26,7 @@ func TestRemovingWebrootPreservesConcurrentTLSChange(t *testing.T) {
 	p.cfg.ACMEPort = "0"
 	p.cfg.Discovery.DockerSocket = filepath.Join(t.TempDir(), "unused.sock")
 	tlsPath := filepath.Join(p.cfg.DataDir, certificates.SettingsFile)
-	if err := data.Write(tlsPath, data.Object{
+	if err := datafile.Write(tlsPath, data.Object{
 		"domain": "old.example.test",
 		"web":    data.Object{"kind": "manual", "host": "old.example.test"},
 	}); err != nil {
@@ -98,7 +99,7 @@ func TestRemovingWebrootRestoresConfigWhenSettingsCommitIsCanceled(t *testing.T)
 	if err := atomicfile.Write(path, []byte(generated), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := data.Write(filepath.Join(dir, certificates.SettingsFile), data.Object{
+	if err := datafile.Write(filepath.Join(dir, certificates.SettingsFile), data.Object{
 		"domain": tlsTestHost, "web": data.Object{"kind": "nginx", "host": tlsTestHost, "file": config},
 	}); err != nil {
 		t.Fatal(err)

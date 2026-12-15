@@ -76,7 +76,7 @@ func (p *Panel) makeBackup(ctx context.Context) (data.Object, error) {
 		server = data.Object{keyKind: files.Kind, keyConf: files.ConfigName, "files": files.Files}
 	}
 
-	traffic, err := p.readStored(trafficFile)
+	traffic, err := p.documents().Object(trafficFile)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read traffic history for backup: %w", err)
 	}

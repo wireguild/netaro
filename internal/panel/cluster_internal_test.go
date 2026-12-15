@@ -68,38 +68,6 @@ func TestClusterActionReconstructsWritePreconditions(t *testing.T) {
 	}
 }
 
-func openSparseSQLitePanel(t *testing.T, withPeer bool) (*Panel, string) {
-	t.Helper()
-	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "node.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cleanup.Close(db) })
-	p, err := OpenCluster(t.Context(), Config{DataDir: dir, Discovery: awg.Discovery{Demo: true, DataDir: dir}}, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.Reconcile(t.Context())
-	var key string
-	if withPeer {
-		key, err = p.createClient(t.Context(), "Initial", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := store.Write(t.Context(), db, "panel/state", data.Object{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.store.Reload(); err != nil {
-		t.Fatal(err)
-	}
-	if len(p.store.Snapshot()) != 0 {
-		t.Fatal("expected sparse imported settings")
-	}
-	return p, key
-}
-
 func TestSparseSQLiteFirstPanelEdit(t *testing.T) {
 	t.Run("create", func(t *testing.T) {
 		p, _ := openSparseSQLitePanel(t, false)
@@ -990,6 +958,38 @@ func TestPanelAdministrationThroughMaster(t *testing.T) {
 	if len(profilesFor(newServer.URL)) != 0 {
 		t.Fatal("the confirmed removal did not clear the cluster profile")
 	}
+}
+
+func openSparseSQLitePanel(t *testing.T, withPeer bool) (*Panel, string) {
+	t.Helper()
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "node.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanup.Close(db) })
+	p, err := OpenCluster(t.Context(), Config{DataDir: dir, Discovery: awg.Discovery{Demo: true, DataDir: dir}}, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Reconcile(t.Context())
+	var key string
+	if withPeer {
+		key, err = p.createClient(t.Context(), "Initial", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Write(t.Context(), db, "panel/state", data.Object{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.store.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.store.Snapshot()) != 0 {
+		t.Fatal("expected sparse imported settings")
+	}
+	return p, key
 }
 
 func clusterPost(t *testing.T, signer *authtest.Browser, client *http.Client, origin, path string, form url.Values) string {

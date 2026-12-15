@@ -34,47 +34,6 @@ func (r PanelRepository) Load(ctx context.Context, known int64) (PanelSnapshot, 
 	return loadPanel(ctx, r.DB, known)
 }
 
-func loadPanel(ctx context.Context, db Queryer, known int64) (PanelSnapshot, error) {
-	var (
-		result       PanelSnapshot
-		count        int
-		root, limits []byte
-	)
-
-	err := db.QueryRowContext(ctx, `SELECT p.version,p.split,
- CASE WHEN p.version<>?1 THEN d.value END,
- CASE WHEN p.version<>?1 AND p.split=1 THEN
-   (SELECT '{'||coalesce(group_concat(json_quote(client_key)||':'||CAST(rule AS TEXT)),'')||'}' FROM client_limits)
- END,
- CASE WHEN p.version<>?1 AND p.split=1 THEN (SELECT count(*) FROM client_limits) ELSE 0 END
- FROM panel_revision p JOIN documents d ON d.name='panel/state' WHERE p.id=1`, known).Scan(&result.Version, &result.Split, &root, &limits, &count)
-	if err != nil || result.Version == known {
-		return result, err
-	}
-
-	obj, err := decodeDocument[data.Object](panelDocument, root)
-	if err != nil {
-		return PanelSnapshot{}, err
-	}
-
-	if obj == nil {
-		return PanelSnapshot{}, errors.New("expected panel settings object")
-	}
-
-	if result.Split {
-		rules, err := decodeLimits(limits, count)
-		if err != nil {
-			return PanelSnapshot{}, err
-		}
-
-		obj["limits"] = rules
-	}
-
-	result.Object = obj
-
-	return result, nil
-}
-
 // SaveLimit changes one rule without re-encoding settings. The trigger advances
 // the version in the same statement. No row means the snapshot is stale.
 func (r PanelRepository) SaveLimit(ctx context.Context, version int64, key string, raw []byte) (int64, error) {
@@ -170,6 +129,47 @@ func (r PanelRepository) Replace(ctx context.Context, version int64, obj data.Ob
 	}
 
 	return next, tx.Commit()
+}
+
+func loadPanel(ctx context.Context, db Queryer, known int64) (PanelSnapshot, error) {
+	var (
+		result       PanelSnapshot
+		count        int
+		root, limits []byte
+	)
+
+	err := db.QueryRowContext(ctx, `SELECT p.version,p.split,
+ CASE WHEN p.version<>?1 THEN d.value END,
+ CASE WHEN p.version<>?1 AND p.split=1 THEN
+   (SELECT '{'||coalesce(group_concat(json_quote(client_key)||':'||CAST(rule AS TEXT)),'')||'}' FROM client_limits)
+ END,
+ CASE WHEN p.version<>?1 AND p.split=1 THEN (SELECT count(*) FROM client_limits) ELSE 0 END
+ FROM panel_revision p JOIN documents d ON d.name='panel/state' WHERE p.id=1`, known).Scan(&result.Version, &result.Split, &root, &limits, &count)
+	if err != nil || result.Version == known {
+		return result, err
+	}
+
+	obj, err := decodeDocument[data.Object](panelDocument, root)
+	if err != nil {
+		return PanelSnapshot{}, err
+	}
+
+	if obj == nil {
+		return PanelSnapshot{}, errors.New("expected panel settings object")
+	}
+
+	if result.Split {
+		rules, err := decodeLimits(limits, count)
+		if err != nil {
+			return PanelSnapshot{}, err
+		}
+
+		obj["limits"] = rules
+	}
+
+	result.Object = obj
+
+	return result, nil
 }
 
 func replacePanel(ctx context.Context, tx *sql.Tx, obj data.Object) (int64, error) {

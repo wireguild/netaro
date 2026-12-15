@@ -20,6 +20,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/certificates"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 )
 
 const tlsTestHost = "new.example.test"
@@ -89,7 +90,7 @@ func TestTLSWritersReadLatestCommit(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, certificates.SettingsFile)
-			if err := data.Write(path, data.Object{"domain": tlsTestHost}); err != nil {
+			if err := datafile.Write(path, data.Object{"domain": tlsTestHost}); err != nil {
 				t.Fatal(err)
 			}
 			lockName := certificates.SettingsLock
@@ -106,7 +107,7 @@ func TestTLSWritersReadLatestCommit(t *testing.T) {
 			if operation == "domain" {
 				settings["domain"] = "old.example.test"
 			}
-			if err := data.Write(path, settings); err != nil {
+			if err := datafile.Write(path, settings); err != nil {
 				t.Fatal(err)
 			}
 			if err := lock.Close(); err != nil {
@@ -115,7 +116,7 @@ func TestTLSWritersReadLatestCommit(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
-			result, err := data.Read(path)
+			result, err := datafile.Read(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -137,13 +138,13 @@ func TestTLSWritersReadLatestCommit(t *testing.T) {
 func TestTLSSettingsRecoverAfterWriterKilled(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, certificates.SettingsFile)
-	if err := data.Write(path, data.Object{"domain": "old.example.test", "source": certificates.Custom}); err != nil {
+	if err := datafile.Write(path, data.Object{"domain": "old.example.test", "source": certificates.Custom}); err != nil {
 		t.Fatal(err)
 	}
 	holder, holderDone := startTLSSettingsProcess(t, dir, "interrupted")
 	_, writerDone := startTLSSettingsProcess(t, dir, "domain")
 	assertTLSWriterWaiting(t, writerDone)
-	current, err := data.Read(path)
+	current, err := datafile.Read(path)
 	if err != nil || current["domain"] != "old.example.test" {
 		t.Fatalf("interrupted writer changed the committed settings: %v", err)
 	}
@@ -156,7 +157,7 @@ func TestTLSSettingsRecoverAfterWriterKilled(t *testing.T) {
 	if err := <-writerDone; err != nil {
 		t.Fatal(err)
 	}
-	current, err = data.Read(path)
+	current, err = datafile.Read(path)
 	if err != nil || current["domain"] != tlsTestHost || current["source"] != certificates.Custom {
 		t.Errorf("next writer did not recover the last committed settings: %v", err)
 	}

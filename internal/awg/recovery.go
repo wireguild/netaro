@@ -19,6 +19,7 @@ import (
 	"github.com/wireguild/netaro/internal/atomicfile"
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/dockerapi"
 )
 
@@ -46,19 +47,6 @@ type portChange struct {
 	ReplacementPort  int         `json:"replacement_port,omitempty"`
 	Committed        bool        `json:"committed,omitempty"`
 	Managed          bool        `json:"managed,omitempty"`
-}
-
-func (marker portChange) ownsReplacement(state containerStatus, name string) bool {
-	if state.ID == "" || state.ID == marker.OriginalID {
-		return false
-	}
-
-	if marker.ReplacementID != "" {
-		return state.ID == marker.ReplacementID
-	}
-
-	return marker.ReplacementToken != "" && strings.TrimPrefix(state.Name, "/") == name &&
-		state.Config.Labels[replacementLabelKey] == marker.ReplacementToken
 }
 
 // RecoverContainer repairs interrupted port replacements from their journal.
@@ -231,22 +219,6 @@ func (d Discovery) portChangeName(marker portChange) string {
 	return name
 }
 
-func recoveryContainerPath(name string) string { return "/containers/" + url.PathEscape(name) }
-
-func dockerStatus(err error, status int) bool {
-	var response *dockerapi.StatusError
-	return errors.As(err, &response) && response.StatusCode == status
-}
-
-func recoveryRestartPolicy(marker portChange) data.Object {
-	policy := marker.RestartPolicy
-	if policy == nil {
-		policy = data.Object{"Name": tokenAlways}
-	}
-
-	return data.Object{fieldRestartPolicy: policy}
-}
-
 func (d Discovery) restorePortConfig(ctx context.Context, container string, marker portChange) error {
 	if marker.Config == "" {
 		return nil
@@ -291,6 +263,43 @@ func (d Discovery) restorePortConfig(ctx context.Context, container string, mark
 	return dockerapi.PutArchive(ctx, d.DockerSocket, recoveryContainerPath(container)+"/archive?path="+url.QueryEscape(path.Dir(configPath)), &body)
 }
 
+func (d Discovery) writePortReplacement(file string, marker portChange) error {
+	if d.Database != nil {
+		return d.runtime().WriteJSON(portChangeFile, marker)
+	}
+
+	return writePortReplacement(file, marker)
+}
+
+func (marker portChange) ownsReplacement(state containerStatus, name string) bool {
+	if state.ID == "" || state.ID == marker.OriginalID {
+		return false
+	}
+
+	if marker.ReplacementID != "" {
+		return state.ID == marker.ReplacementID
+	}
+
+	return marker.ReplacementToken != "" && strings.TrimPrefix(state.Name, "/") == name &&
+		state.Config.Labels[replacementLabelKey] == marker.ReplacementToken
+}
+
+func recoveryContainerPath(name string) string { return "/containers/" + url.PathEscape(name) }
+
+func dockerStatus(err error, status int) bool {
+	var response *dockerapi.StatusError
+	return errors.As(err, &response) && response.StatusCode == status
+}
+
+func recoveryRestartPolicy(marker portChange) data.Object {
+	policy := marker.RestartPolicy
+	if policy == nil {
+		policy = data.Object{"Name": tokenAlways}
+	}
+
+	return data.Object{fieldRestartPolicy: policy}
+}
+
 func writePortChange(file string, marker portChange) error {
 	raw, err := json.Marshal(marker)
 	if err != nil {
@@ -301,17 +310,9 @@ func writePortChange(file string, marker portChange) error {
 }
 
 func writePortReplacement(file string, marker portChange) error {
-	if err := data.Write(file, marker); err != nil {
+	if err := datafile.Write(file, marker); err != nil {
 		return err
 	}
 
 	return atomicfile.SyncParent(file)
-}
-
-func (d Discovery) writePortReplacement(file string, marker portChange) error {
-	if d.Database != nil {
-		return d.runtime().WriteJSON(portChangeFile, marker)
-	}
-
-	return writePortReplacement(file, marker)
 }

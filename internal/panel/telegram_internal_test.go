@@ -507,7 +507,7 @@ printf '%s\n' '{"ok":true}'
 	})
 	seed := func(since float64) {
 		t.Helper()
-		if err := p.writeStored(telegramPathFile, telegramPath{Chosen: "direct", Via: alternate, Since: since}); err != nil {
+		if err := p.documents().Write(telegramPathFile, telegramPath{Chosen: "direct", Via: alternate, Since: since}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -531,6 +531,21 @@ printf '%s\n' '{"ok":true}'
 	}
 }
 
+func TestTelegramRejectsInexactChatIDs(t *testing.T) {
+	p := openDemoPanel(t)
+	client := &testPanelClient{panel: p}
+	client.login(t)
+	const path = "/secret/api/v1/system/notifications/telegram"
+	client.do(t, http.MethodPatch, path, data.Object{"chat_id": -100, "control_chat_id": "42"}, http.StatusOK)
+	for _, key := range []string{"chat_id", "control_chat_id"} {
+		client.do(t, http.MethodPatch, path, data.Object{key: json.Number("123.5")}, http.StatusBadRequest)
+	}
+	cfg := savedTelegram(p.store.Snapshot())
+	if chatlink.ChatID(cfg["chat_id"]) != "-100" || cfg["control_chat_id"] != "42" {
+		t.Fatal("invalid update changed saved chat IDs")
+	}
+}
+
 func waitTelegramOperation(t *testing.T, p *Panel, id string) operations.Status {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
@@ -545,19 +560,4 @@ func waitTelegramOperation(t *testing.T, p *Panel, id string) operations.Status 
 	}
 	t.Fatalf("Telegram operation %s did not finish", id)
 	return operations.Status{}
-}
-
-func TestTelegramRejectsInexactChatIDs(t *testing.T) {
-	p := openDemoPanel(t)
-	client := &testPanelClient{panel: p}
-	client.login(t)
-	const path = "/secret/api/v1/system/notifications/telegram"
-	client.do(t, http.MethodPatch, path, data.Object{"chat_id": -100, "control_chat_id": "42"}, http.StatusOK)
-	for _, key := range []string{"chat_id", "control_chat_id"} {
-		client.do(t, http.MethodPatch, path, data.Object{key: json.Number("123.5")}, http.StatusBadRequest)
-	}
-	cfg := savedTelegram(p.store.Snapshot())
-	if chatlink.ChatID(cfg["chat_id"]) != "-100" || cfg["control_chat_id"] != "42" {
-		t.Fatal("invalid update changed saved chat IDs")
-	}
 }

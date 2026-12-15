@@ -24,6 +24,9 @@ type apiError struct {
 	params       data.Object
 }
 
+// Error describes the API error.
+func (e apiError) Error() string { return e.label }
+
 // Handler returns the panel’s HTTP handler.
 func (p *Panel) Handler() http.Handler { return p.withReadiness(http.HandlerFunc(p.serve)) }
 
@@ -64,13 +67,14 @@ func (p *Panel) serveApplication(w http.ResponseWriter, r *http.Request, base st
 	apiFailure(w, missing())
 }
 
-// Error describes the API error.
-func (e apiError) Error() string              { return e.label }
 func problem(code int, label string) apiError { return apiError{status: code, label: label} }
+
 func invalid(label, field string) apiError {
 	return apiError{status: http.StatusBadRequest, label: label, field: field}
 }
-func missing() apiError    { return problem(http.StatusNotFound, "err.not_found") }
+
+func missing() apiError { return problem(http.StatusNotFound, "err.not_found") }
+
 func success() data.Object { return data.Object{"ok": true} }
 
 func apiFailure(w http.ResponseWriter, err error) {

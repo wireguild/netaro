@@ -13,6 +13,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/certificates"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/panel/webruntime"
 )
 
@@ -130,7 +131,7 @@ cp "$NETARO_LEGO_FIXTURE/fixture.key" "$output/certificates/198.51.100.5.key"
 			t.Fatal(err)
 		}
 	}
-	calls := strings.Split(data.ReadTrimmed(filepath.Join(jobDir, "calls")), "\n")
+	calls := strings.Split(datafile.ReadTrimmed(filepath.Join(jobDir, "calls")), "\n")
 	if len(calls) != 3 || !strings.Contains(calls[0], "--domains "+ipv6+" --force-cert-domains") ||
 		strings.Contains(calls[1]+calls[2], ipv6) {
 		t.Fatalf("unexpected lego calls: %q", calls)
@@ -138,7 +139,7 @@ cp "$NETARO_LEGO_FIXTURE/fixture.key" "$output/certificates/198.51.100.5.key"
 	if status := p.tls.Status(); status["active"] != certificates.LetsEncrypt || status["busy"] != false {
 		t.Fatalf("unexpected TLS status: %v", status)
 	}
-	published, err := data.Read(filepath.Join(p.cfg.DataDir, statusFile))
+	published, err := datafile.Read(filepath.Join(p.cfg.DataDir, statusFile))
 	if err != nil || data.Map(published["tls"])["busy"] != false {
 		t.Fatalf("published TLS status still shows an active renewal: %v, %v", published, err)
 	}

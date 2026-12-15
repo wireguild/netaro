@@ -23,6 +23,15 @@ const (
 	FailedCode       = "operation.failed"
 )
 
+// RoutingApplyKind identifies a routing change in node and cluster operation records.
+const RoutingApplyKind = "routing.apply"
+
+// Installer kinds are persisted as resource paths.
+const (
+	UpdateKind             = "system/updates"
+	KernelInstallationKind = "server/engine/installations"
+)
+
 // ValidID reports whether id has the expected operation ID format.
 func ValidID(id string) bool {
 	return ValidCommandID(id) || len(id) == 2*ClusterIDBytes && ascii.All(id, ascii.LowerHex)
@@ -42,15 +51,6 @@ func Terminal(state string) bool {
 func ValidCommandID(id string) bool {
 	return len(id) == 2*CommandIDBytes && ascii.All(id, ascii.LowerHex)
 }
-
-// RoutingApplyKind identifies a routing change in node and cluster operation records.
-const RoutingApplyKind = "routing.apply"
-
-// Installer kinds are persisted as resource paths.
-const (
-	UpdateKind             = "system/updates"
-	KernelInstallationKind = "server/engine/installations"
-)
 
 // Installer reports whether kind is a software update or kernel installation.
 func Installer(kind string) bool {

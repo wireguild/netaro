@@ -1,3 +1,4 @@
+import { useTelegramBack } from "./mobile"
 import { routingSections } from "./routing-sections"
 import { ValidatedForm } from "./validated-form"
 import { Hint } from "@/components/ui/hint"
@@ -24,6 +25,7 @@ import {
   EyeOff,
   Globe2,
   LayoutGrid,
+  Menu,
   Laptop,
   Network,
   Plus,
@@ -246,7 +248,7 @@ const subpages = Object.fromEntries(
 
 function writeRoute(page: string, id = "") {
   const hash = "#/" + page + (id ? "/" + encodeURIComponent(id) : "")
-  if (location.hash !== hash) history.pushState(null, "", hash)
+  if (location.hash !== hash) history.pushState({ netaroPage: true }, "", hash)
 }
 
 function identifyRoute() {
@@ -636,6 +638,45 @@ function createDialogPreparation() {
   }
 }
 
+function MobileNavigation({
+  page,
+  go,
+}: {
+  page: string
+  go: (page: string) => void
+}) {
+  const { setOpenMobile, openMobile } = useSidebar()
+  const items = [overviewPage, destinations.clients, destinations.traffic]
+  return (
+    <nav
+      className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t bg-background pt-1 pr-(--edge-right) pb-[calc(0.25rem+var(--edge-bottom))] pl-(--edge-left) in-data-keyboard:hidden md:hidden"
+      aria-label={tr("Навигация")}
+    >
+      {[...items, { id: "more", name: tr("Ещё"), icon: Menu }].map((item) => {
+        const more = item.id === "more"
+        const active = more
+          ? !items.some((entry) => entry.id === page)
+          : page === item.id
+        return (
+          <Button
+            key={item.id}
+            type="button"
+            variant={active ? "secondary" : "ghost"}
+            className="min-w-0 flex-col gap-1 px-0 max-md:min-h-13 max-md:text-xs"
+            aria-current={!more && active ? "page" : undefined}
+            aria-haspopup={more ? "dialog" : undefined}
+            aria-expanded={more ? openMobile : undefined}
+            onClick={() => (more ? setOpenMobile(true) : go(item.id))}
+          >
+            <item.icon aria-hidden="true" />
+            {item.name}
+          </Button>
+        )
+      })}
+    </nav>
+  )
+}
+
 function Workspace({ signOut }: { signOut: () => void }) {
   const [route, setRoute] = useState(identifyRoute)
   const [preparation] = useState(createDialogPreparation)
@@ -648,9 +689,18 @@ function Workspace({ signOut }: { signOut: () => void }) {
     if (window.innerWidth >= 768) savePreference("netaro-sidebar", sidebarState)
   }, [sidebarState])
   const [searchOpen, setSearchOpen] = useState(false)
-  const [node, setNode] = useState(
-    () => readPreference("netaro-console-gateway") ?? ""
-  )
+  const [node, setNode] = useState(() => {
+    const query = new URLSearchParams(location.search)
+    const gateway = query.get("gateway")
+    if (
+      clusterMode &&
+      query.get("telegram") === "1" &&
+      gateway &&
+      /^[a-f0-9]{64}$/.test(gateway)
+    )
+      return gateway
+    return readPreference("netaro-console-gateway") ?? ""
+  })
   const topology = useTopology(panelBase, revision)
   const routers = topologyRouters(topology.data)
   const gateway = routers.find((router) => router.id === node) ?? routers[0]
@@ -671,6 +721,14 @@ function Workspace({ signOut }: { signOut: () => void }) {
     setDialog((current) => (current.spec ? { key: current.key } : current))
     setOpenMobile(false)
   }
+  useTelegramBack(
+    route.page === "overview" && !route.id
+      ? undefined
+      : () => {
+          if (history.state?.netaroPage) history.back()
+          else go("overview")
+        }
+  )
   function chooseNode(id: string) {
     preparation.cancel()
     savePreference("netaro-console-gateway", id)
@@ -845,15 +903,15 @@ function Workspace({ signOut }: { signOut: () => void }) {
         switchGateway={switchGateway}
         signOut={signOut}
       />
-      <SidebarInset className="min-w-0">
-        <header className="sticky top-0 z-20 flex min-h-14 items-center justify-between gap-2 border-b bg-background px-3 md:px-6">
+      <SidebarInset className="min-w-0 in-data-keyboard:pb-0 max-md:pb-17">
+        <header className="sticky top-(--edge-top) z-20 flex min-h-14 items-center justify-between gap-2 border-b bg-background px-3 md:px-6">
           <div className="flex min-w-0 items-center gap-2">
             <Hint text={tr("Переключить боковую панель")}>
               <SidebarTrigger aria-label={tr("Переключить боковую панель")} />
             </Hint>
             <Separator
               orientation="vertical"
-              className="mx-1 data-[orientation=vertical]:h-4"
+              className="mx-1 data-[orientation=vertical]:h-4 max-sm:hidden"
             />
             <Breadcrumb aria-label={tr("Навигация")} className="min-w-0">
               <BreadcrumbList className="flex-nowrap">
@@ -866,7 +924,7 @@ function Workspace({ signOut }: { signOut: () => void }) {
                 </BreadcrumbItem>
                 <BreadcrumbSeparator className="hidden sm:block" />
                 <BreadcrumbItem className="min-w-0">
-                  <BreadcrumbPage className="truncate">
+                  <BreadcrumbPage className="wrap-anywhere sm:truncate">
                     {current.name}
                   </BreadcrumbPage>
                 </BreadcrumbItem>
@@ -890,7 +948,7 @@ function Workspace({ signOut }: { signOut: () => void }) {
             </Hint>
             <Button
               variant="outline"
-              className="max-sm:size-8 max-sm:p-0"
+              className="max-sm:size-11 max-sm:p-0"
               onClick={() => setSearchOpen(true)}
               aria-keyshortcuts="Control+k Meta+k"
             >
@@ -991,6 +1049,7 @@ function Workspace({ signOut }: { signOut: () => void }) {
             {body}
           </div>
         </section>
+        <MobileNavigation page={route.page} go={go} />
       </SidebarInset>
       <QuickSearch
         actions={quickActions}
@@ -1148,6 +1207,7 @@ export default function App() {
       ) : auth.authenticated ? (
         <TooltipProvider>
           <SidebarProvider
+            className="pt-(--edge-top) pr-(--edge-right) pb-(--edge-bottom) pl-(--edge-left)"
             defaultOpen={
               readPreference("netaro-sidebar")
                 ? readPreference("netaro-sidebar") === "expanded"

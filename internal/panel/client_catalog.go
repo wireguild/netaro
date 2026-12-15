@@ -265,50 +265,6 @@ func (p *Panel) catalogObservation(ctx context.Context, n network) (network, dat
 	return n, p.trafficForView(), data.Now(), n.at, nil
 }
 
-func (c *catalogOrderCache) get(key string) []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	order, ok := c.orders[key]
-
-	now := time.Now()
-	if !ok || !order.expires.After(now) {
-		delete(c.orders, key)
-		return nil
-	}
-
-	order.expires = now.Add(catalogOrderTTL)
-	c.orders[key] = order
-
-	return order.keys
-}
-
-func (c *catalogOrderCache) put(key string, keys []string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.orders == nil {
-		c.orders = make(map[string]catalogOrder)
-	}
-
-	now := time.Now()
-
-	if _, ok := c.orders[key]; !ok && len(c.orders) >= catalogOrderLimit {
-		oldest := ""
-
-		var expires time.Time
-		for candidate, order := range c.orders {
-			if expires.IsZero() || order.expires.Before(expires) {
-				oldest, expires = candidate, order.expires
-			}
-		}
-
-		delete(c.orders, oldest)
-	}
-
-	c.orders[key] = catalogOrder{keys: keys, expires: now.Add(catalogOrderTTL)}
-}
-
 func (p *Panel) catalogMatches(query catalogQuery, n network, revision state.Revision, traffic data.Object, now float64, pinned []string) ([]int, []float64, map[string]int, int) {
 	var matches []int
 	if pinned == nil && (query.sort != "ip" || query.search != "" || query.status != "" || query.soon) {
@@ -437,4 +393,48 @@ func (p *Panel) pinCatalogOrder(n network, matches []int, count int, prefix stri
 func clientRecentlyActive(now, handshake float64) bool {
 	const onlineWindow = 3 * time.Minute
 	return handshake > 0 && handshake <= now && now-handshake < float64(onlineWindow/time.Second)
+}
+
+func (c *catalogOrderCache) get(key string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	order, ok := c.orders[key]
+
+	now := time.Now()
+	if !ok || !order.expires.After(now) {
+		delete(c.orders, key)
+		return nil
+	}
+
+	order.expires = now.Add(catalogOrderTTL)
+	c.orders[key] = order
+
+	return order.keys
+}
+
+func (c *catalogOrderCache) put(key string, keys []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.orders == nil {
+		c.orders = make(map[string]catalogOrder)
+	}
+
+	now := time.Now()
+
+	if _, ok := c.orders[key]; !ok && len(c.orders) >= catalogOrderLimit {
+		oldest := ""
+
+		var expires time.Time
+		for candidate, order := range c.orders {
+			if expires.IsZero() || order.expires.Before(expires) {
+				oldest, expires = candidate, order.expires
+			}
+		}
+
+		delete(c.orders, oldest)
+	}
+
+	c.orders[key] = catalogOrder{keys: keys, expires: now.Add(catalogOrderTTL)}
 }

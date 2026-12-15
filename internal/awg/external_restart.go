@@ -14,6 +14,7 @@ import (
 	"github.com/wireguild/netaro/internal/ascii"
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/dockerapi"
 	"github.com/wireguild/netaro/internal/filelock"
 	"github.com/wireguild/netaro/internal/store"
@@ -40,35 +41,6 @@ type externalContainerCheckpoint struct {
 	HasBeenManuallyStopped *bool
 	State                  struct{ StartedAt, FinishedAt time.Time }
 }
-
-func (p externalRestartPolicy) automatic() bool {
-	return p.Name == tokenAlways || p.Name == "unless-stopped" || p.Name == tokenOnFailure
-}
-
-func readExternalRestartStored(storage store.Runtime) (externalRestart, error) {
-	raw, err := storage.Read(externalRestartFile)
-	if errors.Is(err, os.ErrNotExist) {
-		return externalRestart{}, nil
-	}
-
-	if err != nil {
-		return externalRestart{}, err
-	}
-
-	const maxJournalBytes = 32 << 10
-
-	state, err := data.DecodeBounded[externalRestart](bytes.NewReader(raw), maxJournalBytes)
-
-	if err == nil && (len(state.ID) != 64 || !ascii.All(state.ID, ascii.LowerHex) ||
-		state.Name == "" || !filepath.IsAbs(state.DockerRoot) || !state.Policy.automatic() ||
-		state.Policy.MaximumRetryCount < 0 || state.Attempts < 0) {
-		err = errors.New("invalid external AWG restart journal")
-	}
-
-	return state, err
-}
-
-func restartBootID() string { return data.ReadTrimmed("/proc/sys/kernel/random/boot_id") }
 
 // HasExternalRestart reports whether Netaro owns recovery across panel stops.
 func (d Discovery) HasExternalRestart() bool {
@@ -236,6 +208,31 @@ func (d Discovery) RecoverExternalRestart(ctx context.Context) (string, error) {
 	return d.restartExited(ctx, journal, info)
 }
 
+// ReleaseExternalRestart releases the saved state for an external server restart.
+func (d Discovery) ReleaseExternalRestart(ctx context.Context) error {
+	if d.DataDir == "" {
+		return nil
+	}
+
+	file := filepath.Join(d.DataDir, externalRestartFile)
+	if _, err := d.runtime().Updated(externalRestartFile); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	lock, err := filelock.Acquire(ctx, file+".lock")
+	if err != nil {
+		return err
+	}
+	defer cleanup.Close(lock)
+
+	journal, err := readExternalRestartStored(d.runtime())
+	if err != nil || journal.ID == "" {
+		return err
+	}
+
+	return d.releaseExternalRestart(ctx, journal)
+}
+
 func (d Discovery) restartExited(ctx context.Context, journal externalRestart, info containerStatus) (string, error) {
 	disk, err := d.externalContainerState(journal)
 	if err != nil {
@@ -343,31 +340,6 @@ func (d Discovery) setRestartPolicy(ctx context.Context, id string, policy exter
 		data.Object{fieldRestartPolicy: policy}, nil)
 }
 
-// ReleaseExternalRestart releases the saved state for an external server restart.
-func (d Discovery) ReleaseExternalRestart(ctx context.Context) error {
-	if d.DataDir == "" {
-		return nil
-	}
-
-	file := filepath.Join(d.DataDir, externalRestartFile)
-	if _, err := d.runtime().Updated(externalRestartFile); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-
-	lock, err := filelock.Acquire(ctx, file+".lock")
-	if err != nil {
-		return err
-	}
-	defer cleanup.Close(lock)
-
-	journal, err := readExternalRestartStored(d.runtime())
-	if err != nil || journal.ID == "" {
-		return err
-	}
-
-	return d.releaseExternalRestart(ctx, journal)
-}
-
 func (d Discovery) releaseExternalRestart(ctx context.Context, journal externalRestart) error {
 	target := Target{DockerSocket: d.DockerSocket}
 
@@ -407,3 +379,32 @@ func (d Discovery) transferExternalRestart(ctx context.Context, from, to string)
 
 	return d.runtime().WriteJSON(externalRestartFile, journal)
 }
+
+func (p externalRestartPolicy) automatic() bool {
+	return p.Name == tokenAlways || p.Name == "unless-stopped" || p.Name == tokenOnFailure
+}
+
+func readExternalRestartStored(storage store.Runtime) (externalRestart, error) {
+	raw, err := storage.Read(externalRestartFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return externalRestart{}, nil
+	}
+
+	if err != nil {
+		return externalRestart{}, err
+	}
+
+	const maxJournalBytes = 32 << 10
+
+	state, err := data.DecodeBounded[externalRestart](bytes.NewReader(raw), maxJournalBytes)
+
+	if err == nil && (len(state.ID) != 64 || !ascii.All(state.ID, ascii.LowerHex) ||
+		state.Name == "" || !filepath.IsAbs(state.DockerRoot) || !state.Policy.automatic() ||
+		state.Policy.MaximumRetryCount < 0 || state.Attempts < 0) {
+		err = errors.New("invalid external AWG restart journal")
+	}
+
+	return state, err
+}
+
+func restartBootID() string { return datafile.ReadTrimmed("/proc/sys/kernel/random/boot_id") }

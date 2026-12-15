@@ -20,6 +20,11 @@ type clientAddress struct {
 	searchAddress string
 }
 
+type clientCatalog struct {
+	clientAddresses []clientAddress
+	ipOrderID       func() string
+}
+
 func overviewClients(n network, live map[string]data.Object) []data.Object {
 	clients := make([]data.Object, 0, len(n.clientAddresses))
 	for _, address := range n.clientAddresses {
@@ -40,11 +45,6 @@ func overviewClients(n network, live map[string]data.Object) []data.Object {
 	}
 
 	return clients
-}
-
-type clientCatalog struct {
-	clientAddresses []clientAddress
-	ipOrderID       func() string
 }
 
 func buildClientCatalog(conf *config.Config, names map[string]data.Object) clientCatalog {

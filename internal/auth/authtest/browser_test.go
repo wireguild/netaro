@@ -22,13 +22,6 @@ func BenchmarkSign(b *testing.B) {
 	}
 }
 
-type trackedBody struct {
-	io.Reader
-	closes int
-}
-
-func (b *trackedBody) Close() error { b.closes++; return nil }
-
 func TestServeClosesIncomingBody(t *testing.T) {
 	body := &trackedBody{Reader: strings.NewReader("payload")}
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/fixture", body)
@@ -40,19 +33,6 @@ func TestServeClosesIncomingBody(t *testing.T) {
 	if w.Body.String() != "payload" || body.closes != 1 {
 		t.Fatalf("echo=%q, closes=%d", w.Body, body.closes)
 	}
-}
-
-type challengeTransport struct{ calls int }
-
-func (tr *challengeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	tr.calls++
-	defer r.Body.Close()
-	if _, err := io.Copy(io.Discard, r.Body); err != nil {
-		return nil, err
-	}
-	h := http.Header{}
-	h.Set("DPoP-Nonce", "fixture")
-	return &http.Response{StatusCode: http.StatusUnauthorized, Header: h, Body: io.NopCloser(strings.NewReader("response"))}, nil
 }
 
 func TestDoDoesNotResendConsumedBody(t *testing.T) {
@@ -72,4 +52,24 @@ func TestDoDoesNotResendConsumedBody(t *testing.T) {
 	if err != nil || string(raw) != "response" || res.StatusCode != http.StatusUnauthorized || transport.calls != 1 {
 		t.Fatalf("calls=%d status=%d body=%q err=%v", transport.calls, res.StatusCode, raw, err)
 	}
+}
+
+type trackedBody struct {
+	io.Reader
+	closes int
+}
+
+func (b *trackedBody) Close() error { b.closes++; return nil }
+
+type challengeTransport struct{ calls int }
+
+func (tr *challengeTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	tr.calls++
+	defer r.Body.Close()
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		return nil, err
+	}
+	h := http.Header{}
+	h.Set("DPoP-Nonce", "fixture")
+	return &http.Response{StatusCode: http.StatusUnauthorized, Header: h, Body: io.NopCloser(strings.NewReader("response"))}, nil
 }

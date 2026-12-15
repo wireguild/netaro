@@ -16,6 +16,7 @@ import (
 	"github.com/wireguild/netaro/internal/atomicfile"
 	"github.com/wireguild/netaro/internal/certificates"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/router/policy"
 )
 
@@ -31,12 +32,12 @@ func TestReconcileReloadsConfigOnRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := data.Write(filepath.Join(p.cfg.DataDir, certificates.SettingsFile), data.Object{
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, certificates.SettingsFile), data.Object{
 		"source": certificates.Custom, "cert": string(cert), "key": string(key),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := data.Write(filepath.Join(p.cfg.DataDir, "state.json"), data.Object{
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, "state.json"), data.Object{
 		"routing": data.Object{"default": policy.OutboundBlock},
 	}); err != nil {
 		t.Fatal(err)
@@ -94,7 +95,7 @@ func TestReconcileAppliesTrafficQuotasWithoutChangingSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	totals := data.Object{"months": data.Object{month(): []int{4, 6}}}
-	if err := data.Write(filepath.Join(p.cfg.DataDir, trafficFile), data.Object{
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, trafficFile), data.Object{
 		"outs":  data.Object{"exit": totals},
 		"rules": data.Object{"test": totals},
 	}); err != nil {
@@ -142,7 +143,7 @@ func TestRoutingKeepsQuotaActionsWhenTrafficHistoryCannotBeRead(t *testing.T) {
 	writeTotals := func(used int) {
 		t.Helper()
 		totals := data.Object{"months": data.Object{month(): []int{used, 0}}}
-		if err := data.Write(trafficPath, data.Object{
+		if err := datafile.Write(trafficPath, data.Object{
 			"outs":  data.Object{"exit": totals},
 			"rules": data.Object{"test": totals},
 		}); err != nil {
@@ -277,12 +278,12 @@ func TestReloadInvalidTLSKeepsActiveCertificateAndRouting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := data.Write(filepath.Join(p.cfg.DataDir, "state.json"), data.Object{
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, "state.json"), data.Object{
 		"routing": data.Object{"default": policy.OutboundBlock},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := data.Write(filepath.Join(p.cfg.DataDir, certificates.SettingsFile), data.Object{
+	if err := datafile.Write(filepath.Join(p.cfg.DataDir, certificates.SettingsFile), data.Object{
 		"source": certificates.Custom, "cert": "bad certificate", "key": "bad key",
 	}); err != nil {
 		t.Fatal(err)
@@ -322,7 +323,7 @@ func TestReloadPasswordFailureRestoresRouting(t *testing.T) {
 
 	p.Reconcile(t.Context())
 	writeConfig("changed-demo-password")
-	if err := data.Write(filepath.Join(dir, "state.json"), data.Object{
+	if err := datafile.Write(filepath.Join(dir, "state.json"), data.Object{
 		"routing": data.Object{"default": policy.OutboundBlock},
 	}); err != nil {
 		t.Fatal(err)

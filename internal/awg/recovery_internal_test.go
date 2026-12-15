@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/wireguild/netaro/internal/cleanup"
-	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/store"
 )
 
@@ -19,7 +19,7 @@ func TestWritePortChangePreservesExistingJournal(t *testing.T) {
 	if err := writePortChange(file, portChange{Old: "amnezia-awg2-old-20261129-100001"}); !os.IsExist(err) {
 		t.Fatalf("second writer error = %v, want file already exists", err)
 	}
-	obj, err := data.Read(file)
+	obj, err := datafile.Read(file)
 	if err != nil || obj["old"] != original.Old {
 		t.Fatalf("journal = %v, err = %v", obj, err)
 	}

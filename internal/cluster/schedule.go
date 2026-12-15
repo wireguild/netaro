@@ -12,55 +12,14 @@ import (
 
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/opstate"
+	"github.com/wireguild/netaro/internal/telegram"
 	"github.com/wireguild/netaro/internal/web"
 )
 
 type maintenanceBusy struct{ operationID string }
 
-func actionMode(action Action) (bool, error) {
-	if action.RevokeProfile != "" {
-		if action.IsProfileRevocation() {
-			return true, nil
-		}
-
-		return false, ErrAction
-	}
-
-	if len(action.Body) > maxPayload || !validActionEnvelope(action) ||
-		(action.Command != (web.NodeCommand{}) && (action.Path != "" || action.Method == http.MethodGet)) {
-		return false, ErrAction
-	}
-
-	if action.telegramBackup() && action.telegramBackupRevision() == "" {
-		return false, ErrAction
-	}
-
-	path, versioned := strings.CutPrefix(action.Endpoint(), "v1/")
-	if !versioned {
-		token, share := strings.CutPrefix(path, "share/")
-		if !share || token == "" || strings.ContainsAny(token, "/\\?#") || action.Method != http.MethodGet {
-			return false, ErrAction
-		}
-
-		return false, nil
-	}
-
-	if strings.ContainsAny(path, "\\?#\x00\r\n") || strings.HasPrefix(path, "/") || strings.Contains("/"+path+"/", "/../") {
-		return false, ErrAction
-	}
-
-	resource, ok := web.NodeResource(path, action.Method)
-	if !ok || !resource.Allows(action.Method) || resource.Master || action.Method == http.MethodGet && len(action.Body) > 0 {
-		return false, ErrAction
-	}
-
-	return action.Method != http.MethodGet && !resource.Transient, nil
-}
-
-func validActionEnvelope(action Action) bool {
-	return len(action.Query) <= 8<<10 && len(action.IfMatch) <= 8<<10 && len(action.IfNoneMatch) <= 8<<10 && len(action.RequestKey) <= 256 && len(action.KeyScope) <= 64 &&
-		len(action.Session) <= 64 && len(action.Host) <= 255 && (len(action.Body) == 0 || json.Valid(action.Body))
-}
+// Error describes the maintenance conflict.
+func (maintenanceBusy) Error() string { return "maintenance operation is already running" }
 
 // Schedule queues a node action or returns the operation for a matching retry.
 func (m *Master) Schedule(ctx context.Context, node string, action Action) (Operation, error) {
@@ -78,9 +37,6 @@ func (m *Master) Schedule(ctx context.Context, node string, action Action) (Oper
 
 	return m.schedule(ctx, node, action, nil)
 }
-
-// Error describes the maintenance conflict.
-func (maintenanceBusy) Error() string { return "maintenance operation is already running" }
 
 func (m *Master) scheduleLocalRead(ctx context.Context, node string, action Action, local *localExecutor) (Operation, error) {
 	if _, err := actionMode(action); err != nil {
@@ -291,6 +247,56 @@ func (c *control) checkMaintenance(node string, action Action, now time.Time) er
 	return nil
 }
 
+func actionMode(action Action) (bool, error) {
+	if action.TelegramInitData != "" && (action.Path != "share/mini" || !action.publicShareRead() ||
+		action.RequestKey != "" || action.RevokeProfile != "" || len(action.TelegramInitData) > telegram.MaxMiniAppInitBytes) {
+		return false, ErrAction
+	}
+
+	if action.RevokeProfile != "" {
+		if action.IsProfileRevocation() {
+			return true, nil
+		}
+
+		return false, ErrAction
+	}
+
+	if len(action.Body) > maxPayload || !validActionEnvelope(action) ||
+		(action.Command != (web.NodeCommand{}) && (action.Path != "" || action.Method == http.MethodGet)) {
+		return false, ErrAction
+	}
+
+	if action.telegramBackup() && action.telegramBackupRevision() == "" {
+		return false, ErrAction
+	}
+
+	path, versioned := strings.CutPrefix(action.Endpoint(), "v1/")
+	if !versioned {
+		token, share := strings.CutPrefix(path, "share/")
+		if !share || token == "" || strings.ContainsAny(token, "/\\?#") || action.Method != http.MethodGet {
+			return false, ErrAction
+		}
+
+		return false, nil
+	}
+
+	if strings.ContainsAny(path, "\\?#\x00\r\n") || strings.HasPrefix(path, "/") || strings.Contains("/"+path+"/", "/../") {
+		return false, ErrAction
+	}
+
+	resource, ok := web.NodeResource(path, action.Method)
+	if !ok || !resource.Allows(action.Method) || resource.Master || action.Method == http.MethodGet && len(action.Body) > 0 {
+		return false, ErrAction
+	}
+
+	return action.Method != http.MethodGet && !resource.Transient, nil
+}
+
+func validActionEnvelope(action Action) bool {
+	return len(action.Query) <= 8<<10 && len(action.IfMatch) <= 8<<10 && len(action.IfNoneMatch) <= 8<<10 && len(action.RequestKey) <= 256 && len(action.KeyScope) <= 64 &&
+		len(action.Session) <= 64 && len(action.Host) <= 255 && (len(action.Body) == 0 || json.Valid(action.Body))
+}
+
 func monitoredCommand(action Action) bool {
 	route := web.ResolvePanelRoute(strings.TrimPrefix(action.Endpoint(), "v1/"), action.Method)
 	switch action.Method {
@@ -304,6 +310,7 @@ func monitoredCommand(action Action) bool {
 }
 
 func sameAction(a, b Action) bool {
-	return a.RevokeProfile == b.RevokeProfile && a.Method == b.Method && a.Path == b.Path && a.Command == b.Command && a.Query == b.Query && a.IfMatch == b.IfMatch &&
+	return a.TelegramInitData == b.TelegramInitData && a.RevokeProfile == b.RevokeProfile &&
+		a.Method == b.Method && a.Path == b.Path && a.Command == b.Command && a.Query == b.Query && a.IfMatch == b.IfMatch &&
 		a.IfNoneMatch == b.IfNoneMatch && a.RequestContentType() == b.RequestContentType() && slices.Equal(a.Body, b.Body)
 }

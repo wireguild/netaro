@@ -1,4 +1,4 @@
-// Package data reads and writes JSON documents.
+// Package data decodes JSON documents and accesses their values.
 package data
 
 import (
@@ -7,12 +7,8 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"strconv"
 	"strings"
-
-	"github.com/wireguild/netaro/internal/atomicfile"
-	"github.com/wireguild/netaro/internal/cleanup"
 )
 
 // Object represents a JSON object.
@@ -76,40 +72,6 @@ func Integer(v any) (int64, bool) {
 	}
 
 	return int64(number), true
-}
-
-func integralDecimal(raw string) bool {
-	if raw == "" {
-		return false
-	}
-
-	if raw[0] == '-' || raw[0] == '+' {
-		raw = raw[1:]
-	}
-
-	mantissa, exponent, hasExponent := strings.Cut(strings.ToLower(raw), "e")
-	whole, fraction, _ := strings.Cut(mantissa, ".")
-	digits := whole + fraction
-
-	if digits == "" || strings.Trim(digits, "0123456789") != "" {
-		return false
-	}
-
-	shift := 0
-
-	if hasExponent {
-		var err error
-
-		shift, err = strconv.Atoi(exponent)
-		if err != nil {
-			return false
-		}
-	}
-
-	// The decimal point must fall after the last nonzero digit.
-	significant := strings.TrimRight(digits, "0")
-
-	return significant == "" || shift >= len(significant)-len(whole)
 }
 
 // Rows extracts the objects from a JSON array.
@@ -224,38 +186,36 @@ func DecodeBounded[T any](reader io.Reader, limit int64) (T, error) {
 	return *result, nil
 }
 
-// Read loads a JSON object from path.
-func Read(path string) (Object, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanup.Close(f)
-
-	return Decode(f)
-}
-
-// ReadTrimmed reads a file and trims surrounding whitespace.
-func ReadTrimmed(path string) string {
-	const maxTrimmedFileBytes = 1 << 20
-
-	file, err := os.Open(path)
-	if err != nil {
-		return ""
+func integralDecimal(raw string) bool {
+	if raw == "" {
+		return false
 	}
 
-	b, _ := io.ReadAll(io.LimitReader(file, maxTrimmedFileBytes))
-	cleanup.Close(file)
-
-	return strings.TrimSpace(string(b))
-}
-
-// Write stores value as JSON at path.
-func Write(path string, value any) error {
-	b, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return err
+	if raw[0] == '-' || raw[0] == '+' {
+		raw = raw[1:]
 	}
 
-	return atomicfile.Write(path, append(b, '\n'), 0o600)
+	mantissa, exponent, hasExponent := strings.Cut(strings.ToLower(raw), "e")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := whole + fraction
+
+	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return false
+	}
+
+	shift := 0
+
+	if hasExponent {
+		var err error
+
+		shift, err = strconv.Atoi(exponent)
+		if err != nil {
+			return false
+		}
+	}
+
+	// The decimal point must fall after the last nonzero digit.
+	significant := strings.TrimRight(digits, "0")
+
+	return significant == "" || shift >= len(significant)-len(whole)
 }

@@ -146,6 +146,35 @@ async function expectResourcePolling(...paths) {
   assert.deepEqual(pending, [], "The console refreshes visible data without manual refresh");
 }
 
+async function checkDrawerDraft() {
+  await button("Добавить клиента");
+  const field = '[data-slot="drawer-content"] input[name="name"]';
+  await fill(field, prefix);
+  // Vaul ignores gestures during the opening animation.
+  await new Promise(resolve => setTimeout(resolve, 650));
+  const top = await evaluate(() => document.querySelector('[data-slot="drawer-content"]').getBoundingClientRect().top);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    const touch = (type, offset) => send("Input.dispatchTouchEvent", {
+      type, touchPoints: type === "touchEnd" ? [] : [{ x: 190, y: top + 26 + offset }],
+    });
+    await touch("touchStart", 0);
+    for (let step = 1; step <= 10; step++) await touch("touchMove", step * (844 - top) * 0.06);
+    await touch("touchEnd", 0);
+    await button("Продолжить редактирование", '[role="alertdialog"][data-state="open"]');
+    await wait((selector, original, draft) => {
+      const input = document.querySelector(selector);
+      const drawer = input?.closest('[data-slot="drawer-content"]');
+      return document.activeElement === input && input.value === draft &&
+        Math.abs(drawer.getBoundingClientRect().top - original) < 2;
+    }, field, top, prefix);
+    await button("Отмена", '[role="dialog"]');
+    await wait(() => !document.querySelector('[role="dialog"]'));
+  } finally {
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+}
+
 async function expectClientCursorRecovery() {
   await evaluate(() => {
     const session = window.netaroSession;
@@ -1015,6 +1044,7 @@ try {
       await wait(selector => !document.querySelector(selector), mobileSidebar);
       if (page === "clients") {
         await shown('main table tbody tr button[aria-label^="Действия"]');
+        await checkDrawerDraft();
         await button("Фильтры");
         await shown('[role="menuitemradio"]');
         await click('[role="menuitemradio"][aria-checked="true"]');

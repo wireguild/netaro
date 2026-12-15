@@ -23,6 +23,72 @@ type prefixKey struct {
 	bits uint8
 }
 
+// ParseNetworks extracts IP prefixes from text.
+func ParseNetworks(text string) []netip.Prefix {
+	return parseNetworks(strings.SplitSeq(text, "\n"), text)
+}
+
+// ParseDomains extracts domain names from text.
+func ParseDomains(text string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+
+	visitDomains(text, func(name string) {
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	})
+
+	return compactDomains(out, seen)
+}
+
+// ValidListURL reports whether s has an accepted list URL format.
+func ValidListURL(s string) bool {
+	u, err := url.ParseRequestURI(s)
+	return err == nil && u.Hostname() != "" && u.User == nil && (u.Scheme == schemeHTTP || u.Scheme == schemeHTTPS)
+}
+
+// DomainSources separates domain sources from inline entries.
+func DomainSources(source string) ([]string, string) {
+	urls, lines := []string{}, []string{}
+
+	for line := range strings.SplitSeq(source, "\n") {
+		if s := strings.TrimSpace(line); ValidListURL(s) {
+			urls = append(urls, s)
+		} else {
+			lines = append(lines, line)
+		}
+	}
+
+	return urls, strings.Join(lines, "\n")
+}
+
+// ParseASNs extracts autonomous system numbers from source.
+func ParseASNs(source string) []string {
+	out := []string{}
+	seen := make(map[uint32]bool)
+
+	for token := range strings.FieldsFuncSeq(source, func(r rune) bool { return strings.ContainsRune(",; \t\r\n", r) }) {
+		number := token
+		if len(token) >= 2 && (token[0] == 'A' || token[0] == 'a') && (token[1] == 'S' || token[1] == 's') {
+			number = token[2:]
+		}
+
+		if len(number) == 0 || len(number) > 10 || !ascii.All(number, ascii.Digit) {
+			continue
+		}
+
+		n, err := strconv.ParseUint(number, 10, 32)
+		if err == nil && n > 0 && !seen[uint32(n)] {
+			seen[uint32(n)] = true
+			out = append(out, strconv.FormatUint(n, 10))
+		}
+	}
+
+	return out
+}
+
 func networkKey(p netip.Prefix) prefixKey {
 	bits := p.Bits()
 	if bits < 0 || bits > 128 {
@@ -34,11 +100,6 @@ func networkKey(p netip.Prefix) prefixKey {
 
 func (k prefixKey) prefix() netip.Prefix {
 	return netip.PrefixFrom(netip.AddrFrom16(k.addr).Unmap(), int(k.bits))
-}
-
-// ParseNetworks extracts IP prefixes from text.
-func ParseNetworks(text string) []netip.Prefix {
-	return parseNetworks(strings.SplitSeq(text, "\n"), text)
 }
 
 func parseNetworks(lines iter.Seq[string], text string) []netip.Prefix {
@@ -78,21 +139,6 @@ func networkLine(line string, visit func(netip.Prefix)) {
 			visit(prefix)
 		}
 	}
-}
-
-// ParseDomains extracts domain names from text.
-func ParseDomains(text string) []string {
-	seen := map[string]bool{}
-	out := []string{}
-
-	visitDomains(text, func(name string) {
-		if !seen[name] {
-			seen[name] = true
-			out = append(out, name)
-		}
-	})
-
-	return compactDomains(out, seen)
 }
 
 func visitDomains(text string, visit func(string)) {
@@ -145,52 +191,6 @@ func visitDomains(text string, visit func(string)) {
 			}
 		}
 	}
-}
-
-// ValidListURL reports whether s has an accepted list URL format.
-func ValidListURL(s string) bool {
-	u, err := url.ParseRequestURI(s)
-	return err == nil && u.Hostname() != "" && u.User == nil && (u.Scheme == schemeHTTP || u.Scheme == schemeHTTPS)
-}
-
-// DomainSources separates domain sources from inline entries.
-func DomainSources(source string) ([]string, string) {
-	urls, lines := []string{}, []string{}
-
-	for line := range strings.SplitSeq(source, "\n") {
-		if s := strings.TrimSpace(line); ValidListURL(s) {
-			urls = append(urls, s)
-		} else {
-			lines = append(lines, line)
-		}
-	}
-
-	return urls, strings.Join(lines, "\n")
-}
-
-// ParseASNs extracts autonomous system numbers from source.
-func ParseASNs(source string) []string {
-	out := []string{}
-	seen := make(map[uint32]bool)
-
-	for token := range strings.FieldsFuncSeq(source, func(r rune) bool { return strings.ContainsRune(",; \t\r\n", r) }) {
-		number := token
-		if len(token) >= 2 && (token[0] == 'A' || token[0] == 'a') && (token[1] == 'S' || token[1] == 's') {
-			number = token[2:]
-		}
-
-		if len(number) == 0 || len(number) > 10 || !ascii.All(number, ascii.Digit) {
-			continue
-		}
-
-		n, err := strconv.ParseUint(number, 10, 32)
-		if err == nil && n > 0 && !seen[uint32(n)] {
-			seen[uint32(n)] = true
-			out = append(out, strconv.FormatUint(n, 10))
-		}
-	}
-
-	return out
 }
 
 func compactDomains(names []string, seen map[string]bool) []string {

@@ -14,18 +14,6 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 )
 
-// Registry tracks viewer interest, publisher leases, and the latest observation per gateway.
-// Its zero value is ready to use.
-type Registry struct {
-	interestMu    sync.Mutex
-	interest      map[string]time.Time
-	mapPublishers sync.Map
-}
-
-// ErrConflict indicates that a publication does not match the current publisher lease or
-// epoch.
-var ErrConflict = errors.New("stale map publication")
-
 // SampleInterval sets the publication cadence. SampleLifetime limits how long the registry
 // returns a sample's statistics.
 const (
@@ -42,6 +30,18 @@ const (
 	leaseBytes        = 16
 	LeaseLength       = 2 * leaseBytes
 )
+
+// ErrConflict indicates that a publication does not match the current publisher lease or
+// epoch.
+var ErrConflict = errors.New("stale map publication")
+
+// Registry tracks viewer interest, publisher leases, and the latest observation per gateway.
+// Its zero value is ready to use.
+type Registry struct {
+	interestMu    sync.Mutex
+	interest      map[string]time.Time
+	mapPublishers sync.Map
+}
 
 // Publication carries a gateway observation and its position in a publisher lease.
 type Publication struct {
@@ -83,19 +83,6 @@ func (m *Registry) Request(node string, now time.Time) bool {
 	}
 
 	return !previous.After(now)
-}
-
-func (m *Registry) interested(node string, now time.Time) bool {
-	m.interestMu.Lock()
-	defer m.interestMu.Unlock()
-
-	if m.interest[""].After(now) || m.interest[node].After(now) {
-		return true
-	}
-
-	delete(m.interest, node)
-
-	return false
 }
 
 // Renew extends or replaces the publisher lease. It returns an empty string if no viewer is
@@ -209,4 +196,17 @@ func (m *Registry) Observation(node string, epoch uint64, now time.Time) network
 	}
 
 	return result
+}
+
+func (m *Registry) interested(node string, now time.Time) bool {
+	m.interestMu.Lock()
+	defer m.interestMu.Unlock()
+
+	if m.interest[""].After(now) || m.interest[node].After(now) {
+		return true
+	}
+
+	delete(m.interest, node)
+
+	return false
 }

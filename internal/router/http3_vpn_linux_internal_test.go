@@ -109,6 +109,39 @@ func TestHTTP3VPNThroughMaster(t *testing.T) {
 	}
 }
 
+func TestHTTP3VPNProcess(t *testing.T) {
+	role := os.Getenv(http3VPNRole)
+	if os.Getenv(http3VPNEnabled) != "1" || role == "" {
+		t.Skip("started by TestHTTP3VPN")
+	}
+	var version quic.Version
+	for _, supported := range http3VPNVersions {
+		if supported.String() == os.Getenv(http3VPNVersion) {
+			version = supported
+		}
+	}
+	if version == 0 {
+		t.Fatal("missing HTTP/3 test QUIC version")
+	}
+	for _, network := range http3VPNNetworks {
+		if network.name != os.Getenv(http3VPNFamily) {
+			continue
+		}
+		address := netip.AddrPortFrom(network.origin.Addr(), http3VPNPort)
+		certDir := os.Getenv(http3VPNCertDir)
+		switch role {
+		case "origin":
+			serveHTTP3VPNOrigin(t, network.udpNetwork, address, certDir)
+		case "client":
+			runHTTP3VPNClient(t, network, version, address, certDir)
+		default:
+			t.Fatalf("unexpected HTTP/3 test process %q", role)
+		}
+		return
+	}
+	t.Fatal("missing HTTP/3 test network")
+}
+
 func cleanupNetworkCommand(t *testing.T, name string, args ...string) ([]byte, error) {
 	t.Helper()
 	// The test context is already canceled when cleanup callbacks run.
@@ -693,39 +726,6 @@ func (p http3TestProcess) expect(t *testing.T, message string) {
 		t.Log(text)
 	}
 	t.Fatalf("expected %q from %s: %v", message, p.command.Path, p.output.Err())
-}
-
-func TestHTTP3VPNProcess(t *testing.T) {
-	role := os.Getenv(http3VPNRole)
-	if os.Getenv(http3VPNEnabled) != "1" || role == "" {
-		t.Skip("started by TestHTTP3VPN")
-	}
-	var version quic.Version
-	for _, supported := range http3VPNVersions {
-		if supported.String() == os.Getenv(http3VPNVersion) {
-			version = supported
-		}
-	}
-	if version == 0 {
-		t.Fatal("missing HTTP/3 test QUIC version")
-	}
-	for _, network := range http3VPNNetworks {
-		if network.name != os.Getenv(http3VPNFamily) {
-			continue
-		}
-		address := netip.AddrPortFrom(network.origin.Addr(), http3VPNPort)
-		certDir := os.Getenv(http3VPNCertDir)
-		switch role {
-		case "origin":
-			serveHTTP3VPNOrigin(t, network.udpNetwork, address, certDir)
-		case "client":
-			runHTTP3VPNClient(t, network, version, address, certDir)
-		default:
-			t.Fatalf("unexpected HTTP/3 test process %q", role)
-		}
-		return
-	}
-	t.Fatal("missing HTTP/3 test network")
 }
 
 func serveHTTP3VPNOrigin(t *testing.T, family string, address netip.AddrPort, dir string) {

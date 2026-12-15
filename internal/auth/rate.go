@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/store"
 )
 
@@ -143,7 +144,7 @@ func (a *Service) failAuth(ctx context.Context, remote string, code bool, failur
 			return err
 		}
 
-		if err := data.Write(filepath.Join(a.dir, loginLimitsFile), r); err != nil {
+		if err := datafile.Write(filepath.Join(a.dir, loginLimitsFile), r); err != nil {
 			return err
 		}
 	}

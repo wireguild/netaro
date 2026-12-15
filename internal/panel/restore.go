@@ -18,6 +18,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/datafile"
 	"github.com/wireguild/netaro/internal/panel/backup"
 	"github.com/wireguild/netaro/internal/panel/state"
 	"github.com/wireguild/netaro/internal/router"
@@ -343,20 +344,6 @@ func buildServerRestore(server data.Object, t *awg.Target, old *config.Config, o
 	return &serverRestore{target: t, previous: old, next: clean, previousNames: oldNames, names: restoredNames, keys: keys}, nil
 }
 
-func (s *serverRestore) writeFiles() error {
-	if err := s.target.SaveNames(s.names, s.next); err != nil {
-		return err
-	}
-
-	for name, raw := range s.keys {
-		if err := s.target.WriteServerFile(context.Background(), name, raw); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
 func (p *Panel) rollbackServerRestore(ctx context.Context, s *serverRestore) error {
 	job, cancel := context.WithTimeout(context.WithoutCancel(ctx), serverRollbackTimeout)
 	defer cancel()
@@ -401,7 +388,7 @@ func (p *Panel) commitRestore(ctx context.Context, next data.Object, trafficPath
 				return nil
 			}
 
-			return store.Write(ctx, tx, "panel/"+trafficFile, traffic)
+			return store.Write(ctx, tx, store.PanelDocumentName(trafficFile), traffic)
 		}); err != nil {
 			return err
 		}
@@ -414,7 +401,7 @@ func (p *Panel) commitRestore(ctx context.Context, next data.Object, trafficPath
 	}
 
 	if traffic != nil {
-		if err := data.Write(trafficPath, traffic); err != nil {
+		if err := datafile.Write(trafficPath, traffic); err != nil {
 			return err
 		}
 	}
@@ -444,6 +431,20 @@ func (p *Panel) queueRestoredLists(ctx context.Context, state data.Object) {
 			p.queueList(ctx, source.ID)
 		}
 	}
+}
+
+func (s *serverRestore) writeFiles() error {
+	if err := s.target.SaveNames(s.names, s.next); err != nil {
+		return err
+	}
+
+	for name, raw := range s.keys {
+		if err := s.target.WriteServerFile(context.Background(), name, raw); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // A nil snapshot records a missing file. An empty file is a valid snapshot.

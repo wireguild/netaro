@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   LockKeyhole,
+  Monitor,
   Moon,
   QrCode,
   Sun,
@@ -36,6 +37,12 @@ import { Progress } from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
 import { Toaster } from "@/components/ui/sonner"
 import "@/styles/globals.css"
+import {
+  isPanelPath,
+  telegram,
+  useMobileViewport,
+  useTelegramBack,
+} from "./mobile"
 
 type Config = {
   conf: string
@@ -44,6 +51,11 @@ type Config = {
   filename?: string
 }
 type Profile = {
+  role?: "admin" | "client"
+  panel?: string
+  gateway?: string
+  selected?: string
+  profiles?: { id: string; name: string; ip: string }[]
   enabled: boolean
   handshake?: number
   now: number
@@ -88,10 +100,26 @@ declare function watchJSONResource(
   }
 ): Stream
 
+const mini = /^\/s\/(?:[a-f0-9]{64}\.)?mini$/.test(location.pathname)
+const app = mini ? telegram : undefined
+
+function profileRequest(url: string, options: RequestInit) {
+  const headers = new Headers(options.headers)
+  if (app?.initData) headers.set("X-Telegram-Init-Data", app.initData)
+  return fetch(url, {
+    ...options,
+    headers,
+    credentials: "omit",
+    redirect: "error",
+  })
+}
+
 const systemTheme = window.matchMedia("(prefers-color-scheme: dark)")
 function initialTheme() {
   try {
-    const saved = localStorage.getItem("awgr-theme")
+    const saved = localStorage.getItem(
+      mini ? "netaro-mini-theme" : "awgr-theme"
+    )
     if (saved === "dark" || saved === "light") return saved
   } catch {
     /* Storage is optional. */
@@ -126,7 +154,24 @@ function age(value: number) {
   if (seconds < 86400) return fmt.format(-Math.floor(seconds / 3600), "hour")
   return fmt.format(-Math.floor(seconds / 86400), "day")
 }
-function download(config: Config) {
+async function download(config: Config) {
+  // Keep the configuration on-device. Telegram downloadFile requires a public URL.
+  if (app && navigator.share && navigator.canShare) {
+    const files = [
+      new File([config.conf], config.filename || "netaro.conf", {
+        type: "application/octet-stream",
+      }),
+    ]
+    try {
+      if (navigator.canShare({ files })) {
+        await navigator.share({ files })
+        return
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return
+      // WebViews may disallow file sharing. Try the ordinary download below.
+    }
+  }
   try {
     // Android browsers may append .txt to a text/plain download.
     const url = URL.createObjectURL(
@@ -266,7 +311,7 @@ function Usage({ data, period }: { data: Profile; period: "month" | "total" }) {
   const label = t("share." + period)
   const rx = data.traffic?.[period + "_rx"]
   const tx = data.traffic?.[period + "_tx"]
-  const used =
+  const transferred =
     typeof rx === "number" &&
     Number.isFinite(rx) &&
     typeof tx === "number" &&
@@ -274,6 +319,10 @@ function Usage({ data, period }: { data: Profile; period: "month" | "total" }) {
       ? rx + tx
       : null
   const quota = data.limits?.period === period ? (data.limits.quota ?? 0) : 0
+  const used =
+    period === "total" && quota > 0
+      ? (data.traffic?.quota_used ?? transferred)
+      : transferred
   return (
     <div>
       <dt className="text-sm text-muted-foreground">{label}</dt>
@@ -283,6 +332,11 @@ function Usage({ data, period }: { data: Profile; period: "month" | "total" }) {
           : quota > 0
             ? t("share.of", { used: bytes(used), limit: bytes(quota) })
             : bytes(used)}
+        {mini && quota > 0 && used !== null && (
+          <span className="block text-xs text-muted-foreground">
+            {t("share.remaining", { amount: bytes(Math.max(0, quota - used)) })}
+          </span>
+        )}
         {quota > 0 && used !== null && (
           <Progress
             className="mt-2"
@@ -304,11 +358,11 @@ function Access({ data }: { data: Profile }) {
         ? "share.off_quota"
         : "share.off_admin"
   return (
-    <div id="share-status" className="flex flex-col gap-5">
+    <div id="share-status" className="flex flex-col gap-3 md:gap-5">
       <StatusBadge tone={data.enabled ? "good" : "bad"} role="status">
         {data.enabled ? t("share.active") : t("share.off") + " · " + t(reason)}
       </StatusBadge>
-      <dl className="grid grid-cols-2 gap-3 sm:gap-4 max-[400px]:[&_dd]:text-sm max-[400px]:[&_dt]:text-xs [&>div]:row-span-2 [&>div]:grid [&>div]:grid-rows-subgrid [&>div]:gap-y-0">
+      <dl className="grid grid-cols-2 gap-3 sm:gap-4 max-[400px]:[&_dd]:text-sm max-md:[&_dt]:text-[13px] [&>div]:row-span-2 [&>div]:grid [&>div]:grid-rows-subgrid [&>div]:gap-y-0">
         <div>
           <dt className="text-sm text-muted-foreground">{t("share.until")}</dt>
           <dd className="font-medium">
@@ -338,12 +392,22 @@ function Share() {
   const [language, setLanguage] = useState(LANG)
   const [changing, setChanging] = useState(false)
   const [theme, setTheme] = useState(initialTheme)
-  const [systemDark, setSystemDark] = useState(systemTheme.matches)
+  const [systemDark, setSystemDark] = useState(
+    app ? app.colorScheme === "dark" : systemTheme.matches
+  )
   const dark = theme === "system" ? systemDark : theme === "dark"
   const [data, setData] = useState<Profile>()
   const [error, setError] = useState("")
   const [pending, setPending] = useState(false)
   const [open, setOpen] = useState<string[]>([])
+  useMobileViewport()
+  useTelegramBack(
+    open.length ? () => setOpen((previous) => previous.slice(0, -1)) : undefined
+  )
+  const [selected, setSelected] = useState("")
+  const endpoint =
+    "/s/api/" +
+    encodeURIComponent(location.pathname.split("/").filter(Boolean).pop() ?? "")
   const watcher = useRef<Stream | null>(null)
   useLayoutEffect(() => {
     const root = document.documentElement
@@ -353,13 +417,19 @@ function Share() {
     document.title = t("share.title") + " · Netaro"
   }, [dark, language])
   useEffect(() => {
+    if (app) {
+      const sync = () => setSystemDark(app.colorScheme === "dark")
+      app.onEvent("themeChanged", sync)
+      app.ready()
+      app.expand()
+      return () => app.offEvent("themeChanged", sync)
+    }
     const sync = () => setSystemDark(systemTheme.matches)
     systemTheme.addEventListener("change", sync)
     return () => systemTheme.removeEventListener("change", sync)
   }, [])
   useEffect(() => {
-    const token = location.pathname.split("/").filter(Boolean).pop() ?? ""
-    const endpoint = "/s/api/" + encodeURIComponent(token)
+    const query = selected ? "?profile=" + encodeURIComponent(selected) : ""
     let gone = false
     let previous: Config | undefined
     function stop() {
@@ -371,31 +441,40 @@ function Share() {
       flushSync(() => setOpen([]))
     }
     function fail({ status }: { status?: number }) {
-      if (status === 404) {
+      if (status === 404 || status === 401) {
+        if (status === 404 && selected) {
+          setSelected("")
+        }
         gone = true
         stop()
         previous = undefined
         setOpen([])
         setData(undefined)
-        setError("share.gone")
+        setError(mini ? "share.telegram_reopen" : "share.gone")
       } else
         setError(status === 503 ? "share.server_unavailable" : "share.offline")
     }
     function subscribe() {
       if (gone || document.hidden || watcher.current) return
-      watcher.current = watchJSONResource(endpoint + "/stream", {
-        request: (url, options) =>
-          fetch(url, { ...options, credentials: "omit" }),
+      if (mini && !app?.initData) {
+        fail({ status: 401 })
+        return
+      }
+      watcher.current = watchJSONResource(endpoint + "/stream" + query, {
+        request: profileRequest,
         accepts: (value) =>
           !!value &&
           typeof value === "object" &&
           (("same" in value && value.same === true) ||
-            ("enabled" in value && typeof value.enabled === "boolean")),
+            ("enabled" in value && typeof value.enabled === "boolean") ||
+            (mini &&
+              "role" in value &&
+              value.role === "admin" &&
+              "panel" in value)),
         interval: 60000,
         load: async (signal) => {
-          const response = await fetch(endpoint, {
+          const response = await profileRequest(endpoint + query, {
             cache: "no-store",
-            credentials: "omit",
             signal,
           })
           if (!response.ok)
@@ -407,6 +486,20 @@ function Share() {
         receive: (value) => {
           setError("")
           if ("same" in value) return
+          if (mini && value.role === "admin") {
+            stop()
+            if (!isPanelPath(value.panel)) {
+              setError("share.server_unavailable")
+              return
+            }
+            const dashboard = new URL(value.panel, location.origin)
+            dashboard.searchParams.set("telegram", "1")
+            if (app) dashboard.searchParams.set("scheme", app.colorScheme)
+            if (value.gateway)
+              dashboard.searchParams.set("gateway", value.gateway)
+            location.replace(dashboard.href)
+            return
+          }
           const next = value.config
           if (
             previous?.conf !== next?.conf ||
@@ -419,7 +512,7 @@ function Share() {
           setData(value)
         },
         onError: fail,
-        unauthorized: () => fail({ status: 404 }),
+        unauthorized: () => fail({ status: 401 }),
       })
     }
     const visible = () => (document.hidden ? hide() : subscribe())
@@ -433,7 +526,7 @@ function Share() {
       window.removeEventListener("pagehide", hide)
       window.removeEventListener("pageshow", subscribe)
     }
-  }, [])
+  }, [selected, endpoint])
   async function changeLanguage(next: string) {
     setChanging(true)
     try {
@@ -447,11 +540,10 @@ function Share() {
       setChanging(false)
     }
   }
-  function toggle() {
-    const next = dark ? "light" : "dark"
+  function chooseTheme(next: string) {
     setTheme(next)
     try {
-      localStorage.setItem("awgr-theme", next)
+      localStorage.setItem(mini ? "netaro-mini-theme" : "awgr-theme", next)
     } catch {
       /* Keep the preference for this page only. */
     }
@@ -459,23 +551,39 @@ function Share() {
   const cfg = data?.config
   const themeName = t(dark ? "theme.light" : "theme.dark")
   return (
-    <div className="min-h-dvh bg-background">
+    <div className="min-h-dvh bg-background pt-(--edge-top) pr-(--edge-right) pb-(--edge-bottom) pl-(--edge-left)">
       <header className="border-b bg-card">
-        <div className="mx-auto flex max-w-2xl items-center gap-2 px-4 py-3">
+        <div className="mx-auto flex max-w-2xl items-center gap-2 px-4 py-1.5 md:py-3">
           <NetaroLogo className="me-auto w-28" />
-          <Hint text={themeName}>
-            <Button
-              type="button"
+          {mini ? (
+            <Picker
               id="theme"
-              variant="ghost"
-              size="icon"
-
-              aria-label={themeName}
-              onClick={toggle}
+              aria-label={t("theme.label")}
+              value={theme}
+              onValueChange={chooseTheme}
+              triggerValue={
+                theme === "system" ? <Monitor /> : dark ? <Moon /> : <Sun />
+              }
             >
-              {dark ? <Sun /> : <Moon />}
-            </Button>
-          </Hint>
+              <PickerOption value="system">{t("theme.system")}</PickerOption>
+              <PickerOption value="light">{t("theme.light")}</PickerOption>
+              <PickerOption value="dark">{t("theme.dark")}</PickerOption>
+            </Picker>
+          ) : (
+            <Hint text={themeName}>
+              <Button
+                type="button"
+                id="theme"
+                variant="ghost"
+                size="icon"
+
+                aria-label={themeName}
+                onClick={() => chooseTheme(dark ? "light" : "dark")}
+              >
+                {dark ? <Sun /> : <Moon />}
+              </Button>
+            </Hint>
+          )}
           <Picker
             id="lang-top"
             aria-label={t("lang")}
@@ -494,7 +602,7 @@ function Share() {
       <main
         id="main"
         tabIndex={-1}
-        className="mx-auto flex max-w-2xl flex-col gap-5 px-4 py-6 wrap-anywhere sm:py-10"
+        className="mx-auto flex max-w-2xl flex-col gap-3 px-4 py-3 wrap-anywhere sm:py-10 md:gap-5 md:py-6"
       >
         <h1 className="text-2xl font-semibold tracking-tight">
           {t("share.title")}
@@ -506,7 +614,7 @@ function Share() {
               <p>
                 {t(error)} {data && t("share.stale")}
               </p>
-              {error !== "share.gone" && (
+              {error !== "share.gone" && error !== "share.telegram_reopen" && (
                 <Button
                   id="share-retry"
                   className="w-fit"
@@ -539,35 +647,39 @@ function Share() {
         )}
         {data && (
           <>
+            {mini && data.profiles && data.profiles.length > 1 && (
+              <Picker
+                className="w-full"
+                aria-label={t("mini.connection")}
+                value={data.selected ?? ""}
+                onValueChange={(id) => {
+                  setOpen([])
+                  setData(undefined)
+                  setSelected(id)
+                }}
+              >
+                {data.profiles.map((p) => (
+                  <PickerOption key={p.id} value={p.id}>
+                    {p.name} · {p.ip}
+                  </PickerOption>
+                ))}
+              </Picker>
+            )}
             <Access data={data} />
-            <Card aria-labelledby="share-connect">
+            <Card
+              aria-labelledby="share-connect"
+              className="max-md:gap-3 max-md:py-3"
+            >
               <CardHeader>
                 <CardTitle>
                   <h2 id="share-connect">{t("share.conn")}</h2>
                 </CardTitle>
-                <CardDescription>
-                  {cfg?.conf
-                    ? t("share.step1") +
-                      " " +
-                      t(cfg.link ? "share.import" : "share.import_file")
-                    : t("share.no_config")}
-                </CardDescription>
+                {!cfg?.conf && (
+                  <CardDescription>{t("share.no_config")}</CardDescription>
+                )}
               </CardHeader>
               {cfg?.conf && (
-                <CardContent className="flex min-w-0 flex-col gap-4">
-                  <div className="space-y-2 text-sm">
-                    <p>{t("share.setup_mobile")}</p>
-                    <p>{t("share.setup_desktop")}</p>
-                    {data.enabled && !error && (
-                      <p role="status" className="font-medium">
-                        {t(
-                          data.handshake
-                            ? "share.handshake_seen"
-                            : "share.awaiting_handshake"
-                        )}
-                      </p>
-                    )}
-                  </div>
+                <CardContent className="flex min-w-0 flex-col gap-2.5 md:gap-4">
                   {cfg.warn_host && (
                     <Alert>
                       <TriangleAlert />
@@ -576,8 +688,8 @@ function Share() {
                       </AlertDescription>
                     </Alert>
                   )}
-                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap [&>button]:h-auto [&>button]:min-h-9 [&>button]:whitespace-normal">
-                    <Button id="s-dl" onClick={() => download(cfg)}>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap [&>button]:h-auto [&>button]:whitespace-normal md:[&>button]:min-h-9">
+                    <Button id="s-dl" onClick={() => void download(cfg)}>
                       <Download data-icon="inline-start" />
                       {t("cl.download")}
                     </Button>
@@ -637,6 +749,19 @@ function Share() {
                           <Copy data-icon="inline-start" />
                           {t("cl.copy_conf")}
                         </Button>
+                      </AccordionContent>
+                    </AccordionItem>
+                    <AccordionItem value="guide">
+                      <AccordionTrigger>{t("share.guide")}</AccordionTrigger>
+                      <AccordionContent className="space-y-2 text-sm">
+                        <p>
+                          {t("share.step1")}{" "}
+                          {t(cfg.link ? "share.import" : "share.import_file")}
+                        </p>
+                        <p className="md:hidden">{t("share.setup_mobile")}</p>
+                        <p className="hidden md:block">
+                          {t("share.setup_desktop")}
+                        </p>
                       </AccordionContent>
                     </AccordionItem>
                   </Accordion>

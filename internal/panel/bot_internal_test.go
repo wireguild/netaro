@@ -37,7 +37,7 @@ func TestBotControlRequiresConfiguredPrivateSender(t *testing.T) {
 		{name: "callback sender differs from chat", notificationChat: "-100", controlChat: "42", chat: "42", chatType: "private", sender: "84", callback: true},
 		{name: "private message without sender", notificationChat: "42", chat: "42", chatType: "private"},
 		{name: "existing private operator", notificationChat: "42", chat: "42", chatType: "private", sender: "42", allowed: true},
-		{name: "separate private operator", notificationChat: "-100", controlChat: "42", chat: "42", chatType: "private", sender: "42", callback: true, allowed: true},
+		{name: "separate private operator", notificationChat: "-100", controlChat: "42", chat: "42", chatType: "private", sender: "42", allowed: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			deliveries = nil
@@ -49,7 +49,7 @@ func TestBotControlRequiresConfiguredPrivateSender(t *testing.T) {
 				t.Fatal(err)
 			}
 			from := data.Object{"id": tt.sender}
-			msg := data.Object{"chat": data.Object{"id": tt.chat, "type": tt.chatType}, "text": "/server", "from": from}
+			msg := data.Object{"chat": data.Object{"id": tt.chat, "type": tt.chatType}, "text": "/start", "from": from}
 			update := data.Object{"message": msg}
 			if tt.callback {
 				msg["from"] = data.Object{"id": "42", "is_bot": true}
@@ -67,95 +67,20 @@ func TestBotControlRequiresConfiguredPrivateSender(t *testing.T) {
 	}
 }
 
-func TestBotQuotaExtensionUsesCommittedLimit(t *testing.T) {
+func TestBotIgnoresTextCommands(t *testing.T) {
 	p := openDemoPanel(t)
-	client := &testPanelClient{panel: p}
-	client.login(t)
-	key := client.addPeer(t, "Quota fixture")
-	before := p.store.Snapshot()
-	client.patchLimits(t, key, data.Object{"quota_gb": 5}, http.StatusOK)
-	for range 2 {
-		p.botAdmin(t.Context(), before, nil, "", "gb", key, "", func(message string, _ [][]data.Object) {
-			if message != "Client limit updated." {
-				t.Errorf("Telegram reply = %q", message)
-			}
-		})
-	}
-	limit := data.Map(data.Map(p.store.Snapshot()["limits"])[key])
-	if quota := data.Number(limit["quota"]) / quotaGiB; quota != 25 {
-		t.Errorf("quota = %g GiB, want 25 GiB after API update and two Telegram increments", quota)
-	}
-}
-
-func TestBotToggleUsesCurrentPeer(t *testing.T) {
-	p := openDemoPanel(t)
-	client := &testPanelClient{panel: p}
-	client.login(t)
-	key := client.addPeer(t, "Toggle fixture")
-	n := p.current()
-	config, err := n.target.Load(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	config.Peer(key).Enabled = false
-	if err := n.target.Save(t.Context(), config, false); err != nil {
-		t.Fatal(err)
-	}
-	if !p.current().config.Peer(key).Enabled {
-		t.Fatal("expected the published snapshot to precede the target edit")
-	}
-	p.botAdmin(t.Context(), p.store.Snapshot(), nil, "", "toggle", key, "", func(message string, _ [][]data.Object) {
-		if message != "Client state updated." {
-			t.Errorf("Telegram reply = %q", message)
-		}
+	const token = "123456:synthetic_fixture_token_123456"
+	linkMiniProfile(t, p, token)
+	useTestTransport(t, func(*http.Request) (*http.Response, error) {
+		t.Fatal("unexpected response to a removed command")
+		return nil, nil
 	})
-	saved, err := n.target.Load(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	bot := p.botState()
+	for _, command := range []string{"/menu", "/add Test", "/backup", "/config", "/status", "/my", "/app", "/start@other_bot"} {
+		p.botUpdate(t.Context(), &bot, savedTelegram(p.store.Snapshot()), data.Object{"message": data.Object{"chat": data.Object{"id": 88, "type": "private"}, "from": data.Object{"id": 88}, "text": command}})
 	}
-	if !saved.Peer(key).Enabled {
-		t.Error("toggle did not enable the peer from the current target configuration")
-	}
-}
-
-func TestBotRouteProbeReportsDecisionWithoutEditingPolicy(t *testing.T) {
-	p := openDemoPanel(t)
-	var replies []string
-	p.botAdmin(t.Context(), p.store.Snapshot(), nil, "", "route", "169.254.169.254", "", func(message string, _ [][]data.Object) {
-		replies = append(replies, message)
-	})
-	if len(replies) != 1 || !strings.HasSuffix(replies[0], "→ block") {
-		t.Errorf("Telegram route probe replies = %q, want one blocked decision", replies)
-	}
-	if got := data.Map(p.store.Snapshot()["routing"])["default"]; got != "direct" {
-		t.Errorf("routing default after Telegram probe = %q, want direct", got)
-	}
-}
-
-func TestBotUsesBareXIDToSelectDefaultExit(t *testing.T) {
-	p := openDemoPanel(t)
-	created, err := p.exitAPI(http.MethodPost, "", data.Object{
-		"name": "Fixture exit", "config": "socks5://proxy.example.test:1080",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	uid := data.String(data.Map(created)["id"])
-	want := "/default " + uid
-	found := false
-	p.botAdmin(t.Context(), p.store.Snapshot(), nil, "", "exit", uid, "", func(_ string, buttons [][]data.Object) {
-		for _, row := range buttons {
-			for _, button := range row {
-				found = found || button["callback_data"] == want
-			}
-		}
-	})
-	if !found {
-		t.Fatalf("exit keyboard has no %q callback", want)
-	}
-	p.botAdmin(t.Context(), p.store.Snapshot(), nil, "", "default", uid, "", func(string, [][]data.Object) {})
-	if got := data.Map(p.store.Snapshot()["routing"])["default"]; got != uid {
-		t.Errorf("default exit = %q, want %q", got, uid)
+	if len(p.current().config.Peers) != 1 {
+		t.Fatal("old command changed clients")
 	}
 }
 
@@ -208,7 +133,7 @@ func TestBotWaitsForReadableOffsetBeforePolling(t *testing.T) {
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
-		if err := p.writeStored(telegramBotFile, panelbot.Session{TokenHash: botHash(token), Offset: 42}); err != nil {
+		if err := p.documents().Write(telegramBotFile, panelbot.Session{TokenHash: botHash(token), Offset: 42}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(5 * time.Second)
