@@ -66,3 +66,4 @@ Check the embedded version with `./bin/netaro version`. Set it explicitly with `
 Run `make check` for the main checks and `make lint` for Go linting. See the [test guide](tests/README.md) for integration tests and benchmarks, the [panel API](docs/panel-api.md) for requests and live updates, and the [AmneziaWG module](kernel/amneziawg) for patches and licensing.
 
 Pushing a new Git tag [publishes](.github/workflows/release.yml) `install.sh`, `netaro.tar.gz` and `netaro.tar.gz.sha256` to GitHub Releases.
+To recover an incomplete release, open **Actions → Release → Run workflow** on the default branch and enter the existing tag. The workflow packages that tag, checks existing files byte for byte and uploads only missing files. If a file differs, publication stops before any upload.
