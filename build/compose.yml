@@ -6,6 +6,7 @@ services:
       dockerfile: build/Dockerfile
       args:
         VERSION: ${NETARO_VERSION:-}
+        NETARO_BINARY_STAGE: ${NETARO_BINARY_STAGE:-netaro}
       target: master
     image: netaro-master:latest
     restart: unless-stopped
@@ -36,6 +37,7 @@ services:
       dockerfile: build/Dockerfile
       args:
         VERSION: ${NETARO_VERSION:-}
+        NETARO_BINARY_STAGE: ${NETARO_BINARY_STAGE:-netaro}
       target: manager
     image: netaro:latest
     container_name: netaro

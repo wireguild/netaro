@@ -10,10 +10,14 @@ cluster_compose() {
     context=./data/.netaro-release
   fi
   local version=${NETARO_VERSION:-}
+  local binary_stage=netaro
   if [[ $1 == build && -z $version && ! -f $context/build/VERSION && -e $context/.git ]]; then
     version=$(git -C "$context" rev-parse HEAD 2>/dev/null || true)
   fi
-  NETARO_VERSION="$version" NETARO_BUILD_CONTEXT="$context" docker compose -f build/compose.yml --project-directory . --profile master --profile vpn "$@"
+  if [[ $1 == build && -f $context/build/release-bin/netaro-linux-amd64 && -f $context/build/release-bin/netaro-linux-arm64 ]]; then
+    binary_stage=release-binary
+  fi
+  NETARO_VERSION="$version" NETARO_BUILD_CONTEXT="$context" NETARO_BINARY_STAGE="$binary_stage" docker compose -f build/compose.yml --project-directory . --profile master --profile vpn "$@"
 }
 version_at_least() { [[ $(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1) == "$2" ]]; }
 

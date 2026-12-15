@@ -15,6 +15,7 @@ ARG LEGO_IMAGE=goacme/lego:v5.7.0@sha256:9fe6151508c0e1ddc51a6d3e474353520f4b008
 # Keep 2.19.3 because 2.20.0 reduces SOCKS5 throughput when rate limiting is active.
 ARG HEV_REF=2.19.3
 ARG HEV_SHA=c5584feca8f6df70ee53eb2879e034b849a3d15a
+ARG NETARO_BINARY_STAGE=netaro
 
 FROM ${LEGO_IMAGE} AS lego
 
@@ -88,7 +89,7 @@ RUN git init -q . && git remote add origin https://github.com/heiher/hev-socks5-
  && make -C /src -j"$(nproc)" ENABLE_STATIC=1 \
  && install -D -m 0755 /src/bin/hev-socks5-tunnel /out/hev-socks5-tunnel
 
-FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS frontend
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS frontend
 WORKDIR /src/frontend
 RUN corepack enable pnpm
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
@@ -96,7 +97,7 @@ RUN pnpm install --frozen-lockfile
 COPY frontend ./
 RUN pnpm run build
 
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS netaro
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS netaro
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd ./cmd
@@ -104,14 +105,24 @@ COPY internal ./internal
 COPY --from=frontend /src/internal/web/ui/static/console ./internal/web/ui/static/console
 COPY build/ ./build/
 ARG VERSION
+ARG TARGETARCH
 RUN if [ -z "$VERSION" ] && [ -f build/VERSION ]; then VERSION=$(cat build/VERSION); fi \
  && case "$VERSION" in *[!a-zA-Z0-9._+-]*) exit 1 ;; esac \
- && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/wireguild/netaro/internal/panel.buildVersionOverride=$VERSION" -o /out/netaro ./cmd/netaro
+ && CGO_ENABLED=0 GOARCH="$TARGETARCH" go build -trimpath -ldflags "-s -w -X github.com/wireguild/netaro/internal/panel.buildVersionOverride=$VERSION" -o /out/netaro ./cmd/netaro
+
+FROM scratch AS binary
+COPY --from=netaro /out/netaro /netaro
+
+FROM scratch AS release-binary
+ARG TARGETARCH
+COPY --chmod=0755 build/release-bin/netaro-linux-${TARGETARCH} /out/netaro
+
+FROM ${NETARO_BINARY_STAGE} AS runtime-binary
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS master
 RUN apk add --no-cache ca-certificates && test -s /etc/ssl/certs/ca-certificates.crt
 COPY --from=lego /lego /usr/bin/lego
-COPY --from=netaro /out/netaro /usr/bin/netaro
+COPY --from=runtime-binary /out/netaro /usr/bin/netaro
 COPY LICENSE /usr/share/licenses/netaro/LICENSE
 ENTRYPOINT ["netaro"]
 
@@ -124,7 +135,7 @@ COPY --from=awg-tools /out/awg /usr/bin/awg
 COPY --from=awg-tools /out/awg-quick /usr/bin/awg-quick
 COPY --from=lego /lego /usr/bin/lego
 COPY --from=hev /out/hev-socks5-tunnel /usr/bin/hev-socks5-tunnel
-COPY --from=netaro /out/netaro /usr/bin/netaro
+COPY --from=runtime-binary /out/netaro /usr/bin/netaro
 COPY LICENSE /usr/share/licenses/netaro/LICENSE
 WORKDIR /opt/netaro
 VOLUME ["/data"]

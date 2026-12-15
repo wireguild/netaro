@@ -39,23 +39,53 @@ jobs:
           TESTED_COMMIT: ${{ needs.checks.outputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$TESTED_COMMIT"
 
-      - name: Package Netaro sources
+      - name: Build and verify Linux binaries
         shell: bash
         run: |
-          git archive --format=tar.gz --prefix=netaro/ \
-            --add-virtual-file="netaro/build/VERSION:$RELEASE_TAG" -o netaro.tar.gz HEAD
+          output=$(mktemp -d)
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/$arch" --target binary \
+              --build-arg "VERSION=$RELEASE_TAG" --output "type=local,dest=$output/$arch" \
+              -f build/Dockerfile .
+            install -m 0755 "$output/$arch/netaro" "netaro-linux-$arch"
+          done
+          test "$(./netaro-linux-amd64 version)" = "$RELEASE_TAG"
+          LC_ALL=C readelf -h netaro-linux-arm64 | grep -Eq 'Machine:[[:space:]]+AArch64$'
+          sha256sum netaro-linux-amd64 netaro-linux-arm64 > netaro-binaries.sha256
+
+      - name: Package Netaro installer and binaries
+        shell: bash
+        run: |
+          stage=$(mktemp -d)
+          install -D -m 0755 netaro-linux-amd64 "$stage/netaro/build/release-bin/netaro-linux-amd64"
+          install -D -m 0755 netaro-linux-arm64 "$stage/netaro/build/release-bin/netaro-linux-arm64"
+          git archive --format=tar --prefix=netaro/ \
+            --add-virtual-file="netaro/build/VERSION:$RELEASE_TAG" -o netaro.tar HEAD
+          tar --append --file netaro.tar --directory "$stage" --format=ustar \
+            --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner \
+            netaro/build/release-bin/netaro-linux-amd64 netaro/build/release-bin/netaro-linux-arm64
+          gzip -n netaro.tar
           test "$(tar -xOzf netaro.tar.gz netaro/build/VERSION)" = "$RELEASE_TAG"
           tar -xOzf netaro.tar.gz netaro/go.mod | grep -Fx 'module github.com/wireguild/netaro'
           tar -tzf netaro.tar.gz netaro/install.sh netaro/netaro.conf.example \
             netaro/installer/cluster.sh netaro/installer/kernel.sh netaro/build/compose.yml
           sha256sum netaro.tar.gz > netaro.tar.gz.sha256
 
+      - name: Verify the packaged binary in a container
+        shell: bash
+        run: |
+          stage=$(mktemp -d)
+          tar -xzf netaro.tar.gz -C "$stage"
+          docker build --target master --build-arg NETARO_BINARY_STAGE=release-binary \
+            -t netaro-release:check -f "$stage/netaro/build/Dockerfile" "$stage/netaro"
+          test "$(docker run --rm --network none --entrypoint netaro netaro-release:check version)" = "$RELEASE_TAG"
+
       - name: Publish GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=(install.sh netaro.tar.gz netaro.tar.gz.sha256)
+          files=(install.sh netaro.tar.gz netaro.tar.gz.sha256 netaro-linux-amd64 netaro-linux-arm64 netaro-binaries.sha256)
           if ! existing=$(gh release view --json assets --jq '.assets[].name' -- "$RELEASE_TAG"); then
             gh release create --verify-tag --generate-notes --title "$RELEASE_TAG" \
               -- "$RELEASE_TAG" "${files[@]}"
