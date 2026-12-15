@@ -1,0 +1,134 @@
+.login-screen {
+  position: relative;
+  isolation: isolate;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: var(--background);
+  padding: 1.6rem;
+}
+
+.amber .login-screen {
+  --frame: #f58720;
+  --gutter: clamp(8px, 1.4vw, 24px);
+  --band: clamp(24px, 5.5vh, 58px);
+  background: #0c0605;
+  padding: calc(var(--gutter) + var(--band) + 2rem) clamp(1.6rem, 6vw, 5rem);
+}
+
+.amber .login-screen > [data-slot="card"] {
+  outline: 2px solid var(--frame);
+  outline-offset: 5px;
+  box-shadow: 0 0 0 2px var(--frame), 0 0 36px #f27b2055;
+}
+
+.login-field {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: var(--gutter);
+  display: grid;
+  grid-template-rows: var(--band) minmax(0, 1fr) var(--band);
+  border: 2px solid var(--frame);
+  box-shadow: 0 0 20px #f27b2055;
+  background: radial-gradient(ellipse at 50% 40%, #a34a182b, transparent 56%),
+    linear-gradient(#06051a, #03090b 52%, #031507);
+  overflow: hidden;
+}
+
+.field-mesh {
+  position: relative;
+  overflow: hidden;
+  pointer-events: auto;
+}
+
+.field-mesh canvas, .field-mesh svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.field-mesh svg {
+  pointer-events: none;
+  background-image: repeating-linear-gradient(90deg, transparent 0 3px, #0003 3px 4px);
+}
+
+.login-field::before, .login-field::after {
+  content: "";
+  position: absolute;
+  top: var(--band);
+  bottom: var(--band);
+  left: 2.5%;
+  width: clamp(8px, 1.3vw, 22px);
+  background: linear-gradient(#425ae3, #11a375, #34d657);
+  opacity: .6;
+  mask-image: linear-gradient(90deg, black 2px, transparent 2px),
+    repeating-linear-gradient(black 0 2px, transparent 2px 80px),
+    repeating-linear-gradient(black 0 2px, transparent 2px 16px);
+  mask-size: 100% 100%, 100% 100%, 50% 100%;
+  mask-repeat: no-repeat;
+}
+
+.login-field::after {
+  left: auto;
+  right: 2.5%;
+  transform: scaleX(-1);
+}
+
+.field-band {
+  display: flex;
+  justify-content: center;
+  background: repeating-linear-gradient(118deg, #f3a828 0 24px, #451b08 24px 48px);
+  border-block: 1px solid var(--frame);
+  box-shadow: inset 0 0 12px #f67a202b;
+}
+
+.field-band span {
+  display: grid;
+  place-items: center;
+  padding-inline: 1.6em;
+  border-inline: 9px double var(--frame);
+  color: #ff9a54;
+  background: #391108;
+  text-shadow: 0 0 12px #ff712a;
+  font: 600 calc(var(--band) * .5)/1 var(--display);
+  letter-spacing: .19em;
+}
+
+.modern .login-screen {
+  --grid-line: color-mix(in srgb, var(--primary) 12%, transparent);
+  background-image:
+    radial-gradient(ellipse at 50% 46%, transparent 12%, var(--background) 80%),
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
+    url("./grain.svg"),
+    radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--primary) 14%, var(--background)), var(--background) 65%);
+  background-position: center;
+  background-size: auto, 40px 40px, 40px 40px, auto, auto;
+}
+
+.mono .login-screen {
+  --stripe: color-mix(in srgb, var(--foreground) 7%, transparent);
+  background-image:
+    linear-gradient(180deg, var(--background), transparent 40%, var(--background)),
+    repeating-linear-gradient(-35deg, transparent 0 15px, var(--stripe) 15px 16px),
+    radial-gradient(ellipse at 50% 35%, var(--muted), var(--background) 76%);
+}
+
+/* Keep autofill and text selection legible on themed form surfaces. */
+@media (forced-colors: none) {
+  :is(.login-screen #password, :root:is(.amber, .modern, .mono) input)::selection {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    -webkit-text-fill-color: var(--primary-foreground);
+  }
+  :is(.login-screen, :root:is(.amber, .modern, .mono)) [data-slot="input-group"]:has(input:is(:autofill, :-webkit-autofill)) {
+    background-color: var(--card);
+  }
+  :is(.login-screen #password, :root:is(.amber, .modern, .mono) input):is(:autofill, :-webkit-autofill) {
+    box-shadow: inset 0 0 0 1000px var(--card);
+    -webkit-text-fill-color: var(--foreground);
+    caret-color: var(--foreground);
+  }
+}

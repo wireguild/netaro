@@ -1,0 +1,89 @@
+services:
+  master:
+    profiles: [master]
+    build:
+      context: ${NETARO_BUILD_CONTEXT:-.}
+      dockerfile: build/Dockerfile
+      target: master
+    image: netaro-master:latest
+    restart: unless-stopped
+    command: ["cluster", "master", "--data", "/var/lib/netaro", "--listen", ":8443", "--tls-cert", "/tls/cert.pem", "--tls-key", "/tls/key.pem", "--acme-port", "8080"]
+    environment:
+      NETARO_PUBLIC_URL: ${NETARO_PUBLIC_URL:-}
+      NETARO_ACME_DOMAIN: ${NETARO_ACME_DOMAIN:-}
+      NETARO_ACME_CHALLENGE: ${NETARO_ACME_CHALLENGE:-}
+      NETARO_ACME_EMAIL: ${NETARO_ACME_EMAIL:-}
+      NETARO_ACME_SERVER: ${NETARO_ACME_SERVER:-}
+      NETARO_ACME_DNS_TOKEN_FILE: ${NETARO_ACME_DNS_TOKEN_FILE:-}
+      NETARO_ACME_WEBROOT: ${NETARO_ACME_WEBROOT:-}
+      NETARO_TRUSTED_PROXIES: ${NETARO_TRUSTED_PROXIES:-}
+    ports:
+      - "${NETARO_LISTEN:-8443}:8443"
+      - "${NETARO_ACME_BIND:-127.0.0.1::8080}"
+    volumes:
+      - "./data/cluster:/var/lib/netaro"
+      - "${NETARO_TLS_DIR:-./data/master-tls}:/tls:ro"
+      - "${NETARO_ACME_WEBROOT_DIR:-./data/acme-webroot}:/acme-webroot"
+    cap_drop: [ALL]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+  vpn:
+    profiles: [vpn]
+    build:
+      context: ${NETARO_BUILD_CONTEXT:-.}
+      dockerfile: build/Dockerfile
+      target: manager
+    image: netaro:latest
+    container_name: netaro
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    privileged: true
+    stop_grace_period: 25s
+    working_dir: /etc/netaro
+    command: ["netaro", "cluster", "vpn", "--data", "/data/cluster", "--node-db", "/data/node.sqlite", "--installation-dir", "/etc/netaro"]
+    environment:
+      TMPDIR: /run/netaro
+      NETARO_PUBLIC_URL: ${NETARO_PUBLIC_URL:-}
+      NETARO_LIST_MAX_MIB: ${NETARO_LIST_MAX_MIB:-64}
+      NETARO_FEED_MAX_MIB: ${NETARO_FEED_MAX_MIB:-128}
+      NETARO_FEED_MAX_ENTRIES: ${NETARO_FEED_MAX_ENTRIES:-0}
+      NETARO_FEED_CACHE_MIB: ${NETARO_FEED_CACHE_MIB:-160}
+    tmpfs:
+      - /run/netaro:mode=0700
+    healthcheck:
+      test: ["CMD", "netaro", "cluster", "vpn-port", "--data", "/data/cluster", "--node-db", "/data/node.sqlite"]
+      interval: 15s
+    volumes:
+      - ./:/etc/netaro:ro
+      - ./data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+  awg:
+    profiles: ["create-awg"]
+    build:
+      context: ${NETARO_BUILD_CONTEXT:-.}
+      dockerfile: build/awg.Dockerfile
+    image: amnezia-awg2:latest
+    container_name: amnezia-awg2
+    restart: unless-stopped
+    labels:
+      io.netaro.awg: "true"
+      io.netaro.awg.sqlite: "true"
+    tmpfs:
+      - /run:mode=0755
+    cap_add: [NET_ADMIN, SYS_MODULE]
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      net.ipv4.conf.all.src_valid_mark: "1"
+    ports:
+      - "${NETARO_AWG_PORT:-51820}:${NETARO_AWG_PORT:-51820}/udp"
+    volumes:
+      - /lib/modules:/lib/modules:ro
+      - ./data:/data
+      - ./data/bin/netaro:/usr/local/bin/netaro:ro

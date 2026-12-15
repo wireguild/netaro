@@ -1,0 +1,275 @@
+package cluster
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/wireguild/netaro/internal/auth"
+	"github.com/wireguild/netaro/internal/store"
+	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/etag"
+)
+
+func (m *Master) nodeHTTP(w http.ResponseWriter, r *http.Request) {
+	id, path := r.PathValue("id"), r.PathValue("path")
+
+	c, err := readControl(r.Context(), m.db)
+	if err != nil {
+		clusterAPIError(w, err)
+		return
+	}
+
+	endpoint, ok := strings.CutPrefix(path, "api/")
+
+	historyOnly := !c.permitsNode(id)
+	if historyOnly && (r.Method != http.MethodGet || !commandHistoryPath(endpoint) || !c.permitsOperationRead(id)) {
+		clusterAPIError(w, ErrUnknownNode)
+		return
+	}
+
+	if !ok || !strings.HasPrefix(endpoint, "v1/") {
+		http.NotFound(w, r)
+		return
+	}
+
+	if endpoint == "v1/map" || endpoint == "v1/map/updates" || endpoint == "v1/map/stream" {
+		m.workspaceMap(w, r)
+		return
+	}
+
+	if name, stream, ok := web.ViewPath(strings.TrimPrefix(endpoint, "v1/")); ok {
+		m.serveNodeView(w, r, id, name, stream)
+		return
+	}
+
+	if name, ok := strings.CutPrefix(endpoint, operationsAPIPath+"/"); ok && m.serveCommandStatus(w, r, c, id, name) {
+		return
+	}
+
+	if historyOnly && endpoint != operationsAPIPath && endpoint != operationsAPIPath+"/stream" {
+		web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+		return
+	}
+
+	if endpoint == operationsAPIPath && r.Method == http.MethodGet {
+		m.serveCommandList(w, r, id)
+		return
+	}
+
+	if resource, stream := strings.CutSuffix(strings.TrimPrefix(endpoint, "v1/"), "/stream"); stream {
+		if category, ok := web.LiveResource(resource); ok {
+			m.serveNodeResourceStream(w, r, id, resource, category)
+			return
+		}
+	}
+
+	if sessionID, ok := web.AdminSessionsEndpoint(strings.TrimPrefix(endpoint, "v1/")); ok {
+		web.ServeAdminSessions(w, r, m.auth, session(r), sessionID)
+		return
+	}
+
+	const sessionAPIPath = "v1/session"
+
+	if endpoint == sessionAPIPath && r.Method == http.MethodDelete {
+		m.logoutAPI(w, r)
+		return
+	}
+
+	if endpoint == sessionAPIPath {
+		w.Header().Set("Allow", http.MethodDelete)
+		web.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
+
+		return
+	}
+
+	m.nodeResourceHTTP(w, r, id, endpoint, c)
+}
+
+func (m *Master) nodeResourceHTTP(w http.ResponseWriter, r *http.Request, id, endpoint string, c control) {
+	resource, recognized := web.NodeResource(strings.TrimPrefix(endpoint, "v1/"), r.Method)
+	if !recognized {
+		web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+		return
+	}
+
+	if !resource.Allows(r.Method) {
+		w.Header().Set("Allow", resource.Methods)
+		web.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
+
+		return
+	}
+
+	if resource.Security != auth.Logout {
+		if _, ok := web.RequirePasskey(w, r, m.auth, session(r)); !ok {
+			return
+		}
+	}
+
+	if scope := r.Header.Get(web.OperationScopeHeader); scope != "" && scope != c.operationScope() {
+		web.WriteError(w, http.StatusConflict, "operation.scope_changed", "", nil)
+		return
+	}
+
+	limit := int64(maxPayload)
+	if endpoint == "v1/"+web.TelegramBackupsResource {
+		limit = maxTelegramBackupBodyBytes
+	}
+
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil {
+		web.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
+		return
+	}
+
+	contentType := r.Header.Get("Content-Type")
+
+	action := Action{Method: r.Method, Path: endpoint, Query: r.URL.RawQuery, Body: body, IfMatch: etag.IfMatch(r.Header), RequestKey: r.Header.Get(web.IdempotencyKeyHeader), Session: tokenDigest("panel-session:" + session(r)), Host: r.Host, ContentType: &contentType}
+	if peer, ok := strings.CutPrefix(endpoint, clientsAPIPath+"/"); ok &&
+		((r.Method == http.MethodGet && !strings.Contains(peer, "/")) ||
+			(r.Method == http.MethodPost && strings.HasSuffix(peer, "/share-link"))) {
+		// The agent's control connection may use a Docker-only address.
+		action.ShareBase = m.publicOrigin(c, r) + "/s/" + id + "."
+	}
+
+	if identity := auth.RequestIdentity(r.Context()); action.RequestKey != "" && identity != "" {
+		action.KeyScope = tokenDigest(c.operationScope() + ":" + identity)
+	}
+
+	if resource.ConditionalWrite(r.Method) {
+		action.IfNoneMatch = etag.IfNoneMatch(r.Header)
+	}
+
+	if m.panelMasterAPI(w, r, c, id, action) {
+		return
+	}
+
+	m.nodeActionHTTP(w, r, id, action)
+}
+
+const (
+	defaultResultWindow = 8 * time.Second
+	previewResultWindow = 15 * time.Second
+	previewTimeoutCode  = "cluster.preview_no_reply"
+)
+
+func (m *Master) nodeResultWindow(r *http.Request, id, endpoint string, versioned bool) time.Duration {
+	window := defaultResultWindow
+
+	switch web.ResolvePanelRoute(strings.TrimPrefix(endpoint, "v1/"), r.Method).Kind {
+	case web.RouteListPreview, web.RouteRestorePreview:
+		// Preflight can spend up to ten seconds on the node after dispatch.
+		window = previewResultWindow
+	}
+
+	if versioned {
+		report, _ := readReport(r.Context(), m.db, id)
+		if time.Since(report.LastSeen) > onlineFor {
+			window = 0
+		}
+	}
+
+	return window
+}
+
+func (m *Master) nodeActionHTTP(w http.ResponseWriter, r *http.Request, id string, action Action) {
+	endpoint := action.Endpoint()
+
+	authorize := m.nodeReadAccess(r, id, false)
+	if local := m.executorFor(id); local != nil && action.independentDiagnostic() {
+		if err := authorize(r.Context()); err != nil {
+			clusterAPIError(w, err)
+			return
+		}
+
+		result, err := local.runDiagnostic(r.Context(), action)
+		if accessErr := authorize(r.Context()); accessErr != nil {
+			clusterAPIError(w, accessErr)
+		} else if err != nil {
+			clusterAPIError(w, err)
+		} else {
+			m.writeNodeResult(w, r, id, &result)
+		}
+
+		return
+	}
+
+	if _, live := web.LiveResource(strings.TrimPrefix(endpoint, "v1/")); (live || endpoint == clientsAPIPath) &&
+		action.Method == http.MethodGet && len(action.Body) == 0 && action.IfMatch == "" && action.RequestKey == "" {
+		result, err := m.readFinite(r.Context(), &m.finiteReads, id, action)
+		if accessErr := authorize(r.Context()); accessErr != nil {
+			clusterAPIError(w, accessErr)
+			return
+		}
+
+		if err != nil {
+			clusterAPIError(w, err)
+			return
+		}
+
+		m.writeNodeResult(w, r, id, result)
+
+		return
+	}
+
+	job, err := m.Schedule(r.Context(), id, action)
+	if err != nil {
+		if errors.Is(err, ErrOffline) && m.serveCachedView(w, r, id, action) {
+			return
+		}
+
+		clusterAPIError(w, err)
+
+		return
+	}
+
+	if job.Command {
+		m.writeCommandReceipt(w, id, job)
+		return
+	}
+	defer m.releaseLiveRead(id, job)
+
+	window := m.nodeResultWindow(r, id, endpoint, job.Version != 0)
+
+	result, err := m.waitResult(r.Context(), id, job.ID, window)
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if accessErr := authorize(r.Context()); accessErr != nil {
+			clusterAPIError(w, accessErr)
+			return
+		}
+	}
+
+	if err != nil {
+		clusterAPIError(w, err)
+		return
+	}
+
+	if result == nil {
+		if job.Version == 0 {
+			if m.serveCachedView(w, r, id, action) {
+				return
+			}
+
+			if window == previewResultWindow {
+				web.WriteError(w, http.StatusGatewayTimeout, previewTimeoutCode, "", nil)
+			} else {
+				clusterAPIError(w, ErrOffline)
+			}
+
+			return
+		}
+
+		m.writeCommandReceipt(w, id, job)
+
+		return
+	}
+
+	if result.Code == http.StatusOK && cachedView(action) {
+		_ = store.Write(r.Context(), m.db, fmt.Sprintf(cachedViewFormat, id, endpoint), result)
+	}
+
+	m.writeNodeResult(w, r, id, result)
+}

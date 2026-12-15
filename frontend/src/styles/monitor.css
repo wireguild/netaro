@@ -1,0 +1,290 @@
+.monitor-only, .monitor-text { display: none; }
+
+:root:is(.modern, .mono, .amber) {
+  & .traffic-panel {
+    container: traffic / inline-size;
+    padding-top: 0;
+    gap: 0;
+    & > [data-slot="card-header"] { padding: .9rem 1.2rem; }
+    & > [data-slot="card-content"] { padding-top: 1rem; }
+    & > [data-slot="card-content"]:has(> .traffic-readings:first-child) { padding-top: 0; }
+  }
+
+  & .traffic-panel, & .telemetry {
+    --rule: color-mix(in srgb, var(--foreground) 12%, transparent);
+    --surface: var(--panel-fill);
+    --caption: var(--label-weight) var(--label-size)/1.35 var(--display);
+    --digits: 620 clamp(1.6rem, 3.2cqw, 2.3rem)/1.12 var(--display);
+
+    & .monitor-text {
+      display: inline;
+      color: inherit;
+      opacity: .85;
+      font: 500 .94em/1.2 serif;
+      letter-spacing: .08em;
+    }
+
+    & .monitor-only { display: block; }
+
+    & .readout {
+      display: block;
+      font: var(--digits);
+      font-variant-numeric: tabular-nums;
+      color: var(--ink, var(--foreground));
+      letter-spacing: -.045em;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-shadow: 0 0 6px color-mix(in srgb, currentColor 50%, transparent),
+        0 0 18px var(--aura), 0 0 34px var(--aura);
+    }
+
+    & .readout-unit {
+      font: 500 .43em/1 var(--readout);
+      color: var(--muted-foreground);
+      letter-spacing: 0;
+      white-space: nowrap;
+      text-shadow: none;
+    }
+  }
+
+  & .traffic-heading {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .45rem 1.25rem;
+    & [data-slot="card-title"] {
+      display: flex;
+      gap: .6rem;
+      align-items: baseline;
+      font-weight: 600;
+      letter-spacing: .085em;
+    }
+    & [data-slot="card-description"] {
+      text-transform: uppercase;
+      font: var(--caption);
+      letter-spacing: .075em;
+      & .monitor-only { font: .69rem/1.5 var(--readout); letter-spacing: .02em; }
+    }
+  }
+
+  & .traffic-demo-inline, & .traffic-average-note, & .series-code { display: none; }
+
+  & .traffic-mode {
+    padding: .32rem .62rem;
+    border: 1px solid var(--line);
+    font: var(--caption);
+    text-transform: uppercase;
+    color: var(--primary);
+    letter-spacing: .1em;
+    & .monitor-text { margin-inline-start: .65rem; }
+  }
+
+  & .traffic-panel > [data-slot="card-header"], & .traffic-readings {
+    background: var(--surface);
+  }
+
+  & .traffic-readings {
+    display: flex;
+    margin-inline: calc(-1 * var(--card-spacing));
+    border-bottom: 1px solid var(--rule);
+    & [data-slot="toggle-group"] { display: contents; }
+
+    & :is([data-series], .traffic-samples) {
+      --aura: color-mix(in srgb, var(--channel, var(--foreground)) 55%, transparent);
+      /* Size all four readings against the panel, including toggle buttons. */
+      container-type: normal;
+      display: flex;
+      flex: 1 1 0;
+      min-width: 0;
+      flex-direction: column;
+      justify-content: center;
+      align-items: stretch;
+      gap: .3rem;
+      padding: .93rem 1.2rem;
+      border: 0;
+      background: transparent;
+      text-align: start;
+      white-space: normal;
+      color: var(--muted-foreground);
+      box-shadow: inset 1px 0 var(--rule);
+
+      & > span:first-child {
+        display: flex;
+        align-items: baseline;
+        gap: .6rem;
+        text-transform: uppercase;
+        letter-spacing: .095em;
+        font: var(--caption);
+        & > svg { display: none; }
+        & .ms-auto { align-self: center; color: var(--channel); }
+      }
+      & > span:nth-child(2) { text-align: start; }
+      & > span:last-child {
+        font: .7rem/1.4 var(--readout);
+        color: var(--muted-foreground);
+        text-align: start;
+      }
+    }
+
+    & [data-series]:first-child { box-shadow: none; }
+    & [data-series]:hover { background: color-mix(in srgb, var(--channel) 6%, transparent); }
+    & [data-series]:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; }
+    & [data-state="off"] .readout { color: var(--muted-foreground); text-shadow: none; }
+    & [data-state="off"] > span:first-child { text-decoration: line-through; }
+  }
+
+  & [data-channel="RX"] { --ink: color-mix(in srgb, var(--primary) 75%, white); }
+  &.modern [data-channel="TX"] { --ink: #e5ecff; }
+  & [data-channel="RX"] { --channel: var(--primary); }
+  & [data-channel="TX"] { --channel: var(--info); }
+  & [data-series] { --ink: color-mix(in srgb, var(--channel) 65%, white); }
+  &.amber [data-series="rx"], &.amber [data-series="latency"] { --ink: var(--channel); }
+  &.mono .readout { text-shadow: none; }
+  &.amber .monitor-text { color: var(--primary); }
+  &.amber .telemetry .station-title { display: none; }
+  &.amber .telemetry dt .monitor-text { display: none; }
+  &.amber .traffic-readings { --rule: var(--input); }
+  &.amber .traffic-mode { text-shadow: var(--glow); }
+}
+
+:root:is(.modern, .mono) .telemetry {
+  display: block;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  & .station {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: .65rem 1.25rem;
+    background: none;
+    border: none;
+    border-bottom: 1px solid var(--rule);
+    padding: 1rem 1.2rem;
+  }
+  & .station-title {
+    text-transform: uppercase;
+    font: 600 .92rem/1.4 var(--display);
+    letter-spacing: .085em;
+  }
+  & .station-heading { display: contents; }
+  & .station-heading > span { font-size: .65rem; color: var(--muted-foreground); }
+  & .station-heading > span::before { display: none; }
+  & .station-heading strong { order: 1; margin-inline-start: auto; }
+  & time svg { width: 5rem; }
+  & dl { gap: 0; grid-template-columns: repeat(auto-fit, minmax(min(145px, 50%), 1fr)); }
+  & dl > div {
+    background: none;
+    padding: 1rem 1.2rem;
+    border: none;
+    box-shadow: inset 1px 0 var(--rule);
+  }
+  & dt {
+    font: var(--caption);
+    justify-content: flex-start;
+    gap: .6rem;
+    letter-spacing: .095em;
+  }
+  & .channel-code { margin-inline-start: auto; }
+  & dd { --aura: color-mix(in srgb, var(--channel, var(--foreground)) 42%, transparent); }
+}
+
+@container traffic (width < 790px) {
+  :root:is(.modern, .mono, .amber) .traffic-readings {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    & :is([data-series], .traffic-samples) {
+      padding: .8rem;
+      border-bottom: 1px solid var(--rule);
+      & > span:first-child { letter-spacing: .04em; gap: .3rem; }
+      & .ms-auto > svg:first-child:not(:only-child) { display: none; }
+    }
+  }
+}
+
+@container (width < 600px) {
+  :root:is(.modern, .mono) .telemetry dl {
+    grid-template-columns: 1fr 1fr;
+    & > div { padding: .8rem; border-bottom: 1px solid var(--rule); }
+    & .channel-code { display: none; }
+  }
+}
+
+:root:is(.amber, .modern, .mono) .traffic-panel {
+  --chart-2: #5a69c4;
+  --chart-latency: #6fcf97;
+  --plot-fill: .4;
+  --plot-tick: var(--muted-foreground);
+  --plot-grid: rgb(255 255 255 / 8%);
+  --plot-tip: var(--background);
+  --plot-ink: var(--foreground);
+
+  & [data-slot="chart"] {
+    font: 500 .6875rem/1 var(--readout);
+    letter-spacing: .04em;
+  }
+  & :is(.plot-rx, [data-series="rx"]) { --channel: var(--chart-rx); }
+  & :is(.plot-tx, [data-series="tx"]) { --channel: var(--chart-2); }
+  & :is(.plot-latency, [data-series="latency"]) { --channel: var(--chart-latency); }
+  & .recharts-area-area:not([fill-opacity="0"]) { fill: var(--channel); fill-opacity: var(--plot-fill); }
+  & .recharts-area-curve { stroke-width: 2; stroke-linejoin: round; }
+  & .recharts-cartesian-grid line { stroke: var(--plot-grid); }
+  & .recharts-tooltip-cursor { stroke: var(--plot-tick); }
+  & .traffic-tip {
+    background: var(--plot-tip);
+    border: 1px solid var(--line);
+    padding: .5rem .65rem;
+    color: var(--plot-ink);
+    font: 500 .72rem/1.5 var(--readout);
+    box-shadow: none;
+    & .tabular-nums { font-weight: 700; }
+  }
+}
+:root.mono .traffic-panel {
+  --chart-rx: #f2f2f2;
+  --chart-2: #9c9c9c;
+  --chart-latency: #c4c4c4;
+  --plot-fill: .3;
+}
+:root.amber .traffic-panel {
+  --chart-latency: #55f0b1;
+  --plot-tick: #c9742e;
+  --plot-grid: rgb(240 135 36 / 18%);
+  --plot-tip: rgb(12 5 2 / 94%);
+  --plot-ink: #f6c08a;
+  --plot-fill: .34;
+  background: #050403;
+  & .recharts-cartesian-grid line { stroke-dasharray: 3 4; }
+  & .recharts-area-curve {
+    stroke-width: 1.8;
+    filter: drop-shadow(0 0 4px #f087248c);
+  }
+}
+
+.traffic-ranges { display: none; }
+@container traffic (min-width: 860px) {
+  :root:is(.amber, .modern, .mono) .traffic-panel {
+    & .traffic-range-select { display: none; }
+    & .traffic-ranges {
+      display: flex;
+      border: 1px solid var(--line);
+      & [data-slot="toggle-group-item"] {
+        color: var(--plot-tick);
+        font: 600 .7rem/1 var(--readout);
+        min-width: 2.4rem;
+        height: 1.65rem;
+        letter-spacing: .06em;
+        &[data-state="on"], &[aria-checked="true"] {
+          background: var(--primary);
+          color: var(--card);
+        }
+      }
+    }
+  }
+  :root.modern .traffic-panel .traffic-ranges { --primary: var(--foreground); }
+}
+
+/* Colour separates the series here. Mono also needs distinct line patterns. */
+:root:is(.amber, .modern) .traffic-panel {
+  & .series-mark path, & .recharts-area-curve { stroke-dasharray: none; }
+}

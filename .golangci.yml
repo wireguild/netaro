@@ -1,0 +1,107 @@
+version: "2"
+run:
+  relative-path-mode: gomod
+output:
+  formats:
+    text:
+      path: stdout
+      print-linter-name: true
+      print-issued-lines: true
+      colors: true
+linters:
+  default: none
+  enable:
+    - asciicheck
+    - bodyclose
+    - canonicalheader
+    - dogsled
+    - dupl
+    - errcheck
+    - errorlint
+    - forcetypeassert
+    - gochecknoglobals
+    - gochecknoinits
+    - gocognit
+    - goconst
+    - gocritic
+    - gocyclo
+    - godot
+    - goprintffuncname
+    - gosec
+    - govet
+    - iface
+    - ineffassign
+    - misspell
+    - nakedret
+    - noctx
+    - nolintlint
+    - perfsprint
+    - prealloc
+    - predeclared
+    - sloglint
+    - sqlclosecheck
+    - staticcheck
+    - testpackage
+    - tparallel
+    - unconvert
+    - unparam
+    - unused
+    - whitespace
+    - wsl_v5
+  settings:
+    gocognit:
+      min-complexity: 40
+    gocyclo:
+      min-complexity: 30
+    godot:
+      scope: declarations
+      capital: false
+    staticcheck:
+      checks:
+        - all
+        - -ST1003
+        - -ST1016
+    sloglint:
+      no-mixed-args: true
+      attr-only: true
+      context: scope
+      static-msg: true
+      key-naming-case: snake
+      forbidden-keys:
+        - time
+        - level
+        - msg
+        - source
+      args-on-sep-lines: true
+  exclusions:
+    generated: lax
+    presets:
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - linters:
+          - dupl
+          - errcheck
+          - gochecknoglobals
+          - gocognit
+          - gocyclo
+          - godot
+          - gosec
+          - wsl_v5
+          - goconst
+        path: _test\.go$
+      - linters:
+          - gosec
+        text: Errors unhandled
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/wireguild/netaro
+  exclusions:
+    generated: lax
+    paths: [_test\.go$]

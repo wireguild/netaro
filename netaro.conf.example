@@ -1,0 +1,32 @@
+# The panel manages this gateway and any gateways that accept its invitations.
+# Restart after changing the listener. Remote enrollment requires direct HTTPS.
+PANEL_HOST=127.0.0.1
+PANEL_PORT=8080
+# Netaro generates and saves a random path by default. To set your own,
+# use a single URL segment and restart the panel.
+# PANEL_BASE_PATH=
+# For a reachable HTTPS listener, set PANEL_HOST to the listening interface
+# and configure the certificate for your own host.
+# TLS_MODE=letsencrypt
+# TLS_DOMAIN=panel.example.com
+# ACME_EMAIL=admin@example.com
+# Public IP only: use the same public TCP port 443 as HTTPS.
+# ACME_CHALLENGE=tls-alpn-01
+
+# Set a GitHub repository to download updates instead of building the local tree.
+AWGR_REPO=
+AWGR_BRANCH=master
+
+# Host used in newly exported VPN profiles. Leave empty for automatic discovery.
+PUBLIC_HOST=
+# auto matches the AWG server engine. WireGuard exits try the kernel first.
+EXIT_ENGINE=auto
+# Seconds between server state checks.
+RECONCILE_INTERVAL=10
+# Seconds between exit connectivity probes. Defaults to 60 with a faster SOCKS5 retry.
+# EXIT_CHECK_INTERVAL=15
+# Consecutive failed probes before using the fallback. Defaults to 3 for tunnels and 2 for SOCKS5.
+# EXIT_FAILURE_THRESHOLD=2
+# TCP port for domain rules in the AWG server network.
+# Port 10553 is reserved for DNS. Setting it here uses the default SNI port 10443.
+SNI_PROXY_PORT=10443

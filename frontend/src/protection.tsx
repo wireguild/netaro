@@ -1,0 +1,1619 @@
+import { RollbackCountdown } from "./rollback-countdown"
+import {
+  Accordion,
+  AccordionItem,
+  AccordionTrigger,
+  AccordionContent,
+} from "@/components/ui/accordion"
+import { Item } from "@/components/ui/item"
+import { Hint } from "@/components/ui/hint"
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableFooter,
+  TableHead,
+  TableRow,
+  TableCell,
+} from "@/components/ui/table"
+import { SettingHint } from "./ui"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  Field,
+  FieldLabel,
+  FieldSet,
+  FieldError,
+  FieldLegend,
+} from "@/components/ui/field"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Switch } from "@/components/ui/switch"
+import { Templates } from "./protection-templates"
+import { AccessPanel } from "./access-panel"
+import { labels } from "./security-kinds"
+import { useEffect, useRef, useState } from "react"
+import { toast } from "sonner"
+import {
+  Shield,
+  Plus,
+  TriangleAlert,
+  ListChecks,
+  LockKeyhole,
+  Network,
+  GripVertical,
+  Trash2,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { ButtonGroup } from "@/components/ui/button-group"
+import { Input } from "@/components/ui/input"
+import { Picker, PickerOption } from "@/components/ui/picker"
+import { StatusBadge } from "@/components/status-badge"
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from "@/components/ui/card"
+import {
+  message,
+  num,
+  object,
+  rows,
+  request,
+  nodeBasePath,
+  sessionBase,
+  str,
+  type RecordData,
+} from "./api"
+import { useResource } from "./hooks"
+import { reorderRuleIds } from "./routing-order"
+import { locale, tr } from "./locale"
+import { Resource, type PageTools } from "./page-tools"
+
+type Rule = {
+  Protocol: string
+  Port: number
+  Source: string
+  Deny: boolean
+  Until: number
+}
+type Permissions = {
+  SSH?: boolean
+  Panel?: boolean
+  Docker?: boolean
+  Peers?: boolean
+  Networks?: string[]
+}
+export type Policy = {
+  Access?: Record<string, Permissions>
+  VPNOnly: boolean
+  PanelPort: number
+  Escalate: boolean
+  LogDrops: boolean
+  Notify?: Record<string, boolean>
+  Enabled: boolean
+  DefaultDeny: boolean
+  Isolate: boolean
+  AutoBan: boolean
+  SSHPort: number
+  Threshold: number
+  Window: number
+  Duration: number
+  Trusted: string[]
+  Rules: Rule[]
+  Profiles: Record<string, string>
+}
+type DraftRule = Rule & { draftID: string }
+type DraftPolicy = Omit<Policy, "Rules"> & { Rules: DraftRule[] }
+
+function draftRule(rule: Rule): DraftRule {
+  return { ...rule, draftID: crypto.randomUUID() }
+}
+
+function draftPolicy(policy: Policy): DraftPolicy {
+  return { ...policy, Rules: (policy.Rules ?? []).map(draftRule) }
+}
+
+const path = "server/protection"
+const grid = "grid gap-3 md:grid-cols-2"
+function rule(Port: number, Source = "", Deny = false): Rule {
+  return { Protocol: "tcp", Port, Source, Deny, Until: 0 }
+}
+export function Protection({ tools }: { tools: PageTools }) {
+  const [reload, setReload] = useState(0)
+  const resource = useResource(path, tools.base, reload, 5000)
+  const status = useResource(
+    "system/security/status",
+    sessionBase,
+    reload,
+    30000
+  )
+  return (
+    <Resource source={resource} retry={() => setReload((x) => x + 1)}>
+      {(data) => (
+        <Editor
+          key={str(data.revision) + str(data.token) + reload}
+          tools={tools}
+          data={data}
+          status={status.error ? undefined : status.data}
+          reload={() => setReload((x) => x + 1)}
+        />
+      )}
+    </Resource>
+  )
+}
+function Editor({
+  tools,
+  data,
+  status,
+  reload,
+}: {
+  tools: PageTools
+  data: RecordData
+  status?: RecordData
+  reload: () => void
+}) {
+  const trial = !!data.trial
+  const [p, set] = useState(() =>
+    draftPolicy((data.trial ?? data.policy) as Policy)
+  )
+  const [busy, working] = useState(false)
+
+  const [targets, choose] = useState<string[]>([])
+  const [trusted, edit] = useState((p.Trusted ?? []).join(", "))
+  const [checked, verify] = useState(false)
+  const change = (patch: Partial<DraftPolicy>) => set({ ...p, ...patch })
+  const rules = p.Rules
+  const savedRules = rules.map(({ draftID: _draftID, ...rule }) => rule)
+  const [dragging, setDragging] = useState<string>()
+  const [dropTarget, setDropTarget] = useState<string>()
+  const [movedPosition, setMovedPosition] = useState<number>()
+  const ruleFocus = useRef<string>(null)
+  const rulePointer = useRef<{
+    id: number
+    x: number
+    y: number
+    moved: boolean
+  }>(null)
+
+  const reorderable = !busy && !trial && rules.length > 1
+  const dragIndex = rules.findIndex(({ draftID }) => draftID === dragging)
+  const dropIndex = rules.findIndex(({ draftID }) => draftID === dropTarget)
+
+  function ruleAt(x: number, y: number) {
+    return document
+      .elementFromPoint(x, y)
+      ?.closest<HTMLElement>("[data-protection-rule]")?.dataset.protectionRule
+  }
+
+  function clearDrag() {
+    rulePointer.current = null
+    setDragging(undefined)
+    setDropTarget(undefined)
+  }
+
+  function moveRule(source: string, target: string) {
+    clearDrag()
+    if (!reorderable || source === target) return
+    const order = reorderRuleIds(
+      rules.map(({ draftID }) => draftID),
+      source,
+      target
+    )
+    if (!order) return
+    const byID = new Map(rules.map((r) => [r.draftID, r]))
+    ruleFocus.current = `protection-move-${source}`
+    change({ Rules: order.map((id) => byID.get(id)!) })
+    setMovedPosition(order.indexOf(source) + 1)
+  }
+  function addRule(port?: string) {
+    const [number, protocol] = port?.split("/") ?? ["0", "tcp"]
+    const next = draftRule({ ...rule(Number(number)), Protocol: protocol })
+    ruleFocus.current = `protection-${port ? "source" : "port"}-${next.draftID}`
+    change({ Rules: [...rules, next] })
+  }
+  useEffect(() => {
+    if (!ruleFocus.current) return
+    document.getElementById(ruleFocus.current)?.focus()
+    ruleFocus.current = null
+  }, [rules])
+
+  const now = num(data.now) ?? 0
+  const ports = Array.isArray(data.ports) ? (data.ports as string[]) : []
+  const peers = rows(data.peers)
+  const hasAdmin = peers.some((peer) => {
+    const id = str(peer.id)
+    return (
+      peer.enabled &&
+      (p.Profiles?.[id] === "admin" ||
+        (p.Access?.[id]?.Panel && p.Access?.[id]?.SSH))
+    )
+  })
+  const current = object(data.trial ?? data.policy)
+  const activeRules = rows(current.Rules)
+  const ruleCounters = object(data.counters)
+  const blocked = ports.filter(
+    (port) =>
+      port !== String(data.port) + "/udp" &&
+      p.DefaultDeny &&
+      !rules.some(
+        (r) =>
+          !r.Deny &&
+          r.Port + "/" + r.Protocol === port &&
+          (!r.Until || r.Until > now)
+      )
+  )
+  const activity = object(status?.activity)
+  const loginWindow = num(activity.window)
+  const loginFailures = num(activity.failures)
+  const loginLocks = num(activity.locked)
+  const ssh = object(data.ssh)
+  const missingTrusted =
+    rules.some((r) => r.Source === "trusted") && !trusted.trim()
+  const patchRule = (index: number, patch: Partial<Rule>) =>
+    change({
+      Rules: rules.map((r, i) => (i === index ? { ...r, ...patch } : r)),
+    })
+  async function send(Action: string, IP = "") {
+    working(true)
+    let success = false
+    try {
+      for (const base of [
+        ...(Action === "preview" ? targets : []),
+        tools.base,
+      ]) {
+        const name =
+          base === tools.base
+            ? tools.gatewayName
+            : str(
+                tools.routers.find((x) => nodeBasePath(x.id) === base)
+                  ?.name,
+                base
+              )
+        try {
+          const state = base === tools.base ? data : await request(path, base)
+          if (state.nodeStale || (base !== tools.base && state.trial))
+            throw new Error(tr("Проверьте состояние шлюза"))
+          const policy = {
+            ...p,
+            Rules: savedRules,
+            Trusted: trusted.split(/[,\s]+/).filter(Boolean),
+            Access:
+              base === tools.base
+                ? Object.fromEntries(
+                    Object.entries(p.Access ?? {}).map(([id, grant]) => [
+                      id,
+                      { ...grant, Networks: grant.Networks?.filter(Boolean) },
+                    ])
+                  )
+                : object(state.policy).Access,
+            Profiles:
+              base === tools.base ? p.Profiles : object(state.policy).Profiles,
+          }
+          await request(path, base, {
+            method: "POST",
+            data: {
+              Action,
+              Revision: state.revision,
+              Token: state.token,
+              IP,
+              Policy: Action === "preview" ? policy : undefined,
+            },
+          })
+          toast.success(name + " · " + tr("Готово"))
+          if (base === tools.base) success = true
+        } catch (error) {
+          toast.error(name + " · " + message(error))
+        }
+      }
+    } finally {
+      working(false)
+      if (success) reload()
+    }
+  }
+  const numbers = [
+    [
+      "SSHPort",
+      tr("Порт SSH"),
+      tr(
+        "TCP-порт, на котором SSH принимает подключения. Укажите фактический порт службы SSH."
+      ),
+    ],
+    [
+      "PanelPort",
+      tr("Внешний порт панели"),
+      tr(
+        "TCP-порт, по которому к панели подключаются извне. Это значение используется в правилах управления и не меняет порт прослушивания панели."
+      ),
+    ],
+    [
+      "Threshold",
+      tr("Порог ошибок SSH"),
+      tr(
+        "Сколько неудачных попыток с одного IP за указанный интервал приводит к блокировке."
+      ),
+    ],
+    [
+      "Window",
+      tr("Интервал, с"),
+      tr(
+        "За сколько последних секунд учитываются ошибки входа в SSH с одного IP."
+      ),
+    ],
+    [
+      "Duration",
+      tr("Срок блокировки, с"),
+      tr(
+        "На сколько секунд блокируется IP после достижения порога ошибок SSH."
+      ),
+    ],
+  ] as const
+  function renderSwitches(
+    options: ReadonlyArray<
+      readonly ["Enabled" | "Isolate" | "LogDrops" | "Escalate", string, string]
+    >
+  ) {
+    return options.map(([key, label, help]) => (
+      <div key={key} className="flex min-w-0 items-center gap-1">
+        <Switch
+          label={label}
+          checked={!!p[key]}
+          onChange={(event) => change({ [key]: event.currentTarget.checked })}
+        />
+        <SettingHint label={label} text={help} />
+      </div>
+    ))
+  }
+  const banSeconds = Math.max(0, Math.trunc(p.Duration))
+  const banDuration =
+    [
+      banSeconds >= 3600 && tr("{0} ч", Math.floor(banSeconds / 3600)),
+      banSeconds % 3600 >= 60 &&
+        tr("{0} мин", Math.floor((banSeconds % 3600) / 60)),
+      banSeconds % 60 !== 0 && tr("{0} с", banSeconds % 60),
+    ]
+      .filter(Boolean)
+      .join(" ") || tr("{0} с", 0)
+  const bans = rows(data.bans)
+  const vpnPort = num(data.port)
+  const backupMissing = Number(data.backupLast || 0) < now - 604800
+  return (
+    <div className="grid min-w-0 gap-4">
+      <Card className="min-w-0">
+        <CardHeader>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2">
+              <Shield
+                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <div className="grid min-w-0 gap-0.5">
+                <CardTitle>
+                  <h2>{tr("Защита сервера")}</h2>
+                </CardTitle>
+                <CardDescription className="wrap-anywhere">
+                  {tools.gatewayName}
+                </CardDescription>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge tone={current.Enabled ? "good" : "neutral"}>
+                {current.Enabled
+                  ? tr("Защита включена")
+                  : tr("Защита выключена")}
+              </StatusBadge>
+              <Button
+                variant="outline"
+                onClick={() => tools.go("server", "security-log")}
+              >
+                <ListChecks data-icon="inline-start" />
+                {tr("Журнал безопасности")}
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          <dl className="grid min-w-0 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-3">
+            <div className="grid content-start gap-1 bg-card p-3">
+              <dt className="text-muted-foreground">AmneziaWG</dt>
+              <dd className="font-medium tabular-nums">
+                {vpnPort !== undefined ? `${vpnPort}/UDP` : "—"}
+              </dd>
+              {vpnPort !== undefined && (
+                <dd className="text-muted-foreground">
+                  {tr("Разрешён автоматически")}
+                </dd>
+              )}
+            </div>
+            <div className="grid content-start gap-1 bg-card p-3">
+              <dt className="text-muted-foreground">{tr("Блокировки SSH")}</dt>
+              <dd className="font-medium tabular-nums">{bans.length}</dd>
+              {data.demo !== true && (
+                <dd className="wrap-anywhere text-muted-foreground">
+                  {ssh.port
+                    ? tr(
+                        "SSH · порт {0} · пароль {1} · ключи {2} · root {3}",
+                        ssh.port,
+                        ssh.passwordauthentication,
+                        ssh.pubkeyauthentication,
+                        ssh.permitrootlogin
+                      )
+                    : tr("Настройки SSH недоступны")}
+                </dd>
+              )}
+            </div>
+            <div className="grid content-start gap-2 bg-card p-3">
+              <dt className="flex items-center gap-1.5 font-medium">
+                {tr("Вход в панель")}
+                <SettingHint
+                  label={tr("Вход в панель")}
+                  text={tr(
+                    "Считаются ошибки пароля и кода при входе и подтверждении действий в панели. IP-адрес или подсеть временно блокируется при достижении лимита ошибок."
+                  )}
+                />
+              </dt>
+              <dd>
+                <dl className="grid gap-1.5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                    <dt className="text-muted-foreground">
+                      {tr("Коды из приложения (TOTP)")}
+                    </dt>
+                    <dd className="font-medium">
+                      {status?.totp === true
+                        ? tr("Настроены")
+                        : status?.totp === false
+                          ? tr("Не настроены")
+                          : tr("Нет данных")}
+                    </dd>
+                  </div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                    <dt className="text-muted-foreground">
+                      {loginWindow === undefined
+                        ? tr("Ошибки пароля и кода")
+                        : tr("Ошибки пароля и кода за {0} мин.", loginWindow)}
+                    </dt>
+                    <dd className="font-medium tabular-nums">
+                      {loginFailures ?? tr("Нет данных")}
+                    </dd>
+                  </div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                    <dt className="text-muted-foreground">
+                      {tr("Заблокированные IP и подсети")}
+                    </dt>
+                    <dd className="font-medium tabular-nums">
+                      {loginLocks ?? tr("Нет данных")}
+                    </dd>
+                  </div>
+                </dl>
+              </dd>
+            </div>
+          </dl>
+          {(data.demo === true || data.update === true || backupMissing) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {data.demo === true && (
+                <StatusBadge tone="info">
+                  {tr("Демо без изменения сети")}
+                </StatusBadge>
+              )}
+              {data.update === true && (
+                <StatusBadge tone="info">
+                  {tr("Доступно обновление Netaro")}
+                </StatusBadge>
+              )}
+              {backupMissing && (
+                <StatusBadge tone="warn">
+                  {tr("Нет свежей копии Telegram")}
+                </StatusBadge>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+      {p.VPNOnly && (
+        <Alert variant="destructive">
+          <TriangleAlert />
+          <AlertDescription>
+            {tr(
+              "Нужен активный администратор VPN. Откройте новое подключение к SSH или панели через туннель. Общий порт master также будет закрыт для внешних шлюзов."
+            )}{" "}
+            {!hasAdmin && tr("Назначьте права SSH и панели одному клиенту.")}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {trial && (
+        <div className="grid gap-3">
+          <Alert>
+            <TriangleAlert />
+            <AlertTitle>
+              <RollbackCountdown remaining={data.remaining} />
+            </AlertTitle>
+            <AlertDescription>
+              {data.canConfirm !== true && (
+                <p>
+                  {p.VPNOnly && data.demo
+                    ? tr(
+                        "В деморежиме нельзя подтвердить доступ только через VPN. Правила вернутся к прежним."
+                      )
+                    : tr(
+                        "Подтверждение недоступно в этой сессии. Войдите в приватном окне и откройте «Защита сервера» для этого шлюза."
+                      )}
+                </p>
+              )}
+              {!(p.VPNOnly && data.demo) && (
+                <p>
+                  {p.VPNOnly &&
+                    tr(
+                      "Откройте новое подключение к SSH или панели через VPN."
+                    )}{" "}
+                  {tr(
+                    "Проверьте SSH и связь шлюзов. На каждом шлюзе отметьте «Доступ проверен» и нажмите «Подтвердить» до конца отсчёта."
+                  )}
+                </p>
+              )}
+            </AlertDescription>
+          </Alert>
+          {data.canConfirm === true && (
+            <FieldLabel>
+              <Checkbox
+                checked={checked}
+                onCheckedChange={(value) => verify(value === true)}
+              />
+              {tr("Доступ проверен")}
+            </FieldLabel>
+          )}
+          <div className="flex gap-2">
+            <Button
+              disabled={busy || data.canConfirm !== true || !checked}
+              onClick={() => send("confirm")}
+            >
+              {tr("Подтвердить")}
+            </Button>
+            <Button
+              disabled={busy}
+              variant="outline"
+              onClick={() => send("rollback")}
+            >
+              {tr("Откатить")}
+            </Button>
+          </div>
+        </div>
+      )}
+      <FieldSet disabled={busy || trial} className="grid min-w-0 gap-4">
+        <Card className="min-w-0">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Network
+                className="size-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <h2>{tr("Входящие подключения")}</h2>
+              <SettingHint
+                label={tr("Входящие подключения")}
+                text={tr(
+                  "Пустой источник означает любой адрес. Для доверенных адресов введите trusted. Проверьте порты SSH, панели и связи с master."
+                )}
+              />
+            </CardTitle>
+            <CardDescription>
+              {tr(
+                "Правила проверяются сверху вниз до первого совпадения. Порты Docker учитываются до перенаправления."
+              )}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid min-w-0 gap-3">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/25 px-3 py-2">
+              {renderSwitches([
+                [
+                  "Enabled",
+                  tr("Включить защиту"),
+                  tr(
+                    "Применяет правила входящих подключений и включённые ограничения этого шлюза."
+                  ),
+                ],
+              ])}
+              <ButtonGroup aria-label={tr("Уровни защиты")}>
+                {[tr("Базовая"), tr("Рекомендуемая"), tr("Строгая")].map(
+                  (label, i) => (
+                    <Button
+                      key={label}
+                      variant="outline"
+                      onClick={() =>
+                        change({
+                          Enabled: true,
+                          DefaultDeny: i > 0,
+                          AutoBan: true,
+                          Isolate: true,
+                          Rules:
+                            i === 0
+                              ? []
+                              : [
+                                  draftRule(
+                                    rule(p.SSHPort, i === 2 ? "trusted" : "")
+                                  ),
+                                  draftRule(
+                                    rule(8443, i === 2 ? "trusted" : "")
+                                  ),
+                                ],
+                        })
+                      }
+                    >
+                      {label}
+                    </Button>
+                  )
+                )}
+              </ButtonGroup>
+            </div>
+            {!p.Enabled && (
+              <p className="text-muted-foreground">
+                {tr(
+                  "В черновике защита выключена. Включите её, чтобы применить правила ниже."
+                )}
+              </p>
+            )}
+            <div className="min-w-0 rounded-md border">
+              <Table
+                aria-label={tr("Входящие подключения")}
+                className="min-w-[45rem]"
+              >
+                <TableHeader className="bg-muted/50">
+                  <TableRow>
+                    <TableHead scope="col" className="w-18">
+                      <span className="sr-only">{tr("Порядок")}</span>
+                    </TableHead>
+                    <TableHead scope="col" className="w-52">
+                      {tr("Правило")}
+                    </TableHead>
+                    <TableHead scope="col" className="min-w-32">
+                      {tr("Источник")}
+                    </TableHead>
+                    <TableHead scope="col" className="w-36">
+                      {tr("Действие")}
+                    </TableHead>
+                    <TableHead scope="col" className="w-36">
+                      {tr("Срок")}
+                    </TableHead>
+                    <TableHead scope="col" className="w-24">
+                      <span className="sr-only">{tr("Действия")}</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <tbody className="border-b">
+                  <TableRow className="bg-muted/25">
+                    <TableCell colSpan={6}>
+                      <div className="flex items-center gap-1">
+                        <h3 className="font-medium">
+                          {tr("Автоматические правила перед списком")}
+                        </h3>
+                        <SettingHint
+                          label={tr("Автоматические правила перед списком")}
+                          text={tr(
+                            "До проверки этого списка Netaro пропускает уже установленные и связанные соединения, ICMP и трафик loopback."
+                          )}
+                        />
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                  {vpnPort !== undefined && (
+                    <TableRow>
+                      <TableCell>
+                        <LockKeyhole
+                          className="size-4 text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <div className="font-medium">AmneziaWG</div>
+                        <div className="font-mono text-muted-foreground">
+                          {vpnPort}/UDP
+                        </div>
+                      </TableCell>
+                      <TableCell>{tr("Любой IP-адрес")}</TableCell>
+                      <TableCell>{tr("Разрешить")}</TableCell>
+                      <TableCell>{tr("Без срока")}</TableCell>
+                      <TableCell />
+                    </TableRow>
+                  )}
+                  <TableRow>
+                    <TableCell>
+                      <LockKeyhole
+                        className="size-4 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1">
+                        <span className="font-medium">
+                          {tr("Автоблокировка SSH")}
+                        </span>
+                        <SettingHint
+                          label={tr("Автоблокировка SSH")}
+                          text={tr(
+                            "Временно блокирует на порту SSH адреса, с которых слишком часто не удаётся войти."
+                          )}
+                        />
+                      </div>
+                      <div className="font-mono text-muted-foreground">
+                        {p.SSHPort}/TCP
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {tr("IP из списка блокировок")}
+                    </TableCell>
+                    <TableCell>{tr("Блокировать")}</TableCell>
+                    <TableCell>
+                      <span
+                        className="tabular-nums"
+                        title={tr("Базовый срок блокировки — {0}", banDuration)}
+                      >
+                        {banDuration}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center justify-end gap-2">
+                        <Switch
+                          aria-label={tr("Автоблокировка SSH")}
+                          checked={p.AutoBan}
+                          onChange={(event) =>
+                            change({ AutoBan: event.currentTarget.checked })
+                          }
+                        />
+                        <Hint text={tr("Журнал блокировок SSH")}>
+                          <Button asChild variant="ghost" size="icon-sm">
+                            <a
+                              href="#/server/security-log-ssh"
+                              aria-label={tr("Журнал блокировок SSH")}
+                            >
+                              <ListChecks aria-hidden="true" />
+                            </a>
+                          </Button>
+                        </Hint>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableCell>
+                      <LockKeyhole
+                        className="size-4 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1">
+                        <span className="font-medium">
+                          {tr("SSH и панель")}
+                        </span>
+                        <SettingHint
+                          label={tr(
+                            "Управление SSH и панелью только через VPN"
+                          )}
+                          text={tr(
+                            "Закрывает внешний доступ к SSH и панели. Для управления через VPN нужен клиент с правами на SSH и панель."
+                          )}
+                        />
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">—</TableCell>
+                    <TableCell>{tr("Только через VPN")}</TableCell>
+                    <TableCell>{tr("Без срока")}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center justify-end pe-8">
+                        <Switch
+                          aria-label={tr(
+                            "Управление SSH и панелью только через VPN"
+                          )}
+                          checked={p.VPNOnly}
+                          onChange={(event) => {
+                            const checked = event.currentTarget.checked
+                            change(
+                              checked
+                                ? {
+                                    VPNOnly: true,
+                                    Enabled: true,
+                                    Isolate: true,
+                                  }
+                                : { VPNOnly: false }
+                            )
+                          }}
+                        />
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                </tbody>
+                <TableBody>
+                  <TableRow className="bg-muted/25">
+                    <TableCell colSpan={6}>
+                      <div className="flex items-center gap-3">
+                        <h3 className="font-medium">
+                          {tr("Пользовательские правила")}
+                        </h3>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => addRule()}
+                        >
+                          <Plus data-icon="inline-start" />
+                          {tr("Добавить правило")}
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                  {rules.length > 1 && (
+                    <TableRow>
+                      <TableCell colSpan={6}>
+                        <p
+                          className="flex items-center gap-2 text-muted-foreground"
+                          role="status"
+                        >
+                          <GripVertical
+                            className="size-4 shrink-0"
+                            aria-hidden="true"
+                          />
+                          {dropIndex >= 0
+                            ? tr(
+                                "Отпустите, чтобы переместить на позицию {0}",
+                                dropIndex + 1
+                              )
+                            : movedPosition !== undefined
+                              ? tr(
+                                  "Правило перемещено на позицию {0}.",
+                                  movedPosition
+                                )
+                              : tr(
+                                  "Перетащите строку. Клавиши ↑ и ↓ меняют порядок."
+                                )}
+                        </p>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {rules.length === 0 && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={6}
+                        className="whitespace-normal text-muted-foreground"
+                      >
+                        {tr("Нет пользовательских правил")}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {rules.map((r, i) => {
+                    const packets =
+                      JSON.stringify(savedRules[i]) ===
+                      JSON.stringify(activeRules[i])
+                        ? num(ruleCounters["rule-" + i])
+                        : undefined
+                    return (
+                      <TableRow
+                        key={r.draftID}
+                        data-protection-rule={r.draftID}
+                        data-drag-source={dragging === r.draftID || undefined}
+                        data-drag-target={
+                          dropTarget === r.draftID
+                            ? dragIndex < i
+                              ? "after"
+                              : "before"
+                            : undefined
+                        }
+                        className="data-[drag-source=true]:opacity-50 data-[drag-target]:bg-primary/10 data-[drag-target=after]:shadow-[inset_0_-2px_0_var(--color-primary)] data-[drag-target=before]:shadow-[inset_0_2px_0_var(--color-primary)]"
+                      >
+                        <TableCell>
+                          <div className="flex items-center justify-end gap-2">
+                            {rules.length > 1 && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon-sm"
+                                id={`protection-move-${r.draftID}`}
+                                data-rule-drag-handle=""
+                                className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing"
+                                aria-label={tr(
+                                  "Переместить строку «{0}»",
+                                  tr("Правило {0}", i + 1)
+                                )}
+                                title={tr(
+                                  "Перетащите строку. Клавиши ↑ и ↓ меняют порядок."
+                                )}
+                                disabled={!reorderable}
+                                onPointerDown={(event) => {
+                                  if (
+                                    event.button !== 0 ||
+                                    !event.isPrimary ||
+                                    !reorderable
+                                  )
+                                    return
+                                  rulePointer.current = {
+                                    id: event.pointerId,
+                                    x: event.clientX,
+                                    y: event.clientY,
+                                    moved: false,
+                                  }
+                                  event.currentTarget.setPointerCapture(
+                                    event.pointerId
+                                  )
+                                }}
+                                onPointerMove={(event) => {
+                                  const pointer = rulePointer.current
+                                  if (
+                                    !pointer ||
+                                    pointer.id !== event.pointerId
+                                  )
+                                    return
+                                  if (!pointer.moved) {
+                                    if (
+                                      Math.hypot(
+                                        event.clientX - pointer.x,
+                                        event.clientY - pointer.y
+                                      ) < 5
+                                    )
+                                      return
+                                    pointer.moved = true
+                                    setMovedPosition(undefined)
+                                    setDragging(r.draftID)
+                                  }
+                                  const target = ruleAt(
+                                    event.clientX,
+                                    event.clientY
+                                  )
+                                  setDropTarget(
+                                    target === r.draftID ? undefined : target
+                                  )
+                                }}
+                                onPointerUp={(event) => {
+                                  const pointer = rulePointer.current
+                                  if (
+                                    !pointer ||
+                                    pointer.id !== event.pointerId
+                                  )
+                                    return
+                                  const target =
+                                    pointer.moved &&
+                                    ruleAt(event.clientX, event.clientY)
+                                  if (target) moveRule(r.draftID, target)
+                                  else clearDrag()
+                                }}
+                                onPointerCancel={clearDrag}
+                                onLostPointerCapture={clearDrag}
+                                onKeyDown={(event) => {
+                                  if (
+                                    event.key !== "ArrowUp" &&
+                                    event.key !== "ArrowDown"
+                                  )
+                                    return
+                                  event.preventDefault()
+                                  const neighbor =
+                                    rules[
+                                      i + (event.key === "ArrowUp" ? -1 : 1)
+                                    ]
+                                  if (neighbor)
+                                    moveRule(r.draftID, neighbor.draftID)
+                                }}
+                              >
+                                <GripVertical aria-hidden="true" />
+                              </Button>
+                            )}
+                            <span className="text-muted-foreground tabular-nums">
+                              {i + 1}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="grid w-44 grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2">
+                            <Field>
+                              <FieldLabel
+                                className="sr-only"
+                                htmlFor={`protection-protocol-${r.draftID}`}
+                              >
+                                {tr("Протокол")}
+                              </FieldLabel>
+                              <Picker
+                                id={`protection-protocol-${r.draftID}`}
+                                value={r.Protocol}
+                                onValueChange={(nextValue) =>
+                                  patchRule(i, { Protocol: nextValue })
+                                }
+                              >
+                                <PickerOption value="tcp">TCP</PickerOption>
+                                <PickerOption value="udp">UDP</PickerOption>
+                              </Picker>
+                            </Field>
+                            <Field>
+                              <FieldLabel
+                                className="sr-only"
+                                htmlFor={`protection-port-${r.draftID}`}
+                              >
+                                {tr("Порт")}
+                              </FieldLabel>
+                              <Input
+                                id={`protection-port-${r.draftID}`}
+                                type="number"
+                                className="[appearance:textfield] font-mono [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                placeholder={tr("Порт")}
+                                min={1}
+                                max={65535}
+                                value={r.Port || ""}
+                                onChange={(e) =>
+                                  patchRule(i, { Port: Number(e.target.value) })
+                                }
+                              />
+                            </Field>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Field>
+                            <FieldLabel
+                              className="sr-only"
+                              htmlFor={`protection-source-${r.draftID}`}
+                            >
+                              {tr("Источник")}
+                            </FieldLabel>
+                            <Input
+                              id={`protection-source-${r.draftID}`}
+                              placeholder={tr("Любой IP-адрес")}
+                              value={r.Source}
+                              onChange={(e) =>
+                                patchRule(i, { Source: e.target.value.trim() })
+                              }
+                            />
+                          </Field>
+                        </TableCell>
+                        <TableCell>
+                          <Field>
+                            <FieldLabel
+                              className="sr-only"
+                              htmlFor={`protection-action-${r.draftID}`}
+                            >
+                              {tr("Действие")}
+                            </FieldLabel>
+                            <Picker
+                              id={`protection-action-${r.draftID}`}
+                              className="w-full"
+                              value={Number(r.Deny)}
+                              onValueChange={(nextValue) =>
+                                patchRule(i, { Deny: nextValue === "1" })
+                              }
+                            >
+                              <PickerOption value={0}>
+                                {tr("Разрешить")}
+                              </PickerOption>
+                              <PickerOption value={1}>
+                                {tr("Блокировать")}
+                              </PickerOption>
+                            </Picker>
+                          </Field>
+                        </TableCell>
+                        <TableCell>
+                          <Field>
+                            <FieldLabel
+                              className="sr-only"
+                              htmlFor={`protection-duration-${r.draftID}`}
+                            >
+                              {tr("Срок")}
+                            </FieldLabel>
+                            <Picker
+                              id={`protection-duration-${r.draftID}`}
+                              className="w-full"
+                              value={r.Until ? "saved" : "0"}
+                              onValueChange={(nextValue) =>
+                                patchRule(i, {
+                                  Until: +nextValue
+                                    ? now + Number(nextValue)
+                                    : 0,
+                                })
+                              }
+                            >
+                              {r.Until > 0 && (
+                                <PickerOption value="saved">
+                                  {new Date(r.Until * 1000).toLocaleString(
+                                    locale
+                                  )}
+                                </PickerOption>
+                              )}
+                              <PickerOption value="0">
+                                {tr("Без срока")}
+                              </PickerOption>
+                              <PickerOption value="900">
+                                {tr("15 минут")}
+                              </PickerOption>
+                              <PickerOption value="3600">
+                                {tr("1 час")}
+                              </PickerOption>
+                              <PickerOption value="86400">
+                                {tr("24 часа")}
+                              </PickerOption>
+                            </Picker>
+                          </Field>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center justify-end gap-2">
+                            {packets !== undefined && (
+                              <span className="text-muted-foreground tabular-nums">
+                                {tr("Пакетов — {0}", packets)}
+                              </span>
+                            )}
+                            <Hint text={tr("Удалить")}>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                className="text-muted-foreground hover:text-destructive"
+                                aria-label={tr("Удалить правило {0}", i + 1)}
+                                onClick={() =>
+                                  change({
+                                    Rules: rules.filter((_, idx) => idx !== i),
+                                  })
+                                }
+                              >
+                                <Trash2 aria-hidden="true" />
+                              </Button>
+                            </Hint>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+                <TableFooter>
+                  <TableRow>
+                    <TableCell className="text-muted-foreground">*</TableCell>
+                    <TableCell colSpan={2}>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <FieldLabel htmlFor="protection-inbound-default">
+                          {tr("По умолчанию")}
+                        </FieldLabel>
+                        <SettingHint
+                          label={tr("Остальные входящие подключения")}
+                          text={tr(
+                            "Срабатывает в конце списка. Если выбрано «Пропустить», Netaro передаёт пакет дальше, где его всё ещё может блокировать системный файрвол."
+                          )}
+                        />
+                      </div>
+                      <p className="text-muted-foreground">
+                        {tr("Остальные входящие подключения")}
+                      </p>
+                    </TableCell>
+                    <TableCell>
+                      <Picker
+                        id="protection-inbound-default"
+                        className="w-full"
+                        value={p.DefaultDeny ? "block" : "pass"}
+                        onValueChange={(value) =>
+                          change({ DefaultDeny: value === "block" })
+                        }
+                      >
+                        <PickerOption value="pass">
+                          {tr("Пропустить")}
+                        </PickerOption>
+                        <PickerOption value="block">
+                          {tr("Блокировать")}
+                        </PickerOption>
+                      </Picker>
+                    </TableCell>
+                    <TableCell />
+                    <TableCell />
+                  </TableRow>
+                </TableFooter>
+              </Table>
+            </div>
+            {(ports.length > 0 || data.portsComplete === false) && (
+              <div className="grid min-w-0 gap-2 border-t pt-3">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+                  <h3 className="font-medium">{tr("Обнаруженные порты")}</h3>
+                  <SettingHint
+                    label={tr("Обнаруженные порты")}
+                    text={tr(
+                      "Выбор порта заполняет порт и протокол в новом правиле."
+                    )}
+                  />
+                  {data.portsComplete === false && (
+                    <StatusBadge tone="warn">
+                      {tr("Список портов неполный")}
+                    </StatusBadge>
+                  )}
+                </div>
+                {ports.length > 0 && (
+                  <ul className="grid min-w-0 gap-2 sm:grid-cols-2 2xl:grid-cols-3">
+                    {ports.map((port) => {
+                      const [number, protocol] = port.split("/")
+                      const automatic = port === `${vpnPort}/udp`
+                      return (
+                        <li
+                          key={port}
+                          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/25 px-3 py-2"
+                        >
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="font-mono font-medium tabular-nums">
+                              {number}
+                            </span>
+                            <span className="text-muted-foreground uppercase">
+                              {protocol}
+                            </span>
+                          </div>
+                          {automatic ? (
+                            <StatusBadge tone="neutral">
+                              {tr("Разрешён автоматически")}
+                            </StatusBadge>
+                          ) : (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              aria-label={tr("Добавить правило для {0}", port)}
+                              onClick={() => addRule(port)}
+                            >
+                              <Plus data-icon="inline-start" />
+                              {tr("В черновик")}
+                            </Button>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+                {blocked.length > 0 && (
+                  <Alert variant="destructive">
+                    <TriangleAlert />
+                    <AlertDescription className="wrap-anywhere">
+                      {tr("Без разрешающего правила — {0}", blocked.join(", "))}
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+        <Card className="min-w-0">
+          <CardHeader>
+            <CardTitle>
+              <h2>{tr("Параметры защиты")}</h2>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-4 lg:grid-cols-2">
+            <FieldSet className="min-w-0 rounded-md border p-3">
+              <FieldLegend>{tr("Сетевой доступ")}</FieldLegend>
+              {renderSwitches([
+                [
+                  "Isolate",
+                  tr("Изолировать VPN-клиентов"),
+                  tr(
+                    "Ограничивает доступ VPN-клиентов к шлюзу, Docker и другим клиентам. Исключения задаются в разделе «Права VPN-клиентов»."
+                  ),
+                ],
+                [
+                  "LogDrops",
+                  tr("Записывать IP и номер правила firewall"),
+                  tr(
+                    "В журнал безопасности попадают IP источника и причина блокировки входящего пакета."
+                  ),
+                ],
+              ])}
+              <Field data-invalid={missingTrusted}>
+                <div className="flex min-w-0 items-center gap-1">
+                  <FieldLabel htmlFor="trusted-addresses">
+                    {tr("Доверенные IP и CIDR через запятую")}
+                  </FieldLabel>
+                  <SettingHint
+                    label={tr("Доверенные IP и CIDR через запятую")}
+                    text={tr(
+                      "Адреса из этого списка не блокируются автоматически за ошибки SSH и используются в правилах с источником trusted."
+                    )}
+                  />
+                </div>
+                <Input
+                  id="trusted-addresses"
+                  aria-invalid={missingTrusted}
+                  aria-describedby={
+                    missingTrusted ? "trusted-error" : undefined
+                  }
+                  value={trusted}
+                  onChange={(e) => edit(e.target.value)}
+                />
+                {missingTrusted && (
+                  <FieldError id="trusted-error">
+                    {tr("Укажите хотя бы один доверенный адрес")}
+                  </FieldError>
+                )}
+              </Field>
+            </FieldSet>
+            <FieldSet className="min-w-0 rounded-md border p-3">
+              <FieldLegend>{tr("SSH и порты")}</FieldLegend>
+              {renderSwitches([
+                [
+                  "Escalate",
+                  tr("Увеличивать срок повторных блокировок SSH"),
+                  tr(
+                    "Продлевает блокировку, если тот же IP снова достигает порога ошибок входа."
+                  ),
+                ],
+              ])}
+              <div className="grid gap-3 sm:grid-cols-2">
+                {numbers.map(([k, label, help]) => (
+                  <Field key={k} className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <FieldLabel htmlFor={"protection-" + k}>
+                        {label}
+                      </FieldLabel>
+                      <SettingHint label={label} text={help} />
+                    </div>
+                    <Input
+                      id={"protection-" + k}
+                      type="number"
+                      value={p[k] || ""}
+                      onChange={(e) => change({ [k]: Number(e.target.value) })}
+                    />
+                  </Field>
+                ))}
+              </div>
+              {data.warning === "journalctl" && (
+                <Alert variant="destructive">
+                  <TriangleAlert />
+                  <AlertDescription>
+                    {tr("Журнал SSH недоступен")}
+                  </AlertDescription>
+                </Alert>
+              )}
+            </FieldSet>
+          </CardContent>
+        </Card>
+        {p.Isolate && (
+          <Card className="min-w-0">
+            <CardHeader>
+              <CardTitle>
+                <h2>{tr("Права VPN-клиентов")}</h2>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-3">
+              {peers.length === 0 && (
+                <p className="text-muted-foreground">
+                  {tr("На шлюзе пока нет VPN-клиентов")}
+                </p>
+              )}
+              {peers.map((peer) => {
+                const id = str(peer.id),
+                  v = p.Profiles?.[id] ?? "internet"
+                const custom = v !== "internet" && v !== "admin"
+                const grant = p.Access?.[id] ?? {}
+                function profile(value: string, permissions?: Permissions) {
+                  const Access = { ...p.Access }
+                  if (permissions) Access[id] = permissions
+                  else delete Access[id]
+                  change({ Access, Profiles: { ...p.Profiles, [id]: value } })
+                }
+                return (
+                  <Item key={id} variant="outline" className="grid min-w-0">
+                    <div className={grid}>
+                      <span className="text-sm break-all">
+                        {str(peer.name)} · {str(peer.ip)}
+                      </span>
+                      <Picker
+                        className="max-sm:flex-1"
+                        aria-label={str(peer.ip)}
+                        value={custom ? "custom" : v}
+                        onValueChange={profile}
+                      >
+                        <PickerOption value="internet">
+                          {tr("Только интернет")}
+                        </PickerOption>
+                        <PickerOption value="admin">
+                          {tr("Администратор")}
+                        </PickerOption>
+                        <PickerOption value="custom">
+                          {tr("Свои разрешения")}
+                        </PickerOption>
+                      </Picker>
+                    </div>
+                    {custom && (
+                      <>
+                        <div className="flex flex-wrap gap-4">
+                          {(
+                            [
+                              ["SSH", "SSH"],
+                              ["Panel", tr("Доступ к панели")],
+                              ["Docker", "Docker"],
+                              ["Peers", tr("Другие клиенты VPN")],
+                            ] as const
+                          ).map(([k, label]) => (
+                            <FieldLabel key={k}>
+                              <Checkbox
+                                checked={!!grant[k]}
+                                onCheckedChange={(value) =>
+                                  profile("custom", {
+                                    ...grant,
+                                    Networks:
+                                      grant.Networks ??
+                                      (v === "custom" ? [] : [v]),
+                                    [k]: value === true,
+                                  })
+                                }
+                              />
+                              {label}
+                            </FieldLabel>
+                          ))}
+                        </div>
+                        {grant.Docker && !data.dockerAllowed && (
+                          <p className="text-sm text-destructive">
+                            {tr(
+                              "Для доступа к Docker включите разрешение на вкладке интерфейса."
+                            )}
+                          </p>
+                        )}
+                        <Input
+                          placeholder={tr("Дополнительные CIDR через запятую")}
+                          value={
+                            v === "custom"
+                              ? (grant.Networks ?? []).join(",")
+                              : v
+                          }
+                          onChange={(e) =>
+                            profile("custom", {
+                              ...grant,
+                              Networks: e.target.value
+                                .split(",")
+                                .map((x) => x.trim()),
+                            })
+                          }
+                        />
+                      </>
+                    )}
+                  </Item>
+                )
+              })}
+            </CardContent>
+          </Card>
+        )}
+        <Card className="min-w-0">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <h2>{tr("Уведомления и синхронизация")}</h2>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Accordion type="multiple">
+              <AccordionItem value="notifications">
+                <AccordionTrigger>
+                  {tr("События Telegram на шлюзе")}
+                </AccordionTrigger>
+                <AccordionContent>
+                  <div className={grid}>
+                    {Object.entries(labels)
+                      .filter(
+                        ([k]) => !["templates_changed", "reset"].includes(k)
+                      )
+                      .map(([k, label]) => (
+                        <FieldLabel key={k}>
+                          <Checkbox
+                            checked={!!p.Notify?.[k]}
+                            onCheckedChange={(value) =>
+                              change({
+                                Notify: { ...p.Notify, [k]: value === true },
+                              })
+                            }
+                          />
+                          {label}
+                        </FieldLabel>
+                      ))}
+                  </div>
+                </AccordionContent>
+              </AccordionItem>
+              {tools.routers.length > 1 && (
+                <AccordionItem value="targets">
+                  <AccordionTrigger>
+                    {tr("Также применить на других шлюзах")}
+                  </AccordionTrigger>
+                  <AccordionContent>
+                    <p className="my-2 text-sm">
+                      {tr(
+                        "Права клиентов останутся локальными. Каждый шлюз нужно подтвердить отдельно."
+                      )}
+                    </p>
+                    {tools.routers.map((node) => {
+                      const base = nodeBasePath(node.id)
+                      return (
+                        base !== tools.base && (
+                          <FieldLabel key={base}>
+                            <Checkbox
+                              checked={targets.includes(base)}
+                              onCheckedChange={(value) =>
+                                choose(
+                                  value === true
+                                    ? [...targets, base]
+                                    : targets.filter((x) => x !== base)
+                                )
+                              }
+                            />
+                            {str(node.name)}
+                          </FieldLabel>
+                        )
+                      )
+                    })}
+                  </AccordionContent>
+                </AccordionItem>
+              )}
+            </Accordion>
+          </CardContent>
+        </Card>
+        {!trial && (
+          <Card className="min-w-0">
+            <CardContent className="flex flex-wrap items-center justify-between gap-3">
+              <p className="max-w-prose text-muted-foreground">
+                {p.VPNOnly && data.demo
+                  ? tr(
+                      "В деморежиме нельзя подтвердить доступ только через VPN. Правила вернутся к прежним."
+                    )
+                  : tr(
+                      "Заранее войдите в панель в приватном окне. После применения у вас будет 120 секунд на подтверждение в другой сессии."
+                    )}
+              </p>
+              <Button
+                disabled={
+                  !!data.nodeStale || missingTrusted || (p.VPNOnly && !hasAdmin)
+                }
+                className="ms-auto h-auto min-h-9 max-w-full whitespace-normal max-sm:w-full"
+                onClick={() => send("preview")}
+              >
+                {tr("Применить на 120 секунд")}
+                {targets.length > 0 && ` · ${targets.length + 1}`}
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+        {bans.length > 0 && (
+          <Card className="min-w-0">
+            <CardHeader>
+              <CardTitle>
+                <h2>{tr("Блокировки SSH")}</h2>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-2">
+              {bans.map((b) => (
+                <div
+                  key={str(b.IP)}
+                  className="flex flex-wrap items-center gap-2 wrap-anywhere"
+                >
+                  {str(b.IP)} ·{" "}
+                  {new Date(Number(b.Until) * 1000).toLocaleString(locale)}
+                  <Button
+                    variant="outline"
+                    onClick={() => send("unban", str(b.IP))}
+                  >
+                    {tr("Разблокировать")}
+                  </Button>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
+      </FieldSet>
+      <Card className="min-w-0">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <LockKeyhole
+              className="size-4 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <h2>{tr("Доступ и шаблоны")}</h2>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Accordion type="multiple">
+            <AccessPanel totp={!!status?.totp} />
+            {!trial && (
+              <Templates
+                tools={tools}
+                policy={{
+                  ...p,
+                  Rules: savedRules,
+                  Trusted: trusted.split(/[,\s]+/).filter(Boolean),
+                }}
+                targets={targets}
+                load={(policy, bases) => {
+                  set(draftPolicy(policy))
+                  edit((policy.Trusted ?? []).join(", "))
+                  choose(bases)
+                }}
+              />
+            )}
+          </Accordion>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

@@ -1,0 +1,60 @@
+:root:is(.amber, .modern, .mono) [data-slot="dialog-overlay"]:has(.emergency-field) {
+  background: rgb(0 0 0 / 40%);
+  overflow: hidden;
+  backdrop-filter: none;
+}
+.emergency-field {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: .7;
+  color: #ff5542;
+  filter: drop-shadow(0 0 9px #ff392f80);
+  font: 800 18px/1 "Inter Variable", sans-serif;
+  & use { animation: emergency-ignite 1.15s ease-out both; }
+}
+.amber .emergency-field { color: var(--alarm); }
+.modern .emergency-field { color: var(--warning); filter: none; }
+.mono .emergency-field { color: var(--foreground); filter: none; }
+@keyframes emergency-ignite {
+  0% { opacity: 0; }
+  13%, 40% { opacity: 1; }
+  100% { opacity: 1; }
+}
+
+:root:is(.amber, .modern, .mono) [data-slot="dialog-content"][data-emergency] {
+  --signal: #ff705a;
+  border: 1px solid var(--signal);
+  border-top-width: 4px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 0 0 6px #080506, 0 12px 50px 28px #000b;
+  & [data-slot="dialog-title"] {
+    color: var(--popover-foreground);
+    text-shadow: none;
+    font-size: 1.2rem;
+    line-height: 1.35;
+  }
+  & [data-slot="dialog-description"] {
+    color: var(--popover-foreground);
+    font: 450 .9375rem/1.55 var(--body, "Inter Variable", sans-serif);
+    margin-top: .4rem;
+  }
+  & [data-slot="dialog-footer"] [data-variant="destructive"] {
+    background: var(--signal);
+    color: #110807;
+    font-weight: 700;
+    &:hover { background: color-mix(in srgb, var(--signal) 80%, white); }
+  }
+  & [data-slot="dialog-footer"] button { font-size: .875rem; }
+}
+:root.mono [data-slot="dialog-content"][data-emergency] { --signal: #eee; }
+:root.modern [data-slot="dialog-content"][data-emergency] { --signal: var(--warning); }
+@media (prefers-reduced-motion: reduce) {
+  .emergency-field use { animation: none; opacity: 1; }
+}
+@media (forced-colors: active) {
+  .emergency-field { display: none; }
+}

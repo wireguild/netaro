@@ -1,0 +1,50 @@
+name: Linux checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: go.sum
+      - run: node --test tests/*_test.cjs
+      - name: Build and test the React console with its pinned runtime
+        run: |
+          # The manager image reuses these frontend layers from the build cache.
+          docker build -f build/Dockerfile --target frontend -t netaro-frontend:ci .
+          frontend_container=$(docker create netaro-frontend:ci)
+          trap 'docker rm "$frontend_container" >/dev/null' EXIT
+          console_dir=internal/web/ui/static/console
+          mkdir -p "$console_dir"
+          docker cp "$frontend_container:/src/internal/web/ui/static/console/." "$console_dir/"
+          test -s "$console_dir/index.html"
+          docker run --rm --network none \
+            --volume "$PWD/tests:/src/tests:ro" \
+            --volume "$PWD/internal/web/ui/static:/src/internal/web/ui/static:ro" \
+            netaro-frontend:ci pnpm test
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: bash tests/install_test.sh && bash build/awg/start_test.sh
+      - run: make compose-check
+      - run: make docker
+      - run: bash tests/http3_test.sh netaro:ci
+      - run: bash tests/external_restart_test.sh netaro:ci
+      - run: make docker-awg
+      - name: Test host reboot and Docker live-restore in a VM
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf cloud-image-utils
+          bash tests/host_restart_test.sh netaro:ci netaro-awg:ci

@@ -1,0 +1,55 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Netaro monitoring API",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/monitoring/nodes": {
+      "get": {
+        "summary": "Read node health and monthly traffic totals",
+        "description": "Requires a monitoring token with the nodes:read scope. Absent traffic totals indicate unreported data for the current UTC month.",
+        "security": [{"MonitoringToken": []}],
+        "responses": {
+          "200": {
+            "description": "Current master roster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["nodes", "fenced", "month"],
+                  "properties": {
+                    "nodes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["id", "name", "online", "seen"],
+                        "properties": {
+                          "id": {"type": "string"},
+                          "name": {"type": "string"},
+                          "online": {"type": "boolean"},
+                          "seen": {"type": "boolean"},
+                          "conflict": {"type": "boolean"},
+                          "month_bytes": {"type": "number", "minimum": 0}
+                        }
+                      }
+                    },
+                    "fenced": {"type": "boolean"},
+                    "month": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$"}
+                  }
+                }
+              }
+            }
+          },
+          "401": {"description": "Missing, expired, revoked or invalid token"},
+          "500": {"description": "Monitoring data unavailable"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "MonitoringToken": {"type": "http", "scheme": "bearer"}
+    }
+  }
+}
