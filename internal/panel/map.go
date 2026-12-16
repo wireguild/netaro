@@ -98,7 +98,7 @@ func (p *Panel) readMapObservation(ctx context.Context, measurements bool) netwo
 	configured := data.Rows(revision.Field("upstreams"))
 	setting := func(name string) any { return revision.Field(keySettings, name) }
 	shape := &networkmap.RouterShape{
-		Name: data.String(setting(keyPanelName)), Interface: n.target.Interface,
+		Version: Version, Name: data.String(setting(keyPanelName)), Interface: n.target.Interface,
 		RxMbps: data.Number(setting(keyLinkRxMbps)), TxMbps: data.Number(setting(keyLinkTxMbps)),
 		Clients: len(n.clientAddresses), Direct: n.plan.HasConfiguredDirectInternet(n.config.Peers),
 		Exits: make([]networkmap.Exit, 0, len(configured)),
@@ -122,6 +122,11 @@ func (p *Panel) readMapObservation(ctx context.Context, measurements bool) netwo
 	}
 
 	slices.SortFunc(shape.Exits, func(a, b networkmap.Exit) int { return strings.Compare(a.ID, b.ID) })
+
+	if status := p.updateStatus(); status["available"] == true {
+		shape.AvailableVersion = data.String(status["latest"])
+		shape.ReleaseURL = data.String(status["release_url"])
+	}
 
 	if !measurements {
 		return networkmap.Observation{Shape: shape, Stats: stats}

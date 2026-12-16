@@ -121,10 +121,10 @@ check_installer_archive() {
 
 # Use checksummed releases on the default branch and source archives for explicit branches.
 fetch_code() {
-  local tmp url sum_url ok=0 code sum assets api_url api_sum_url module root files urls=()
+  local arch tmp url sum_url ok=0 code sum assets api_url api_sum_url module root files urls=()
   local accept="Accept: application/octet-stream"
   tmp="$(mktemp -d)" || return 1
-  if [ -z "${AWGR_SRC_URL:-}" ] && [ "$BRANCH" = master ]; then
+  if [ -z "${AWGR_SRC_URL:-}" ] && [ "$BRANCH" = master ] && [ "${AWGR_CHANNEL:-stable}" = stable ]; then
     url="https://github.com/$REPO/releases/latest/download/netaro.tar.gz"
     sum_url="$url.sha256"
     code=$(curl -sSL --retry 3 --max-time 300 -w '%{http_code}' -o "$tmp/src.tgz" "$url" 2>/dev/null) || true
@@ -150,7 +150,7 @@ fetch_code() {
         rm -rf "$tmp"; echo "The release archive failed its checksum check. Try again later." >&2; return 1
       fi
       ok=1
-    elif [ "$code" != 404 ]; then
+    else
       rm -rf "$tmp"; echo "Could not download the latest release (HTTP ${code:-000}). Try again later." >&2; return 1
     fi
   fi
@@ -182,6 +182,13 @@ fetch_code() {
   root="${module%/go.mod}"
   if ! check_installer_archive "$root" "$files"; then
     rm -rf "$tmp"; echo "The Netaro release archive is incomplete." >&2; return 1
+  fi
+  if [[ ${AWGR_CHANNEL:-} == stable ]]; then
+    for arch in amd64 arm64; do
+      if ! grep -Fxq "$root/build/release-bin/netaro-linux-$arch" <<<"$files"; then
+        rm -rf "$tmp"; echo "Stable requires prebuilt Linux binaries." >&2; return 1
+      fi
+    done
   fi
   # Older rollback archives may use awg-server/data.
   mkdir -p "$1" &&
@@ -318,6 +325,7 @@ lock_installer() {
   _here=
   if [ -n "$_src" ] && [ -f "$_src" ]; then _here="$(cd "$(dirname "$_src")" && pwd)"; fi
   _target="${_here:-$INSTALL_DIR}"
+  _repo=
   if [ -r "$_target/netaro.conf" ]; then
     _repo="$(CONFIG_FILE="$_target/netaro.conf" config_get AWGR_REPO)" || exit 1
     _branch="$(CONFIG_FILE="$_target/netaro.conf" config_get AWGR_BRANCH)" || exit 1
@@ -325,7 +333,15 @@ lock_installer() {
     BRANCH="${BRANCH:-$_branch}"
   fi
   if [ -z "$REPO${AWGR_SRC_URL:-}" ] && [ -z "$_src" ]; then REPO=wireguild/netaro; fi
+  if [ -z "$REPO" ] && [[ ${AWGR_SRC_URL:-} =~ ^https://github.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/releases/download/[^/]+/netaro\.tar\.gz$ ]]; then
+    REPO="${BASH_REMATCH[1]}"
+  fi
   BRANCH="${BRANCH:-master}"
+  case ${AWGR_CHANNEL:-} in
+    stable|unstable) BRANCH=master ;;
+    "") if [[ $BRANCH == master && -z ${AWGR_SRC_URL:-} && -n $REPO ]]; then export AWGR_CHANNEL=stable; fi ;;
+    *) fail 'AWGR_CHANNEL must be stable or unstable.' ;;
+  esac
   if [ -n "$REPO" ]; then valid_repo "$REPO" || fail 'AWGR_REPO must be a GitHub owner/repository.'; fi
 
   if [ "$action" = --update ] && [ ! -f "$_target/data/cluster/cluster.sqlite" ]; then
@@ -349,6 +365,12 @@ lock_installer() {
   fi
   if [ "$action" = --install-kernel ]; then
     exec bash "$_target/installer/kernel.sh"
+  fi
+  # Only seed a missing source. An explicit configuration takes precedence
+  # over the download location of a one-off update.
+  export NETARO_SEED_REPO="" NETARO_SEED_BRANCH="$BRANCH"
+  if [[ -z $_repo && -n $REPO ]]; then
+    export NETARO_SEED_REPO="$REPO"
   fi
   exec bash "$_target/installer/cluster.sh" "$action"
 }

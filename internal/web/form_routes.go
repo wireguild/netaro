@@ -32,6 +32,7 @@ const (
 	BackupExportsResource          = "system/backup/exports"
 	BackupDecryptionsResource      = "system/backup/decryptions"
 	UpdateStatusResource           = "system/updates/status"
+	UpdateChannelResource          = "system/updates/channel"
 	UpdateChecksResource           = "system/updates/checks"
 	TelegramNotificationsResource  = "system/notifications/telegram"
 	TelegramTestsResource          = "system/notifications/telegram/tests"
@@ -214,6 +215,8 @@ func formResource(path string) (FormResource, bool) {
 		return FormResource{Methods: http.MethodPost, LegacyAction: "backup/decrypt", Transient: true, Fields: "data password"}, true
 	case UpdateStatusResource:
 		return FormResource{Methods: http.MethodGet, LegacyAction: "update/status"}, true
+	case UpdateChannelResource:
+		return FormResource{Methods: http.MethodPut, LegacyAction: "update/channel", Fields: "channel interval_hours:numberOrText"}, true
 	case UpdateChecksResource:
 		return FormResource{Methods: http.MethodPost, LegacyAction: "update/check", Transient: true}, true
 	case TelegramNotificationsResource:

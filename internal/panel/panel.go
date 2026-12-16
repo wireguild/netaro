@@ -73,6 +73,7 @@ type Panel struct {
 	feeds                  routelist.FeedCache
 	engineMu               sync.Mutex
 	updateMu               sync.Mutex
+	nextUpdateLookup       time.Time // guarded by updateMu
 	updateRunMu            sync.Mutex
 	eventMu                sync.Mutex
 	journal                *operations.Journal

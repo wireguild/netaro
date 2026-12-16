@@ -122,16 +122,21 @@ func TestKernelInstallationReceiptFollowsInstallerAfterManagerRestart(t *testing
 }
 
 func TestRunUpdateStartsOnlyOneJob(t *testing.T) {
-	t.Run("branch", func(t *testing.T) { checkUpdateJob(t, "") })
-	t.Run("pinned", func(t *testing.T) { checkUpdateJob(t, "https://github.com/fixture/netaro/releases/tag/v999.0.0") })
+	t.Run("branch", func(t *testing.T) { checkUpdateJob(t, "unstable", "0123456789abcdef0123456789abcdef01234567") })
+	t.Run("implicit release", func(t *testing.T) { checkUpdateJob(t, "stable", "") })
+	t.Run("pinned", func(t *testing.T) {
+		checkUpdateJob(t, "stable", "https://github.com/fixture/netaro/releases/tag/v999.0.0")
+	})
 }
 
-func TestUpdateCheckUsesSourceWhenThereIsNoRelease(t *testing.T) {
+func TestUnstableUpdateChecksMasterDirectly(t *testing.T) {
 	p, err := Open(Config{DataDir: t.TempDir(), Password: "native-demo", Repository: "fixture/netaro"})
 	if err != nil {
 		t.Fatalf("open panel: %v", err)
 	}
-	const release = "https://api.github.com/repos/fixture/netaro/releases/latest"
+	if _, err := p.setUpdateChannel("unstable"); err != nil {
+		t.Fatal(err)
+	}
 	const revision = "0123456789abcdef0123456789abcdef01234567"
 	const source = "https://api.github.com/repos/fixture/netaro/commits/master"
 	var requests []string
@@ -145,23 +150,34 @@ func TestUpdateCheckUsesSourceWhenThereIsNoRelease(t *testing.T) {
 			return nil, errors.New("test service unavailable")
 		}
 		switch req.URL.String() {
-		case release:
-			return testHTTPResponse(http.StatusNotFound, ""), nil
 		case source:
 			return testHTTPResponse(http.StatusOK, revision), nil
 		default:
 			return nil, fmt.Errorf("unexpected update endpoint: %s", req.URL)
 		}
 	})
-	for i := 1; i <= 2; i++ {
-		requests = nil
-		if got := p.checkUpdate(t.Context()); got["latest"] != revision || got["available"] != true || got["error"] != nil {
-			t.Fatalf("update check %d = %v, want branch update available", i, got)
+	results := make(chan data.Object, 10)
+	for range cap(results) {
+		go func() { results <- p.checkUpdate(t.Context()) }()
+	}
+	cached := 0
+	for range cap(results) {
+		got := <-results
+		if got["latest"] != revision || got["available"] != true || got["error"] != nil {
+			t.Errorf("unexpected update status %v", got)
 		}
-		if want := []string{"GET " + release, "GET " + source}; !slices.Equal(requests, want) {
-			t.Errorf("update check %d requests = %q, want %q", i, requests, want)
+		if data.Number(got["retry_after"]) > 0 {
+			cached++
 		}
 	}
+	if cached != 9 || !slices.Equal(requests, []string{"GET " + source}) {
+		t.Fatalf("cached %d requests %v", cached, requests)
+	}
+	p.nextUpdateLookup = time.Time{} // Simulate restart with only the saved check.
+	if got := p.checkUpdate(t.Context()); data.Number(got["retry_after"]) <= 0 || len(requests) != 1 {
+		t.Fatalf("lost cooldown after restart: %v", got)
+	}
+	p.nextUpdateLookup = time.Now().Add(-time.Second)
 	if events, _, _ := p.eventView(true); len(events) != 1 || events[0]["msg"] != "Netaro "+revision+" is available." {
 		t.Errorf("update announcements = %v, want one announcement for the revision", events)
 	}
@@ -169,17 +185,21 @@ func TestUpdateCheckUsesSourceWhenThereIsNoRelease(t *testing.T) {
 	if got := p.checkUpdate(t.Context()); got["latest"] != revision || got["available"] != true || got["error"] == nil {
 		t.Errorf("update check after service failure = %v, want cached update and an error", got)
 	}
-	next := p.config()
-	next.Branch = "stable"
-	p.activeConfig.Store(&next)
+	if _, err := p.setUpdateChannel("stable"); err != nil {
+		t.Fatal(err)
+	}
 	if got := p.updateStatus(); got["latest"] != nil || got["available"] != false {
 		t.Errorf("status after changing the branch = %v, want no cached update", got)
 	}
+	if got := p.checkUpdate(t.Context()); got["latest"] != nil || data.Number(got["retry_after"]) <= 0 || len(requests) != 2 {
+		t.Fatalf("channel change bypassed cooldown: %v %v", got, requests)
+	}
+	p.nextUpdateLookup = time.Now().Add(-time.Second)
 	if got := p.checkUpdate(t.Context()); got["latest"] != nil || got["available"] != false || got["error"] == nil {
 		t.Errorf("offline check for the new branch = %v, want only an error", got)
 	}
-	nextRepo := next
-	nextRepo.Repository = ""
+	nextRepo := p.config()
+	nextRepo.Repository = "invalid"
 	p.activeConfig.Store(&nextRepo)
 	if got := p.updateStatus(); got["latest"] != nil || got["available"] != false || got["error"] != nil {
 		t.Errorf("status with repository unset = %v, want no update or lookup error", got)
@@ -251,12 +271,9 @@ func TestKernelJobChangesDuringLogRead(t *testing.T) {
 	}
 }
 
-func checkUpdateJob(t *testing.T, release string) {
+func checkUpdateJob(t *testing.T, channel, release string) {
+	const branch = "master"
 	t.Helper()
-	branch := "stable"
-	if release != "" {
-		branch = "master"
-	}
 	dir, err := os.MkdirTemp("", "netaro-update-")
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +315,15 @@ func checkUpdateJob(t *testing.T, release string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := datafile.Write(filepath.Join(runtimeDir, update.CheckFile), data.Object{"latest": "999.0.0", "repository": "fixture/netaro", "branch": branch, "release_tag": "v999.0.0"}); err != nil {
+	if _, err := p.setUpdateChannel(channel); err != nil {
+		t.Fatal(err)
+	}
+	check := data.Object{"latest": "999.0.0", "repository": "fixture/netaro", "branch": branch, "channel": channel, "release_tag": "v999.0.0"}
+	if channel == "unstable" {
+		check["latest"] = release
+		delete(check, "release_tag")
+	}
+	if err := datafile.Write(filepath.Join(runtimeDir, update.CheckFile), check); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.store.Update(func(st data.Object) error {
@@ -357,13 +382,26 @@ printf '%s\n' "${@: -5}" >"$NETARO_TEST_UPDATE_JOB/source"
 	if got := requests.Load(); got != 1 {
 		t.Errorf("Docker lookups = %d, want one for the accepted update", got)
 	}
-	if release != "" {
-		args, err := os.ReadFile(filepath.Join(dir, "job", "args"))
-		if err != nil || !slices.Contains(strings.Split(string(args), "\n"), "--setenv=AWGR_SRC_URL=https://github.com/fixture/netaro/releases/download/v999.0.0/netaro.tar.gz") {
-			t.Fatalf("installer arguments missing pinned release: args=%q, read error=%v", args, err)
-		}
+	wantArchive := "https://github.com/fixture/netaro/releases/download/v999.0.0/netaro.tar.gz"
+	if channel == "unstable" {
+		wantArchive = "https://codeload.github.com/fixture/netaro/tar.gz/" + release
+	}
+	args, err := os.ReadFile(filepath.Join(dir, "job", "args"))
+	if err != nil || !slices.Contains(strings.Split(string(args), "\n"), "--setenv=AWGR_SRC_URL="+wantArchive) {
+		t.Fatalf("installer arguments missing pinned archive: args=%q, read error=%v", args, err)
 	}
 	if source, err := os.ReadFile(filepath.Join(dir, "job", "source")); err != nil || string(source) != "/opt/netaro\n/srv/netaro/data/runtime/update.log\nfixture/netaro\n"+branch+"\n127.0.0.1\n" {
 		t.Errorf("installer source = %q, err=%v", source, err)
+	}
+}
+
+func TestAutomaticUpdateDelay(t *testing.T) {
+	status := data.Object{"interval_hours": 24, "checked": 100}
+	if updateDelay(status, 100+3600) != 23*time.Hour || updateDelay(status, 100+86400) != 0 {
+		t.Fatal("incorrect daily schedule")
+	}
+	status["interval_hours"] = 48
+	if updateDelay(status, 100+86400) != 24*time.Hour {
+		t.Fatal("interval change ignored")
 	}
 }

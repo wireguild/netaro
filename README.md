@@ -36,6 +36,12 @@ Open the HTTPS URL printed by the installer once the certificate is ready. Selec
 
 ## Maintenance
 
+The GitHub installer saves the update source in `netaro.conf`. Choose **Gateway settings → Maintenance → Update channel** for each gateway. **Stable** (default) checks published GitHub releases only and uses the bundled Linux binary for the gateway architecture. **Unstable** checks the latest commit on `master` and builds that exact revision on the server. Switching channels does not install an update. Select **Check for updates** and confirm the version. Staged updates require Stable on each gateway.
+
+Automatic checks run every 24 hours by default. Choose a longer interval in whole hours in the same dialog. Manual checks restart the interval. For one minute after a check, all administrators on that gateway receive the cached result for the selected channel and a retry delay. Switching channels does not bypass this limit. The console links to available releases and lists differing gateway versions. For a mixed fleet, check any unreported versions first, select Stable on all gateways, then use staged updates and verify connectivity at each step.
+
+Saving a channel with an empty `AWGR_REPO` selects `wireguild/netaro`. A configured repository takes precedence. The panel stores its channel in gateway settings. For manual GitHub installs, set `AWGR_CHANNEL=stable` or `AWGR_CHANNEL=unstable` explicitly. Older panels without a channel selector can upgrade once using the latest GitHub installer with `--update`.
+
 From the installation directory, run `sudo bash install.sh` with `--info` to check status, `--restart` to restart services or `--update` to update them. Back up `netaro.conf` and `data/` before updating. The `--uninstall` option removes services and keeps the data.
 
 ```sh

@@ -16,6 +16,8 @@ cluster_compose() {
   fi
   if [[ $1 == build && -f $context/build/release-bin/netaro-linux-amd64 && -f $context/build/release-bin/netaro-linux-arm64 ]]; then
     binary_stage=release-binary
+  elif [[ $1 == build && ${AWGR_CHANNEL:-} == stable && ${NETARO_STAGED_UPDATE:-} == 1 ]]; then
+    fail 'Stable requires prebuilt Linux binaries.'
   fi
   NETARO_VERSION="$version" NETARO_BUILD_CONTEXT="$context" NETARO_BINARY_STAGE="$binary_stage" docker compose -f build/compose.yml --project-directory . --profile master --profile vpn "$@"
 }
@@ -50,6 +52,20 @@ case "${1:-router}" in
   --promote) role=master; transition=promote ;;
   --demote) role=slave; transition=demote ;;
 esac
+# Remember the download source when provisioning a gateway or upgrading an
+# older release whose configuration still has an empty repository.
+save_update_source() (
+  local repo=${NETARO_SEED_REPO:-} branch=${NETARO_SEED_BRANCH:-master} stage
+  [[ -f netaro.conf && -n $repo ]] || return 0
+  [[ $branch =~ ^[a-zA-Z0-9._/+-]+$ ]] || fail 'Invalid GitHub update branch.'
+  stage=$(mktemp ./netaro.conf.XXXXXXXX)
+  trap 'rm -f -- "$stage"' EXIT
+  cp -p netaro.conf "$stage"
+  sed -E '/^[[:space:]]*AWGR_(REPO|BRANCH)[[:space:]]*=/d' netaro.conf >"$stage"
+  printf '\nAWGR_REPO=%s\nAWGR_BRANCH=%s\n' "$repo" "$branch" >>"$stage"
+  mv -f -- "$stage" netaro.conf
+)
+
 cluster_services() {
   case "$1" in
     master) services=(master) ;;
@@ -305,6 +321,7 @@ case "$role" in
             fi
           fi
           start_managed_vpn
+          save_update_source
           cluster_compose up -d --no-build vpn
           if [[ $installed_role == master ]]; then
             cluster_compose up -d --no-build master
@@ -604,6 +621,7 @@ if [[ $role == router || $role == slave ]]; then
     elif [[ ! -f netaro.conf ]]; then
       install -m 0600 netaro.conf.example netaro.conf
     fi
+    save_update_source
     if vpn_label=$(vpn_container_label) && [[ $vpn_label != true ]]; then
       fail 'Stop and rename the existing amnezia-awg2 container, then pass its configuration with NETARO_AWG_IMPORT_FILE.'
     fi

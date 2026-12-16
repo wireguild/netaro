@@ -5,14 +5,17 @@ import "slices"
 
 // RouterShape describes the structural fields of a router on the map.
 type RouterShape struct {
-	Name      string  `json:"name,omitempty"`
-	Address   string  `json:"address,omitempty"`
-	Interface string  `json:"interface,omitempty"`
-	RxMbps    float64 `json:"rxMbps,omitempty"`
-	TxMbps    float64 `json:"txMbps,omitempty"`
-	Clients   int     `json:"clientCount"`
-	Direct    bool    `json:"direct"`
-	Exits     []Exit  `json:"exits"`
+	Version          string  `json:"version,omitempty"`
+	AvailableVersion string  `json:"availableVersion,omitempty"`
+	ReleaseURL       string  `json:"releaseUrl,omitempty"`
+	Name             string  `json:"name,omitempty"`
+	Address          string  `json:"address,omitempty"`
+	Interface        string  `json:"interface,omitempty"`
+	RxMbps           float64 `json:"rxMbps,omitempty"`
+	TxMbps           float64 `json:"txMbps,omitempty"`
+	Clients          int     `json:"clientCount"`
+	Direct           bool    `json:"direct"`
+	Exits            []Exit  `json:"exits"`
 }
 
 // Exit represents an exit on the network map.
@@ -72,7 +75,7 @@ func SameShape(a, b *RouterShape) bool {
 		return a == b
 	}
 
-	return a.Name == b.Name && a.Address == b.Address && a.Interface == b.Interface &&
+	return a.Version == b.Version && a.AvailableVersion == b.AvailableVersion && a.ReleaseURL == b.ReleaseURL && a.Name == b.Name && a.Address == b.Address && a.Interface == b.Interface &&
 		a.RxMbps == b.RxMbps && a.TxMbps == b.TxMbps && a.Clients == b.Clients &&
 		a.Direct == b.Direct && slices.Equal(a.Exits, b.Exits)
 }

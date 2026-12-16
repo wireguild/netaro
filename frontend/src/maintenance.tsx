@@ -573,10 +573,7 @@ function UpdateStatus({
   )
 }
 
-function checkUpdates(
-  tools: PageTools,
-  submit: (previousStarted?: number) => () => Promise<void>
-) {
+function checkUpdates(tools: PageTools, submit: PrepareMaintenance) {
   return asyncAction(async () => {
     const job = await request(updateStatusPath, tools.base)
     if (job.state === "running") {
@@ -592,7 +589,9 @@ function checkUpdates(
     const status = await request("system/updates/checks", tools.base, {
       method: "POST",
     })
-    const available = status.available === true || status.newer === true
+    const release = str(status.release_url) || str(status.revision)
+    const available =
+      !status.error && (status.available === true || status.newer === true)
     tools.show({
       title: tr("Обновления Netaro"),
       description: available
@@ -616,19 +615,38 @@ function checkUpdates(
               ],
             ]}
           />
+          {num(status.retry_after) !== undefined && (
+            <p className="text-sm text-muted-foreground">
+              {tr(
+                "Повторная проверка через {0} с.",
+                String(status.retry_after)
+              )}
+            </p>
+          )}
           {str(status.error) && <Notice error={str(status.error)} />}
           {status.configured === false && (
             <Notice
-              error={tr(
-                "Укажите репозиторий GitHub в AWGR_REPO на шлюзе, чтобы проверять обновления."
-              )}
+              error={
+                status.channel
+                  ? tr(
+                      "Выберите и сохраните канал обновлений в настройках шлюза."
+                    )
+                  : tr(
+                      "Укажите репозиторий GitHub в AWGR_REPO на шлюзе, чтобы проверять обновления."
+                    )
+              }
             />
           )}
           <OperationLog log={job.log} />
         </>
       ),
       action: tr("Установить обновление"),
-      submit: available ? submit(num(job.started) ?? 0) : undefined,
+      submit: available
+        ? submit(
+            num(job.started) ?? 0,
+            release ? () => ({ release }) : undefined
+          )
+        : undefined,
     })
   })
 }
@@ -651,6 +669,7 @@ type MaintenanceIntent = OperationRequest & {
   state?: string
   previousStarted?: number
   payloadHash?: string
+  release?: string
 }
 
 const retryWindow = 23 * 60 * 60 * 1000
@@ -674,6 +693,7 @@ function loadMaintenanceIntent(
       state: str(saved.state),
       previousStarted: num(saved.previousStarted),
       payloadHash: str(saved.payloadHash),
+      release: str(saved.release),
     }
   } catch {
     return
@@ -959,6 +979,7 @@ function useMaintenanceCommand(
           created: Date.now(),
           previousStarted,
           payloadHash,
+          release: kind === "system/updates" ? str(body?.release) : undefined,
         }
       }
       await send(attempt, body)
@@ -1091,7 +1112,7 @@ export function MaintenanceActions({
   function retry() {
     if (!intent) return
     setRetrying(true)
-    void send(intent)
+    void send(intent, intent.release ? { release: intent.release } : undefined)
       .catch((error) => toast.error(message(error)))
       .finally(() => setRetrying(false))
   }

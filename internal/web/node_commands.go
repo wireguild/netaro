@@ -40,6 +40,7 @@ var nodeCommandRoutes = map[string]string{ //nolint:gochecknoglobals // Static t
 	"system.update":           UpdateResource,
 	"tls.renew":               TLSRenewalResource,
 	"telegram.configure":      TelegramNotificationsResource,
+	"update.channel":          UpdateChannelResource,
 	"telegram.backup":         TelegramBackupsResource,
 }
 

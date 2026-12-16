@@ -703,6 +703,21 @@ function Workspace({ signOut }: { signOut: () => void }) {
   })
   const topology = useTopology(panelBase, revision)
   const routers = topologyRouters(topology.data)
+  const versions = routers.map((row) => {
+    const shape = object(row.shape)
+    return {
+      name: str(row.name) || str(row.id),
+      current: str(shape.version).replace(/^v(?=\d)/, ""),
+      latest: str(shape.availableVersion),
+      url: str(shape.releaseUrl),
+    }
+  })
+  const mixedVersions =
+    routers.length > 1 &&
+    new Set(versions.map((row) => row.current).filter(Boolean)).size > 1
+  const incompleteVersions =
+    routers.length > 1 && versions.some((row) => !row.current)
+
   const gateway = routers.find((router) => router.id === node) ?? routers[0]
   const gatewayId = str(gateway?.id)
   const nodeBase = clusterMode
@@ -968,6 +983,55 @@ function Workspace({ signOut }: { signOut: () => void }) {
           tabIndex={-1}
           aria-labelledby="page-title"
         >
+          {versions
+            .filter((row) => row.latest)
+            .map(({ name, latest, url }, index) => (
+              <div
+                key={index}
+                role="status"
+                className="mb-3 rounded-lg border bg-muted/50 px-4 py-3 text-sm break-words"
+              >
+                {routers.length > 1 && <strong>{name} · </strong>}
+                {tr("Доступна версия Netaro {0}", latest)}{" "}
+                {/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/tag\/[\w.-]+$/.test(
+                  url
+                ) && (
+                  <a
+                    className="font-medium underline underline-offset-4"
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {tr("Открыть релиз")}
+                  </a>
+                )}
+              </div>
+            ))}
+          {(mixedVersions || incompleteVersions) && (
+            <div
+              role="status"
+              className="mb-3 rounded-lg border border-amber-500/50 bg-amber-500/5 px-4 py-3 text-sm break-words"
+            >
+              <strong>
+                {mixedVersions
+                  ? tr("Версии шлюзов различаются")
+                  : tr("Не все шлюзы сообщили версию")}
+              </strong>
+              <p>
+                {versions
+                  .map((row) => row.name + " · " + (row.current || "—"))
+                  .join(", ")}
+              </p>
+              {mixedVersions && (
+                <p>
+                  {tr(
+                    "Выберите Stable на всех шлюзах. В разделе «Обслуживание» обновляйте их поэтапно до одного релиза, проверяя связь после каждого шага."
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+
           <div
             className={
               objectPage

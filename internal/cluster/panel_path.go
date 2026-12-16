@@ -69,7 +69,7 @@ func (m *Master) nodeBase(id string) string {
 func randomPanelPath() string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 
-	const length = 12
+	const length = 15
 	// Discard the incomplete final group of byte values to keep the alphabet uniform.
 	const limit = 256 / len(alphabet) * len(alphabet)
 

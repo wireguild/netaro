@@ -1382,6 +1382,60 @@ export const adminMessages = {
     "Could not confirm the connection to the console.",
     "无法确认是否已连接到控制台。",
   ],
+  "Интервал автопроверки, ч": [
+    "Automatic check interval, hours",
+    "自动检查间隔（小时）",
+  ],
+  "Минимум 24 часа. Ручная проверка — раз в минуту на шлюз.": [
+    "Minimum 24 hours. Manual checks are limited to once per minute per gateway.",
+    "至少 24 小时。每个网关每分钟可手动检查一次。",
+  ],
+  "Повторная проверка через {0} с.": [
+    "Check again in {0} s.",
+    "{0} 秒后可再次检查。",
+  ],
+  "Проверка каждые {0} ч": ["Check every {0} h", "每 {0} 小时检查一次"],
+  "Доступна версия Netaro {0}": [
+    "Netaro {0} is available",
+    "Netaro {0} 已可用",
+  ],
+  "Открыть релиз": ["View release", "查看版本"],
+  "Версии шлюзов различаются": ["Gateway versions differ", "网关版本不一致"],
+  "Не все шлюзы сообщили версию": [
+    "Some gateway versions are unknown",
+    "部分网关版本未知",
+  ],
+  "Выберите Stable на всех шлюзах. В разделе «Обслуживание» обновляйте их поэтапно до одного релиза, проверяя связь после каждого шага.":
+    [
+      "Select Stable on all gateways. In Maintenance, use staged updates to reach the same release, checking connectivity after each step.",
+      "请在所有网关上选择 Stable。在维护中分阶段升级至同一版本，每次升级后检查连接。",
+    ],
+  "На шлюзе «{0}» уже установлена версия {1}.": [
+    "Gateway “{0}” already runs version {1}.",
+    "网关“{0}”已安装版本 {1}。",
+  ],
+  "Канал обновлений": ["Update channel", "更新渠道"],
+  "Stable · готовые бинарники из релизов GitHub": [
+    "Stable · prebuilt binaries from GitHub releases",
+    "Stable · GitHub 正式发布的预编译程序",
+  ],
+  "Unstable · сборка из master на сервере": [
+    "Unstable · build master on the server",
+    "Unstable · 在服务器上编译 master 分支",
+  ],
+  "После смены канала нажмите «Проверить обновления». Установку нужно подтвердить отдельно.":
+    [
+      "After switching channels, select Check for updates. Installation requires separate confirmation.",
+      "切换渠道后，请点击「检查更新」。安装需要单独确认。",
+    ],
+  "При сохранении подключится репозиторий wireguild/netaro.": [
+    "Saving connects this gateway to wireguild/netaro.",
+    "保存后将连接到 wireguild/netaro 仓库。",
+  ],
+  "Выберите и сохраните канал обновлений в настройках шлюза.": [
+    "Select and save an update channel in gateway settings.",
+    "请在网关设置中选择并保存更新渠道。",
+  ],
   "Проверить обновления": ["Check for updates", "检查更新"],
   "Восстановить из файла": ["Restore from file", "从文件恢复"],
   Перезапустить: ["Restart", "重启"],

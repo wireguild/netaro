@@ -25,6 +25,8 @@ import (
 // Release source defaults and update state files.
 const (
 	DefaultBranch = "master"
+	Stable        = "stable"
+	Unstable      = "unstable"
 	CheckFile     = "update-check.json"
 	JobFile       = "update.json"
 	jobResultFile = "update-job-result"
@@ -33,7 +35,7 @@ const (
 
 // Source identifies the repository to check for releases.
 type Source struct {
-	Repository, Branch string
+	Repository, Branch, Channel string
 }
 
 // Result describes the outcome of a release check.
@@ -47,7 +49,7 @@ func (source Source) StatusStored(storage store.Runtime, current string) data.Ob
 	status, _ := storage.Object(CheckFile)
 
 	configured := ValidRepository(source.Repository)
-	if !configured || status["repository"] != source.Repository || status["branch"] != source.Branch {
+	if !configured || status["repository"] != source.Repository || status["branch"] != source.Branch || status["channel"] != source.Channel {
 		status = data.Object{}
 	}
 
@@ -55,26 +57,32 @@ func (source Source) StatusStored(storage store.Runtime, current string) data.Ob
 	delete(status, "branch")
 	status["current"] = current
 	status["configured"] = configured
+	status["channel"] = source.Channel
 	latest := data.String(status["latest"])
 	tag := data.String(status["release_tag"])
 	delete(status, "release_tag")
 	delete(status, "release_url")
+	delete(status, "revision")
 
-	if validReleaseVersion(latest) && (tag == latest || tag == "v"+latest) {
+	if source.Channel == Stable && validReleaseVersion(latest) && (tag == latest || tag == "v"+latest) {
 		status["release_url"] = "https://github.com/" + source.Repository + "/releases/tag/" + tag
 	}
 
-	status["available"] = available(latest, current)
+	if source.Channel == Unstable && validCommit(latest) {
+		status["revision"] = latest
+	}
+
+	status["available"] = (status["release_url"] != nil || status["revision"] != nil) && available(latest, current)
 
 	return status
 }
 
 // Lookup checks the configured repository for a release.
 func (source Source) Lookup(ctx context.Context, client *http.Client) Result {
-	get := func(address, accept string, limit int64) ([]byte, int, error) {
+	get := func(address, accept string, limit int64) ([]byte, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 
 		req.Header.Set("Cache-Control", "no-cache")
@@ -82,68 +90,68 @@ func (source Source) Lookup(ctx context.Context, client *http.Client) Result {
 
 		res, err := client.Do(req)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		defer func() { cleanup.ReportClose(res.Body, res.Body.Close()) }()
 
 		if res.StatusCode != http.StatusOK {
-			return nil, res.StatusCode, fmt.Errorf("update lookup: HTTP %d", res.StatusCode)
+			return nil, fmt.Errorf("update lookup: HTTP %d", res.StatusCode)
 		}
 
-		raw, err := io.ReadAll(io.LimitReader(res.Body, limit))
-
-		return raw, res.StatusCode, err
+		return io.ReadAll(io.LimitReader(res.Body, limit))
 	}
 
-	if source.Branch == DefaultBranch {
+	if source.Channel != Unstable {
 		const maxReleaseBytes = 1 << 20
 
 		address := "https://api.github.com/repos/" + source.Repository + "/releases/latest"
 
-		raw, status, err := get(address, "application/vnd.github+json", maxReleaseBytes+1)
-		if status != http.StatusNotFound {
-			if err != nil {
-				return Result{err: err}
-			}
-
-			if len(raw) > maxReleaseBytes {
-				return Result{err: errors.New("metadata for the Netaro release exceeds size limit")}
-			}
-
-			doc, err := data.Decode(bytes.NewReader(raw))
-			if err != nil {
-				return Result{err: fmt.Errorf("read Netaro release metadata: %w", err)}
-			}
-
-			tag := data.String(doc["tag_name"])
-
-			version := strings.TrimPrefix(tag, "v")
-			if !validReleaseVersion(version) {
-				return Result{err: errors.New("invalid Netaro release version")}
-			}
-
-			var archive, checksum bool
-
-			for _, asset := range data.Rows(doc["assets"]) {
-				switch data.String(asset["name"]) {
-				case "netaro.tar.gz":
-					archive = true
-				case "netaro.tar.gz.sha256":
-					checksum = true
-				}
-			}
-
-			if !archive || !checksum {
-				return Result{err: errors.New("expected netaro.tar.gz and netaro.tar.gz.sha256 in the Netaro release")}
-			}
-
-			return Result{latest: version, releaseTag: tag}
+		raw, err := get(address, "application/vnd.github+json", maxReleaseBytes+1)
+		if err != nil {
+			return Result{err: err}
 		}
+
+		if len(raw) > maxReleaseBytes {
+			return Result{err: errors.New("metadata for the Netaro release exceeds size limit")}
+		}
+
+		doc, err := data.Decode(bytes.NewReader(raw))
+		if err != nil {
+			return Result{err: fmt.Errorf("read Netaro release metadata: %w", err)}
+		}
+
+		tag := data.String(doc["tag_name"])
+
+		version := strings.TrimPrefix(tag, "v")
+		if !validReleaseVersion(version) || data.Bool(doc["prerelease"]) || data.Bool(doc["draft"]) {
+			return Result{err: errors.New("invalid Netaro release version")}
+		}
+
+		var archive, checksum, amd64, arm64 bool
+
+		for _, asset := range data.Rows(doc["assets"]) {
+			switch data.String(asset["name"]) {
+			case "netaro-linux-amd64":
+				amd64 = true
+			case "netaro-linux-arm64":
+				arm64 = true
+			case "netaro.tar.gz":
+				archive = true
+			case "netaro.tar.gz.sha256":
+				checksum = true
+			}
+		}
+
+		if !archive || !checksum || !amd64 || !arm64 {
+			return Result{err: errors.New("expected a release archive, SHA-256 checksum and Linux binaries for amd64 and arm64")}
+		}
+
+		return Result{latest: version, releaseTag: tag}
 	}
 
 	address := "https://api.github.com/repos/" + source.Repository + "/commits/" + url.PathEscape(source.Branch)
 
-	raw, _, err := get(address, "application/vnd.github.sha", 128)
+	raw, err := get(address, "application/vnd.github.sha", 128)
 	if err != nil {
 		return Result{err: err}
 	}
@@ -160,7 +168,7 @@ func (source Source) Lookup(ctx context.Context, client *http.Client) Result {
 func (source Source) RecordStored(storage store.Runtime, current string, previous data.Object, result Result) string {
 	latest, releaseTag, err := result.latest, result.releaseTag, result.err
 
-	check := data.Object{"checked": data.Now(), "latest": previous["latest"], "repository": source.Repository, "branch": source.Branch}
+	check := data.Object{"checked": data.Now(), "latest": previous["latest"], "repository": source.Repository, "branch": source.Branch, "channel": source.Channel}
 	if err != nil {
 		check["error"] = err.Error()
 		if _, tag, ok := strings.Cut(data.String(previous["release_url"]), "/releases/tag/"); ok {

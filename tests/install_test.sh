@@ -101,6 +101,30 @@ kernel
 CALLS
 cmp "$FIXTURE_CALLS" "$tmp/expected"
 
+(
+  cd "$checkout"
+  # Exercise the actual handoff from the bootstrap to the gateway installer.
+  sed -n '/^save_update_source() ($/,/^)/p' "$root/installer/cluster.sh" >installer/cluster.sh
+  echo 'save_update_source' >>installer/cluster.sh
+  mkdir -p data/cluster
+  touch data/cluster/cluster.sqlite
+  cp "$root/netaro.conf.example" netaro.conf
+  bash install.sh
+  cmp "$root/netaro.conf.example" netaro.conf
+  NETARO_STAGED_UPDATE=1 AWGR_REPO=wireguild/netaro bash install.sh --update
+  grep -Fxq 'AWGR_REPO=wireguild/netaro' netaro.conf
+  grep -Fxq 'AWGR_BRANCH=master' netaro.conf
+  cp netaro.conf "$tmp/expected-source"
+  AWGR_REPO=other/fork AWGR_BRANCH=dev bash install.sh
+  cmp "$tmp/expected-source" netaro.conf
+  cp "$root/netaro.conf.example" netaro.conf
+  AWGR_REPO=other/fork AWGR_BRANCH=feature/test bash install.sh
+  grep -Fxq 'AWGR_REPO=other/fork' netaro.conf
+  grep -Fxq 'AWGR_BRANCH=feature/test' netaro.conf
+  rm netaro.conf
+  install_fixture "$checkout" checkout
+)
+
 candidate="$tmp/release/netaro"
 install_fixture "$candidate" release
 # Module contents can exceed a pipe buffer after the first matching line.
@@ -111,6 +135,10 @@ tar -czf "$tmp/release.tgz" -C "$tmp/release" netaro
 AWGR_SRC_URL="$(fixture_file_url "$tmp/release.tgz")"
 export AWGR_SRC_URL
 export AWGR_DIR="$tmp/downloaded"
+if AWGR_CHANNEL=stable bash -s <"$checkout/install.sh" 2>/dev/null; then
+  echo 'Stable accepted an archive without prebuilt binaries' >&2
+  exit 1
+fi
 bash -s <"$checkout/install.sh"
 grep -Fxq 'release router' "$FIXTURE_CALLS"
 test -f "$AWGR_DIR/build/compose.yml"

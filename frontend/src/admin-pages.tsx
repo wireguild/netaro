@@ -4184,6 +4184,82 @@ export function SettingsPage(tools: PageTools) {
                       </Button>
                     </SettingRow>
                     <ItemSeparator className="my-1" />
+                    {Boolean(version.channel) && (
+                      <>
+                        <SettingRow
+                          title={tr("Канал обновлений")}
+                          description={
+                            (version.channel === "unstable"
+                              ? tr("Unstable · сборка из master на сервере")
+                              : tr(
+                                  "Stable · готовые бинарники из релизов GitHub"
+                                )) +
+                            " · " +
+                            tr(
+                              "Проверка каждые {0} ч",
+                              String(version.interval_hours ?? 24)
+                            )
+                          }
+                        >
+                          <Button
+                            variant="outline"
+                            onClick={simpleAction(
+                              tools,
+                              tr("Канал обновлений"),
+                              "system/updates/channel",
+                              "PUT",
+                              [
+                                {
+                                  key: "channel",
+                                  label: tr("Канал обновлений"),
+                                  type: "select",
+                                  options: [
+                                    {
+                                      value: "stable",
+                                      label: tr(
+                                        "Stable · готовые бинарники из релизов GitHub"
+                                      ),
+                                    },
+                                    {
+                                      value: "unstable",
+                                      label: tr(
+                                        "Unstable · сборка из master на сервере"
+                                      ),
+                                    },
+                                  ],
+                                  help: tr(
+                                    "После смены канала нажмите «Проверить обновления». Установку нужно подтвердить отдельно."
+                                  ),
+                                },
+                                {
+                                  key: "interval_hours",
+                                  type: "number",
+                                  min: 24,
+                                  max: 2562047,
+                                  label: tr("Интервал автопроверки, ч"),
+                                  help: tr(
+                                    "Минимум 24 часа. Ручная проверка — раз в минуту на шлюз."
+                                  ),
+                                },
+                              ],
+                              {
+                                channel: str(version.channel),
+                                interval_hours:
+                                  num(version.interval_hours) ?? 24,
+                              },
+                              version.configured === false
+                                ? tr(
+                                    "При сохранении подключится репозиторий wireguild/netaro."
+                                  )
+                                : undefined
+                            )}
+                          >
+                            {tr("Изменить")}
+                          </Button>
+                        </SettingRow>
+                        <ItemSeparator className="my-1" />
+                      </>
+                    )}
                     <SettingRow
                       title={tr("Обновления Netaro")}
                       description={tr(
@@ -4197,17 +4273,18 @@ export function SettingsPage(tools: PageTools) {
                         kind="system/updates"
                       />
                     </SettingRow>
-                    {tools.routers.length > 1 && (
-                      <SettingRow
-                        title={tr("Поэтапное обновление")}
-                        description={tr(
-                          "Первый шлюз — «{0}». Каждый следующий шаг требует проверки предыдущего шлюза и вашего подтверждения.",
-                          tools.gatewayName
-                        )}
-                      >
-                        <StagedUpdate tools={tools} />
-                      </SettingRow>
-                    )}
+                    {tools.routers.length > 1 &&
+                      version.channel !== "unstable" && (
+                        <SettingRow
+                          title={tr("Поэтапное обновление")}
+                          description={tr(
+                            "Первый шлюз — «{0}». Каждый следующий шаг требует проверки предыдущего шлюза и вашего подтверждения.",
+                            tools.gatewayName
+                          )}
+                        >
+                          <StagedUpdate tools={tools} />
+                        </SettingRow>
+                      )}
                   </ItemGroup>
                 </SectionCard>
               ) : (

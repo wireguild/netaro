@@ -2,11 +2,21 @@ import { useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { tr } from "./locale"
-import { message, nodeBasePath, request, segment, str, type OperationRequest } from "./api"
+import {
+  message,
+  nodeBasePath,
+  request,
+  segment,
+  str,
+  type OperationRequest,
+} from "./api"
 import { type PageTools } from "./page-tools"
+import { sameVersion, releaseStep } from "./update-version"
 import { Details } from "./ui"
 
-type Step = OperationRequest & { node: string; id?: string }
+type Step =
+  | (OperationRequest & { node: string; id?: string })
+  | { node: string; installed: true }
 type Plan = {
   release: string
   version: string
@@ -29,7 +39,11 @@ function load(): Plan | undefined {
       p.nodes.length &&
       p.steps.length > 0 &&
       p.steps.length <= p.nodes.length &&
-      p.steps.every((s, i) => s.node === p.nodes[i] && s.key && s.scope)
+      p.steps.every(
+        (s, i) =>
+          s.node === p.nodes[i] &&
+          ("installed" in s ? s.installed === true : s.key && s.scope)
+      )
     )
       return p
   } catch {
@@ -54,6 +68,12 @@ async function checkNode(node: string, demo?: boolean) {
 
 async function verify(plan: Plan) {
   for (const step of plan.steps) {
+    if ("installed" in step) {
+      const { job } = await checkNode(step.node, false)
+      if (!sameVersion(job.current, plan.version))
+        throw new Error(tr("План устарел. Завершите его и начните заново."))
+      continue
+    }
     const op = await request(
       step.id ? "operations/" + segment(step.id) : updates,
       nodeBasePath(step.node),
@@ -71,8 +91,8 @@ async function verify(plan: Plan) {
     if (
       job.state !== "done" ||
       job.operationId !== op.panelOperationId ||
-      job.current !== plan.version ||
-      job.to !== plan.version
+      !sameVersion(job.current, plan.version) ||
+      !sameVersion(job.to, plan.version)
     )
       throw new Error(
         tr(
@@ -125,13 +145,18 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
       )
       const status = demo
         ? null
-        : await request(updates + "/checks", nodeBasePath(node), { method: "POST" })
+        : await request(updates + "/checks", nodeBasePath(node), {
+            method: "POST",
+          })
       const release = demo ? "demo" : str(status?.release_url)
       const version = demo ? str(job.current) : str(status?.latest)
+      const decision = demo
+        ? "install"
+        : releaseStep(job.current, version, status?.available)
       if (
         !release ||
         !version ||
-        (!demo && (!status?.available || status.error)) ||
+        (!demo && (decision === "stop" || status?.error)) ||
         (plan && (release !== plan.release || version !== plan.version))
       )
         throw new Error(
@@ -146,6 +171,16 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
         nodes,
         steps: [],
         created: Date.now(),
+      }
+      if (decision === "installed") {
+        save({
+          ...current,
+          steps: [...current.steps, { node, installed: true }],
+        })
+        toast.success(
+          tr("На шлюзе «{0}» уже установлена версия {1}.", name(node), version)
+        )
+        return
       }
       tools.show({
         title: tr("Шаг {0} из {1} · {2}", index + 1, nodes.length, name(node)),

@@ -57,7 +57,8 @@ func TestTelegramMiniApp(t *testing.T) {
 	if !strings.Contains(adminPage, `"role":"admin"`) || !strings.Contains(adminPage, `"panel":"/secret/"`) || strings.Contains(adminPage, peerID(pk)) || strings.Contains(adminPage, `"conf":`) {
 		t.Fatal("incorrect admin view")
 	}
-	if !strings.Contains(res.Body.String(), `"role":"client"`) || strings.Contains(res.Body.String(), `"clients":`) {
+	if !strings.Contains(res.Body.String(), `"role":"client"`) || strings.Contains(res.Body.String(), `"clients":`) ||
+		strings.Contains(res.Body.String(), `"panel":`) || strings.Contains(res.Body.String(), "/secret") {
 		t.Fatal("incorrect client view")
 	}
 	if err := p.store.Update(func(st data.Object) error { savedTelegram(st)["control"] = false; return nil }); err != nil {

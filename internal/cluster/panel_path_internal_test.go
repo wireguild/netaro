@@ -34,7 +34,7 @@ func TestInstalledPanelPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := m.PanelBase()
-	if !regexp.MustCompile(`^/[a-z0-9]{12}$`).MatchString(base) {
+	if !regexp.MustCompile(`^/[a-z0-9]{15}$`).MatchString(base) {
 		t.Fatalf("unexpected generated base %q", base)
 	}
 

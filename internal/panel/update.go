@@ -21,8 +21,78 @@ import (
 	"github.com/wireguild/netaro/internal/web"
 )
 
-func (cfg Config) updateSource() update.Source {
-	return update.Source{Repository: cfg.Repository, Branch: data.Or(cfg.Branch, update.DefaultBranch)}
+func (p *Panel) updateSource() update.Source {
+	cfg := p.config()
+
+	channel := data.String(p.store.Revision().Field(keySettings, "update_channel"))
+	if channel == update.Stable || channel == update.Unstable {
+		cfg.Repository = data.Or(cfg.Repository, "wireguild/netaro")
+	}
+
+	if channel != update.Unstable {
+		channel = update.Stable
+	}
+
+	return update.Source{Repository: cfg.Repository, Branch: update.DefaultBranch, Channel: channel}
+}
+
+func (p *Panel) setUpdateChannel(channel string) (data.Object, error) {
+	return p.saveUpdateSettings(channel, nil)
+}
+
+func (p *Panel) saveUpdateSettings(channel string, interval any) (data.Object, error) {
+	hours, ok := data.Integer(interval)
+	if interval != nil && (!ok || hours < 24 || hours > 2562047) {
+		return nil, invalid("err.bad_value", "interval_hours")
+	}
+
+	if channel != update.Stable && channel != update.Unstable {
+		return nil, invalid("err.bad_value", "channel")
+	}
+
+	p.updateRunMu.Lock()
+	defer p.updateRunMu.Unlock()
+
+	if p.updateJob()[keyState] == installjob.Running {
+		return nil, problem(http.StatusConflict, "err.update_running")
+	}
+
+	if err := p.store.Update(func(st data.Object) error {
+		settings := data.Map(st[keySettings])
+
+		settings["update_channel"] = channel
+		if interval != nil {
+			settings["update_interval_hours"] = hours
+		}
+
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	p.rescheduleUpdates()
+
+	return p.updateStatus(), nil
+}
+
+func (p *Panel) rescheduleUpdates() {
+	select {
+	case p.updateCheck <- struct{}{}:
+	default:
+	}
+}
+
+func updateDelay(status data.Object, now float64) time.Duration {
+	interval := time.Duration(data.Number(status["interval_hours"])) * time.Hour
+
+	checked := data.Number(status["checked"])
+	if checked <= 0 {
+		return 0
+	}
+
+	elapsed := time.Duration(max(0, now-checked) * float64(time.Second))
+
+	return max(0, interval-elapsed)
 }
 
 func (p *Panel) watchUpdates(ctx context.Context) {
@@ -41,27 +111,68 @@ func (p *Panel) watchUpdates(ctx context.Context) {
 		case <-p.updateCheck:
 		}
 
-		p.checkUpdate(ctx)
-		timer.Reset(6 * time.Hour)
+		status := p.updateStatus()
+		delay := updateDelay(status, data.Now())
+
+		if delay == 0 {
+			result := p.checkUpdateIfDue(ctx, true)
+			delay = time.Duration(data.Number(result["interval_hours"])) * time.Hour
+
+			if retry := data.Number(result["retry_after"]); retry > 0 {
+				delay = time.Duration(retry) * time.Second
+			}
+		}
+
+		timer.Reset(delay)
 	}
 }
 
 func (p *Panel) updateStatus() data.Object {
-	return p.updateStatusFor(p.config().updateSource())
+	return p.updateStatusFor(p.updateSource())
 }
 
 func (p *Panel) updateStatusFor(source update.Source) data.Object {
-	return source.StatusStored(p.runtimeStorage(), Version)
+	status := source.StatusStored(p.runtimeStorage(), Version)
+	hours, ok := data.Integer(p.store.Revision().Field(keySettings, "update_interval_hours"))
+
+	if !ok || hours < 24 || hours > 2562047 {
+		hours = 24
+	}
+
+	status["interval_hours"] = hours
+
+	return status
 }
 
 func (p *Panel) checkUpdate(ctx context.Context) data.Object {
+	defer p.rescheduleUpdates()
+	return p.checkUpdateIfDue(ctx, false)
+}
+
+func (p *Panel) checkUpdateIfDue(ctx context.Context, automatic bool) data.Object {
 	p.updateMu.Lock()
 	defer p.updateMu.Unlock()
 
-	source := p.config().updateSource()
+	source := p.updateSource()
 
 	previous := p.updateStatusFor(source)
-	if !update.ValidRepository(source.Repository) {
+	if (automatic && updateDelay(previous, data.Now()) > 0) || !update.ValidRepository(source.Repository) {
+		return previous
+	}
+
+	// Share the cooldown across admins, channels and background checks.
+	// Restore it even when the last result belongs to a different channel.
+	if p.nextUpdateLookup.IsZero() {
+		saved, _ := p.runtimeStorage().Object(update.CheckFile)
+		checked := data.Number(saved["checked"])
+
+		if age := data.Now() - checked; checked > 0 && age >= 0 && age < 60 {
+			p.nextUpdateLookup = time.Now().Add(time.Minute - time.Duration(age*float64(time.Second)))
+		}
+	}
+
+	if wait := time.Until(p.nextUpdateLookup); wait > 0 {
+		previous["retry_after"] = int((wait + time.Second - 1) / time.Second)
 		return previous
 	}
 
@@ -74,7 +185,9 @@ func (p *Panel) checkUpdate(ctx context.Context) data.Object {
 	}
 
 	result := source.Lookup(ctx, &client)
-	if source != p.config().updateSource() {
+
+	p.nextUpdateLookup = time.Now().Add(time.Minute)
+	if source != p.updateSource() {
 		return p.updateStatus()
 	}
 
@@ -106,29 +219,38 @@ func (p *Panel) runReleaseUpdate(ctx context.Context, operationID, release strin
 	p.updateRunMu.Lock()
 	defer p.updateRunMu.Unlock()
 
-	source := p.config().updateSource()
+	source := p.updateSource()
 	version := p.updateStatusFor(source)
 	archive := ""
 
-	if release != "" {
-		if p.cfg.Discovery.Demo {
-			if release != keyDemo {
+	if p.cfg.Discovery.Demo {
+		if release != "" && release != keyDemo {
+			return nil, problem(http.StatusConflict, "err.update_none")
+		}
+
+		if release == keyDemo {
+			version["latest"] = Version
+		}
+	} else {
+		if !data.Bool(version["available"]) || data.String(version[keyError]) != "" {
+			return nil, problem(http.StatusBadRequest, "err.update_none")
+		}
+
+		if source.Channel == update.Unstable {
+			revision := data.String(version["revision"])
+			if revision == "" || release != revision {
 				return nil, problem(http.StatusConflict, "err.update_none")
 			}
 
-			version["latest"] = Version
+			archive = "https://codeload.github.com/" + source.Repository + "/tar.gz/" + revision
 		} else {
 			checked := data.String(version["release_url"])
-			if checked != release || data.String(version[keyError]) != "" {
+			if checked == "" || (release != "" && checked != release) {
 				return nil, problem(http.StatusConflict, "err.update_none")
 			}
 
 			archive = strings.Replace(checked, "/releases/tag/", "/releases/download/", 1) + "/netaro.tar.gz"
 		}
-	}
-
-	if !p.cfg.Discovery.Demo && !data.Bool(version["available"]) {
-		return nil, problem(http.StatusBadRequest, "err.update_none")
 	}
 
 	previous := p.updateJob()
@@ -176,7 +298,7 @@ func (p *Panel) runReleaseUpdate(ctx context.Context, operationID, release strin
 		return nil, problem(http.StatusConflict, "err.update_dir")
 	}
 
-	if source != p.config().updateSource() {
+	if source != p.updateSource() {
 		return nil, problem(http.StatusBadRequest, "err.update_none")
 	}
 
@@ -186,12 +308,11 @@ func (p *Panel) runReleaseUpdate(ctx context.Context, operationID, release strin
 
 	cmd := `cd "$1" && AWGR_REPO="$3" AWGR_BRANCH="$4" AWGR_FROM="$5" bash ./install.sh --update >>"$2" 2>&1; code=$?; printf '\nexit=%s\n' "$code" >>"$2"; exit "$code"`
 
-	args := []string{"systemd-run", "--unit", "netaro-update", "--collect", "--quiet"}
-	if archive != "" {
-		args = append(args, "--setenv=AWGR_SRC_URL="+archive)
+	args := []string{
+		"systemd-run", "--unit", "netaro-update", "--collect", "--quiet",
+		"--setenv=AWGR_SRC_URL=" + archive, "--setenv=AWGR_CHANNEL=" + source.Channel,
+		"/bin/bash", "-c", cmd, "netaro-update", dir, hostLog, source.Repository, source.Branch, p.ownSource(),
 	}
-
-	args = append(args, "/bin/bash", "-c", cmd, "netaro-update", dir, hostLog, source.Repository, source.Branch, p.ownSource())
 
 	_, err = p.hostCommand(ctx, args...)
 	if err != nil {

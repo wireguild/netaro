@@ -140,10 +140,8 @@ func (p *Panel) applyFormV1(w http.ResponseWriter, r *http.Request, base, path s
 	case web.BackupResource, web.BackupExportsResource, web.BackupDecryptionsResource:
 		out, err := p.backup(ctx, r.Method, legacy, body)
 		return http.StatusOK, out, err
-	case web.UpdateStatusResource:
-		return http.StatusOK, p.updateJob(), nil
-	case web.UpdateChecksResource:
-		return http.StatusOK, p.checkUpdate(ctx), nil
+	case web.UpdateStatusResource, web.UpdateChannelResource, web.UpdateChecksResource:
+		return p.updateFormV1(r, path, body)
 	case web.TelegramNotificationsResource:
 		out, err := p.telegram(ctx, http.MethodPut, legacy, body)
 		return http.StatusOK, out, err
@@ -155,6 +153,20 @@ func (p *Panel) applyFormV1(w http.ResponseWriter, r *http.Request, base, path s
 	case web.TelegramDetectionsResource:
 		out, err := p.detectTelegramChat(ctx, sessionValue(r), body)
 		return http.StatusOK, out, err
+	}
+
+	return 0, nil, missing()
+}
+
+func (p *Panel) updateFormV1(r *http.Request, path string, body data.Object) (int, any, error) {
+	switch path {
+	case web.UpdateStatusResource:
+		return http.StatusOK, p.updateJob(), nil
+	case web.UpdateChannelResource:
+		out, err := p.saveUpdateSettings(data.String(body["channel"]), body["interval_hours"])
+		return http.StatusOK, out, err
+	case web.UpdateChecksResource:
+		return http.StatusOK, p.checkUpdate(r.Context()), nil
 	}
 
 	return 0, nil, missing()

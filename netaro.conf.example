@@ -14,7 +14,11 @@ PANEL_PORT=8080
 # Public IP only: use the same public TCP port 443 as HTTPS.
 # ACME_CHALLENGE=tls-alpn-01
 
-# Set a GitHub repository to download updates instead of building the local tree.
+# GitHub installs fill this in automatically (owner/repository).
+# Leave empty for local builds. Saving a channel in the panel then selects
+# wireguild/netaro. The panel stores its channel separately per gateway.
+# Stable uses GitHub releases. Unstable builds master. AWGR_BRANCH is
+# for manual installs without an explicit AWGR_CHANNEL.
 AWGR_REPO=
 AWGR_BRANCH=master
 

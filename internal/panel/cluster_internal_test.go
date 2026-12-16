@@ -763,6 +763,19 @@ func TestPanelAdministrationThroughMaster(t *testing.T) {
 	if shared := readStream("/s/api/"+sharedPath+"/stream", anonymous, false); shared["enabled"] != true {
 		t.Fatalf("shared stream did not deliver the enabled profile: %v", shared)
 	}
+	if data.Number(p.updateStatus()["interval_hours"]) != 24 {
+		t.Fatal("default interval")
+	}
+	call("PUT", "system/updates/channel", data.Object{"channel": "stable", "interval_hours": 23}, "", http.StatusBadRequest)
+	call("PUT", "system/updates/channel", data.Object{"channel": "stable", "interval_hours": 24.5}, "", http.StatusBadRequest)
+	call("PUT", "system/updates/channel", data.Object{"channel": "stable", "interval_hours": 48}, "", http.StatusOK)
+	for _, channel := range []string{"unstable", "stable"} {
+		saved, _ := call("PUT", "system/updates/channel", data.Object{"channel": channel}, "", http.StatusOK)
+		if data.Number(saved["interval_hours"]) != 48 || saved["channel"] != channel || saved["configured"] != true || p.updateStatus()["channel"] != channel {
+			t.Fatalf("update channel %s was not applied: %v", channel, saved)
+		}
+	}
+	call("PUT", "system/updates/channel", data.Object{"channel": "other"}, "", http.StatusBadRequest)
 	call("PATCH", "system/notifications/telegram", data.Object{"chat_id": "123", "control": true, "token": "12345:AAAAAAAAAAAAAAAAAAAAAAA",
 		"backup_pw": "cluster encryption fixture"}, "", 200)
 	call("POST", "system/notifications/telegram/tests", data.Object{}, "", 200)

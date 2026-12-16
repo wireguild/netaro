@@ -107,7 +107,7 @@ func TestJobStoredReadsLegacyLogWithoutMetadata(t *testing.T) {
 
 func TestFailedVersionLookupDoesNotAnnouncePartialResponse(t *testing.T) {
 	const previousVersion = "1.1.0"
-	source := Source{Repository: "example/netaro", Branch: "test"}
+	source := Source{Repository: "example/netaro", Branch: DefaultBranch, Channel: Unstable}
 	readErr := errors.New("connection ended before the body was complete")
 	client := &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(io.MultiReader(
@@ -129,20 +129,34 @@ func TestFailedVersionLookupDoesNotAnnouncePartialResponse(t *testing.T) {
 	}
 }
 
-func TestReleaseLookupFallsBackOnlyWhenNoReleaseExists(t *testing.T) {
-	const release = `{"tag_name":"v1.2.0","assets":[{"name":"netaro.tar.gz"},{"name":"netaro.tar.gz.sha256"}]}`
+func TestOfficialReleaseMissingDoesNotSelectBranch(t *testing.T) {
+	client := &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/repos/wireguild/netaro/releases/latest" {
+			t.Fatalf("unexpected request: %s", req.URL.Path)
+		}
+		return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+	})}
+	source := Source{Repository: "wireguild/netaro", Branch: DefaultBranch, Channel: Stable}
+	if got := source.Lookup(t.Context(), client); got.err == nil || got.latest != "" {
+		t.Fatalf("unexpected result: %+v", got)
+	}
+}
+
+func TestStableLookupRequiresPublishedRelease(t *testing.T) {
+	const release = `{"tag_name":"v1.2.0","assets":[{"name":"netaro.tar.gz"},{"name":"netaro.tar.gz.sha256"},{"name":"netaro-linux-amd64"},{"name":"netaro-linux-arm64"}]}`
 	const limit = 1 << 20
 	for _, tc := range []struct {
-		name       string
-		status     int
-		body       string
-		want       string
-		wantBranch bool
+		name   string
+		status int
+		body   string
+		want   string
 	}{
 		{name: "published release", status: http.StatusOK, body: release, want: "1.2.0"},
 		{name: "release metadata at size limit", status: http.StatusOK, body: release + strings.Repeat(" ", limit-len(release)), want: "1.2.0"},
 		{name: "release metadata exceeds size limit", status: http.StatusOK, body: release + strings.Repeat(" ", limit-len(release)+1)},
-		{name: "no release", status: http.StatusNotFound, want: "0123456789abcdef0123456789abcdef01234567", wantBranch: true},
+		{name: "no release", status: http.StatusNotFound},
+		{name: "prerelease", status: http.StatusOK, body: strings.Replace(release, "{", `{"prerelease":true,`, 1)},
+		{name: "source only", status: http.StatusOK, body: strings.ReplaceAll(release, "netaro-linux", "missing")},
 		{name: "temporary release API failure", status: http.StatusServiceUnavailable},
 		{name: "unreadable release metadata", status: http.StatusOK, body: `{"tag_name":null}`},
 		{name: "no release assets", status: http.StatusOK, body: `{"tag_name":"v1.2.0"}`},
@@ -150,21 +164,17 @@ func TestReleaseLookupFallsBackOnlyWhenNoReleaseExists(t *testing.T) {
 		{name: "missing release checksum", status: http.StatusOK, body: `{"tag_name":"v1.2.0","assets":[{"name":"netaro.tar.gz"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			branchRead := false
 			client := &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Path == "/repos/example/netaro/releases/latest" {
 					return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 				}
-				if req.URL.Path != "/repos/example/netaro/commits/master" || req.Header.Get("Accept") != "application/vnd.github.sha" {
-					t.Fatalf("unexpected branch request: %v", req)
-				}
-				branchRead = true
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("0123456789abcdef0123456789abcdef01234567\n"))}, nil
+				t.Fatalf("unexpected request: %s", req.URL.Path)
+				return nil, nil
 			})}
-			source := Source{Repository: "example/netaro", Branch: DefaultBranch}
+			source := Source{Repository: "example/netaro", Branch: DefaultBranch, Channel: Stable}
 			got := source.Lookup(t.Context(), client)
-			if got.latest != tc.want || (got.err == nil) != (tc.want != "") || branchRead != tc.wantBranch {
-				t.Errorf("lookup = %+v, read branch = %v; want version %q, read branch = %v", got, branchRead, tc.want, tc.wantBranch)
+			if got.latest != tc.want || (got.err == nil) != (tc.want != "") {
+				t.Errorf("lookup = %+v, want version %q", got, tc.want)
 			}
 			if tc.want == "" {
 				const current = "1.0.0"
