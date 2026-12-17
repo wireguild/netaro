@@ -12,7 +12,6 @@ import (
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/panel/webruntime"
-	"github.com/wireguild/netaro/internal/router"
 	"github.com/wireguild/netaro/internal/router/routelist"
 )
 
@@ -290,7 +289,7 @@ func (p *Panel) applyReloadRouting(ctx context.Context, cfg Config, state data.O
 	next.issue, next.lastApply = nil, data.Now()
 	next.routingRev = routingTag(data.Map(state[keyRouting]))
 	next.attemptedRoutingRev = next.routingRev
-	next.rulesetSize = len(router.Render(next.plan))
+	next.rulesetSize = next.plan.RulesetSize()
 
 	return next, nil
 }

@@ -25,11 +25,15 @@ type DNSStats struct {
 
 // ReadStoredDomains loads learned domains from storage.
 func ReadStoredDomains(storage store.Runtime, name string) map[netip.Addr]time.Time {
-	out := map[netip.Addr]time.Time{}
+	out, _ := LoadStoredDomains(storage, name)
+	return out
+}
 
-	_ = storage.ReadJSON(name, &out)
-	if out == nil {
-		out = map[netip.Addr]time.Time{}
+// LoadStoredDomains rejects an incomplete snapshot before replacing nftables.
+func LoadStoredDomains(storage store.Runtime, name string) (map[netip.Addr]time.Time, error) {
+	out, err := storage.LearnedAddresses(name)
+	if err != nil {
+		return nil, err
 	}
 
 	now := time.Now()
@@ -39,7 +43,7 @@ func ReadStoredDomains(storage store.Runtime, name string) map[netip.Addr]time.T
 		}
 	}
 
-	return out
+	return out, nil
 }
 
 // DomainElements builds network set elements for learned domains.

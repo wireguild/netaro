@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -46,5 +47,47 @@ func BenchmarkWorkspaceRoster(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestWorkspaceFailuresPerNode(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close(db)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Rollback(tx)
+	for _, node := range []string{"a", "b", "hidden"} {
+		for i := range 31 {
+			code := 500
+			if i == 29 {
+				code = 200
+			}
+			op := Operation{ID: strconv.Itoa(i), Version: 1, Result: &Result{Code: code}}
+			if err := writeArchivedOperation(ctx, tx, archivedOperation{Node: node, Revision: uint64(i + 1), Operation: op}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	issues, err := recentOperationFailures(ctx, db, []string{"a", "b", "empty"}, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 2 {
+		t.Fatal(issues)
+	}
+	for _, node := range []string{"a", "b"} {
+		rows := issues[node]
+		if len(rows) != dashboardFailureLimit || rows[0].ID != "28" || rows[24].ID != "4" || !rows[0].Failed {
+			t.Fatal(rows)
+		}
 	}
 }

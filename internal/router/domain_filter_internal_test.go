@@ -35,6 +35,9 @@ func TestApplyNFTRestoresLearnedAddressesInBothFamilies(t *testing.T) {
 	if _, changed, err := engine.applyNFT(t.Context(), target, &plan, proxyUpdate{}); err != nil || !changed {
 		t.Fatalf("applyNFT changed=%v err=%v", changed, err)
 	}
+	if plan.rulesetSize == 0 || plan.RulesetSize() != len(Render(plan)) {
+		t.Fatal("base ruleset size must omit learned elements")
+	}
 	raw, err := os.ReadFile(log)
 	if err != nil {
 		t.Fatal(err)

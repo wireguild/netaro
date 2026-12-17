@@ -155,7 +155,7 @@ func (p *Panel) protectionNetwork(n network) (protection.Network, error) {
 		return protection.Network{}, errVPNServerUnavailable
 	}
 
-	out := protection.Network{Subnets: []netip.Prefix{n.config.Network(), n.config.IPv6Network()}, Interface: n.target.Interface, Identity: n.target.ContainerID, Port: n.config.Port(), Peers: map[string][]netip.Addr{}, DNS: data.Bool(data.Map(p.store.Snapshot()[keySettings])[keyPanelDNS])}
+	out := protection.Network{Subnets: []netip.Prefix{n.config.Network(), n.config.IPv6Network()}, Interface: n.target.Interface, Identity: n.target.ContainerID, Port: n.config.Port(), Peers: map[string][]netip.Addr{}, DNS: data.Bool(p.store.Revision().Field(keySettings, keyPanelDNS))}
 	if n.target.Kind == awg.TargetContainer {
 		out.PID = n.target.PID
 		if out.PID <= 0 {
@@ -474,7 +474,9 @@ func (p *Panel) protectionAPI(w http.ResponseWriter, r *http.Request) (int, any,
 
 	w.Header().Set("Cache-Control", "no-store")
 
-	state := data.Object{keyDetected: gatewayIPs(n), "backupLast": data.Number(savedTelegram(p.store.Snapshot())["backup_last"]), keyUpdate: p.updateStatus()["available"], "dockerAllowed": data.Bool(data.Map(p.store.Snapshot()[keySettings])[keyAllowDockerClients]), "ports": g.ports, "portsComplete": g.portsComplete, "counters": p.firewallStatus(r.Context()), "ssh": g.ssh, keyPolicy: g.record.Policy, keyRevision: g.record.Revision, "trial": g.trial, keyToken: g.token, "canConfirm": g.canConfirm(r) && (g.trial == nil || !g.trial.VPNOnly || p.vpnProof(r.Context(), n)), "remaining": max(0, g.deadline-now), "now": now, "bans": g.record.Bans, keyWarning: g.warning, keyPort: port, "peers": peers, keyDemo: p.cfg.Discovery.Demo}
+	rev := p.store.Revision()
+
+	state := data.Object{keyDetected: gatewayIPs(n), "backupLast": data.Number(rev.Field(keySettings, "telegram", "backup_last")), keyUpdate: p.updateStatus()["available"], "dockerAllowed": data.Bool(rev.Field(keySettings, keyAllowDockerClients)), "ports": g.ports, "portsComplete": g.portsComplete, "counters": p.firewallStatus(r.Context()), "ssh": g.ssh, keyPolicy: g.record.Policy, keyRevision: g.record.Revision, "trial": g.trial, keyToken: g.token, "canConfirm": g.canConfirm(r) && (g.trial == nil || !g.trial.VPNOnly || p.vpnProof(r.Context(), n)), "remaining": max(0, g.deadline-now), "now": now, "bans": g.record.Bans, keyWarning: g.warning, keyPort: port, "peers": peers, keyDemo: p.cfg.Discovery.Demo}
 	if isClusterRequest(r.Context()) {
 		receipt := g.record.PreviewReceipt
 		if g.trial != nil {

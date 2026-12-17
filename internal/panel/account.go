@@ -90,22 +90,26 @@ func (p *Panel) trafficForUpdate() (data.Object, error) {
 	return value, err
 }
 
-func (p *Panel) sampleTraffic(live map[string]data.Object) error {
-	if len(live) == 0 {
-		return nil
-	}
-
-	v, err := p.trafficForUpdate()
+// Keep the durable client checkpoint before routing can reset counters.
+// The caller holds targetMu until the exit checkpoint is complete.
+func (p *Panel) checkpointClients(live map[string]data.Object) (data.Object, error) {
+	tr, err := p.trafficForUpdate()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	accountClientTraffic(v, live, month())
+	if len(live) > 0 && accountClientTraffic(tr, live, month()) {
+		if err := p.documents().Write(trafficFile, tr); err != nil {
+			return nil, err
+		}
+	}
 
-	return p.documents().Write(trafficFile, v)
+	return tr, nil
 }
 
-func accountClientTraffic(v data.Object, live map[string]data.Object, currentMonth string) {
+func accountClientTraffic(v data.Object, live map[string]data.Object, currentMonth string) bool {
+	changed := false
+
 	clients := data.Map(v[keyClients])
 	if clients == nil {
 		clients = data.Object{}
@@ -123,6 +127,10 @@ func accountClientTraffic(v data.Object, live map[string]data.Object, currentMon
 
 		if current["last"] != nil {
 			oldRX, oldTX := sumPair(current["last"])
+			if rx == oldRX && tx == oldTX && current[keyTrafficTotal] != nil && data.Map(current[keyTrafficMonths])[currentMonth] != nil {
+				continue
+			}
+
 			if rx < oldRX {
 				oldRX = 0
 			}
@@ -145,8 +153,11 @@ func accountClientTraffic(v data.Object, live map[string]data.Object, currentMon
 			months[currentMonth] = []float64{mRX + dx, mTX + dy}
 		}
 
+		changed = true
 		current["last"] = []float64{rx, tx}
 	}
+
+	return changed
 }
 
 func sumPair(x any) (float64, float64) {
@@ -164,24 +175,23 @@ func sumPair(x any) (float64, float64) {
 	return 0, 0
 }
 
-func (p *Panel) sampleExits(plan router.Plan, conf *config.Config) error {
+func (p *Panel) checkpointExits(tr data.Object, plan router.Plan, conf *config.Config) error {
 	if plan.Counters == nil && plan.Counters6 == nil && plan.RuleCounts == nil {
 		return nil
-	}
-
-	tr, err := p.trafficForUpdate()
-	if err != nil {
-		return err
 	}
 
 	clientOf := trafficClients(conf)
 	currentMonth := month()
 	exitOf := plan.SampledExitIDsByInterface()
-	accountExitTraffic(tr, exitTrafficIPv4, plan.Counters, exitOf, clientOf, currentMonth)
-	accountExitTraffic(tr, exitTrafficIPv6, plan.Counters6, exitOf, clientOf, currentMonth)
+	changed := accountExitTraffic(tr, exitTrafficIPv4, plan.Counters, exitOf, clientOf, currentMonth)
+	changed = accountExitTraffic(tr, exitTrafficIPv6, plan.Counters6, exitOf, clientOf, currentMonth) || changed
 
 	if plan.RuleCounts != nil {
-		sampleRules(tr, plan, clientOf, currentMonth)
+		changed = sampleRules(tr, plan, clientOf, currentMonth) || changed
+	}
+
+	if !changed {
+		return nil
 	}
 
 	return p.documents().Write(trafficFile, tr)
@@ -202,9 +212,9 @@ func trafficClients(conf *config.Config) map[string]string {
 	return clientOf
 }
 
-func accountExitTraffic(tr data.Object, family exitTrafficFamily, counters accounting.Counters, exitOf, clientOf map[string]string, currentMonth string) {
+func accountExitTraffic(tr data.Object, family exitTrafficFamily, counters accounting.Counters, exitOf, clientOf map[string]string, currentMonth string) bool {
 	if counters == nil {
-		return
+		return false
 	}
 
 	checkpoint := "acct"
@@ -215,6 +225,7 @@ func accountExitTraffic(tr data.Object, family exitTrafficFamily, counters accou
 	clients, outs := objectAt(tr, keyClients), objectAt(tr, "outs")
 	last := data.Map(tr[checkpoint])
 	next := data.Object{}
+	changed := last == nil
 
 	for ip, devices := range counters {
 		for dev, v := range devices {
@@ -226,6 +237,10 @@ func accountExitTraffic(tr data.Object, family exitTrafficFamily, counters accou
 			}
 
 			prevUp, prevDown := sumPair(last[key])
+			if last[key] == nil || prevUp != v[0] || prevDown != v[1] {
+				changed = true
+			}
+
 			if prevUp > v[0] {
 				prevUp = 0
 			}
@@ -254,6 +269,8 @@ func accountExitTraffic(tr data.Object, family exitTrafficFamily, counters accou
 	}
 
 	tr[checkpoint] = next
+
+	return changed || len(next) != len(last)
 }
 
 func exitTrafficView(account data.Object) data.Object {
@@ -344,9 +361,10 @@ func (p *Panel) ruleTop(id string) []data.Object {
 	return result
 }
 
-func sampleRules(tr data.Object, plan router.Plan, clientOf map[string]string, currentMonth string) {
+func sampleRules(tr data.Object, plan router.Plan, clientOf map[string]string, currentMonth string) bool {
 	clients, rules := objectAt(tr, keyClients), objectAt(tr, keyRules)
 	previous := data.Map(tr["racct"])
+	changed := previous == nil
 	current := data.Object{}
 
 	for ip, slots := range plan.RuleCounts {
@@ -359,12 +377,16 @@ func sampleRules(tr data.Object, plan router.Plan, clientOf map[string]string, c
 			key := ip + "|" + strconv.Itoa(slot)
 			current[key] = n[:]
 
+			up, down := sumPair(previous[key])
+			if previous[key] == nil || up != n[0] || down != n[1] {
+				changed = true
+			}
+
 			ref := plan.RuleSample[ip][slot]
 			if previous == nil || ref[0] == "" {
 				continue
 			}
 
-			up, down := sumPair(previous[key])
 			if up > n[0] {
 				up = 0
 			}
@@ -387,6 +409,8 @@ func sampleRules(tr data.Object, plan router.Plan, clientOf map[string]string, c
 	}
 
 	tr["racct"] = current
+
+	return changed || len(previous) != len(current)
 }
 
 func clientRules(tr data.Object, pk, currentMonth string) data.Object {

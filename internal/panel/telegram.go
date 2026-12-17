@@ -48,6 +48,10 @@ type telegramBackupConfiguration struct {
 	fallback                   bool
 }
 
+func (p *Panel) telegramSettings() data.Object {
+	return data.Map(p.store.Revision().Field(keySettings, "telegram"))
+}
+
 func savedTelegram(state data.Object) data.Object {
 	return data.Map(data.Map(state[keySettings])["telegram"])
 }
@@ -96,7 +100,7 @@ func (p *Panel) telegram(ctx context.Context, method, name string, b data.Object
 		return nil, missing()
 	}
 
-	cfg := data.Map(data.Map(p.store.Snapshot()[keySettings])["telegram"])
+	cfg := p.telegramSettings()
 	token := data.Or(data.String(b[keyToken]), data.String(cfg[keyToken]))
 	via := data.Or(data.String(b[keyVia]), tgVia(cfg))
 
@@ -182,7 +186,7 @@ func telegramBackupDue(cfg data.Object, now float64) bool {
 }
 
 func (p *Panel) telegramBackup(ctx context.Context, revision string, scheduled bool, start func() error) (any, error) {
-	cfg := savedTelegram(p.store.Snapshot())
+	cfg := p.telegramSettings()
 	if scheduled && !telegramBackupDue(cfg, data.Now()) {
 		return nil, errTelegramBackupNotDue
 	}
@@ -301,7 +305,9 @@ func (p *Panel) telegramPost(ctx context.Context, token, method, contentType str
 		return nil, invalid("err.bad_value", keyToken)
 	}
 
-	state := p.store.Snapshot()
+	rev := p.store.Revision()
+
+	state := data.Object{keySettings: rev.Field(keySettings), keyUpstreams: rev.Field(keyUpstreams)}
 	if via == policy.OutboundBlock || !outboundOK(state, via) {
 		return nil, invalid("err.bad_outbound", keyVia)
 	}

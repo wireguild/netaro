@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -145,5 +146,66 @@ func TestRecoveredIncidentRemainsClosedInErrorFilter(t *testing.T) {
 	detail := decodePanelResponse(t, client.do(t, http.MethodGet, "/secret/api/v1/incidents/"+incident, nil, http.StatusOK))
 	if detail["status"] != eventStageRecovered || data.Number(detail["resolvedAt"]) == 0 || data.Number(detail[keyCount]) != 2 {
 		t.Fatalf("incident summary lost recovery: %+v", detail)
+	}
+}
+
+func TestClientBatchKeepsPendingOutsideHistory(t *testing.T) {
+	p, _ := openSparseSQLitePanel(t, false)
+	cfg := data.Object{keyEnabled: true}
+	if err := p.store.Update(func(v data.Object) error { v[keySettings] = data.Object{"telegram": cfg}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	auto := map[string]string{}
+	for i := range 1000 {
+		auto[strconv.Itoa(i)] = autoOffExpired
+	}
+	p.recordClientEvents(auto, nil, nil, nil)
+	rows, _, pending := p.eventView(true)
+	if len(rows) != eventHistoryLimit || pending != len(auto) {
+		t.Fatalf("history %d pending %d", len(rows), pending)
+	}
+	log, err := p.loadEvents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := log.Events[len(log.Events)-1].ID
+	log.prepend(panelEvent{Kind: keyClients}, cfg, false)
+	log.recordDelivery(id, []string{"one"}, errors.New("retry"))
+	if err := p.writeEvents(log); err != nil {
+		t.Fatal(err)
+	}
+	log, err = p.loadEvents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := log.Overflow[len(log.Overflow)-1]
+	if e.ID != id || e.Attempts != 1 || !e.Pending || len(e.Sent) != 1 || e.Retry == 0 {
+		t.Fatal(e)
+	}
+	log.recordDelivery(id, nil, nil)
+	if len(log.Overflow) != 900 {
+		t.Fatal(len(log.Overflow))
+	}
+}
+
+func TestTelegramSettingsDetachedAndIndependentOfLimits(t *testing.T) {
+	p, _ := openSparseSQLitePanel(t, false)
+	if err := p.store.Update(func(v data.Object) error {
+		v[keySettings] = data.Object{"telegram": data.Object{keyEnabled: true}}
+		limits := data.Object{}
+		for i := range 1000 {
+			limits[strconv.Itoa(i)] = data.Object{keyQuota: 1000}
+		}
+		v[keyLimits] = limits
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p.telegramSettings()[keyEnabled] = false
+	if p.telegramSettings()[keyEnabled] != true {
+		t.Fatal("settings alias live revision")
+	}
+	if n := testing.AllocsPerRun(10, func() { _ = p.telegramSettings() }); n > 20 {
+		t.Fatalf("reading one field copied unrelated state: %.0f allocs", n)
 	}
 }

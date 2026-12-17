@@ -408,3 +408,40 @@ func TestSQLiteTrafficViewTracksReplacement(t *testing.T) {
 		t.Fatalf("traffic after deletion: %v", err)
 	}
 }
+
+func (p *Panel) sampleTraffic(live map[string]data.Object) error {
+	_, err := p.checkpointClients(live)
+	return err
+}
+func (p *Panel) sampleExits(plan router.Plan, conf *config.Config) error {
+	tr, err := p.trafficForUpdate()
+	if err != nil {
+		return err
+	}
+	return p.checkpointExits(tr, plan, conf)
+}
+func TestTrafficCheckpointSkipsUnchangedCounters(t *testing.T) {
+	p, _ := openSparseSQLitePanel(t, false)
+	live := map[string]data.Object{"client": {"rx": 42, "tx": 43}}
+	plan := router.Plan{RuleCounts: router.RuleCounters{}, Counters: accounting.Counters{"10.0.0.1": {"out": {10, 20}}}}
+	sample := func() {
+		t.Helper()
+		tr, err := p.checkpointClients(live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = p.checkpointExits(tr, plan, &config.Config{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sample()
+	sample()
+	if _, err := p.db.ExecContext(t.Context(), "CREATE TRIGGER reject_write BEFORE UPDATE ON documents BEGIN SELECT RAISE(FAIL,'unexpected write'); END"); err != nil {
+		t.Fatal(err)
+	}
+	sample()
+	live["client"]["rx"] = 0
+	if _, err := p.checkpointClients(live); err == nil {
+		t.Fatal("counter reset did not persist")
+	}
+}

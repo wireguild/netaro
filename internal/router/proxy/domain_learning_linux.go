@@ -26,10 +26,12 @@ const (
 )
 
 type domainLearner struct {
-	storage store.Runtime
-	mu      sync.Mutex
-	path    string
-	known   map[netip.Addr]time.Time
+	storage    store.Runtime
+	mu         sync.Mutex
+	path       string
+	known      map[netip.Addr]time.Time
+	nextExpiry time.Time
+	counts     map[bool]int
 }
 
 func (d *domainLearner) learn(p *workerConfig, name string, rr []dnsmessage.Resource) bool {
@@ -48,11 +50,18 @@ func (d *domainLearner) learn(p *workerConfig, name string, rr []dnsmessage.Reso
 	defer d.mu.Unlock()
 
 	if d.path != p.DNSFilterPath {
+		known, err := LoadStoredDomains(storage, key)
+		if err != nil {
+			return !p.DNSFilter
+		}
+
 		d.path = p.DNSFilterPath
-		d.known = ReadStoredDomains(storage, key)
+		d.known = known
+		d.counts = nil
 	} else if len(d.known) != 0 {
 		if _, err := storage.Updated(key); errors.Is(err, os.ErrNotExist) {
 			clear(d.known)
+			d.counts = nil
 		}
 	}
 
@@ -63,15 +72,9 @@ func (d *domainLearner) learn(p *workerConfig, name string, rr []dnsmessage.Reso
 		return true
 	}
 
-	count := map[bool]int{}
+	d.expireLocked(now)
 
-	for ip, end := range d.known {
-		if !end.After(now) {
-			delete(d.known, ip)
-		} else {
-			count[ip.Is6()]++
-		}
-	}
+	count := map[bool]int{false: d.counts[false], true: d.counts[true]}
 
 	var ipv4, ipv6 []netip.Addr
 
@@ -100,7 +103,8 @@ func (d *domainLearner) learn(p *workerConfig, name string, rr []dnsmessage.Reso
 	}
 	defer cleanup.Close(lock)
 
-	allUpdated, updated := true, false
+	allUpdated := true
+	updated := make(map[netip.Addr]time.Time, len(add))
 	deadline, _ := ctx.Deadline()
 
 	for _, addresses := range [][]netip.Addr{ipv4, ipv6} {
@@ -113,10 +117,9 @@ func (d *domainLearner) learn(p *workerConfig, name string, rr []dnsmessage.Reso
 			}
 
 			for _, ip := range chunk {
-				d.known[ip] = add[ip]
+				d.rememberLocked(ip, add[ip])
+				updated[ip] = add[ip]
 			}
-
-			updated = true
 		}
 
 		if !allUpdated {
@@ -124,14 +127,48 @@ func (d *domainLearner) learn(p *workerConfig, name string, rr []dnsmessage.Reso
 		}
 	}
 
-	if updated {
-		if err := storage.WriteJSON(key, d.known); err != nil {
-			d.known = ReadStoredDomains(storage, key)
+	if len(updated) > 0 {
+		if err := storage.RenewAddresses(ctx, key, d.known, updated); err != nil {
+			d.path = ""
+			d.known = nil
+			d.counts = nil
 			allUpdated = false
 		}
 	}
 
 	return allUpdated || !p.DNSFilter
+}
+
+// A renewal can leave nextExpiry earlier than necessary, never later.
+func (d *domainLearner) expireLocked(now time.Time) {
+	if d.counts == nil || !now.Before(d.nextExpiry) {
+		d.counts = map[bool]int{}
+
+		d.nextExpiry = now.Add(25 * time.Hour)
+		for ip, end := range d.known {
+			if !end.After(now) {
+				delete(d.known, ip)
+				continue
+			}
+
+			d.counts[ip.Is6()]++
+			if end.Before(d.nextExpiry) {
+				d.nextExpiry = end
+			}
+		}
+	}
+}
+
+func (d *domainLearner) rememberLocked(ip netip.Addr, end time.Time) {
+	if _, exists := d.known[ip]; !exists {
+		d.counts[ip.Is6()]++
+	}
+
+	if end.Before(d.nextExpiry) {
+		d.nextExpiry = end
+	}
+
+	d.known[ip] = end
 }
 
 func (d *domainLearner) renewalsLocked(rr []dnsmessage.Resource, ipv6 bool, now time.Time) map[netip.Addr]time.Time {

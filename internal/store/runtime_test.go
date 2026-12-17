@@ -3,8 +3,10 @@ package store_test
 import (
 	"errors"
 	"io/fs"
+	"net/netip"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/wireguild/netaro/internal/store"
 )
@@ -171,4 +173,34 @@ func testRuntime(t *testing.T, sqlite bool) store.Runtime {
 		r.DB = db
 	}
 	return r
+}
+
+func TestRenewAddressesPreservesLegacyAndClearsWithDocument(t *testing.T) {
+	for _, sqlite := range []bool{false, true} {
+		r := testRuntime(t, sqlite)
+		const name = "dns-set.json"
+		a, b := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("2001:db8::1")
+		end := time.Now().Add(time.Hour)
+		known := map[netip.Addr]time.Time{a: end}
+		if err := r.WriteJSON(name, known); err != nil {
+			t.Fatal(err)
+		}
+		known[b] = end
+		if err := r.RenewAddresses(t.Context(), name, known, map[netip.Addr]time.Time{b: end}); err != nil {
+			t.Fatal(err)
+		}
+		known[a] = end.Add(time.Hour)
+		if err := r.RenewAddresses(t.Context(), name, known, map[netip.Addr]time.Time{a: known[a]}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.LearnedAddresses(name); err != nil || !got[a].Equal(known[a]) || !got[b].Equal(end) {
+			t.Fatal(got)
+		}
+		if err := r.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.LearnedAddresses(name); err != nil || len(got) != 0 {
+			t.Fatal(got)
+		}
+	}
 }

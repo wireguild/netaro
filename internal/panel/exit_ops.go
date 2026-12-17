@@ -138,7 +138,10 @@ func (p *Panel) probe(ctx context.Context, body data.Object) (any, error) {
 	out := data.Or(data.String(body[keyOutbound]), policy.OutboundDirect)
 
 	unavailable := data.Object{"ok": false, keyError: "exit unavailable", "code": "operation.probe_unavailable", keyOutbound: out}
-	if out == policy.OutboundBlock || !outboundOK(p.store.Snapshot(), out) {
+	rev := p.store.Revision()
+
+	state := data.Object{keySettings: rev.Field(keySettings), keyUpstreams: rev.Field(keyUpstreams)}
+	if out == policy.OutboundBlock || !outboundOK(state, out) {
 		return unavailable, nil
 	}
 
@@ -148,7 +151,7 @@ func (p *Panel) probe(ctx context.Context, body data.Object) (any, error) {
 
 		source := out
 		if source == policy.OutboundDirect {
-			source = data.String(data.Map(p.store.Snapshot()[keySettings])[keyOutMain])
+			source = data.String(data.Map(state[keySettings])[keyOutMain])
 		}
 
 		if addr := policy.SourceIP(source); addr.IsValid() {

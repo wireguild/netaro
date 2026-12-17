@@ -30,7 +30,7 @@ func TestMigration001LegacyPanel(t *testing.T) {
 			t.Fatal(err)
 		}
 		var version, n int
-		if err := db.QueryRowContext(ctx, `SELECT version,(SELECT count(*) FROM client_limits) FROM netaro_schema WHERE id=1 AND (SELECT user_version FROM pragma_user_version)=2`).Scan(&version, &n); err != nil || version != 2 || n != 2 {
+		if err := db.QueryRowContext(ctx, `SELECT version,(SELECT count(*) FROM client_limits) FROM netaro_schema WHERE id=1 AND (SELECT user_version FROM pragma_user_version)=2`).Scan(&version, &n); err != nil || version != 3 || n != 2 {
 			t.Fatalf("version=%d rows=%d err=%v", version, n, err)
 		}
 		var stored []byte

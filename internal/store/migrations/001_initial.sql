@@ -152,3 +152,16 @@ DELETE FROM documents WHERE name = 'auth/session';
 
 -- netaro:session-client
 ALTER TABLE auth_bound_sessions ADD COLUMN client TEXT NOT NULL DEFAULT '{}';
+
+-- netaro:learned-addresses
+CREATE TABLE IF NOT EXISTS learned_addresses (
+    name TEXT NOT NULL, address TEXT NOT NULL, expires INTEGER NOT NULL,
+    PRIMARY KEY(name,address)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS learned_expiry ON learned_addresses(name,expires);
+CREATE TRIGGER IF NOT EXISTS learned_delete AFTER DELETE ON runtime_state BEGIN
+    DELETE FROM learned_addresses WHERE name=OLD.name;
+END;
+CREATE TRIGGER IF NOT EXISTS learned_replace AFTER UPDATE OF value ON runtime_state BEGIN
+    DELETE FROM learned_addresses WHERE name=OLD.name;
+END;

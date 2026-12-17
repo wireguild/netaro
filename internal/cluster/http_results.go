@@ -48,6 +48,23 @@ func (m *Master) waitResult(ctx context.Context, id, operation string, wait time
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 
+	if op, ok := m.liveResult(id, operation); ok && op.liveDone != nil {
+		if op.Result != nil {
+			return op.Result, nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-deadline.C:
+		case <-op.liveDone:
+		}
+
+		completed, _ := m.liveResult(id, operation)
+
+		return completed.Result, nil
+	}
+	// Durable jobs can be completed by another process.
 	ticker := time.NewTicker(150 * time.Millisecond)
 	defer ticker.Stop()
 

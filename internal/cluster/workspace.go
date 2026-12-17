@@ -70,6 +70,17 @@ func (m *Master) workspaceNodes(w http.ResponseWriter, r *http.Request) {
 			Issues []nodeIssue `json:"issues,omitempty"`
 		}
 
+		ids := make([]string, len(roster.Nodes))
+		for i, node := range roster.Nodes {
+			ids[i] = node.ID
+		}
+
+		failures, err := recentOperationFailures(ctx, m.db, ids, c.Version)
+		if err != nil {
+			clusterError(w, err)
+			return
+		}
+
 		nodes := make([]reviewedNode, len(roster.Nodes))
 		for i, node := range roster.Nodes {
 			row := &nodes[i]
@@ -81,15 +92,7 @@ func (m *Master) workspaceNodes(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
-			failures, err := recentOperationFailures(ctx, m.db, row.ID, c.Version)
-			if err != nil {
-				clusterError(w, err)
-				return
-			}
-
-			for _, op := range failures {
-				row.Issues = append(row.Issues, nodeIssue{ID: op.ID, Failed: true})
-			}
+			row.Issues = append(row.Issues, failures[row.ID]...)
 		}
 
 		writeJSON(w, http.StatusOK, struct {

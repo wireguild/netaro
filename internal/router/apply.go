@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -151,7 +152,10 @@ func (e *Engine) applyPlan(ctx, lifetime context.Context, t *awg.Target, c *conf
 }
 
 func (e *Engine) applyNFT(ctx context.Context, t *awg.Target, p *Plan, proxy proxyUpdate) ([sha256.Size]byte, bool, error) {
-	digest := sha256.Sum256([]byte(withProxyRevision(ruleset(*p)+ipv6Rules(*p)+rateRules(*p), proxy.revision)))
+	base := Render(*p)
+	p.rulesetSize = len(base)
+
+	digest := sha256.Sum256([]byte(withProxyRevision(base, proxy.revision)))
 	if e.hash == digest && !proxy.gated {
 		return digest, false, nil
 	}
@@ -180,8 +184,27 @@ func (e *Engine) applyNFT(ctx context.Context, t *awg.Target, p *Plan, proxy pro
 		}
 	}
 
+	var known map[netip.Addr]time.Time
+
+	if p.DNSFilterPath != "" {
+		var err error
+
+		known, err = proxyworker.LoadStoredDomains(e.storage, filepath.Base(p.DNSFilterPath))
+		if err != nil {
+			return digest, false, err
+		}
+	}
+
 	rules := func() string {
-		source := timeoutSetup + withProxyRevision(e.nftSource(*p), proxy.revision)
+		raw := base
+
+		if p.DNSFilterPath != "" {
+			snapshot := *p
+			snapshot.KnownDomains = known
+			raw = Render(snapshot)
+		}
+
+		source := timeoutSetup + withProxyRevision(raw, proxy.revision)
 		if proxy.gated {
 			source += proxyworker.ClearGate
 		}
@@ -194,25 +217,19 @@ func (e *Engine) applyNFT(ctx context.Context, t *awg.Target, p *Plan, proxy pro
 		}
 
 		p.QUIC, p.quic6Revision = false, 0
+		base = Render(*p)
+		p.rulesetSize = len(base)
 
 		if retry := installNFT(ctx, t, e.targetNamespace, rules()); retry != nil {
 			return digest, false, errors.Join(err, retry)
 		}
 
-		digest = sha256.Sum256([]byte(withProxyRevision(ruleset(*p)+ipv6Rules(*p)+rateRules(*p), proxy.revision)))
+		digest = sha256.Sum256([]byte(withProxyRevision(base, proxy.revision)))
 	}
 
 	e.tcpTimeoutInstalled = true
 
 	return digest, true, nil
-}
-
-func (e *Engine) nftSource(p Plan) string {
-	if p.DNSFilterPath != "" {
-		p.KnownDomains = proxyworker.ReadStoredDomains(e.storage, filepath.Base(p.DNSFilterPath))
-	}
-
-	return ruleset(p) + ipv6Rules(p) + rateRules(p)
 }
 
 // A unique marker lets us distinguish a rejected transaction from a

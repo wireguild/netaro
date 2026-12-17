@@ -117,6 +117,7 @@ func (m *Master) scheduleLive(ctx context.Context, node string, job Operation, r
 	}
 
 	job.Deadline = job.Submitted.Add(remoteActionTimeout)
+	job.liveDone = make(chan struct{})
 	jobs[job.ID] = job
 
 	if !job.Local {
@@ -173,4 +174,19 @@ func (m *Master) nextLiveOperation(id string, report Report, conflicted bool, no
 	}
 
 	return selected
+}
+
+// completeLiveLocked publishes once to every waiter, including keyed retries.
+func (m *Master) completeLiveLocked(node, id string, result *Result) bool {
+	op, ok := m.live[node][id]
+	if ok && op.Result == nil {
+		op.Result = result
+
+		m.live[node][id] = op
+		if op.liveDone != nil {
+			close(op.liveDone)
+		}
+	}
+
+	return ok
 }

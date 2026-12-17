@@ -71,10 +71,7 @@ func (m *Master) scheduleLocalRead(ctx context.Context, node string, action Acti
 		m.liveMu.Lock()
 		defer m.liveMu.Unlock()
 
-		if pending, ok := m.live[node][job.ID]; ok {
-			pending.Result = &result
-			m.live[node][job.ID] = pending
-		}
+		m.completeLiveLocked(node, job.ID, &result)
 	}()
 
 	return job, nil

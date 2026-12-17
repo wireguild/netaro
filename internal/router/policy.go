@@ -84,6 +84,7 @@ type routingPolicy struct {
 
 // Plan combines the routes and rules for a network configuration.
 type Plan struct {
+	rulesetSize int
 	routingPolicy
 	proxySettings
 	connectionDefaults map[string]string
@@ -116,6 +117,16 @@ type Plan struct {
 	Incoming           map[string]SourceRoute       `json:"-"`
 	SystemAddress      SourceRoute                  `json:"-"`
 	docker             dockerpolicy.Policy
+}
+
+// RulesetSize reports the base rules without learned addresses or revision markers.
+// Demo and manually constructed plans bypass applyNFT.
+func (p *Plan) RulesetSize() int {
+	if p.rulesetSize == 0 {
+		return len(Render(*p))
+	}
+
+	return p.rulesetSize
 }
 
 // Render translates the plan into network rules.

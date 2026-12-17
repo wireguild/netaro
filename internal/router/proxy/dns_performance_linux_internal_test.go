@@ -7,8 +7,13 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -129,4 +134,97 @@ func startUDPReply(t testing.TB, response []byte) string {
 		<-done
 	})
 	return conn.LocalAddr().String()
+}
+
+func TestUpstreamPoolSeparatesRoutesAndRetiresLeases(t *testing.T) {
+	var p upstreamPool
+	key := upstreamKey{"https://example.test#192.0.2.1", 1}
+	c, g := p.take(key)
+	p.put(key, c, g)
+	for _, other := range []upstreamKey{{key.server, 2}, {"https://example.test#192.0.2.2", 1}} {
+		if got, _ := p.take(other); got == c {
+			t.Fatal("cross-route reuse")
+		}
+	}
+	if got, _ := p.take(key); got != c {
+		t.Fatal("idle transport discarded")
+	}
+	p.reset(false)
+	p.put(key, c, g)
+	if got, _ := p.take(key); got == c {
+		t.Fatal("old configuration reused")
+	}
+	p.reset(true)
+}
+
+func TestResolverReusesHTTPSConnection(t *testing.T) {
+	var count atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", dnsMessageType)
+		_, _ = w.Write(payload)
+	}))
+	server.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+		if st == http.StateNew {
+			count.Add(1)
+		}
+	}
+	server.StartTLS()
+	defer server.Close()
+	var pool upstreamPool
+	defer pool.reset(true)
+	// The test transport trusts only this server's certificate.
+	key := upstreamKey{server.URL, 0}
+	pool.put(key, &upstreamConn{http: server.Client().Transport}, 0)
+	for _, id := range []uint16{3, 5} {
+		q := testDNSRequest(t, id, false)
+		reply, err := queryServerTransport(t.Context(), server.URL, 0, q, false, nil, &pool)
+		if err != nil || !bytes.Equal(reply, q) {
+			t.Fatalf("DoH round trip %d: %v", id, err)
+		}
+	}
+	if count.Load() != 1 {
+		t.Fatalf("opened %d connections", count.Load())
+	}
+}
+
+func TestDNSStreamReusedWithNewDeadline(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	go func() { _, _ = io.Copy(server, server) }()
+	c := upstreamConn{stream: client}
+	for _, id := range []uint16{1, 2} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		q := testDNSRequest(t, id, false)
+		reply, err := c.exchangeTLS(ctx, &net.Dialer{}, "tcp", "", q)
+		cancel()
+		if err != nil || !bytes.Equal(reply, q) {
+			t.Fatalf("stream round trip %d: %v", id, err)
+		}
+	}
+	if _, err := exchangeStream(t.Context(), client, make([]byte, maxDNSMessageBytes+1)); err == nil {
+		t.Fatal("oversized frame accepted")
+	}
+}
+
+func TestDomainExpiryCountsRenewalsOnce(t *testing.T) {
+	now := time.Now()
+	a, b := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("2001:db8::1")
+	d := domainLearner{known: map[netip.Addr]time.Time{a: now.Add(time.Minute)}}
+	d.expireLocked(now)
+	d.rememberLocked(a, now.Add(time.Hour))
+	d.rememberLocked(b, now.Add(2*time.Minute))
+	d.expireLocked(now.Add(time.Minute))
+	if d.counts[false] != 1 || d.counts[true] != 1 || len(d.known) != 2 {
+		t.Fatal(d.counts)
+	}
+	d.expireLocked(now.Add(2 * time.Minute))
+	if d.counts[true] != 0 || len(d.known) != 1 || d.known[a].IsZero() {
+		t.Fatal(d.known)
+	}
 }

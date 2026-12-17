@@ -188,22 +188,22 @@ func operationResult(ctx context.Context, db store.Queryer, c control, node, id 
 	return entry.Operation.Result, err
 }
 
-func recentOperationFailures(ctx context.Context, db *sql.DB, node string, revision uint64) ([]Operation, error) {
-	rows, err := store.ArchiveFailures(ctx, db, node, revision, dashboardFailureLimit)
+func recentOperationFailures(ctx context.Context, db *sql.DB, nodes []string, revision uint64) (map[string][]nodeIssue, error) {
+	rows, err := store.ArchiveFailures(ctx, db, nodes, revision, dashboardFailureLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { cleanup.ReportClose(rows, rows.Close()) }()
 
-	var failures []Operation
+	failures := make(map[string][]nodeIssue)
 
 	for rows.Next() {
-		entry, err := readArchivedOperation(rows)
-		if err != nil {
+		var node, id string
+		if err := rows.Scan(&node, &id); err != nil {
 			return nil, err
 		}
 
-		failures = append(failures, entry.Operation)
+		failures[node] = append(failures[node], nodeIssue{ID: id, Failed: true})
 	}
 
 	return failures, rows.Err()

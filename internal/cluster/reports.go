@@ -171,11 +171,7 @@ func (m *Master) recordResult(ctx context.Context, node string, c control, repor
 	}
 
 	m.liveMu.Lock()
-	if op, ok := m.live[node][report.ResultID]; ok {
-		if op.Result == nil {
-			op.Result = report.Result
-			m.live[node][report.ResultID] = op
-		}
+	if m.completeLiveLocked(node, report.ResultID, report.Result) {
 		m.liveMu.Unlock()
 
 		return nil

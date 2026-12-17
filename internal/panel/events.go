@@ -60,12 +60,20 @@ type panelEvent struct {
 }
 
 type eventState struct {
-	Events []panelEvent `json:"events"`
-	Error  string       `json:"error,omitempty"`
-	Month  string       `json:"month,omitempty"`
+	// Overflow retains pending deliveries evicted from the bounded UI history.
+	// Both slices share one atomic document, including retry checkpoints.
+	Overflow []panelEvent `json:"overflow,omitempty"`
+	Events   []panelEvent `json:"events"`
+	Error    string       `json:"error,omitempty"`
+	Month    string       `json:"month,omitempty"`
 }
 
 func (log *eventState) prepend(event panelEvent, cfg data.Object, recovery bool) {
+	log.prepare(&event, cfg, recovery)
+	log.prependBatch([]panelEvent{event})
+}
+
+func (log *eventState) prepare(event *panelEvent, cfg data.Object, recovery bool) {
 	event.ID, event.At = data.Token(eventIDBytes), data.Now()
 
 	event.Pending = event.Kind != clientConfigurationEvent && event.Stage != opstate.Running && cfg[keyEnabled] == true && (data.Map(cfg[keyEvents])[event.Kind] != false || event.Peer != "" && cfg[keyClients] != false)
@@ -84,15 +92,27 @@ func (log *eventState) prepend(event panelEvent, cfg data.Object, recovery bool)
 			}
 		}
 	}
+}
 
-	log.Events = append([]panelEvent{event}, log.Events...)
-	log.Events = log.Events[:min(eventHistoryLimit, len(log.Events))]
+// prependBatch consumes events in creation order.
+func (log *eventState) prependBatch(events []panelEvent) {
+	slices.Reverse(events)
+	events = append(events, log.Events...)
+
+	keep := min(eventHistoryLimit, len(events))
+	for _, e := range slices.Backward(events[keep:]) {
+		if e.Pending {
+			log.Overflow = append(log.Overflow, e)
+		}
+	}
+
+	log.Events = events[:keep:keep]
 }
 
 func (p *Panel) eventView(includeRows bool) ([]data.Object, any, int) {
 	state, _ := p.loadEvents()
 	items := []data.Object{}
-	n := 0
+	n := len(state.Overflow)
 
 	for _, e := range state.Events {
 		if e.Pending {
@@ -127,17 +147,22 @@ func (p *Panel) deliverEvents(ctx context.Context, cfg data.Object) {
 		return
 	}
 
-	bot := p.botState()
-	st := p.store.Snapshot()
-	name := data.Or(data.String(data.Map(st[keySettings])[keyPanelName]), p.publicHost(st), defaultProductName)
-
 	state, err := p.loadEvents()
 	if err != nil {
 		slog.WarnContext(ctx, "read event journal for delivery", slog.Any("error", err))
 		return
 	}
 
-	for _, event := range state.Events {
+	queue := slices.Concat(state.Overflow, state.Events)
+	if !slices.ContainsFunc(queue, func(e panelEvent) bool { return e.Pending && e.Retry <= data.Now() }) {
+		return
+	}
+
+	bot := p.botState()
+	st := p.store.Snapshot()
+	name := data.Or(data.String(data.Map(st[keySettings])[keyPanelName]), p.publicHost(st), defaultProductName)
+
+	for _, event := range queue {
 		if !event.Pending || event.Retry > data.Now() {
 			continue
 		}
@@ -177,9 +202,22 @@ func (p *Panel) deliverEvents(ctx context.Context, cfg data.Object) {
 			return
 		}
 
-		for i := range log.Events {
-			e := &log.Events[i]
-			if e.ID != event.ID {
+		log.recordDelivery(event.ID, sent, sendErr)
+
+		err = p.writeEvents(log)
+		p.eventMu.Unlock()
+
+		if err != nil || sendErr != nil || ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+func (log *eventState) recordDelivery(id string, sent []string, sendErr error) {
+	for _, group := range [][]panelEvent{log.Events, log.Overflow} {
+		for i := range group {
+			e := &group[i]
+			if e.ID != id {
 				continue
 			}
 
@@ -204,13 +242,10 @@ func (p *Panel) deliverEvents(ctx context.Context, cfg data.Object) {
 				log.Error = ""
 			}
 
-			break
-		}
+			if !e.Pending {
+				log.Overflow = slices.DeleteFunc(log.Overflow, func(item panelEvent) bool { return item.ID == id })
+			}
 
-		err = p.writeEvents(log)
-		p.eventMu.Unlock()
-
-		if err != nil || sendErr != nil || ctx.Err() != nil {
 			return
 		}
 	}
@@ -317,7 +352,7 @@ func (p *Panel) observe(prev, next network) {
 // Reconciliation starts with no in-memory history after a manager restart.
 // Close an outstanding journal incident only after observing a healthy VPN.
 func (p *Panel) recoverPersistedVPNIncident() {
-	cfg := data.Map(data.Map(p.store.Snapshot()[keySettings])["telegram"])
+	cfg := p.telegramSettings()
 	p.eventMu.Lock()
 	defer p.eventMu.Unlock()
 
@@ -345,14 +380,23 @@ func (p *Panel) recoverPersistedVPNIncident() {
 }
 
 func (p *Panel) recordClientEvents(auto map[string]string, reset map[string]bool, warnings map[string]data.Object, names map[string]data.Object) {
+	if len(auto)+len(warnings) == 0 {
+		return
+	}
+
+	batch := make([]panelEvent, 0, len(auto)+len(warnings))
+	add := func(level, text, peer, hint string) {
+		batch = append(batch, panelEvent{Kind: keyClients, Level: level, Text: text, Peer: peer, Hint: hint})
+	}
+
 	for pk, w := range warnings {
 		name := data.Or(data.String(names[pk][keyTableClientName]), pkLabel(pk))
 		if w["exp_warned"] != nil {
-			p.addEventWithHint(keyClients, keyWarn, name+" reaches the expiration date within three days.", pk, "rm_expiring")
+			add(keyWarn, name+" reaches the expiration date within three days.", pk, "rm_expiring")
 		}
 
 		if w["quota_warned"] != nil {
-			p.addEventWithHint(keyClients, keyWarn, name+" used 90% of the traffic limit.", pk, "rm_quota_warn")
+			add(keyWarn, name+" used 90% of the traffic limit.", pk, "rm_quota_warn")
 		}
 	}
 
@@ -374,12 +418,33 @@ func (p *Panel) recordClientEvents(auto map[string]string, reset map[string]bool
 			msg, level, hint = name+" reached the traffic limit.", keyWarn, "rm_quota"
 		}
 
-		p.addEventWithHint(keyClients, level, msg, pk, hint)
+		add(level, msg, pk, hint)
 	}
+
+	if len(batch) == 0 {
+		return
+	}
+
+	cfg := p.telegramSettings()
+	p.eventMu.Lock()
+	defer p.eventMu.Unlock()
+
+	log, err := p.loadEvents()
+	if err != nil {
+		slog.Warn("read event journal before client batch", slog.Any("error", err))
+		return
+	}
+
+	for i := range batch {
+		log.prepare(&batch[i], cfg, false)
+	}
+
+	log.prependBatch(batch)
+	_ = p.writeEvents(log)
 }
 
 func (p *Panel) monthlyReport() {
-	cfg := data.Map(data.Map(p.store.Snapshot()[keySettings])["telegram"])
+	cfg := p.telegramSettings()
 	if data.Map(cfg[keyEvents])["monthly"] != true {
 		return
 	}
@@ -448,7 +513,7 @@ func (p *Panel) addHealthEvent(kind, entity, level, text string, recovery bool) 
 }
 
 func (p *Panel) appendEvent(event panelEvent, recovery bool) {
-	cfg := data.Map(data.Map(p.store.Snapshot()[keySettings])["telegram"])
+	cfg := p.telegramSettings()
 	p.eventMu.Lock()
 	defer p.eventMu.Unlock()
 

@@ -105,6 +105,8 @@ type Action struct {
 
 // Operation tracks an action from scheduling through completion.
 type Operation struct {
+	liveDone chan struct{} // Only in-process reads and actions, protected by Master.liveMu.
+
 	ID               string    `json:"id"`
 	Version          uint64    `json:"version"`
 	Action           Action    `json:"action"`

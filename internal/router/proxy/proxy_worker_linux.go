@@ -117,6 +117,8 @@ func serveProxy(ctx context.Context, path string, tcpMark uint32, storage store.
 	w.sessions = relaySessions{active: &w.active, live: make(map[*relaySession]struct{})}
 
 	w.resolver = dnsResolver{ctx: ctx, cache: map[string]dnsCacheEntry{}, domains: &domainLearner{storage: storage}, currentPlan: w.active.Load}
+	defer w.resolver.upstreams.reset(true)
+
 	if storage.Dir != "" {
 		history := dnshistory.NewRecorder()
 		w.resolver.history = history
@@ -135,6 +137,7 @@ func serveProxy(ctx context.Context, path string, tcpMark uint32, storage store.
 			<-done
 		}()
 	}
+
 	defer func() {
 		w.discard()
 
@@ -391,6 +394,7 @@ func (w *proxyWorker) commit() error {
 
 	w.staged = nil
 	w.sessions.publish(next.config)
+	w.resolver.upstreams.reset(false)
 
 	w.revision = next.id
 	for i, l := range next.listeners {

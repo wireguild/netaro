@@ -49,8 +49,7 @@ func (p *Panel) botLoop(ctx context.Context) {
 		case <-tick.C:
 		}
 
-		st := p.store.Snapshot()
-		cfg := data.Map(data.Map(st[keySettings])["telegram"])
+		cfg := p.telegramSettings()
 
 		token := data.String(cfg[keyToken])
 		if cfg[keyEnabled] != true || !telegram.ValidToken(token) {

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 )
 
 // MasterSnapshot fetches the control document only if its token changed.
@@ -87,10 +88,23 @@ func ArchiveByID(ctx context.Context, db Queryer, node, id string) *sql.Row {
 	return db.QueryRowContext(ctx, `SELECT entry FROM cluster_operation_archive WHERE node=? AND id=?`, node, id)
 }
 
-// ArchiveFailures streams failures up to a known revision.
-func ArchiveFailures(ctx context.Context, db RowsQueryer, node string, revision uint64, limit int) (*sql.Rows, error) {
-	return db.QueryContext(ctx, `SELECT entry FROM cluster_operation_archive WHERE node=? AND status>=400 AND revision<=?
- ORDER BY revision DESC, id LIMIT ?`, node, revision, limit)
+// ArchiveFailures fetches only IDs. The correlated LIMIT stops each index
+// lookup after the requested number of failures, even with a long archive.
+func ArchiveFailures(ctx context.Context, db RowsQueryer, nodes []string, revision uint64, limit int) (*sql.Rows, error) {
+	ids, err := json.Marshal(nodes)
+	if err != nil {
+		return nil, err
+	}
+
+	return db.QueryContext(ctx, `SELECT nodes.value, failures.value
+ FROM json_each(?) AS nodes
+ CROSS JOIN json_each((
+   SELECT json_group_array(id) FROM (
+     SELECT id FROM cluster_operation_archive
+     WHERE node=nodes.value AND status>=400 AND revision<=?
+     ORDER BY revision DESC, id LIMIT ?
+   )
+ )) AS failures ORDER BY nodes.key, failures.key`, string(ids), revision, limit)
 }
 
 // ArchiveThrough streams the operations included in a recovery snapshot.

@@ -91,6 +91,7 @@ func prepareDatabase(ctx context.Context, db *sql.DB) error {
 	}{
 		{"core", migratePanel},
 		{"settings-update", nil},
+		{"learned-addresses", nil},
 	}
 
 	var exists bool

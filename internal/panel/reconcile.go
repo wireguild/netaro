@@ -120,7 +120,7 @@ func (p *Panel) Reconcile(ctx context.Context) {
 
 	p.trimDNSHistory(ctx, panelstate.DNSHistoryLimit(data.Map(state[keySettings])))
 
-	n.rulesetSize = len(router.Render(n.plan))
+	n.rulesetSize = n.plan.RulesetSize()
 	n.clientCatalog = buildClientCatalog(n.config, n.names)
 
 	p.network.mu.Lock()
@@ -193,7 +193,7 @@ func (p *Panel) loop(ctx context.Context) {
 		defer cancel()
 
 		target := p.current().target
-		restore := data.Map(p.store.Snapshot()[keySettings])["on_stop"] == keyRestore
+		restore := p.store.Revision().Field(keySettings, "on_stop") == keyRestore
 		p.routes.Shutdown(job, target, restore)
 
 		if restore && !p.cfg.Discovery.HasExternalRestart() {
@@ -365,13 +365,11 @@ func (p *Panel) reconcileRunningServer(ctx context.Context, n *network, previous
 		n.speeds = speedSample(previous.live, n.live, n.at-previous.at)
 	}
 
-	if err := p.sampleTraffic(n.live); err != nil {
-		slog.WarnContext(ctx, "update client traffic history", slog.Any("error", err))
-	}
-
-	traffic, trafficReadErr := p.trafficForUpdate()
-	if trafficReadErr != nil && len(n.live) == 0 {
-		slog.WarnContext(ctx, "read traffic history for quotas", slog.Any("error", trafficReadErr))
+	traffic, trafficReadErr := p.checkpointClients(n.live)
+	if trafficReadErr != nil {
+		slog.WarnContext(ctx, "checkpoint client traffic", slog.Any("error", trafficReadErr))
+		// Use only committed history for quotas after a failed write.
+		traffic, trafficReadErr = p.trafficForUpdate()
 	}
 
 	limitsErr := p.enforceLimits(ctx, t, n.config, state, traffic, trafficReadErr == nil)
@@ -389,8 +387,10 @@ func (p *Panel) reconcileRunningServer(ctx context.Context, n *network, previous
 	}
 
 	if n.issue == nil {
-		if err := p.sampleExits(n.plan, n.config); err != nil {
-			slog.WarnContext(ctx, "update exit traffic history", slog.Any("error", err))
+		if trafficReadErr == nil {
+			if err := p.checkpointExits(traffic, n.plan, n.config); err != nil {
+				slog.WarnContext(ctx, "update exit traffic history", slog.Any("error", err))
+			}
 		}
 
 		n.lastApply = n.at

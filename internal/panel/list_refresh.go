@@ -58,16 +58,16 @@ func (p *Panel) refreshLists(ctx context.Context) {
 		case <-clock.C:
 		}
 
-		st := p.store.Snapshot()
+		rev := p.store.Revision()
 
-		hours := data.Number(data.Map(st[keySettings])["list_update_hours"])
+		hours := data.Number(rev.Field(keySettings, "list_update_hours"))
 		if hours < 1 || hours > maxRefreshHours {
 			continue
 		}
 
 		now := time.Now()
 
-		for _, list := range data.Rows(st[keyLists]) {
+		for _, list := range data.Rows(rev.Field(keyLists)) {
 			if ctx.Err() != nil {
 				return
 			}
@@ -438,8 +438,7 @@ func (p *Panel) fetchThrough(ctx context.Context, address, selected string, feed
 }
 
 func (p *Panel) ownSource() string {
-	s := data.Map(p.store.Snapshot()[keySettings])
-	return ownSourceFor(data.String(s[keyOwnSrc]), p.current().plan.Sources)
+	return ownSourceFor(data.String(p.store.Revision().Field(keySettings, keyOwnSrc)), p.current().plan.Sources)
 }
 
 func ownSourceFor(configured string, sources map[string]router.SourceRoute) string {

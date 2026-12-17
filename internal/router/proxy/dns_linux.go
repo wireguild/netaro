@@ -75,6 +75,7 @@ type dnsCacheEntry struct {
 }
 
 type dnsResolver struct {
+	upstreams              upstreamPool
 	udpReadBuffers         sync.Pool
 	ctx                    context.Context
 	mu                     sync.RWMutex
@@ -1140,7 +1141,7 @@ func (d *dnsResolver) exchangeReply(ctx context.Context, server string, mark int
 	if d.exchange != nil {
 		reply, err = d.exchange(ctx, server, mark, request, tcp)
 	} else {
-		reply, err = queryServerTransport(ctx, server, mark, request, tcp, &d.udpReadBuffers)
+		reply, err = queryServerTransport(ctx, server, mark, request, tcp, &d.udpReadBuffers, &d.upstreams)
 	}
 
 	if err != nil {
@@ -1398,7 +1399,7 @@ func DNSDefaults(input []string, mode string) []string {
 
 // QueryServer queries a DNS server.
 func QueryServer(ctx context.Context, server string, mark int, query []byte) ([]byte, error) {
-	return queryServerTransport(ctx, server, mark, query, false, nil)
+	return queryServerTransport(ctx, server, mark, query, false, nil, nil)
 }
 
 func markedResolverFor(dialer *net.Dialer, ipv6 bool) *net.Resolver {
@@ -1417,7 +1418,7 @@ func markedResolverFor(dialer *net.Dialer, ipv6 bool) *net.Resolver {
 	}}
 }
 
-func markedQUIC(ctx context.Context, addr string, tlsConfig *tls.Config, config *quic.Config, dialer *net.Dialer, sockets *[]net.PacketConn) (*quic.Conn, error) {
+func markedQUIC(ctx context.Context, addr string, tlsConfig *tls.Config, config *quic.Config, dialer *net.Dialer) (*quic.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -1460,12 +1461,12 @@ func markedQUIC(ctx context.Context, addr string, tlsConfig *tls.Config, config 
 		return nil, err
 	}
 
-	*sockets = append(*sockets, socket)
+	context.AfterFunc(conn.Context(), func() { _ = socket.Close() })
 
 	return conn, nil
 }
 
-func queryServerTransport(ctx context.Context, server string, mark int, query []byte, tcp bool, buffers *sync.Pool) ([]byte, error) {
+func queryServerTransport(ctx context.Context, server string, mark int, query []byte, tcp bool, buffers *sync.Pool, pool *upstreamPool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 	defer cancel()
 
@@ -1507,6 +1508,13 @@ func queryServerTransport(ctx context.Context, server string, mark int, query []
 	version := policy.IPVersion(ip)
 
 	u.Fragment = ""
+	if u.Scheme != "tls" && u.Scheme != "https" && u.Scheme != "h3" {
+		return nil, errors.New("unsupported DNS server")
+	}
+
+	key := upstreamKey{server: server, mark: mark}
+	lease, generation := pool.take(key)
+
 	if u.Scheme == "tls" {
 		if port == "" {
 			port = strconv.Itoa(EncryptedDNSPort)
@@ -1514,11 +1522,14 @@ func queryServerTransport(ctx context.Context, server string, mark int, query []
 
 		t := tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}
 
-		return ExchangeDNS(ctx, &t, "tcp"+version, net.JoinHostPort(dst, port), query, true)
-	}
+		reply, err := lease.exchangeTLS(ctx, &t, "tcp"+version, net.JoinHostPort(dst, port), query)
+		if err != nil {
+			lease.close()
+		} else {
+			pool.put(key, lease, generation)
+		}
 
-	if u.Scheme != "https" && u.Scheme != "h3" {
-		return nil, errors.New("unsupported DNS server")
+		return reply, err
 	}
 
 	if port == "" {
@@ -1531,44 +1542,28 @@ func queryServerTransport(ctx context.Context, server string, mark int, query []
 
 	addr := net.JoinHostPort(dst, port)
 
-	var transport http.RoundTripper
-
 	if u.Scheme == "h3" {
 		u.Scheme = "https"
 
-		var (
-			sockets []net.PacketConn
-			lock    sync.Mutex
-		)
-
-		t := &http3.Transport{Dial: func(ctx context.Context, _ string, tls *tls.Config, config *quic.Config) (*quic.Conn, error) {
-			lock.Lock()
-			defer lock.Unlock()
-
-			return markedQUIC(ctx, addr, tls, config, dialer, &sockets)
-		}}
-		defer func() {
-			_ = t.Close()
-
-			lock.Lock()
-			defer lock.Unlock()
-
-			for _, socket := range sockets {
-				_ = socket.Close()
-			}
-		}()
-
-		transport = t
-	} else {
-		t := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if lease.http == nil {
+			lease.http = &http3.Transport{Dial: func(ctx context.Context, _ string, tls *tls.Config, config *quic.Config) (*quic.Conn, error) {
+				return markedQUIC(ctx, addr, tls, config, dialer)
+			}}
+		}
+	} else if lease.http == nil {
+		lease.http = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "tcp"+version, addr)
-		}, ForceAttemptHTTP2: true}
-		defer t.CloseIdleConnections()
-
-		transport = t
+		}, ForceAttemptHTTP2: true, IdleConnTimeout: 30 * time.Second}
 	}
 
-	return exchangeDoH(ctx, transport, u.String(), query)
+	reply, err := exchangeDoH(ctx, lease.http, u.String(), query)
+	if err != nil {
+		lease.close()
+	} else {
+		pool.put(key, lease, generation)
+	}
+
+	return reply, err
 }
 
 func exchangeDoH(ctx context.Context, transport http.RoundTripper, endpoint string, query []byte) ([]byte, error) {
@@ -1661,30 +1656,16 @@ func exchangeDNS(ctx context.Context, dialer dnsDialer, network, addr string, qu
 	}
 	defer cleanup.Close(conn)
 
+	if stream {
+		return exchangeStream(ctx, conn, query)
+	}
+
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
 
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
-
-	if stream {
-		frame := make([]byte, 2, len(query)+2)
-		binary.BigEndian.PutUint16(frame, uint16(len(query)))
-
-		if _, err = conn.Write(append(frame, query...)); err != nil {
-			return nil, err
-		}
-
-		if _, err = io.ReadFull(conn, frame); err != nil {
-			return nil, err
-		}
-
-		reply := make([]byte, binary.BigEndian.Uint16(frame))
-		_, err = io.ReadFull(conn, reply)
-
-		return reply, err
-	}
 
 	if _, err = conn.Write(query); err != nil {
 		return nil, err
@@ -1723,4 +1704,41 @@ func readDNSDatagram(conn *net.UDPConn) ([]byte, error) {
 	n, err := conn.Read(buf[:])
 
 	return bytes.Clone(buf[:n]), err
+}
+
+func exchangeStream(ctx context.Context, conn net.Conn, query []byte) ([]byte, error) {
+	size := len(query)
+	if size > math.MaxUint16 {
+		return nil, errors.New("DNS query too large")
+	}
+
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+
+	done := make(chan struct{})
+
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()); close(done) })
+	defer func() {
+		if !stop() {
+			<-done
+		}
+	}()
+
+	frame := make([]byte, 2, size+2)
+	binary.BigEndian.PutUint16(frame, uint16(size))
+
+	if _, err := conn.Write(append(frame, query...)); err != nil {
+		return nil, err
+	}
+
+	if _, err := io.ReadFull(conn, frame); err != nil {
+		return nil, err
+	}
+
+	reply := make([]byte, binary.BigEndian.Uint16(frame))
+	_, err := io.ReadFull(conn, reply)
+
+	return reply, err
 }

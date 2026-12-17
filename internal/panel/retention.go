@@ -137,10 +137,11 @@ func (p *Panel) expireEvents(start time.Time) error {
 		return err
 	}
 
-	n := len(journal.Events)
+	n := len(journal.Events) + len(journal.Overflow)
+	journal.Overflow = slices.DeleteFunc(journal.Overflow, func(e panelEvent) bool { return e.At < float64(start.Unix()) })
 
 	journal.Events = slices.DeleteFunc(journal.Events, func(e panelEvent) bool { return e.At < float64(start.Unix()) })
-	if n == len(journal.Events) {
+	if n == len(journal.Events)+len(journal.Overflow) {
 		return nil
 	}
 

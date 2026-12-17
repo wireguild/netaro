@@ -286,3 +286,33 @@ func BenchmarkMasterSync(b *testing.B) {
 		})
 	}
 }
+
+func TestLiveResultBroadcast(t *testing.T) {
+	m := &Master{live: map[string]map[string]Operation{"n": {"j": {ID: "j", liveDone: make(chan struct{})}}}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := m.waitResult(ctx, "n", "j", time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	results := make(chan *Result, 2)
+	for range 2 {
+		go func() { r, _ := m.waitResult(t.Context(), "n", "j", 100*time.Millisecond); results <- r }()
+	}
+	op, _ := m.liveResult("n", "j")
+	result := &Result{Code: 200, Body: json.RawMessage("{}")}
+	for range 2 {
+		if err := m.recordResult(t.Context(), "n", control{}, Report{ResultID: "j", Result: result}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-op.liveDone:
+	default:
+		t.Fatal("no completion signal")
+	}
+	for range 2 {
+		if <-results != result {
+			t.Fatal("missed result")
+		}
+	}
+}

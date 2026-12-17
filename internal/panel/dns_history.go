@@ -42,7 +42,7 @@ func (p *Panel) dnsHistoryV1(r *http.Request) (dnsHistoryResponse, error) {
 		return dnsHistoryResponse{}, invalid("err.bad_value", "q")
 	}
 
-	settings := data.Map(p.store.Snapshot()[keySettings])
+	settings := data.Map(p.store.Revision().Field(keySettings))
 	page, err := dnshistory.Read(r.Context(), p.cfg.DataDir, before, search)
 
 	return dnsHistoryResponse{
