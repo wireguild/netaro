@@ -57,6 +57,8 @@ docker compose -f build/compose.yml --project-directory . logs
 
 ## Local demo and development
 
+See the [Go architecture guide](docs/architecture.md) to trace a gateway operation or a routing change.
+
 Install Go 1.27.5 or later and the [frontend prerequisites](frontend/README.md#development).
 
 ```sh
