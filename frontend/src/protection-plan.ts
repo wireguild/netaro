@@ -31,6 +31,15 @@ function canonical(value: unknown) {
   )
 }
 
+// Only subscriptions can be changed without testing gateway access.
+// Unlike template comparisons, this must include local grants and restrictions.
+export function protectionChanged(before: Policy, after: Policy) {
+  return (
+    canonical({ ...before, Notify: undefined }) !==
+    canonical({ ...after, Notify: undefined })
+  )
+}
+
 export function differences(before: Policy, after: Policy) {
   const normalize = (p: Policy) => ({
     ...shared(p),

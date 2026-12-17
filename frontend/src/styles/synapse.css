@@ -10,7 +10,6 @@
 }
 
 [data-synapse] {
-  --wire: color-mix(in srgb, var(--primary) 43%, transparent);
   --contact: #a1a1aa;
   --lit: var(--alarm);
   --bloom: drop-shadow(0 0 5px color-mix(in srgb, var(--lit) 65%, transparent));
@@ -36,18 +35,7 @@
 
 .synapse-rail {
   fill: none;
-  stroke: var(--wire);
   stroke-width: 1;
-  & .synapse-bus { opacity: .7; }
-  & .synapse-spare {
-    color: var(--contact);
-    stroke: currentColor;
-    opacity: .74;
-    & rect { fill: color-mix(in srgb, currentColor 32%, transparent); }
-    & circle:first-of-type { fill: var(--card); }
-    & path { stroke: var(--primary); }
-    & .synapse-jumper { stroke: var(--wire); }
-  }
 }
 .synapse-trace {
   color: var(--primary);
@@ -124,13 +112,18 @@
   }
 }
 [data-synapse] [data-map-node="router"] {
+  /* Size the hub against its grid track, independently of the icon. */
+  width: min(68%, 9rem);
+  min-width: 0;
+  min-height: 0;
+  border: 0;
   background: transparent;
   display: flex;
   flex-direction: column;
   gap: 0;
   & > span:first-child {
-    width: min(58%, 8.5rem);
-    height: 1.8rem;
+    width: 100%;
+    height: 2.25rem;
     color: var(--foreground);
     background: var(--background);
     border-radius: 1rem;
@@ -145,9 +138,16 @@
       height: 100%;
       background: var(--hatch);
     }
-    & svg { width: 1rem; }
+    & svg { width: 1.125rem; height: 1.125rem; }
   }
-  & > span:last-child { margin-top: .35rem; max-width: 58%; }
+  & > span:last-child {
+    margin-top: .5rem;
+    width: 100%;
+    max-width: 100%;
+    padding-inline: 2px;
+    background: transparent;
+    color: var(--foreground);
+  }
   &:is(:hover, [aria-pressed="true"]) > span:first-child {
     color: var(--lit);
     filter: var(--bloom);
@@ -179,7 +179,6 @@
     & > span:last-child { display: grid; }
     &::after { display: none; }
   }
-  [data-synapse] [data-map-node="router"] > span:last-child { max-width: 95%; }
 }
 @media (prefers-reduced-motion: reduce) {
   [data-synapse] [data-map-node]:not([data-map-node="router"]) > span:first-child { transition: none; }

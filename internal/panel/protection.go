@@ -32,6 +32,7 @@ const (
 	protectionConfirm  = "confirm"
 	protectionRollback = "rollback"
 	protectionUnban    = "unban"
+	protectionNotify   = "notify"
 )
 
 type protectionRecord struct {
@@ -64,6 +65,7 @@ type gatewayProtection struct {
 type protectionCommand struct {
 	Action, Revision, Token, IP string
 	Policy                      *protection.Policy
+	Notify                      map[string]bool
 }
 
 // BootProtection restores the confirmed host policy before Docker starts.
@@ -496,6 +498,20 @@ func (p *Panel) applyProtectionCommand(ctx context.Context, n network, cmd prote
 	rec.Revision = data.Token(16)
 
 	switch cmd.Action {
+	case protectionNotify:
+		if g.trial != nil || cmd.Policy != nil || cmd.Notify == nil {
+			return invalid("err.bad_value", "Notify")
+		}
+
+		// Subscriptions never install a firewall plan or start a trial.
+		rec.Policy.Notify = maps.Clone(cmd.Notify)
+		if err := p.runtimeStorage().WriteJSON(protectionFile, rec); err != nil {
+			return err
+		}
+
+		g.record = rec
+		alerts := alertSettings(rec.Policy.Notify)
+		g.notifications.Store(&alerts)
 	case protection.ActionPreview:
 		if g.trial != nil || cmd.Policy == nil || cmd.Policy.Validate() != nil {
 			return invalid("err.bad_value", "Policy")

@@ -28,9 +28,10 @@ import {
 } from "@/components/ui/field"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
+import { protectionChanged } from "./protection-plan"
 import { Templates } from "./protection-templates"
 
-import { labels } from "./security-kinds"
+import { labels, notificationGroups } from "./security-kinds"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import {
@@ -120,6 +121,102 @@ function draftPolicy(policy: Policy): DraftPolicy {
   return { ...policy, Rules: (policy.Rules ?? []).map(draftRule) }
 }
 
+function policyFromDraft(p: DraftPolicy, trusted: string): Policy {
+  return {
+    ...p,
+    Rules: p.Rules.map(({ draftID: _draftID, ...rule }) => rule),
+    Trusted: trusted.split(/[,\s]+/).filter(Boolean),
+    Access: Object.fromEntries(
+      Object.entries(p.Access ?? {}).map(([id, grant]) => [
+        id,
+        { ...grant, Networks: grant.Networks?.filter(Boolean) },
+      ])
+    ),
+  }
+}
+
+const notificationKeys = notificationGroups.flatMap((group) => group.keys)
+
+function NotificationPicker({
+  value,
+  update,
+}: {
+  value: Record<string, boolean>
+  update: (next: Record<string, boolean>) => void
+}) {
+  function select(keys: string[], checked: boolean) {
+    const next = { ...value }
+    for (const key of keys) next[key] = checked
+    update(next)
+  }
+  const count = notificationKeys.filter((key) => value[key]).length
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={count === notificationKeys.length}
+          onClick={() => select(notificationKeys, true)}
+        >
+          {tr("Выбрать все")}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={!count}
+          onClick={() => select(notificationKeys, false)}
+        >
+          {tr("Снять выбор")}
+        </Button>
+      </div>
+      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+        {notificationGroups.map(({ title, keys }) => {
+          const selected = keys.filter((key) => value[key]).length
+          return (
+            <div
+              key={title}
+              role="group"
+              aria-label={title}
+              className="min-w-0"
+            >
+              <label className="mb-1 flex min-h-11 cursor-pointer items-center gap-2 border-b px-1 text-sm font-semibold md:min-h-9">
+                <Checkbox
+                  checked={
+                    selected === keys.length
+                      ? true
+                      : selected
+                        ? "indeterminate"
+                        : false
+                  }
+                  className="aria-[checked=mixed]:bg-muted aria-[checked=mixed]:before:h-0.5 aria-[checked=mixed]:before:w-2 aria-[checked=mixed]:before:bg-foreground aria-[checked=mixed]:[&_svg]:hidden"
+                  onCheckedChange={(v) => select(keys, v === true)}
+                />
+                {title}
+                <span className="ms-auto text-xs font-normal text-muted-foreground tabular-nums">
+                  {selected}/{keys.length}
+                </span>
+              </label>
+              {keys.map((key) => (
+                <label
+                  key={key}
+                  className="flex min-h-11 cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted md:min-h-8 md:text-xs"
+                >
+                  <Checkbox
+                    checked={!!value[key]}
+                    onCheckedChange={(v) => select([key], v === true)}
+                  />
+                  {labels[key]}
+                </label>
+              ))}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 const path = "server/protection"
 const grid = "grid gap-3 md:grid-cols-2"
 function rule(Port: number, Source = "", Deny = false): Rule {
@@ -191,17 +288,26 @@ function Editor({
 )) {
   const mobile = useIsMobile()
   const trial = !!data.trial
-  const [p, set] = useState(() =>
+  const [initial] = useState(() =>
     draftPolicy((data.trial ?? data.policy) as Policy)
   )
+  const [p, set] = useState(initial)
   const [busy, working] = useState(false)
 
   const [targets, choose] = useState<string[]>([])
   const [trusted, edit] = useState((p.Trusted ?? []).join(", "))
+  const notificationsChanged = notificationKeys.some(
+    (key) => !!p.Notify?.[key] !== !!initial.Notify?.[key]
+  )
+  const draft = policyFromDraft(p, trusted)
+  const rulesChanged = protectionChanged(
+    policyFromDraft(initial, (initial.Trusted ?? []).join(", ")),
+    draft
+  )
+  const onlyNotifications = notificationsChanged && !rulesChanged
   const [checked, verify] = useState(false)
   const change = (patch: Partial<DraftPolicy>) => set({ ...p, ...patch })
   const rules = p.Rules
-  const savedRules = rules.map(({ draftID: _draftID, ...rule }) => rule)
   const [dragging, setDragging] = useState<string>()
   const [dropTarget, setDropTarget] = useState<string>()
   const [movedPosition, setMovedPosition] = useState<number>()
@@ -335,7 +441,7 @@ function Editor({
     let success = false
     try {
       for (const base of [
-        ...(Action === "preview" ? targets : []),
+        ...(Action === "preview" || Action === "notify" ? targets : []),
         tools.base,
       ]) {
         const name =
@@ -349,28 +455,17 @@ function Editor({
           const state = base === tools.base ? data : await request(path, base)
           if (state.nodeStale || (base !== tools.base && state.trial))
             throw new Error(tr("Проверьте состояние шлюза"))
-          const policy = {
-            ...p,
-            Rules: savedRules,
-            DenyVPN:
-              base === tools.base ? p.DenyVPN : object(state.policy).DenyVPN,
-            DenyPanel:
-              base === tools.base
-                ? p.DenyPanel
-                : object(state.policy).DenyPanel,
-            Trusted: trusted.split(/[,\s]+/).filter(Boolean),
-            Access:
-              base === tools.base
-                ? Object.fromEntries(
-                    Object.entries(p.Access ?? {}).map(([id, grant]) => [
-                      id,
-                      { ...grant, Networks: grant.Networks?.filter(Boolean) },
-                    ])
-                  )
-                : object(state.policy).Access,
-            Profiles:
-              base === tools.base ? p.Profiles : object(state.policy).Profiles,
-          }
+          const currentPolicy = object(state.policy)
+          const policy =
+            base === tools.base
+              ? draft
+              : {
+                  ...draft,
+                  DenyVPN: currentPolicy.DenyVPN,
+                  DenyPanel: currentPolicy.DenyPanel,
+                  Access: currentPolicy.Access,
+                  Profiles: currentPolicy.Profiles,
+                }
           await request(path, base, {
             method: "POST",
             data: {
@@ -379,6 +474,15 @@ function Editor({
               Token: state.token,
               IP,
               Policy: Action === "preview" ? policy : undefined,
+              Notify:
+                Action === "notify"
+                  ? {
+                      ...object(currentPolicy.Notify),
+                      ...Object.fromEntries(
+                        notificationKeys.map((key) => [key, !!p.Notify?.[key]])
+                      ),
+                    }
+                  : undefined,
             },
           })
           toast.success(name + " · " + tr("Готово"))
@@ -1000,7 +1104,7 @@ function Editor({
                   )}
                   {rules.map((r, i) => {
                     const packets =
-                      JSON.stringify(savedRules[i]) ===
+                      JSON.stringify(draft.Rules[i]) ===
                       JSON.stringify(activeRules[i])
                         ? num(ruleCounters["rule-" + i])
                         : undefined
@@ -1654,30 +1758,19 @@ function Editor({
               type="multiple"
               defaultValue={template ? ["notifications"] : []}
             >
-              <AccordionItem value="notifications">
+              <AccordionItem data-notifications="" value="notifications">
                 <AccordionTrigger>
-                  {clusterMode ? tr("События Telegram на шлюзе") : "Telegram"}
+                  <span>
+                    {clusterMode ? tr("События Telegram на шлюзе") : "Telegram"}{" "}
+                    · {notificationKeys.filter((key) => p.Notify?.[key]).length}
+                    /{notificationKeys.length}
+                  </span>
                 </AccordionTrigger>
                 <AccordionContent>
-                  <div className={grid}>
-                    {Object.entries(labels)
-                      .filter(
-                        ([k]) => !["templates_changed", "reset"].includes(k)
-                      )
-                      .map(([k, label]) => (
-                        <FieldLabel key={k}>
-                          <Checkbox
-                            checked={!!p.Notify?.[k]}
-                            onCheckedChange={(value) =>
-                              change({
-                                Notify: { ...p.Notify, [k]: value === true },
-                              })
-                            }
-                          />
-                          {label}
-                        </FieldLabel>
-                      ))}
-                  </div>
+                  <NotificationPicker
+                    value={p.Notify ?? {}}
+                    update={(Notify) => change({ Notify })}
+                  />
                 </AccordionContent>
               </AccordionItem>
               {!template && tools.routers.length > 1 && (
@@ -1687,9 +1780,13 @@ function Editor({
                   </AccordionTrigger>
                   <AccordionContent>
                     <p className="my-2 text-sm">
-                      {tr(
-                        "Права клиентов останутся локальными. Каждый шлюз нужно подтвердить отдельно."
-                      )}
+                      {onlyNotifications
+                        ? tr(
+                            "Изменятся только уведомления Telegram. Повторный вход не нужен."
+                          )
+                        : tr(
+                            "Права клиентов останутся локальными. Каждый шлюз нужно подтвердить отдельно."
+                          )}
                     </p>
                     {tools.routers.map((node) => {
                       const base = nodeBasePath(node.id)
@@ -1717,34 +1814,43 @@ function Editor({
             </Accordion>
           </CardContent>
         </Card>
-        {!template && !trial && (
-          <Card className="min-w-0">
-            <CardContent className="flex flex-wrap items-center justify-between gap-3">
-              <p className="max-w-prose text-muted-foreground">
-                {p.VPNOnly && data.demo
-                  ? tr(
-                      "В деморежиме нельзя подтвердить доступ только через VPN. Правила вернутся к прежним."
-                    )
-                  : tr(
-                      "Заранее войдите в панель в приватном окне. После применения у вас будет 120 секунд на подтверждение в другой сессии."
-                    )}
-              </p>
-              <Button
-                disabled={
-                  !!data.nodeStale ||
-                  ruleErrors.some(Boolean) ||
-                  missingTrusted ||
-                  (p.VPNOnly && !hasAdmin)
-                }
-                className="ms-auto h-auto min-h-9 max-w-full whitespace-normal max-sm:w-full"
-                onClick={() => send("preview")}
-              >
-                {tr("Применить на 120 секунд")}
-                {targets.length > 0 && ` · ${targets.length + 1}`}
-              </Button>
-            </CardContent>
-          </Card>
-        )}
+        {!template &&
+          !trial &&
+          (rulesChanged || notificationsChanged || targets.length > 0) && (
+            <Card className="min-w-0">
+              <CardContent className="flex flex-wrap items-center justify-between gap-3">
+                <p className="max-w-prose text-muted-foreground">
+                  {onlyNotifications
+                    ? tr(
+                        "Изменятся только уведомления Telegram. Повторный вход не нужен."
+                      )
+                    : p.VPNOnly && data.demo
+                      ? tr(
+                          "В деморежиме нельзя подтвердить доступ только через VPN. Правила вернутся к прежним."
+                        )
+                      : tr(
+                          "Заранее войдите в панель в приватном окне. После применения у вас будет 120 секунд на подтверждение в другой сессии."
+                        )}
+                </p>
+                <Button
+                  disabled={
+                    !!data.nodeStale ||
+                    (!onlyNotifications &&
+                      (ruleErrors.some(Boolean) ||
+                        missingTrusted ||
+                        (p.VPNOnly && !hasAdmin)))
+                  }
+                  className="ms-auto h-auto min-h-9 max-w-full whitespace-normal max-sm:w-full"
+                  onClick={() => send(onlyNotifications ? "notify" : "preview")}
+                >
+                  {onlyNotifications
+                    ? tr("Сохранить уведомления")
+                    : tr("Применить на 120 секунд")}
+                  {targets.length > 0 && ` · ${targets.length + 1}`}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
         {bans.length > 0 && (
           <Card className="min-w-0">
             <CardHeader>
@@ -1798,13 +1904,7 @@ function Editor({
             disabled={
               template.saving || ruleErrors.some(Boolean) || missingTrusted
             }
-            onClick={() =>
-              void template.save({
-                ...p,
-                Rules: savedRules,
-                Trusted: trusted.split(/[,\s]+/).filter(Boolean),
-              })
-            }
+            onClick={() => void template.save(draft)}
           >
             {tr("Сохранить шаблон")}
           </Button>
@@ -1825,11 +1925,7 @@ function Editor({
             <Accordion type="multiple">
               <Templates
                 tools={tools}
-                policy={{
-                  ...p,
-                  Rules: savedRules,
-                  Trusted: trusted.split(/[,\s]+/).filter(Boolean),
-                }}
+                policy={draft}
                 targets={targets}
                 load={(policy, bases) => {
                   set(draftPolicy(policy))

@@ -1,9 +1,16 @@
+import { versionNumber } from "./update-version"
 import { parseBackupJSON } from "./backup-json"
 import { tr } from "./locale"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Spinner } from "@/components/ui/spinner"
 import { Button } from "@/components/ui/button"
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion"
 import { History } from "lucide-react"
 import {
   ApiError,
@@ -26,13 +33,12 @@ import { routingListContents } from "./routing-tools"
 import { ListStatus } from "./routing-catalog"
 import {
   asyncAction,
-  Disclosure,
   OperationLink,
   TechnicalOutput,
   write,
   type PageTools,
 } from "./page-tools"
-import { Details, Loading, Notice, Status } from "./ui"
+import { Details, FactGrid, Loading, Notice, Status } from "./ui"
 
 function backupDate() {
   return new Date().toISOString().slice(0, 10)
@@ -281,9 +287,14 @@ export function certificateSource(source: unknown) {
 function OperationLog({ log }: { log: unknown }) {
   if (!Array.isArray(log) || !log.length) return null
   return (
-    <Disclosure label={tr("Журнал выполнения")}>
-      <TechnicalOutput>{log.join("\n")}</TechnicalOutput>
-    </Disclosure>
+    <Accordion type="single" collapsible>
+      <AccordionItem value="log">
+        <AccordionTrigger>{tr("Журнал выполнения")}</AccordionTrigger>
+        <AccordionContent className="pb-2">
+          <TechnicalOutput>{log.join("\n")}</TechnicalOutput>
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
   )
 }
 
@@ -557,18 +568,35 @@ function UpdateStatus({
       : ""
   return (
     <>
-      <Details
-        entries={[
-          [tr("Состояние"), <OperationState value={state} />],
-          [tr("Установленная версия"), str(job.current, "—")],
-          [tr("Целевая версия"), str(job.to, "—")],
-        ]}
-      />
+      <div className="space-y-3 border-y py-3">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm font-medium">{tr("Состояние")}</span>
+          <OperationState value={state} />
+        </div>
+        <FactGrid
+          entries={[
+            [
+              tr("Установленная версия"),
+              <code>{versionNumber(str(job.current, "—"))}</code>,
+            ],
+            [
+              tr("Целевая версия"),
+              <code>{versionNumber(str(job.to, "—"))}</code>,
+            ],
+          ]}
+        />
+      </div>
+      {(state === "queued" || state === "running") && (
+        <p className="text-sm text-muted-foreground">
+          {tr(
+            "Шлюз может временно отключиться при перезапуске. Состояние обновится после подключения."
+          )}
+        </p>
+      )}
       {(status.error || receipt.error || failure) && (
         <Notice error={status.error || receipt.error || failure} />
       )}
       {currentJob && <OperationLog log={job.log} />}
-      <OperationLink tools={tools} id={operationId} />
     </>
   )
 }
@@ -786,11 +814,12 @@ function showMaintenanceProgress(
       kind in commandTitles
         ? commandTitles[kind as keyof typeof commandTitles]
         : tr("Обновление списка"),
-    description: update
-      ? tr(
-          "Шлюз может временно отключиться при перезапуске. Состояние обновится после подключения."
-        )
-      : str(list?.name) || undefined,
+    wide: update,
+    description: str(list?.name) || undefined,
+    footerActions:
+      update && operationId ? (
+        <OperationLink tools={tools} id={operationId} />
+      ) : undefined,
     content:
       kind === "system/tls/renewals" ? (
         <CertificateStatus tools={tools} operationId={operationId} />

@@ -1,3 +1,4 @@
+import { versionNumber } from "./update-version"
 import {
   clusterSections,
   gatewaySections,
@@ -741,7 +742,7 @@ function Workspace({ signOut }: { signOut: () => void }) {
     const shape = object(row.shape)
     return {
       name: str(row.name) || str(row.id),
-      current: str(shape.version).replace(/^v(?=\d)/, ""),
+      current: versionNumber(str(shape.version)),
       latest: str(shape.availableVersion),
       url: str(shape.releaseUrl),
     }

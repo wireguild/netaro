@@ -53,6 +53,37 @@ func TestProtectionLifecycle(t *testing.T) {
 	}
 }
 
+func TestProtectionNotifications(t *testing.T) {
+	p := openDemoPanel(t)
+	c := testPanelClient{panel: p}
+	c.login(t)
+	const path = "/secret/api/v1/server/protection"
+	first := decodePanelResponse(t, c.do(t, "GET", path, nil, 200))
+	cmd := data.Object{"Action": "notify", "Revision": first["revision"], "Notify": data.Object{"ssh_ban": true}}
+	state := decodePanelResponse(t, c.do(t, "POST", path, cmd, 200))
+	if state["trial"] != nil || state["token"] != "" || !p.protection.notifications.Load().enabled("ssh_ban") {
+		t.Fatal("notification change did not take effect immediately", state)
+	}
+	var saved protectionRecord
+	if err := p.runtimeStorage().ReadJSON(protectionFile, &saved); err != nil || !saved.Policy.Notify["ssh_ban"] || saved.Revision != state["revision"] {
+		t.Fatal(err, saved)
+	}
+	c.do(t, "POST", path, cmd, 412)
+	cmd["Revision"] = state["revision"]
+	cmd["Notify"] = data.Object{}
+	cmd["Policy"] = protection.Policy{Enabled: true}
+	c.do(t, "POST", path, cmd, 400)
+	delete(cmd, "Policy")
+	state = decodePanelResponse(t, c.do(t, "POST", path, cmd, 200))
+	if p.protection.notifications.Load().enabled("ssh_ban") || data.Bool(data.Map(state["policy"])["Enabled"]) {
+		t.Fatal("clearing notifications changed protection or left alerts enabled")
+	}
+	trial := data.Object{"Action": "preview", "Revision": state["revision"], "Policy": protection.Default()}
+	active := decodePanelResponse(t, c.do(t, "POST", path, trial, 200))
+	cmd["Revision"], cmd["Token"] = active["revision"], active["token"]
+	c.do(t, "POST", path, cmd, 400)
+}
+
 func TestClusterPreviewReceipt(t *testing.T) {
 	p := openDemoPanel(t)
 	call := func(session, key string, cmd any) data.Object {

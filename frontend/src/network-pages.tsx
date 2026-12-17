@@ -2653,9 +2653,11 @@ function OperationDetails({
   const activity = useResource(
     operationId ? "events?" + new URLSearchParams({ operationId }) : null,
     tools.base,
-    tools.revision,
+    tools.revision + ":" + str(operation.state),
     operation.state === "running" || operation.state === "queued" ? 3000 : 0
   )
+  const settled =
+    operation.state === "succeeded" || operation.state === "failed"
   const kind = str(operation.kind)
   const [category, resource, action] = kind.split("/")
   const source =
@@ -2677,10 +2679,10 @@ function OperationDetails({
           : undefined
   return (
     <>
-      <Details
+      <FactGrid
         entries={[
-          [tr("Состояние"), <Status operation value={operation.state} />],
           [tr("Команда создана"), dateTime(operation.startedAt)],
+          [tr("Завершение"), dateTime(operation.finishedAt)],
           ...(typeof operation.gatewayAccepted === "boolean"
             ? [
                 [
@@ -2691,7 +2693,6 @@ function OperationDetails({
                 ] as [string, string],
               ]
             : []),
-          [tr("Завершение"), dateTime(operation.finishedAt)],
           ...(operation.code
             ? [
                 [
@@ -2701,15 +2702,14 @@ function OperationDetails({
                 ] as [string, string],
               ]
             : []),
-          [tr("Идентификатор"), <code>{str(operation.operationId)}</code>],
         ]}
       />
       {activity.error && (
         <Notice error={activity.error} retry={tools.refresh} />
       )}
       {rows(activity.data?.items).length > 0 && (
-        <div className="my-3 space-y-2">
-          <h3 className="font-medium">{tr("Журнал применения")}</h3>
+        <div className="space-y-3 border-t pt-4">
+          <h3 className="text-sm font-semibold">{tr("История операции")}</h3>
           <ol className="space-y-2 text-sm">
             {rows(activity.data?.items)
               .slice()
@@ -2717,13 +2717,23 @@ function OperationDetails({
               .map((entry) => (
                 <li
                   key={str(entry.id)}
-                  className="flex flex-wrap items-center gap-2"
+                  className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-s-2 ps-3"
                 >
-                  <time className="text-muted-foreground">
+                  <time className="text-xs text-muted-foreground tabular-nums">
                     {dateTime(entry.t)}
                   </time>
-                  <Status operation value={entry.stage} />{" "}
-                  {operationEventMessage(entry)}
+                  {settled && entry.stage === "unknown" ? (
+                    <span>
+                      {tr("На тот момент шлюз ещё не подтвердил результат.")}
+                    </span>
+                  ) : (
+                    <>
+                      <Status operation value={entry.stage} />
+                      <span className="wrap-anywhere">
+                        {operationEventMessage(entry)}
+                      </span>
+                    </>
+                  )}
                 </li>
               ))}
           </ol>
@@ -3019,11 +3029,20 @@ export function EventsPage(tools: PageTools) {
         </Button>
         <Resource source={source} retry={tools.refresh}>
           {(operation) => (
-            <Card className="min-w-0 [&_[data-slot=card-content]]:flex [&_[data-slot=card-content]]:flex-col [&_[data-slot=card-content]]:gap-3">
+            <Card className="w-full max-w-4xl min-w-0">
               <CardHeader>
-                <CardTitle>{operationTitle(operation)}</CardTitle>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <CardTitle>{operationTitle(operation)}</CardTitle>
+                  <Status operation value={operation.state} />
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {tr("Идентификатор")}{" "}
+                  <code className="wrap-anywhere">
+                    {str(operation.operationId)}
+                  </code>
+                </div>
               </CardHeader>
-              <CardContent>
+              <CardContent className="flex min-w-0 flex-col gap-5">
                 <OperationDetails operation={operation} tools={tools} />
               </CardContent>
             </Card>

@@ -10,7 +10,7 @@ import {
 export function useResource(
   path: string | null,
   base: string,
-  revision = 0,
+  revision: number | string = 0,
   interval = 0,
   options?: { operationRequest?: OperationRequest; search?: string }
 ) {

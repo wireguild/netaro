@@ -138,10 +138,7 @@ function SynapseRail({
 }) {
   const center = height / 2
   const bus = width * 0.18
-  const rows = Math.ceil(points.length / columns)
   const traces = []
-  const contacts = []
-  const compact = width < 85
   const rowY = (row: number) => (row + 0.5) * pitch - offset
   for (let row = first; row < last; row++) {
     const group = points.slice(row * columns, (row + 1) * columns)
@@ -167,53 +164,7 @@ function SynapseRail({
     if (chosen) traces.push(trace)
     else traces.unshift(trace)
   }
-  // Unwired contacts have no device label, status light or interaction.
-  if (!compact) {
-    const halfRows = Math.max(1, Math.floor((center - 14) / 41))
-    const spacing = (center - 18) / halfRows
-    const length = Math.min(width * 0.55, 86)
-    for (let i = -halfRows; i <= halfRows; i++) {
-      const y = center + i * spacing
-      const nearest = Math.round((y + offset) / pitch - 0.5)
-      const occupied =
-        nearest >= 0 && nearest < rows && Math.abs(y - rowY(nearest)) < 40
-      const socket = (x: number, angle: number) => (
-        <g transform={`translate(${x} ${y}) rotate(${angle})`}>
-          <rect x={-length / 2} y="-3" width={length} height="6" rx="3" />
-          <circle r="4" />
-          <circle r="1.25" fill="currentColor" stroke="none" />
-        </g>
-      )
-      contacts.push(
-        <g key={i} className="synapse-spare">
-          {!occupied && (
-            <>
-              {socket(-width * 0.31, -18)}
-              {width > 110 && (
-                <>
-                  {socket(-width * 1.52, 18)}
-                  <path
-                    className="synapse-jumper"
-                    d={`M${-width * 1.52 + length * 0.5} ${y + length * 0.16} H${-width * 0.98} l8 -8 H${-width * 0.72}`}
-                  />
-                </>
-              )}
-            </>
-          )}
-          {(y < center - 32 || y > center + 65) && (
-            <>
-              {socket(width * 0.6, 18)}
-              <path
-                className="synapse-jumper"
-                d={`M${bus + 4} ${y - 9} H${width * 0.6 - length * 0.5 - 2}`}
-              />
-            </>
-          )}
-          {!occupied && <path d={`M${bus - 6} ${y}h12`} />}
-        </g>
-      )
-    }
-  }
+  if (!traces.length) return null
   return (
     <svg
       aria-hidden
@@ -222,17 +173,6 @@ function SynapseRail({
         side === "client" ? "left-full" : "right-full -scale-x-100"
       )}
     >
-      <path
-        className="synapse-bus"
-        d={`M${bus} 0V${height} M${bus + 4} 0v${center - 18}l12 12 M${bus + 4} ${height}V${center + 18}l12 -12`}
-      />
-      {width > 110 && rows <= 1 && (
-        <path
-          className="synapse-bus"
-          d={`M${-width * 0.97} 0V${center - 27} M${-width * 0.97} ${height}V${center + 27}`}
-        />
-      )}
-      {contacts}
       {traces}
     </svg>
   )
@@ -581,6 +521,7 @@ export function ConnectionMap({
             variant="ghost"
             type="button"
             data-map-node="router"
+            aria-label={summary(router)}
             data-live={connected(router)}
             className="relative z-10 grid h-auto w-fit justify-items-center justify-self-center rounded-xl p-0 hover:bg-transparent dark:hover:bg-transparent"
             aria-pressed={selected.group === "router"}

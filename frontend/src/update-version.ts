@@ -1,8 +1,12 @@
+export function versionNumber(value: string) {
+  return value.replace(/^v(?=\d)/, "")
+}
+
 export function sameVersion(current: unknown, target: string) {
   return (
     typeof current === "string" &&
     target !== "" &&
-    current.replace(/^v(?=\d)/, "") === target.replace(/^v(?=\d)/, "")
+    versionNumber(current) === versionNumber(target)
   )
 }
 

@@ -681,43 +681,46 @@ try {
   const ruleName = prefix + " rule";
   const listName = prefix + " route destinations";
   const routeExitName = prefix + " route exit";
+  const ruleForm = 'main section[aria-label="Добавить правило"]';
   const ruleDialog = '[role="dialog"]';
 
   await button("Добавить правило");
-  await fill(ruleDialog + ' input[name="comment"]', ruleName);
-  await button("Создать выход", ruleDialog);
+  await fill(ruleForm + ' input[name="comment"]', ruleName);
+  await button("Создать выход", ruleForm);
   await fill(ruleDialog + ' input[name="name"]', routeExitName);
   await fill(ruleDialog + ' [role="combobox"][name="kind"]', "socks5");
   await fill(ruleDialog + ' textarea[name="config"]', "socks5://127.0.0.1:19082");
   await button("Добавить выход", ruleDialog);
-  await textIn(ruleDialog, "Добавить правило");
+  await wait(() => !document.querySelector('[role="dialog"]'));
+  await shown(ruleForm + ' input[name="comment"]');
   const newExit = (await gatewayRead("exits")).items.find(row => row.name === routeExitName);
   assert.ok(newExit);
-  assert.equal(await evaluate(() => document.querySelector('[role="dialog"] [role="combobox"][name="outbound"]').value), newExit.id);
+  assert.equal(await evaluate(() => document.querySelector('main section[aria-label="Добавить правило"] [role="combobox"][name="outbound"]').value), newExit.id);
 
-  await button("Создать список", ruleDialog);
+  await button("Создать список", ruleForm);
   await button("Создать вручную", ruleDialog);
   await fill(ruleDialog + ' input[name="name"]', listName + " cancelled");
   await fill(ruleDialog + ' textarea[name="source"]', destination + "/32");
   await button("Отмена", ruleDialog);
-  await textIn(ruleDialog, "Добавить правило");
+  await wait(() => !document.querySelector('[role="dialog"]'));
+  await shown(ruleForm + ' input[name="comment"]');
   assert.ok(!(await gatewayRead("routing/lists")).items.some(row => row.name === listName + " cancelled"));
   assert.deepEqual(await evaluate(() => {
-    const form = document.querySelector('[role="dialog"] form');
+    const form = document.querySelector('main section[aria-label="Добавить правило"] form');
     const data = new FormData(form);
     return [data.get("comment"), data.get("outbound")];
   }), [ruleName, newExit.id]);
 
-  await button("Создать список", ruleDialog);
+  await button("Создать список", ruleForm);
   await button("Создать вручную", ruleDialog);
   await fill(ruleDialog + ' input[name="name"]', listName);
   await fill(ruleDialog + ' textarea[name="source"]', destination + "/32");
   await button("Сохранить", ruleDialog);
-  await textIn(ruleDialog, listName);
+  await textIn(ruleForm, listName);
   const newList = (await gatewayRead("routing/lists")).items.find(row => row.name === listName);
   assert.ok(newList);
-  assert.deepEqual(await evaluate(() => new FormData(document.querySelector('[role="dialog"] form')).getAll("lists")), [newList.id]);
-  await button("Сохранить", ruleDialog);
+  assert.deepEqual(await evaluate(() => new FormData(document.querySelector('main section[aria-label="Добавить правило"] form')).getAll("lists")), [newList.id]);
+  await button("Сохранить", ruleForm);
   await textIn("table", ruleName);
   const appliedRule = (await gatewayRead("routing/policy/configuration")).policy.rules.find(row => row.comment === ruleName);
   assert.equal(appliedRule.outbound, newExit.id);
@@ -881,6 +884,25 @@ try {
 
   await section("server", "VPN-сервер");
   await button("Защита сервера");
+  await click('main [data-notifications] [data-slot="accordion-trigger"]');
+  const events = 'main [data-notifications]';
+  const selection = () => evaluate(() =>
+    [...document.querySelectorAll('main [data-notifications] [role="group"] label:not(:first-child) [role="checkbox"]')]
+      .map(box => box.ariaChecked === "true"));
+  const initialSelection = await selection();
+  assert.equal(initialSelection.length, 28);
+  if (!initialSelection.every(Boolean)) await button("Выбрать все", events);
+  assert.ok((await selection()).every(Boolean));
+  await button("Снять выбор", events);
+  assert.ok(!(await selection()).some(Boolean));
+  await click(events + ' [role="group"] label:first-child [role="checkbox"]');
+  const grouped = await selection();
+  assert.ok(grouped.some(Boolean) && !grouped.every(Boolean));
+  if (grouped.every((v, i) => v === initialSelection[i])) await button("Снять выбор", events);
+  await textIn("main", "Сохранить уведомления");
+  assert.ok(!await evaluate(() => document.querySelector("main").textContent.includes("Применить на 120 секунд")));
+  await send("Page.reload");
+  await shown("main [data-notifications]");
   await button(cluster ? "Выбор и сохранение шаблона" : "Локальные шаблоны", "main");
   await shown("#template-name");
   if (cluster) {
@@ -1145,6 +1167,12 @@ try {
   for (const width of [390, 1440]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 980, deviceScaleFactor: 1, mobile: width === 390 });
     await wait(w => innerWidth === w && document.body.scrollWidth <= w, width);
+    await wait(() => {
+      const hub = document.querySelector('[data-synapse] [data-map-node="router"]');
+      return hub && hub.firstElementChild.clientWidth >= 44 &&
+        hub.querySelector("strong").clientWidth >= 40 &&
+        hub.querySelector("small").clientWidth >= 40;
+    });
   }
   await click(accountMenu);
   await accountItem("Настройки");

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const { differences, forGateway } = await import(process.env.NETARO_TEST_ROOT
+const { differences, forGateway, protectionChanged } = await import(process.env.NETARO_TEST_ROOT
   ? pathToFileURL(resolve(process.env.NETARO_TEST_ROOT, "frontend/src/protection-plan.ts"))
   : new URL("../frontend/src/protection-plan.ts", import.meta.url));
 
@@ -18,4 +18,13 @@ test("template comparison ignores local grants and IP restrictions but detects r
   assert.deepEqual(differences(effective, initial), ["Rules"]);
   const rules = [...proposed.Rules, { ...proposed.Rules[0], Deny: false }];
   assert.deepEqual(differences({Rules:rules}, {Rules:rules.toReversed()}), ["Rules"]);
+});
+
+test("only notification changes can skip the gateway trial", () => {
+  const next = { Notify: { ssh_ban: true }, ...initial };
+  assert.equal(protectionChanged(initial, next), false);
+  for (const change of [{ Enabled: false }, { Profiles: {} }, { Access: { client: { SSH: true } } },
+    { DenyVPN: [] }, { DenyPanel: ["192.0.2.2"] }, { Trusted: ["192.0.2.3"] }, { Rules: proposed.Rules }]) {
+    assert.equal(protectionChanged(initial, { ...next, ...change }), true);
+  }
 });

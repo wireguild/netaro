@@ -255,7 +255,11 @@ export const networkMessages = {
   ],
   "Токенов пока нет": ["No tokens yet", "暂无令牌"],
   "Токены мониторинга": ["Monitoring tokens", "监控令牌"],
-  "Журнал применения": ["Application log", "应用日志"],
+  "История операции": ["Operation history", "操作历史"],
+  "На тот момент шлюз ещё не подтвердил результат.": [
+    "At this point, the gateway had not yet confirmed the result.",
+    "当时网关尚未确认结果。",
+  ],
   "Последняя проверка выхода": ["Last exit check", "上次出口检查"],
   "Показатель графика": ["Chart metric", "图表指标"],
   "Среднее по измерениям": [

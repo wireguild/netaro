@@ -3,6 +3,7 @@ export const labels: Record<string, string> = {
   firewall_ip: tr("Источник блокировки firewall"),
   panel_ban: tr("Доступ к панели временно заблокирован"),
   access_changed: tr("Изменены правила входа"),
+  notify: tr("Изменены уведомления Telegram"),
   templates_changed: tr("Изменены шаблоны защиты"),
   ssh_ban: tr("SSH заблокирован"),
   ssh_extended: tr("Блокировка SSH продлена"),
@@ -31,3 +32,54 @@ export const labels: Record<string, string> = {
   journal_error: tr("Журнал SSH недоступен"),
   journal_ready: tr("Журнал SSH снова доступен"),
 }
+
+export const notificationGroups = [
+  {
+    title: tr("Вход и сессии"),
+    keys: [
+      "panel_login",
+      "logout",
+      "passkey_login",
+      "login_failed",
+      "code_failed",
+      "login_limit",
+      "panel_ban",
+      "sessions_revoked",
+    ],
+  },
+  {
+    title: tr("Пароль и ключи доступа"),
+    keys: [
+      "password",
+      "totp_on",
+      "totp_off",
+      "passkey_added",
+      "passkey_changed",
+      "access_changed",
+    ],
+  },
+  {
+    title: tr("SSH и журнал"),
+    keys: [
+      "ssh_ban",
+      "ssh_extended",
+      "ssh_unban",
+      "ssh_expired",
+      "ssh_removed",
+      "journal_error",
+      "journal_ready",
+    ],
+  },
+  {
+    title: tr("Фильтрация и правила"),
+    keys: [
+      "firewall_ip",
+      "host_drop",
+      "vpn_drop",
+      "preview",
+      "confirm",
+      "rollback",
+      "trial_expired",
+    ],
+  },
+]

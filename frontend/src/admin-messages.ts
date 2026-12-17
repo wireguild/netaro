@@ -291,6 +291,20 @@ export const adminMessages = {
     "Additional CIDRs, comma separated",
     "其他 CIDR，用逗号分隔",
   ],
+  "Изменены уведомления Telegram": [
+    "Telegram notifications changed",
+    "Telegram 通知已更改",
+  ],
+  "Вход и сессии": ["Sign-in and sessions", "登录与会话"],
+  "Пароль и ключи доступа": ["Password and passkeys", "密码和通行密钥"],
+  "SSH и журнал": ["SSH and journal", "SSH 与日志"],
+  "Фильтрация и правила": ["Firewall and rules", "防火墙与规则"],
+  "Выбрать все": ["Select all", "全选"],
+  "Сохранить уведомления": ["Save notifications", "保存通知"],
+  "Изменятся только уведомления Telegram. Повторный вход не нужен.": [
+    "Only Telegram notifications will change. No second sign-in is needed.",
+    "仅更改 Telegram 通知，无需再次登录。",
+  ],
   "События Telegram на шлюзе": [
     "Gateway Telegram events",
     "网关 Telegram 事件",
