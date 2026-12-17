@@ -202,3 +202,24 @@ func checkOperationRetention(t *testing.T, p *Panel) {
 		t.Fatalf("retention did not remove the finalized operation: %v", err)
 	}
 }
+
+func TestTrafficRetentionOnlyCountsCalendarMonths(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	account := data.Object{"total": []float64{90, 100}}
+	for _, field := range []string{"months", "by_out", "by_rule"} {
+		account[field] = data.Object{
+			"2026-11": []float64{1, 2}, "2026-12": []float64{3, 4}, "2027-01": []float64{5, 6},
+			"2026-13": []float64{40, 40}, "2027-00": []float64{41, 48},
+		}
+	}
+	trimTraffic(data.Object{"server": account}, nil, now)
+	for _, field := range []string{"months", "by_out", "by_rule"} {
+		periods := data.Map(account[field])
+		if len(periods) != 3 || periods["2026-11"] == nil || periods["2026-12"] == nil || periods["2027-01"] == nil {
+			t.Errorf("%s retained %v", field, periods)
+		}
+	}
+	if rx, tx := sumPair(account["total"]); rx != 9 || tx != 12 {
+		t.Errorf("retained traffic = %v/%v, want 9/12", rx, tx)
+	}
+}

@@ -220,7 +220,8 @@ func limitNumber(raw any) (float64, bool) {
 
 func setClientExpiry(limit data.Object, expires float64) error {
 	const maxExpiryUnix = 253402300799 // 9999-12-31 23:59:59 UTC
-	if expires < 0 || expires > maxExpiryUnix || math.IsNaN(expires) {
+	// Zero clears the expiry. A positive timestamp must survive conversion to whole seconds.
+	if expires != 0 && !(expires >= 1 && expires <= maxExpiryUnix) {
 		return invalid("err.bad_value", keyExpires)
 	}
 

@@ -195,3 +195,21 @@ func BenchmarkLimitsWithoutPeerChanges(b *testing.B) {
 		})
 	}
 }
+
+func TestClientExpiryCannotRoundDownToUnlimited(t *testing.T) {
+	client := &testPanelClient{panel: openDemoPanel(t)}
+	client.login(t)
+	key := client.addPeer(t, "expiring")
+	expires := time.Now().Add(time.Hour).Unix()
+	client.patchLimits(t, key, data.Object{"expires": expires}, http.StatusOK)
+	for _, raw := range []any{json.Number("0.5"), "1e-3"} {
+		client.patchLimits(t, key, data.Object{"expires": raw}, http.StatusBadRequest)
+		if got := client.panel.store.Revision().ClientLimit(key).Expires; got != float64(expires) {
+			t.Fatalf("expiry after rejected %v = %v, want %d", raw, got, expires)
+		}
+	}
+	client.patchLimits(t, key, data.Object{"expires": 0}, http.StatusOK)
+	if got := client.panel.store.Revision().Field(keyLimits, key, keyExpires); got != nil {
+		t.Fatalf("explicit reset left expiry %v", got)
+	}
+}

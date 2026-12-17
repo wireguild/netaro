@@ -56,7 +56,12 @@ func (p *Panel) expireAccounts(now time.Time) error {
 
 func trimTraffic(tr, st data.Object, now time.Time) []string {
 	start := retention.Start(now)
-	first, last := start.Format(retention.MonthLayout), now.UTC().Format(retention.MonthLayout)
+	// Comparing month strings across New Year also admits invalid months such as 00 and 13.
+	retained := make(map[string]bool)
+	for at := start; !at.After(now); at = at.AddDate(0, 1, 0) {
+		retained[at.Format(retention.MonthLayout)] = true
+	}
+
 	clients := data.Map(tr[keyClients])
 
 	var expired []string
@@ -71,7 +76,7 @@ func trimTraffic(tr, st data.Object, now time.Time) []string {
 	trim := func(rec data.Object, lifetime bool) {
 		for _, field := range []string{keyTrafficMonths, keyTrafficByExit, keyTrafficByRule} {
 			maps.DeleteFunc(data.Map(rec[field]), func(period string, _ any) bool {
-				return len(period) != len(retention.MonthLayout) || period < first || period > last
+				return !retained[period]
 			})
 		}
 
