@@ -1093,8 +1093,8 @@ func BenchmarkSQLiteSettingsWithLimits(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				i++
-				if err := s.Update(func(obj data.Object) error {
-					data.Map(obj["settings"])["list_update_hours"] = 12 + i%2
+				if err := s.UpdateSettings(func(settings data.Object) error {
+					settings["list_update_hours"] = 12 + i%2
 					return nil
 				}); err != nil {
 					b.Fatal(err)
@@ -1108,6 +1108,14 @@ func BenchmarkSQLiteSettingsWithLimits(b *testing.B) {
 }
 
 func TestSQLiteSettingsKeepRules(t *testing.T) {
+	for _, scoped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("scoped-%t", scoped), func(t *testing.T) {
+			checkSQLiteSettingsKeepRules(t, scoped)
+		})
+	}
+}
+
+func checkSQLiteSettingsKeepRules(t *testing.T, scoped bool) {
 	db := sqliteWithLimitCount(t, 2)
 	open := func() *state.Store {
 		t.Helper()
@@ -1139,23 +1147,35 @@ CREATE TRIGGER no_edit BEFORE UPDATE ON client_limits BEGIN SELECT RAISE(ABORT,'
 		t.Fatal(err)
 	}
 	var retained data.Object
-	change := func(obj data.Object) error {
-		retained = obj
-		data.Map(obj["settings"])["list_update_hours"] = 22
-		return nil
+	update := func(target *state.Store) error {
+		if scoped {
+			return target.UpdateSettings(func(settings data.Object) error {
+				retained = settings
+				settings["list_update_hours"] = 22
+				return nil
+			})
+		}
+		return target.Update(func(obj data.Object) error {
+			retained = obj
+			data.Map(obj["settings"])["list_update_hours"] = 22
+			return nil
+		})
 	}
-	if err := s.Update(change); err != nil {
+	if err := update(s); err != nil {
 		t.Fatal(err)
 	}
-	data.Map(retained["limits"])["new"] = nil
-	data.Map(retained["settings"])["list_update_hours"] = 1
+	if !scoped {
+		data.Map(retained["limits"])["new"] = nil
+		retained = data.Map(retained["settings"])
+	}
+	retained["list_update_hours"] = 1
 	want := before.Snapshot()
 	data.Map(want["settings"])["list_update_hours"] = json.Number("22")
 	if !reflect.DeepEqual(old, before.Snapshot()) || !reflect.DeepEqual(s.Snapshot(), want) ||
 		!reflect.DeepEqual(open().Snapshot(), want) || s.Revision().ClientLimits().Get("new").Quota != 42 {
 		t.Fatal("snapshot or persisted rules changed")
 	}
-	if err := stale.Update(change); !errors.Is(err, store.ErrStateChanged) {
+	if err := update(stale); !errors.Is(err, store.ErrStateChanged) {
 		t.Fatalf("stale update: %v", err)
 	}
 	if err := stale.Reload(); err != nil || !reflect.DeepEqual(stale.Snapshot(), want) {
@@ -1165,7 +1185,7 @@ CREATE TRIGGER no_edit BEFORE UPDATE ON client_limits BEGIN SELECT RAISE(ABORT,'
 		t.Fatal(err)
 	}
 	rev := s.Revision()
-	if err := s.Update(change); err == nil || rev != s.Revision() || !reflect.DeepEqual(open().Snapshot(), want) {
+	if err := update(s); err == nil || rev != s.Revision() || !reflect.DeepEqual(open().Snapshot(), want) {
 		t.Fatal("failed write published or left an invalid split marker")
 	}
 	if _, err := db.ExecContext(ctx, `DROP TRIGGER fail_root; DROP TRIGGER no_insert; DROP TRIGGER no_delete; DROP TRIGGER no_edit;`); err != nil {
@@ -1362,5 +1382,47 @@ func benchmarkSQLiteOpen(b *testing.B, count int) {
 		if _, err := state.OpenSQLite(db); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestUpdateSettingsRollbackAndIsolation(t *testing.T) {
+	dir := t.TempDir()
+	db := sqliteWithLimitCount(t, 2)
+	for _, useSQLite := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sqlite-%t", useSQLite), func(t *testing.T) {
+			open := func() *state.Store {
+				if !useSQLite {
+					return openStore(t, dir)
+				}
+				s, err := state.OpenSQLite(db)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			s := open()
+			input := data.Object{"value": "original"}
+			if err := s.UpdateSettings(func(settings data.Object) error {
+				settings["extension"] = input
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			input["value"] = "changed"
+			rev := s.Revision()
+			stop := errors.New("stop")
+			err := s.UpdateSettings(func(settings data.Object) error {
+				data.Map(settings["extension"])["value"] = "discard"
+				return stop
+			})
+			if !errors.Is(err, stop) || s.Revision() != rev {
+				t.Fatalf("aborted edit changed revision or error: %v", err)
+			}
+			for _, r := range []state.Revision{rev, open().Revision()} {
+				if got := r.Field("settings", "extension", "value"); got != "original" {
+					t.Fatalf("settings leaked a mutation: %v", got)
+				}
+			}
+		})
 	}
 }

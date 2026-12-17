@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/wireguild/netaro/internal/data"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 type userSummary struct {
@@ -73,7 +73,7 @@ func (m *Master) userDetails(w http.ResponseWriter, r *http.Request) {
 
 	user, ok := state.Users[r.PathValue("id")]
 	if !ok || user.DeletedAt != 0 {
-		web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+		httpserver.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
 		return
 	}
 
@@ -111,7 +111,7 @@ func (m *Master) createUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !safeLabel(body.Name) {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_value", keyName, nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", keyName, nil)
 		return
 	}
 
@@ -144,7 +144,7 @@ func (m *Master) createDevice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !safeLabel(body.Name) {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_value", keyName, nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", keyName, nil)
 		return
 	}
 

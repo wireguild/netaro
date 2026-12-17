@@ -133,3 +133,13 @@ func TestSimpleDomainBoundaries(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestDomainListSkipsNonLiteralClashRules(t *testing.T) {
+	input := "DOMAIN-REGEX,^test[0-9]+[.]net$,DIRECT\ndomain-regex,plain.example,Proxy\n" +
+		"DOMAIN-KEYWORD,other,Proxy\nDST-PORT,443,Proxy\nMATCH,DIRECT\n" +
+		"DOMAIN-SUFFIX,keep.example,Proxy\ndomain-regex.example,match.example,dst-port.example"
+	want := []string{"keep.example", "domain-regex.example", "match.example", "dst-port.example"}
+	if got := routelist.ParseDomains(input); !slices.Equal(got, want) {
+		t.Fatalf("rule metadata leaked into domains: got %q, want %q", got, want)
+	}
+}

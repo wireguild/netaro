@@ -10,6 +10,7 @@ import (
 	"github.com/wireguild/netaro/internal/auth"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 	"github.com/wireguild/netaro/internal/web/ui"
 )
 
@@ -41,7 +42,7 @@ func (m *Master) admin(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		if err != nil {
-			web.WriteError(w, http.StatusUnauthorized, keyAuth, "", nil)
+			httpserver.WriteError(w, http.StatusUnauthorized, keyAuth, "", nil)
 			return
 		}
 
@@ -68,7 +69,7 @@ func (m *Master) settings() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept")
 
-		if len(r.Header.Values(auth.ProofHeader)) == 0 && strings.Contains(r.Header.Get("Accept"), web.HTMLMediaType) {
+		if len(r.Header.Values(auth.ProofHeader)) == 0 && strings.Contains(r.Header.Get("Accept"), httpserver.HTMLMediaType) {
 			ui.DashboardPage(w, r, m.panelBase, "cluster")
 			return
 		}
@@ -79,7 +80,7 @@ func (m *Master) settings() http.HandlerFunc {
 
 func (m *Master) loginAPI(w http.ResponseWriter, r *http.Request) {
 	if !isJSONRequest(r) {
-		web.WriteError(w, http.StatusUnsupportedMediaType, "err.json_required", "", nil)
+		httpserver.WriteError(w, http.StatusUnsupportedMediaType, "err.json_required", "", nil)
 		return
 	}
 
@@ -90,7 +91,7 @@ func (m *Master) loginAPI(w http.ResponseWriter, r *http.Request) {
 		Code     string `json:"code"`
 	}](r.Body, maxLoginBytes)
 	if err != nil {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
 		return
 	}
 
@@ -105,7 +106,7 @@ func (m *Master) loginAPI(w http.ResponseWriter, r *http.Request) {
 			slog.ErrorContext(r.Context(), "cluster sign-in failed", slog.Any("error", err))
 		}
 
-		web.WriteError(w, status, label, "", nil)
+		httpserver.WriteError(w, status, label, "", nil)
 
 		return
 	}
@@ -196,7 +197,7 @@ func (m *Master) masterSecurityHTTP(w http.ResponseWriter, r *http.Request) {
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAdminInputBytes))
 	if err != nil {
-		web.WriteError(w, http.StatusRequestEntityTooLarge, "err.too_large", "", nil)
+		httpserver.WriteError(w, http.StatusRequestEntityTooLarge, "err.too_large", "", nil)
 		return
 	}
 

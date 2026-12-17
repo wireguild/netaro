@@ -866,3 +866,83 @@ func benchmarkMapData(count int) (MapTopology, []MapRouterSample, []MapRouterSam
 	}
 	return topology, before, after
 }
+
+// BenchmarkMapPublish includes the first consumer so deferring work from
+// snapshot creation to delivery is visible in the same measurement.
+func BenchmarkMapPublish(b *testing.B) {
+	topology, initial, updated := benchmarkMapData(128)
+	for _, mode := range []string{"full", "one", "all"} {
+		b.Run(mode, func(b *testing.B) {
+			const month = "2026-12"
+			left, right := slices.Clone(initial), slices.Clone(updated)
+			if mode == "one" {
+				copy(right[1:], left[1:])
+			}
+			base, err := NewMapSnapshot(topology, left, month)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				next, err := NewMapSnapshot(topology, right, month)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if mode == "full" {
+					_, err = next.fullStats()
+				} else {
+					_, err = next.buildStatsDelta(base)
+				}
+				if err != nil {
+					b.Fatal(err)
+				}
+				base = next
+				left, right = right, left
+			}
+		})
+	}
+}
+
+func TestMapSnapshotFreezesSamplesBeforeFirstRead(t *testing.T) {
+	t.Parallel()
+	graph, before, after := benchmarkMapData(3)
+	base, err := NewMapSnapshot(graph, before, "2026-12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := NewMapSnapshot(graph, after, "2026-12")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The publisher may reuse its measurements immediately after construction.
+	*after[0].Runtime.CPU = 99
+	*before[0].Runtime.CPU = 99
+	for _, full := range []bool{true, false} {
+		t.Run(fmt.Sprintf("full=%t", full), func(t *testing.T) {
+			t.Parallel()
+			var raw json.RawMessage
+			if full {
+				payload, err := snapshot.fullStats()
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw = payload
+			} else {
+				delta, err := snapshot.buildStatsDelta(base)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw = delta.stats
+			}
+			var samples map[string]MapRouterSample
+			if err := json.Unmarshal(raw, &samples); err != nil {
+				t.Fatal(err)
+			}
+			stats := samples["router-0"].Runtime
+			if stats == nil || stats.CPU == nil || *stats.CPU != 0.12 {
+				t.Fatalf("snapshot did not retain the published CPU: %s", raw)
+			}
+		})
+	}
+}

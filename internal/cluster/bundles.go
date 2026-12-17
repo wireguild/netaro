@@ -12,6 +12,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 	"github.com/wireguild/netaro/internal/web/ui"
 )
 
@@ -84,7 +85,7 @@ func (m *Master) getBundle(ctx context.Context, token string) (control, Device, 
 func bundleError(w http.ResponseWriter, r *http.Request, err error) {
 	w.Header().Add("Vary", "Accept")
 
-	if strings.Contains(r.Header.Get("Accept"), web.HTMLMediaType) {
+	if strings.Contains(r.Header.Get("Accept"), httpserver.HTMLMediaType) {
 		switch {
 		case err == nil:
 			ui.RenderProfiles(w, ui.ProfilesView{Status: http.StatusNotFound})
@@ -207,7 +208,7 @@ func (m *Master) downloadProfile(w http.ResponseWriter, r *http.Request) {
 
 	name := profileFileName(current.Nodes[id].Name, id)
 
-	w.Header().Set("Content-Type", web.BinaryMediaType)
+	w.Header().Set("Content-Type", httpserver.BinaryMediaType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + ".conf"}))
 	_, _ = w.Write([]byte(config.Conf))
 }

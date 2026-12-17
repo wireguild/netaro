@@ -361,3 +361,26 @@ func TestIndependentDirectAddresses(t *testing.T) {
 		t.Fatal("unavailable address leaked to default route")
 	}
 }
+
+func TestSelectRulesKeepsPrivateGroupSeparate(t *testing.T) {
+	const ip = "10.8.0.2"
+	p := Plan{
+		Global: policy.Policy{Rules: []policy.Rule{{ID: "r", Outbound: "direct"}}},
+		Clients: map[string]policy.Policy{ip: {OwnRules: true, Rules: []policy.Rule{
+			{ID: "r", Balance: []string{"down"}, BalanceFallback: "backup", Download: 10, Quota: 100, QuotaAction: "block"},
+		}}},
+	}
+	var engine Engine
+	for _, tc := range []struct {
+		used float64
+		want string
+	}{{99, "backup"}, {100, "block"}} {
+		engine.selectRules(&p, map[string]float64{"peer|r": tc.used}, map[string]string{ip: "peer"})
+		if got := p.Clients[ip].Choice(0); got.Group != "peer|r" || got.Bucket != 0 || got.Outbound != tc.want {
+			t.Fatalf("private choice at %v bytes: %+v", tc.used, got)
+		}
+		if got := p.Global.Choice(0); got.Group != "r" || got.Bucket != -1 || got.Outbound != "direct" {
+			t.Fatalf("private rule affected global choice: %+v", got)
+		}
+	}
+}

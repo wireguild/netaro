@@ -15,6 +15,7 @@ import (
 	"github.com/wireguild/netaro/internal/certificates"
 	"github.com/wireguild/netaro/internal/cluster/mapfeed"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/protection/templates"
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
 )
@@ -46,6 +47,7 @@ type Master struct {
 	renewTLS            chan struct{}
 	db                  *sql.DB
 	auth                *auth.Service
+	templates           *templates.Store
 	key                 []byte
 	backupMu            sync.Mutex
 	cached              *Replica
@@ -99,7 +101,11 @@ func OpenMaster(ctx context.Context, db *sql.DB) (*Master, error) {
 		return nil, err
 	}
 
-	return &Master{localID: id, db: db, auth: service, key: key, live: map[string]map[string]Operation{}, syncBodies: make(chan struct{}, 4)}, nil
+	return &Master{
+		localID: id, db: db, auth: service, key: key,
+		templates: templates.New(store.Runtime{DB: db}),
+		live:      map[string]map[string]Operation{}, syncBodies: make(chan struct{}, 4),
+	}, nil
 }
 
 // MasterStatus reads the saved master status.
@@ -191,7 +197,7 @@ func initMaster(ctx context.Context, db *sql.DB, password string, exportPending,
 
 	if local {
 		if prior != nil {
-			if err := auth.MigratePanelSettings(ctx, prior, tx); err != nil {
+			if err := migratePanelSettings(ctx, prior, tx); err != nil {
 				return nil, err
 			}
 		}

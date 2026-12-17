@@ -21,7 +21,6 @@ import (
 
 	"github.com/wireguild/netaro/internal/ascii"
 	"github.com/wireguild/netaro/internal/cleanup"
-	"github.com/wireguild/netaro/internal/web/etag"
 )
 
 const (
@@ -441,7 +440,7 @@ func downloadWith(ctx context.Context, target string, route *DownloadRoute, prev
 
 	if previous != nil && previous.text != "" {
 		if previous.etag != "" {
-			req.Header.Set(etag.IfNoneMatchHeader, previous.etag)
+			req.Header.Set("If-None-Match", previous.etag)
 		}
 
 		if previous.modified != "" {
@@ -523,7 +522,7 @@ func downloadWith(ctx context.Context, target string, route *DownloadRoute, prev
 	}
 
 	if previous != nil {
-		previous.etag = res.Header.Get(etag.ETagHeader)
+		previous.etag = res.Header.Get("ETag")
 		previous.modified = res.Header.Get("Last-Modified")
 	}
 

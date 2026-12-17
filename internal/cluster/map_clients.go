@@ -13,6 +13,7 @@ import (
 	"github.com/wireguild/netaro/internal/auth"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const maxMapCursorBytes = 512
@@ -36,13 +37,13 @@ func (m *Master) mapClients(w http.ResponseWriter, r *http.Request) {
 	// Gateways apply the byte limit after lowercasing the search text.
 	invalidText := len(text) == 0 || len(text) > web.MaxClientSearchBytes || len(strings.ToLower(text)) > web.MaxClientSearchBytes
 	if err != nil || invalidText || len(cursor) > maxMapCursorBytes || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
 		return
 	}
 
 	for name, values := range query {
 		if (name != "q" && name != "cursor") || len(values) != 1 {
-			web.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
+			httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
 			return
 		}
 	}
@@ -52,7 +53,7 @@ func (m *Master) mapClients(w http.ResponseWriter, r *http.Request) {
 	if cursor != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(cursor)
 		if err != nil || json.Unmarshal(raw, &resume) != nil || resume.Node == "" || len(resume.After) > web.MaxClientCursorBytes {
-			web.WriteError(w, http.StatusConflict, "err.cursor_expired", "cursor", nil)
+			httpserver.WriteError(w, http.StatusConflict, "err.cursor_expired", "cursor", nil)
 			return
 		}
 	}
@@ -80,7 +81,7 @@ func (m *Master) mapClients(w http.ResponseWriter, r *http.Request) {
 
 	fingerprint := tokenDigest(identity.String())
 	if resume.Node != "" && resume.Query != fingerprint {
-		web.WriteError(w, http.StatusConflict, "err.cursor_expired", "cursor", nil)
+		httpserver.WriteError(w, http.StatusConflict, "err.cursor_expired", "cursor", nil)
 		return
 	}
 
@@ -91,7 +92,7 @@ func (m *Master) mapClients(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if first == len(roster.Nodes) {
-			web.WriteError(w, http.StatusConflict, "err.cursor_expired", "cursor", nil)
+			httpserver.WriteError(w, http.StatusConflict, "err.cursor_expired", "cursor", nil)
 			return
 		}
 	}
@@ -129,7 +130,7 @@ func (m *Master) searchMapClients(w http.ResponseWriter, r *http.Request, nodes 
 
 		if err != nil || result.Code != http.StatusOK {
 			if result != nil && result.Code == http.StatusConflict && i == 0 && after != "" {
-				web.WriteError(w, http.StatusConflict, "err.cursor_expired", "cursor", nil)
+				httpserver.WriteError(w, http.StatusConflict, "err.cursor_expired", "cursor", nil)
 				return
 			}
 
@@ -191,7 +192,7 @@ func (m *Master) searchMapClients(w http.ResponseWriter, r *http.Request, nodes 
 			delete(client, "traffic")
 		}
 
-		web.WriteJSON(w, http.StatusOK, data.Object{keyItems: page.Items, "nextCursor": next, "partial": incomplete})
+		httpserver.WriteJSON(w, http.StatusOK, data.Object{keyItems: page.Items, "nextCursor": next, "partial": incomplete})
 
 		return
 	}
@@ -201,5 +202,5 @@ func (m *Master) searchMapClients(w http.ResponseWriter, r *http.Request, nodes 
 		return
 	}
 
-	web.WriteJSON(w, http.StatusOK, data.Object{keyItems: []data.Object{}, "partial": incomplete})
+	httpserver.WriteJSON(w, http.StatusOK, data.Object{keyItems: []data.Object{}, "partial": incomplete})
 }

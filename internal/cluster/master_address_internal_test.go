@@ -143,3 +143,17 @@ func TestSetMasterAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func BenchmarkRoleProbe(b *testing.B) {
+	dir := b.TempDir()
+	b.ReportAllocs()
+	for b.Loop() {
+		lock, err := probeRoleLock(b.Context(), dir, promotionLock)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := lock.Close(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

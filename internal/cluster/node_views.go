@@ -13,6 +13,7 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 type nodeView struct {
@@ -44,14 +45,14 @@ func (m *Master) serveNodeView(w http.ResponseWriter, r *http.Request, id, name 
 		}
 
 		w.Header().Set("Allow", allow)
-		web.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
+		httpserver.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
 
 		return
 	}
 
 	query, since, err := web.ViewQuery(r.URL.RawQuery, name)
 	if err != nil || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
 		return
 	}
 
@@ -268,7 +269,7 @@ func (m *Master) saveNodeView(ctx context.Context, id, endpoint string, result *
 
 func clusterAPIError(w http.ResponseWriter, err error) {
 	if busy, ok := errors.AsType[maintenanceBusy](err); ok {
-		web.WriteError(w, http.StatusConflict, "operation.busy", "", data.Object{keyOperationID: busy.operationID})
+		httpserver.WriteError(w, http.StatusConflict, "operation.busy", "", data.Object{keyOperationID: busy.operationID})
 		return
 	}
 
@@ -289,7 +290,7 @@ func clusterAPIError(w http.ResponseWriter, err error) {
 		status, code = http.StatusConflict, "err.revision_conflict"
 	}
 
-	web.WriteError(w, status, code, "", nil)
+	httpserver.WriteError(w, status, code, "", nil)
 }
 
 func stripNodeMeasurements(view data.Object) {

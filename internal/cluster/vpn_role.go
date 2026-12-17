@@ -20,7 +20,6 @@ const (
 	promotionLock        = "promotion.lock"
 	roleCheckDelay       = 100 * time.Millisecond
 	localRevocationDelay = 2 * time.Second
-	lockProbe            = 5 * time.Millisecond
 )
 
 // ReserveVPNManager excludes another manager or cleanup process for this installation.
@@ -129,7 +128,7 @@ func runSlaveAgent(ctx context.Context, db *sql.DB, dir, installationDir string,
 	}
 
 	gate, err := probeRoleLock(ctx, dir, promotionLock)
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, filelock.ErrBusy) {
 		return nil
 	}
 
@@ -141,7 +140,7 @@ func runSlaveAgent(ctx context.Context, db *sql.DB, dir, installationDir string,
 
 	cleanup.Close(gate)
 
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, filelock.ErrBusy) {
 		return nil
 	}
 
@@ -179,7 +178,7 @@ func runSlaveAgent(ctx context.Context, db *sql.DB, dir, installationDir string,
 				cancel()
 
 				runErr := <-done
-				if errors.Is(err, context.DeadlineExceeded) {
+				if errors.Is(err, filelock.ErrBusy) {
 					if errors.Is(runErr, context.Canceled) {
 						return nil
 					}
@@ -196,8 +195,7 @@ func runSlaveAgent(ctx context.Context, db *sql.DB, dir, installationDir string,
 }
 
 func probeRoleLock(ctx context.Context, dir, name string) (*os.File, error) {
-	probe, cancel := context.WithTimeout(ctx, lockProbe)
-	defer cancel()
-
-	return filelock.Acquire(probe, filepath.Join(dir, name))
+	// Only actual contention signals a transition. A delayed worker may
+	// take longer than a short timeout even when the lock is free.
+	return filelock.TryAcquire(ctx, filepath.Join(dir, name))
 }

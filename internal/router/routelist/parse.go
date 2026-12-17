@@ -269,7 +269,8 @@ func domainTokens(s string) []string {
 	}
 
 	for _, prefix := range []string{
-		policy.PatternRegexp + ":", policy.PatternKeyword + ":", "include:", "domain-keyword,",
+		policy.PatternRegexp + ":", policy.PatternKeyword + ":", "include:",
+		"domain-keyword,", "domain-regex,", "dst-port,", "match,",
 		"ip-cidr,", "ip-cidr6,", "ip-cidr:", "ip-cidr6:", "geoip,", "geoip:",
 	} {
 		if strings.HasPrefix(low, prefix) {

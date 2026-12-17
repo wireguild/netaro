@@ -1,5 +1,5 @@
-// Package web provides the HTTP contracts and responses shared by the panel and cluster master.
-package web
+// Package httpserver supplies Netaro HTTP server defaults, headers and response formats.
+package httpserver
 
 import (
 	"encoding/json"
@@ -7,12 +7,13 @@ import (
 	"time"
 )
 
-const privateRepresentationCacheControl = "private, no-store, no-transform"
-
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 // SessionChallenge is the authentication challenge for panel sessions.
 const SessionChallenge = `Netaro-Session realm="Netaro"`
+
+// MiniAppChallenge identifies launch data supplied in X-Telegram-Init-Data.
+const MiniAppChallenge = `Netaro-Telegram realm="Netaro"`
 
 // Media types and headers shared by API responses.
 const (
@@ -42,21 +43,27 @@ func SetHeaders(w http.ResponseWriter) {
 
 // WriteJSON writes a JSON response with the supplied status code.
 func WriteJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", JSONContentType)
 	w.Header().Set("Cache-Control", "no-store")
+
+	if code == http.StatusNotModified || code == http.StatusNoContent {
+		w.WriteHeader(code)
+		return
+	}
+
+	w.Header().Set("Content-Type", JSONContentType)
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
 // WriteError writes a structured API error response.
 func WriteError(w http.ResponseWriter, status int, label, field string, params map[string]any) {
-	if status == http.StatusUnauthorized {
+	if status == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") == "" {
 		w.Header().Set("WWW-Authenticate", SessionChallenge)
 	}
 
 	resp := ProblemBody(status, label)
 	if field != "" {
-		resp["fieldErrors"] = []map[string]string{{"field": field, tokenCode: label}}
+		resp["fieldErrors"] = []map[string]string{{"field": field, "code": label}}
 	}
 
 	if len(params) != 0 {
@@ -71,5 +78,5 @@ func WriteError(w http.ResponseWriter, status int, label, field string, params m
 
 // ProblemBody builds a problem details document for an API error.
 func ProblemBody(status int, code string) map[string]any {
-	return map[string]any{"type": "about:blank", "title": http.StatusText(status), tokenStatus: status, tokenCode: code}
+	return map[string]any{"type": "about:blank", "title": http.StatusText(status), "status": status, "code": code}
 }

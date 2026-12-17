@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 	"github.com/wireguild/netaro/internal/web/ui"
 )
 
@@ -23,8 +23,8 @@ func TestServeAssetsRespectsPanelBaseAndPublicRoutes(t *testing.T) {
 		{"nested dashboard", http.MethodGet, base + "/system/operations/" + strings.Repeat("a", 24), http.StatusOK, "text/html"},
 		{"prefixed manifest", http.MethodHead, base + "/static/manifest.webmanifest", http.StatusOK, ""},
 		{"public asset outside base", http.MethodGet, "/s/assets/icons/netaro-favicon.png", http.StatusOK, "image/png"},
-		{"private asset under share path", http.MethodGet, "/s/assets/js/console-session.js", http.StatusNotFound, web.ProblemMediaType},
-		{"missing asset", http.MethodGet, base + "/static/missing.js", http.StatusNotFound, web.ProblemMediaType},
+		{"private asset under share path", http.MethodGet, "/s/assets/js/console-session.js", http.StatusNotFound, httpserver.ProblemMediaType},
+		{"missing asset", http.MethodGet, base + "/static/missing.js", http.StatusNotFound, httpserver.ProblemMediaType},
 		{"client detail", http.MethodGet, base + "/clients/" + strings.Repeat("x", 43), http.StatusOK, "text/html"},
 		{"routing list", http.MethodGet, base + "/routing/lists", http.StatusOK, "text/html"},
 		{"incident detail", http.MethodGet, base + "/events/incidents/" + strings.Repeat("x", 18), http.StatusOK, "text/html"},

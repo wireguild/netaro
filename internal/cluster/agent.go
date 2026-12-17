@@ -35,6 +35,7 @@ import (
 	"github.com/wireguild/netaro/internal/retention"
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 type nodeState struct {
@@ -674,7 +675,7 @@ func (a *Agent) exchange(ctx context.Context, target string, request any) (respo
 		return reply, err
 	}
 
-	r.Header.Set("Content-Type", web.JSONMediaType)
+	r.Header.Set("Content-Type", httpserver.JSONMediaType)
 
 	res, err := a.http.Do(r)
 	if err != nil {

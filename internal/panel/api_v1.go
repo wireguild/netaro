@@ -15,6 +15,7 @@ import (
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -43,7 +44,7 @@ func v1Failure(w http.ResponseWriter, err error) {
 		api = problem(http.StatusInternalServerError, "err.internal")
 	}
 
-	web.WriteError(w, api.status, api.label, api.field, api.params)
+	httpserver.WriteError(w, api.status, api.label, api.field, api.params)
 }
 
 func v1Decode[T any](w http.ResponseWriter, r *http.Request, limit int64, strict bool) (T, error) {
@@ -53,7 +54,7 @@ func v1Decode[T any](w http.ResponseWriter, r *http.Request, limit int64, strict
 	)
 
 	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if media != web.JSONMediaType {
+	if media != httpserver.JSONMediaType {
 		return zero, problem(http.StatusUnsupportedMediaType, "err.json_required")
 	}
 
@@ -134,7 +135,7 @@ func (p *Panel) serveV1(w http.ResponseWriter, r *http.Request, base, path strin
 	}
 
 	if !login && !isClusterRequest(r.Context()) {
-		if !web.RequireApproval(w, r, p.auth, sessionValue(r)) || web.SecuritySettings(w, r, p.auth, sessionValue(r), path) {
+		if !web.RequireApproval(w, r, p.auth, sessionValue(r)) || web.SecuritySettings(w, r, p.auth, p.templates, sessionValue(r), path) {
 			return
 		}
 	}
@@ -207,7 +208,7 @@ func (p *Panel) serveResolvedPanelRoute(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		v1Failure(w, err)
 	} else {
-		web.WriteJSON(w, status, out)
+		httpserver.WriteJSON(w, status, out)
 	}
 }
 

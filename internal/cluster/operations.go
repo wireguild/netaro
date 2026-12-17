@@ -14,6 +14,7 @@ import (
 	"github.com/wireguild/netaro/internal/opstate"
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -39,7 +40,7 @@ func actionFingerprint(action Action) string {
 	action.Session, action.KeyScope, action.RequestKey, action.Host = "", "", "", ""
 
 	mediaType, _, _ := mime.ParseMediaType(action.RequestContentType())
-	if mediaType == web.JSONMediaType {
+	if mediaType == httpserver.JSONMediaType {
 		// Older actions omitted the field and the node supplied this default.
 		action.ContentType = nil
 	}

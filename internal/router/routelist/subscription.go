@@ -288,7 +288,8 @@ func readClash(raw string, add func(string) error) error {
 		case strings.HasPrefix(v, "+."):
 			v = v[2:]
 		case strings.HasPrefix(v, "*.") || strings.HasPrefix(v, "."):
-			v = policy.PatternRegexp + ":^.+\\." + regexp.QuoteMeta(strings.TrimPrefix(strings.TrimPrefix(v, "*"), ".")) + "$"
+			// Keep the suffix visible to domain normalization and exclusions.
+			v = policy.PatternSubdomain + ":" + strings.TrimPrefix(strings.TrimPrefix(v, "*"), ".")
 		case !strings.Contains(v, "/"):
 			v = policy.PatternExact + ":" + v
 		}

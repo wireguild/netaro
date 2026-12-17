@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/wireguild/netaro/internal/auth"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 // AdminSessionsEndpoint recognizes the versioned sessions collection and item paths.
@@ -30,7 +31,7 @@ func ServeAdminSessions(w http.ResponseWriter, r *http.Request, service *auth.Se
 			return
 		}
 
-		WriteJSON(w, http.StatusOK, struct {
+		httpserver.WriteJSON(w, http.StatusOK, struct {
 			Items []auth.AdminSession `json:"items"`
 		}{items})
 
@@ -55,18 +56,18 @@ func ServeAdminSessions(w http.ResponseWriter, r *http.Request, service *auth.Se
 	}
 
 	w.Header().Set("Allow", allow)
-	WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
+	httpserver.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
 }
 
 func sessionError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, auth.ErrUnauthorized):
-		WriteError(w, http.StatusUnauthorized, "auth", "", nil)
+		httpserver.WriteError(w, http.StatusUnauthorized, "auth", "", nil)
 	case errors.Is(err, auth.ErrSessionID):
-		WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
 	case errors.Is(err, auth.ErrCurrentSession):
-		WriteError(w, http.StatusConflict, "sessions.use_logout", "", nil)
+		httpserver.WriteError(w, http.StatusConflict, "sessions.use_logout", "", nil)
 	default:
-		WriteError(w, http.StatusInternalServerError, "err.internal", "", nil)
+		httpserver.WriteError(w, http.StatusInternalServerError, "err.internal", "", nil)
 	}
 }

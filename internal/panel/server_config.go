@@ -308,8 +308,7 @@ func (p *Panel) settings(body data.Object) (any, error) {
 
 	wasEnabled := p.store.ExitHistorySettings().Enabled
 
-	err = p.store.Update(func(st data.Object) error {
-		s := objectAt(st, keySettings)
+	err = p.store.UpdateSettings(func(s data.Object) error {
 		if toggle {
 			s["exit_history_enabled"] = enabled
 		}

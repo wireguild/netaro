@@ -117,6 +117,7 @@ func (c *proxyConn) readHeader() {
 func proxySource(r io.Reader) (net.Addr, error) {
 	const (
 		signature      = "\r\n\r\n\x00\r\nQUIT\n"
+		proxyV2Local   = 0x20
 		proxyV2Command = 0x21
 		tcpOverIPv4    = 0x11
 		tcpOverIPv6    = 0x21
@@ -129,7 +130,19 @@ func proxySource(r io.Reader) (net.Addr, error) {
 		return nil, err
 	}
 
-	if string(header[:len(signature)]) != signature || header[len(signature)] != proxyV2Command {
+	if string(header[:len(signature)]) != signature {
+		return nil, invalid
+	}
+
+	length := int(binary.BigEndian.Uint16(header[14:]))
+	switch header[len(signature)] {
+	case proxyV2Local:
+		// LOCAL keeps the socket endpoints and ignores the entire address block.
+		_, err := io.CopyN(io.Discard, r, int64(length))
+		return nil, err
+	case proxyV2Command:
+		// Decode the forwarded TCP endpoints below.
+	default:
 		return nil, invalid
 	}
 
@@ -144,7 +157,6 @@ func proxySource(r io.Reader) (net.Addr, error) {
 		return nil, invalid
 	}
 
-	length := int(binary.BigEndian.Uint16(header[14:]))
 	minimum := 2*addressSize + 4
 
 	const maxProxyPayloadBytes = 4 << 10

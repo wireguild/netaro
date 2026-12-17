@@ -14,6 +14,7 @@ import (
 	"github.com/wireguild/netaro/internal/certificates"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 func (m *Master) panelMasterAPI(w http.ResponseWriter, r *http.Request, c control, node string, command Action) bool {
@@ -43,13 +44,13 @@ func (m *Master) panelMasterAPI(w http.ResponseWriter, r *http.Request, c contro
 
 	if !form.Allows(r.Method) {
 		w.Header().Set("Allow", form.Methods)
-		web.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
+		httpserver.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
 
 		return true
 	}
 
 	if r.URL.RawQuery != "" {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
 		return true
 	}
 
@@ -85,7 +86,7 @@ func (m *Master) panelMasterAPI(w http.ResponseWriter, r *http.Request, c contro
 
 	if renewal {
 		if m.certificates == nil {
-			web.WriteError(w, http.StatusConflict, "err.internal", "", nil)
+			httpserver.WriteError(w, http.StatusConflict, "err.internal", "", nil)
 			return true
 		}
 
@@ -121,23 +122,23 @@ func panelFormBody(w http.ResponseWriter, r *http.Request, raw []byte, form web.
 
 	if len(raw) != 0 || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 		if r.Method == http.MethodGet {
-			web.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
+			httpserver.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
 			return nil, false
 		}
 
 		if !isJSONRequest(r) {
-			web.WriteError(w, http.StatusUnsupportedMediaType, "err.json_required", "", nil)
+			httpserver.WriteError(w, http.StatusUnsupportedMediaType, "err.json_required", "", nil)
 			return nil, false
 		}
 
 		if json.Unmarshal(raw, &body) != nil || body == nil {
-			web.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
+			httpserver.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
 			return nil, false
 		}
 	}
 
 	if field, invalid := form.InvalidField(body); invalid {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_value", field, nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", field, nil)
 		return nil, false
 	}
 
@@ -170,7 +171,7 @@ func panelAuthError(w http.ResponseWriter, err error) {
 		status, key = http.StatusBadRequest, "err.totp_expired"
 	}
 
-	web.WriteError(w, status, key, "", nil)
+	httpserver.WriteError(w, status, key, "", nil)
 }
 
 func (m *Master) panelTLS(w http.ResponseWriter, r *http.Request, name string, body data.Object) {
@@ -187,7 +188,7 @@ func (m *Master) panelTLS(w http.ResponseWriter, r *http.Request, name string, b
 	case name == keyTLS && r.Method == http.MethodPut:
 		certs := m.certificates
 		if certs == nil {
-			web.WriteError(w, http.StatusConflict, "err.internal", "", nil)
+			httpserver.WriteError(w, http.StatusConflict, "err.internal", "", nil)
 			return
 		}
 
@@ -197,7 +198,7 @@ func (m *Master) panelTLS(w http.ResponseWriter, r *http.Request, name string, b
 		}
 
 		if host != certs.Host() {
-			web.WriteError(w, http.StatusBadRequest, "err.bad_value", "domain", nil)
+			httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "domain", nil)
 			return
 		}
 
@@ -209,30 +210,30 @@ func (m *Master) panelTLS(w http.ResponseWriter, r *http.Request, name string, b
 		}
 
 		if !certificates.ValidSource(source) {
-			web.WriteError(w, http.StatusBadRequest, "err.bad_value", "source", nil)
+			httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "source", nil)
 			return
 		}
 
 		if !certificates.ValidChallenge(challenge) || (challenge == certificates.ALPNChallenge && !certificates.PublicIP(host)) {
-			web.WriteError(w, http.StatusBadRequest, "err.bad_value", "challenge", nil)
+			httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "challenge", nil)
 			return
 		}
 
 		if err := m.setCertificate(r, body, host, source, challenge); err != nil {
-			web.WriteError(w, http.StatusBadRequest, "err.bad_value", "cert", nil)
+			httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "cert", nil)
 			return
 		}
 
 		writeJSON(w, http.StatusOK, data.Object{"ok": true, keyTLS: m.tlsStatus(r), keyURL: "https://" + r.Host + "/"})
 	case name == "tls/web":
 		if m.certificates == nil || m.webroot == "" {
-			web.WriteError(w, http.StatusConflict, "err.bad_value", "action", nil)
+			httpserver.WriteError(w, http.StatusConflict, "err.bad_value", "action", nil)
 			return
 		}
 
 		action, err := web.TLSWebMode(r.Method, body)
 		if err != nil {
-			web.WriteError(w, http.StatusBadRequest, "err.bad_value", "mode", nil)
+			httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "mode", nil)
 			return
 		}
 

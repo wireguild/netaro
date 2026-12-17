@@ -17,7 +17,7 @@ import (
 	"github.com/wireguild/netaro/internal/panel/webruntime"
 	"github.com/wireguild/netaro/internal/retention"
 	"github.com/wireguild/netaro/internal/router"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -102,7 +102,7 @@ func (p *Panel) run(ctx context.Context, local *panelHTTP, agent func(context.Co
 
 	var server *http.Server
 	if local != nil {
-		server = web.NewServer(local.handler)
+		server = httpserver.NewServer(local.handler)
 		if local.tlsConfig != nil && agent != nil {
 			server.TLSConfig = local.tlsConfig
 		} else if local.tlsConfig != nil {

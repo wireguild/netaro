@@ -20,6 +20,27 @@ func TestMonitoringTokenReadsOnlyRosterAndCanBeRevoked(t *testing.T) {
 	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &credential) != nil || credential.Token == "" {
 		t.Fatal("monitoring token was not issued")
 	}
+	for _, tc := range []struct {
+		authorization string
+		status        int
+	}{
+		{"", http.StatusUnauthorized},
+		{"bEaReR   " + credential.Token, http.StatusOK},
+		{"Bearer \t" + credential.Token, http.StatusUnauthorized},
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/monitoring/nodes", nil)
+		if tc.authorization != "" {
+			r.Header.Set("Authorization", tc.authorization)
+		}
+		res := httptest.NewRecorder()
+		m.Handler().ServeHTTP(res, r)
+		if res.Code != tc.status {
+			t.Errorf("monitoring status = %d, want %d", res.Code, tc.status)
+		}
+		if tc.status == http.StatusUnauthorized && res.Header().Get("WWW-Authenticate") != "Bearer" {
+			t.Errorf("monitoring challenge = %q, want Bearer", res.Header().Get("WWW-Authenticate"))
+		}
+	}
 	call := func(method, path string, code int) {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), method, path, nil)

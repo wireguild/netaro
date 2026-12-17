@@ -134,7 +134,7 @@ func TestUnstableUpdateChecksMasterDirectly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open panel: %v", err)
 	}
-	if _, err := p.setUpdateChannel("unstable"); err != nil {
+	if _, err := p.saveUpdateSettings("unstable", nil); err != nil {
 		t.Fatal(err)
 	}
 	const revision = "0123456789abcdef0123456789abcdef01234567"
@@ -185,7 +185,7 @@ func TestUnstableUpdateChecksMasterDirectly(t *testing.T) {
 	if got := p.checkUpdate(t.Context()); got["latest"] != revision || got["available"] != true || got["error"] == nil {
 		t.Errorf("update check after service failure = %v, want cached update and an error", got)
 	}
-	if _, err := p.setUpdateChannel("stable"); err != nil {
+	if _, err := p.saveUpdateSettings("stable", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := p.updateStatus(); got["latest"] != nil || got["available"] != false {
@@ -315,7 +315,7 @@ func checkUpdateJob(t *testing.T, channel, release string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.setUpdateChannel(channel); err != nil {
+	if _, err := p.saveUpdateSettings(channel, nil); err != nil {
 		t.Fatal(err)
 	}
 	check := data.Object{"latest": "999.0.0", "repository": "fixture/netaro", "branch": branch, "channel": channel, "release_tag": "v999.0.0"}
@@ -392,16 +392,5 @@ printf '%s\n' "${@: -5}" >"$NETARO_TEST_UPDATE_JOB/source"
 	}
 	if source, err := os.ReadFile(filepath.Join(dir, "job", "source")); err != nil || string(source) != "/opt/netaro\n/srv/netaro/data/runtime/update.log\nfixture/netaro\n"+branch+"\n127.0.0.1\n" {
 		t.Errorf("installer source = %q, err=%v", source, err)
-	}
-}
-
-func TestAutomaticUpdateDelay(t *testing.T) {
-	status := data.Object{"interval_hours": 24, "checked": 100}
-	if updateDelay(status, 100+3600) != 23*time.Hour || updateDelay(status, 100+86400) != 0 {
-		t.Fatal("incorrect daily schedule")
-	}
-	status["interval_hours"] = 48
-	if updateDelay(status, 100+86400) != 24*time.Hour {
-		t.Fatal("interval change ignored")
 	}
 }

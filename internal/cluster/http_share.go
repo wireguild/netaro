@@ -10,13 +10,16 @@ import (
 
 	"github.com/wireguild/netaro/internal/telegram"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 	"github.com/wireguild/netaro/internal/web/ui"
 )
 
 func setMiniAppRequest(w http.ResponseWriter, r *http.Request, action *Action) bool {
 	init := r.Header.Values(telegram.MiniAppInitHeader)
 	if len(init) != 1 || init[0] == "" || len(init[0]) > telegram.MaxMiniAppInitBytes {
-		web.WriteError(w, http.StatusUnauthorized, "err.share_gone", "", nil)
+		w.Header().Set("WWW-Authenticate", httpserver.MiniAppChallenge)
+		httpserver.WriteError(w, http.StatusUnauthorized, "err.share_gone", "", nil)
+
 		return false
 	}
 
@@ -64,6 +67,14 @@ func (m *Master) shareHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	writeShare := func(result *Result) {
+		if mini && result.Code == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", httpserver.MiniAppChallenge)
+		}
+
+		writeResult(w, "", result)
+	}
+
 	read := func(ctx context.Context) (*Result, error) {
 		result, err := m.readFinite(ctx, &m.shareReads, id, action)
 		if err != nil || !mini || result.Code != http.StatusOK {
@@ -94,7 +105,7 @@ func (m *Master) shareHTTP(w http.ResponseWriter, r *http.Request) {
 			return web.NewJSONFrame(result.Body)
 		}, func(err error) {
 			if response, ok := errors.AsType[nodeViewResponseError](err); ok {
-				writeResult(w, "", response.result)
+				writeShare(response.result)
 			} else {
 				clusterAPIError(w, err)
 			}
@@ -115,7 +126,7 @@ func (m *Master) shareHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeResult(w, "", result)
+	writeShare(result)
 }
 
 // Only the master knows the public console path. The gateway decides

@@ -14,6 +14,7 @@ import (
 	"github.com/wireguild/netaro/internal/opstate"
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 func (op Operation) hasStatus() bool { return op.Command || op.Version != 0 }
@@ -35,8 +36,8 @@ func commandHistoryPath(path string) bool {
 }
 
 func operationProblem(status int, code string) *Result {
-	body, _ := json.Marshal(web.ProblemBody(status, code))
-	return &Result{Code: status, ContentType: web.ProblemMediaType, Body: body}
+	body, _ := json.Marshal(httpserver.ProblemBody(status, code))
+	return &Result{Code: status, ContentType: httpserver.ProblemMediaType, Body: body}
 }
 
 func (m *Master) commandStatus(ctx context.Context, c control, node, id string) (Operation, error) {
@@ -61,12 +62,12 @@ func (m *Master) writeCommandReceipt(w http.ResponseWriter, node string, job Ope
 
 func (m *Master) maintenanceReceipt(w http.ResponseWriter, r *http.Request, c control, node string, action Action) {
 	if r.URL.RawQuery != "" || len(action.Body) > 0 {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
 		return
 	}
 
 	if action.RequestKey == "" || !validActionEnvelope(action) {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_value", "idempotencyKey", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "idempotencyKey", nil)
 		return
 	}
 
@@ -84,7 +85,7 @@ func (m *Master) maintenanceReceipt(w http.ResponseWriter, r *http.Request, c co
 
 	entry, err := archivedRequest(r.Context(), m.db, node, action, time.Now())
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (!entry.Operation.hasStatus() || entry.Operation.Action.Endpoint() != action.Endpoint()) {
-		web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+		httpserver.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
 		return
 	}
 
@@ -109,7 +110,7 @@ func (m *Master) serveCommandStatus(w http.ResponseWriter, r *http.Request, c co
 
 	fail := func(err error) {
 		if errors.Is(err, sql.ErrNoRows) {
-			web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+			httpserver.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
 			return
 		}
 

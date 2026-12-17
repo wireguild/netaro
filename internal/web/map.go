@@ -19,6 +19,7 @@ import (
 	"github.com/wireguild/netaro/internal/networkmap"
 	"github.com/wireguild/netaro/internal/web/encoding"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 // MapRouter represents one router in the topology.
@@ -65,7 +66,7 @@ type MapSnapshot struct {
 	topology   MapTopology
 	revision   string
 	payload    json.RawMessage
-	stats      map[string]mapFields
+	stats      map[string]*mapSample
 	statTags   map[string]string
 	fullStats  func() (json.RawMessage, error)
 	statsBytes int
@@ -83,6 +84,28 @@ type MapSnapshot struct {
 		tag  string
 		err  error
 	}
+}
+
+// Keep the immutable wire sample until a consumer needs its fields.
+// Concurrent cursors share the expansion and release the original bytes.
+type mapSample struct {
+	once   sync.Once
+	raw    []byte
+	fields mapFields
+	err    error
+}
+
+func (s *mapSample) decode() (mapFields, error) {
+	if s == nil {
+		return nil, nil
+	}
+
+	s.once.Do(func() {
+		s.fields, s.err = data.DecodeFloatObjectBytes(s.raw)
+		s.raw = nil
+	})
+
+	return s.fields, s.err
 }
 
 type mapStatsDelta struct {
@@ -151,7 +174,7 @@ func NewMapSnapshot(topology MapTopology, samples []MapRouterSample, month strin
 	payload = append(payload, revisionField...)
 	payload = append(payload, revision...)
 	payload = append(payload, '"', '}')
-	stats := make(map[string]mapFields, len(topology.Routers))
+	stats := make(map[string]*mapSample, len(topology.Routers))
 	statsBytes := 2
 
 	tags := make(map[string]string, len(topology.Routers))
@@ -161,12 +184,7 @@ func NewMapSnapshot(topology MapTopology, samples []MapRouterSample, month strin
 			return nil, err
 		}
 
-		fields, err := data.DecodeFloatObjectBytes(raw)
-		if err != nil {
-			return nil, err
-		}
-
-		stats[node.ID] = fields
+		stats[node.ID] = &mapSample{raw: raw}
 		statsBytes += len(raw) + len(node.ID) + 4
 		tags[node.ID] = mapHash(raw)
 	}
@@ -181,7 +199,17 @@ func NewMapSnapshot(topology MapTopology, samples []MapRouterSample, month strin
 			return nil, nil
 		}
 
-		return json.Marshal(stats)
+		fields := make(map[string]mapFields, len(stats))
+		for id, sample := range stats {
+			value, err := sample.decode()
+			if err != nil {
+				return nil, err
+			}
+
+			fields[id] = value
+		}
+
+		return json.Marshal(fields)
 	})
 
 	return &MapSnapshot{
@@ -204,14 +232,14 @@ func (h *MapFeed) Serve(w http.ResponseWriter, r *http.Request, streams *ViewStr
 		}
 
 		w.Header().Set("Allow", allow)
-		WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
+		httpserver.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
 
 		return
 	}
 
 	since, after, err := mapQuery(r.URL.RawQuery, update, stream)
 	if err != nil || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-		WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "query", nil)
 		return
 	}
 
@@ -558,7 +586,17 @@ func (snapshot *MapSnapshot) buildStatsDelta(previous *MapSnapshot) (mapStatsDel
 			continue
 		}
 
-		if delta := mapFieldDelta(previous.stats[id], snapshot.stats[id]); len(delta) != 0 {
+		after, err := snapshot.stats[id].decode()
+		if err != nil {
+			return mapStatsDelta{}, err
+		}
+
+		before, err := previous.stats[id].decode()
+		if err != nil {
+			return mapStatsDelta{}, err
+		}
+
+		if delta := mapFieldDelta(before, after); len(delta) != 0 {
 			if changed == nil {
 				changed = make(map[string]mapFields)
 			}
@@ -651,13 +689,13 @@ func writeMapJSON(w http.ResponseWriter, r *http.Request, payload json.RawMessag
 	}
 
 	if !encoded && identity == 0 {
-		WriteError(w, http.StatusNotAcceptable, "err.bad_value", "", nil)
+		httpserver.WriteError(w, http.StatusNotAcceptable, "err.bad_value", "", nil)
 		return
 	}
 
 	tag := `"` + revision + `"`
 	if etag.IfMatchFailed(r.Header, tag) {
-		WriteError(w, http.StatusPreconditionFailed, "err.revision_conflict", "", nil)
+		httpserver.WriteError(w, http.StatusPreconditionFailed, "err.revision_conflict", "", nil)
 		return
 	}
 
@@ -672,7 +710,7 @@ func writeMapJSON(w http.ResponseWriter, r *http.Request, payload json.RawMessag
 		return
 	}
 
-	w.Header().Set("Content-Type", JSONContentType)
+	w.Header().Set("Content-Type", httpserver.JSONContentType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
 
 	if r.Method != http.MethodHead {

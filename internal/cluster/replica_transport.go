@@ -14,7 +14,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/store"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -107,7 +107,7 @@ func (m *Master) replicaHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", web.BinaryMediaType)
+	w.Header().Set("Content-Type", httpserver.BinaryMediaType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(replica.Ciphertext)))
 	w.Header().Set(clusterHeader, replica.Cluster)
 	w.Header().Set(replicaEpochHeader, strconv.FormatUint(replica.Epoch, 10))

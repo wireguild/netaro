@@ -11,6 +11,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/auth"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 	"github.com/wireguild/netaro/internal/web/ui"
 )
 
@@ -51,11 +52,13 @@ func (m *Master) Handler() http.Handler {
 			return
 		}
 
-		web.WriteJSON(w, http.StatusOK, history)
+		httpserver.WriteJSON(w, http.StatusOK, history)
 	}))
 
 	for _, endpoint := range []string{web.AccessPath, web.TemplatesPath, web.ReconfirmPath} {
-		handlePanel("/api/v1/"+endpoint, m.admin(func(w http.ResponseWriter, r *http.Request) { web.SecuritySettings(w, r, m.auth, session(r), endpoint) }))
+		handlePanel("/api/v1/"+endpoint, m.admin(func(w http.ResponseWriter, r *http.Request) {
+			web.SecuritySettings(w, r, m.auth, m.templates, session(r), endpoint)
+		}))
 	}
 
 	handlePanel("GET /api/v1/system/security/status", m.admin(m.securityStatus))
@@ -126,7 +129,7 @@ func (m *Master) Handler() http.Handler {
 	}
 
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		web.SetHeaders(w)
+		httpserver.SetHeaders(w)
 		w.Header().Set("Cache-Control", "no-store")
 
 		if (strings.HasPrefix(r.URL.Path, m.panelBase+"/api/v1/") || strings.HasPrefix(r.URL.Path, m.panelBase+"/nodes/") ||
@@ -156,7 +159,7 @@ func clusterError(w http.ResponseWriter, err error) {
 }
 
 func writeJSON(w http.ResponseWriter, code int, value any) {
-	w.Header().Set("Content-Type", web.JSONContentType)
+	w.Header().Set("Content-Type", httpserver.JSONContentType)
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(value)
 }
@@ -165,7 +168,7 @@ func clusterInput[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	var zero T
 
 	if !isJSONRequest(r) {
-		web.WriteError(w, http.StatusUnsupportedMediaType, "err.json_required", "", nil)
+		httpserver.WriteError(w, http.StatusUnsupportedMediaType, "err.json_required", "", nil)
 		return zero, false
 	}
 
@@ -174,12 +177,12 @@ func clusterInput[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 
 	var body *T
 	if err := decoder.Decode(&body); err != nil || body == nil {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
 		return zero, false
 	}
 
 	if _, err := decoder.Token(); err != io.EOF {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
 		return zero, false
 	}
 
@@ -188,5 +191,5 @@ func clusterInput[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 
 func isJSONRequest(r *http.Request) bool {
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	return mediaType == web.JSONMediaType
+	return mediaType == httpserver.JSONMediaType
 }

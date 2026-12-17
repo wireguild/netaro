@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/wireguild/netaro/internal/auth"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 // OperationScopeHeader names the header that identifies the operation scope.
@@ -22,7 +23,7 @@ func ServeSessionStatus(w http.ResponseWriter, r *http.Request, service *auth.Se
 
 	if r.URL.Query().Get("scope") == "login" {
 		service.LoginKey(w, r)
-		WriteJSON(w, http.StatusOK, map[string]bool{authenticatedField: false})
+		httpserver.WriteJSON(w, http.StatusOK, map[string]bool{authenticatedField: false})
 
 		return
 	}
@@ -37,12 +38,12 @@ func ServeSessionStatus(w http.ResponseWriter, r *http.Request, service *auth.Se
 		w.Header().Set(OperationScopeHeader, operationScope())
 
 		if r.URL.Query().Get("scope") == "proof-cache" {
-			WriteJSON(w, http.StatusOK, map[string]any{authenticatedField: true, "proofCache": service.ProofCacheStats()})
+			httpserver.WriteJSON(w, http.StatusOK, map[string]any{authenticatedField: true, "proofCache": service.ProofCacheStats()})
 			return
 		}
 	}
 
-	WriteJSON(w, http.StatusOK, map[string]bool{authenticatedField: authenticated})
+	httpserver.WriteJSON(w, http.StatusOK, map[string]bool{authenticatedField: authenticated})
 }
 
 // ProofUnavailable reports temporary overload without challenging the browser.
@@ -51,7 +52,7 @@ func ProofUnavailable(w http.ResponseWriter, err error) bool {
 		return false
 	}
 
-	WriteError(w, http.StatusServiceUnavailable, "auth.proof_cache_full", "", nil)
+	httpserver.WriteError(w, http.StatusServiceUnavailable, "auth.proof_cache_full", "", nil)
 
 	return true
 }

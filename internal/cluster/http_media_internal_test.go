@@ -10,7 +10,7 @@ import (
 	"github.com/wireguild/netaro/internal/auth"
 	"github.com/wireguild/netaro/internal/auth/authtest"
 	"github.com/wireguild/netaro/internal/cleanup"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 func TestMasterJSONRequestMediaTypes(t *testing.T) {
@@ -83,8 +83,8 @@ func TestMasterJSONRequestMediaTypes(t *testing.T) {
 	} {
 		w := call(endpoint.method, endpoint.path, endpoint.body, endpoint.media, nil)
 		wantStatus(w, endpoint.path, http.StatusUnauthorized)
-		if got := w.Header().Get("WWW-Authenticate"); got != web.SessionChallenge {
-			t.Errorf("%s WWW-Authenticate = %q, want %q", endpoint.path, got, web.SessionChallenge)
+		if got := w.Header().Get("WWW-Authenticate"); got != httpserver.SessionChallenge {
+			t.Errorf("%s WWW-Authenticate = %q, want %q", endpoint.path, got, httpserver.SessionChallenge)
 		}
 	}
 	for _, endpoint := range []string{"/cluster/v1/enroll", "/cluster/v1/sync"} {

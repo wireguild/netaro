@@ -10,7 +10,7 @@ import (
 	"github.com/wireguild/netaro/internal/certificates"
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/cluster/proxyproto"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 // Run starts the master’s HTTP service.
@@ -61,7 +61,7 @@ func loadMasterCertificate(cert, key string) (tls.Certificate, string, error) {
 }
 
 func (m *Master) runTLS(ctx context.Context, address string, config *tls.Config) error {
-	server := web.NewServer(m.Handler())
+	server := httpserver.NewServer(m.Handler())
 	server.Addr = address
 	server.BaseContext = func(net.Listener) context.Context { return ctx }
 	config.MinVersion, config.ClientAuth = tls.VersionTLS13, tls.RequestClientCert

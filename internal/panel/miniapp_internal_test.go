@@ -39,6 +39,9 @@ func TestTelegramMiniApp(t *testing.T) {
 		if rec.Code != want {
 			t.Fatalf("%s status %d, want %d", path, rec.Code, want)
 		}
+		if want == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != `Netaro-Telegram realm="Netaro"` {
+			t.Errorf("%s unexpected challenge %q", path, rec.Header().Get("WWW-Authenticate"))
+		}
 		return rec
 	}
 	const api = "/s/api/mini"
@@ -176,6 +179,9 @@ func TestTelegramMiniAppThroughMaster(t *testing.T) {
 		defer func() { cleanup.ReportClose(resp.Body, resp.Body.Close()) }()
 		if resp.StatusCode != want {
 			t.Fatalf("%s status %d want %d", path, resp.StatusCode, want)
+		}
+		if want == http.StatusUnauthorized && resp.Header.Get("WWW-Authenticate") != `Netaro-Telegram realm="Netaro"` {
+			t.Errorf("%s unexpected challenge %q", path, resp.Header.Get("WWW-Authenticate"))
 		}
 		if strings.HasSuffix(path, "/stream") && want == http.StatusOK {
 			frame, err := readTestViewFrame(bufio.NewReader(resp.Body))

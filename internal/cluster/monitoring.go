@@ -13,7 +13,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/store"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -36,7 +36,7 @@ type monitoringToken struct {
 
 func (m *Master) monitoringRoutes(mux *http.ServeMux, handlePanel func(string, http.HandlerFunc)) {
 	mux.HandleFunc("GET /api/v1/openapi.json", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", web.JSONMediaType)
+		w.Header().Set("Content-Type", httpserver.JSONMediaType)
 		_, _ = w.Write(monitoringOpenAPI)
 	})
 	mux.HandleFunc("GET /api/v1/monitoring/nodes", m.monitoringNodes)
@@ -76,7 +76,7 @@ func (m *Master) createMonitoringToken(w http.ResponseWriter, r *http.Request) {
 
 	name := strings.TrimSpace(body.Name)
 	if !safeLabel(name) || body.Days < 1 || body.Days > 90 {
-		web.WriteError(w, http.StatusBadRequest, "cluster.monitoring_token_fields", "", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "cluster.monitoring_token_fields", "", nil)
 		return
 	}
 
@@ -99,7 +99,7 @@ func (m *Master) createMonitoringToken(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}); err != nil {
 		if errors.Is(err, ErrConflict) {
-			web.WriteError(w, http.StatusConflict, "cluster.monitoring_token_limit", "", nil)
+			httpserver.WriteError(w, http.StatusConflict, "cluster.monitoring_token_limit", "", nil)
 		} else {
 			clusterError(w, err)
 		}
@@ -137,6 +137,8 @@ func (m *Master) monitoringNodes(w http.ResponseWriter, r *http.Request) {
 
 	if len(values) == 1 {
 		scheme, secret, ok := strings.Cut(values[0], " ")
+
+		secret = strings.TrimLeft(secret, " ") // RFC 9110 §11.4 permits one or more SP.
 		if ok && strings.EqualFold(scheme, "Bearer") && len(secret) == monitoringTokenLength && strings.HasPrefix(secret, monitoringTokenPrefix) {
 			tokens, err := store.Read[[]monitoringToken](r.Context(), m.db, monitoringDocument)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -153,7 +155,7 @@ func (m *Master) monitoringNodes(w http.ResponseWriter, r *http.Request) {
 
 	if !valid {
 		w.Header().Set("WWW-Authenticate", "Bearer")
-		web.WriteError(w, http.StatusUnauthorized, keyAuth, "", nil)
+		httpserver.WriteError(w, http.StatusUnauthorized, keyAuth, "", nil)
 
 		return
 	}

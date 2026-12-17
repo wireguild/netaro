@@ -11,7 +11,9 @@ import (
 
 	"github.com/wireguild/netaro/internal/auth"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/protection/templates"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 // AccessPath, ReconfirmPath, and TemplatesPath identify the browser access settings
@@ -29,7 +31,7 @@ func BrowserAllowed(w http.ResponseWriter, r *http.Request, a *auth.Service) boo
 		return true
 	}
 
-	WriteError(w, http.StatusForbidden, "err.access_denied", "", nil)
+	httpserver.WriteError(w, http.StatusForbidden, "err.access_denied", "", nil)
 
 	return false
 }
@@ -72,7 +74,7 @@ func RequireApproval(w http.ResponseWriter, r *http.Request, a *auth.Service, se
 	if r.Body != nil {
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, approvalBodyLimit))
 		if err != nil {
-			WriteError(w, http.StatusRequestEntityTooLarge, "err.too_large", "", nil)
+			httpserver.WriteError(w, http.StatusRequestEntityTooLarge, "err.too_large", "", nil)
 			return false
 		}
 
@@ -85,27 +87,27 @@ func RequireApproval(w http.ResponseWriter, r *http.Request, a *auth.Service, se
 		return true
 	}
 
-	WriteJSON(w, http.StatusPreconditionRequired, data.Object{tokenCode: "security.reconfirm", "scope": scope})
+	httpserver.WriteJSON(w, http.StatusPreconditionRequired, data.Object{tokenCode: "security.reconfirm", "scope": scope})
 
 	return false
 }
 
 // SecuritySettings handles the browser access, reconfirmation, and protection template
 // endpoints. It returns false for other paths.
-func SecuritySettings(w http.ResponseWriter, r *http.Request, a *auth.Service, session, path string) bool {
+func SecuritySettings(w http.ResponseWriter, r *http.Request, a *auth.Service, policies *templates.Store, session, path string) bool {
 	if path != AccessPath && path != TemplatesPath && path != ReconfirmPath {
 		return false
 	}
 
 	if r.Method == http.MethodGet && path != ReconfirmPath {
 		if path == AccessPath {
-			WriteJSON(w, http.StatusOK, data.Object{tokenPolicy: a.Access(), "remote": auth.RemoteIP(r.RemoteAddr)})
+			httpserver.WriteJSON(w, http.StatusOK, data.Object{tokenPolicy: a.Access(), "remote": auth.RemoteIP(r.RemoteAddr)})
 		} else {
-			templates, err := a.Templates()
+			collection, err := policies.Load()
 			if err != nil {
-				WriteError(w, http.StatusInternalServerError, "err.internal", "", nil)
+				httpserver.WriteError(w, http.StatusInternalServerError, "err.internal", "", nil)
 			} else {
-				WriteJSON(w, http.StatusOK, templates)
+				httpserver.WriteJSON(w, http.StatusOK, collection)
 			}
 		}
 
@@ -119,7 +121,7 @@ func SecuritySettings(w http.ResponseWriter, r *http.Request, a *auth.Service, s
 		}
 
 		w.Header().Set("Allow", allow)
-		WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
+		httpserver.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
 
 		return true
 	}
@@ -142,9 +144,12 @@ func SecuritySettings(w http.ResponseWriter, r *http.Request, a *auth.Service, s
 
 		ok = decode(&c) && a.SetAccess(c, r.RemoteAddr) == nil
 	case TemplatesPath:
-		var t auth.Templates
+		var t templates.Collection
 
-		ok = decode(&t) && a.SaveTemplates(t, r.RemoteAddr) == nil
+		ok = decode(&t) && policies.Save(t) == nil
+		if ok {
+			a.Audit(auth.SecurityEvent{Kind: "templates_changed", IP: r.RemoteAddr})
+		}
 	case ReconfirmPath:
 		var input struct{ Password, Scope string }
 
@@ -152,9 +157,9 @@ func SecuritySettings(w http.ResponseWriter, r *http.Request, a *auth.Service, s
 	}
 
 	if !ok {
-		WriteError(w, http.StatusBadRequest, "err.bad_value", "", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", "", nil)
 	} else {
-		WriteJSON(w, http.StatusOK, data.Object{"ok": true})
+		httpserver.WriteJSON(w, http.StatusOK, data.Object{"ok": true})
 	}
 
 	return true

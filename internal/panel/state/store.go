@@ -460,19 +460,46 @@ func (s *Store) ApplyReload(next ReloadCandidate, apply func() error) error {
 
 // Update applies a change to the saved settings.
 func (s *Store) Update(change func(data.Object) error) error {
+	return s.update(change, false)
+}
+
+// UpdateSettings restricts the edit to the settings object. Split SQLite
+// revisions can keep their immutable limit rows and pending edits untouched.
+func (s *Store) UpdateSettings(change func(data.Object) error) error {
+	return s.update(func(root data.Object) error {
+		settings := data.Map(root["settings"])
+		if settings == nil {
+			settings = data.Object{}
+			root["settings"] = settings
+		}
+
+		return change(settings)
+	}, true)
+}
+
+func (s *Store) update(change func(data.Object) error, settingsOnly bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	previous := s.state.Load()
 
-	current := s.Snapshot()
+	var current data.Object
+
+	if settingsOnly && previous.edits != nil {
+		root := maps.Clone(previous.object)
+		delete(root, keyLimits)
+		current = cloneObject(root)
+	} else {
+		current = s.Snapshot()
+	}
+
 	if err := change(current); err != nil {
 		return err
 	}
 
 	defaults(current)
 
-	if previous.edits != nil && previous.sameLimits(data.Map(current[keyLimits])) {
+	if previous.edits != nil && (settingsOnly || previous.sameLimits(data.Map(current[keyLimits]))) {
 		return s.updateSettings(previous, current)
 	}
 

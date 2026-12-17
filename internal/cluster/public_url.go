@@ -11,7 +11,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/ascii"
 	"github.com/wireguild/netaro/internal/data"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -104,13 +104,13 @@ func (m *Master) setPublicURL(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if body.URL == nil {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_value", keyURL, nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", keyURL, nil)
 		return
 	}
 
 	origin, err := ParsePublicURL(*body.URL)
 	if err != nil {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_value", keyURL, nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_value", keyURL, nil)
 		return
 	}
 

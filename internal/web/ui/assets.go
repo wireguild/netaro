@@ -18,9 +18,9 @@ import (
 	"sync"
 
 	"github.com/wireguild/netaro/internal/ascii"
-	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/encoding"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -119,7 +119,7 @@ func MiniAppPage(w http.ResponseWriter) {
 	b, _ := embedded.ReadFile("static/share.html")
 	page := strings.Replace(string(b), "<!-- mini-app -->", `<script src="https://telegram.org/js/telegram-web-app.js?65"></script>`, 1)
 
-	w.Header().Set("Content-Type", web.HTMLContentType)
+	w.Header().Set("Content-Type", httpserver.HTMLContentType)
 	w.Header().Set("Cache-Control", "no-store")
 
 	_, _ = w.Write([]byte(pageAssetReplacer().Replace(page)))
@@ -129,7 +129,7 @@ func MiniAppPage(w http.ResponseWriter) {
 func PageStatus(w http.ResponseWriter, name string, status int) {
 	b, _ := embedded.ReadFile("static/" + name)
 
-	w.Header().Set("Content-Type", web.HTMLContentType)
+	w.Header().Set("Content-Type", httpserver.HTMLContentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(pageAssetReplacer().Replace(string(b))))
@@ -266,7 +266,7 @@ func writeAdminPage(w http.ResponseWriter, r *http.Request, page string) {
 		return
 	}
 
-	w.Header().Set("Content-Type", web.HTMLContentType)
+	w.Header().Set("Content-Type", httpserver.HTMLContentType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 
 	if r.Method != http.MethodHead {
@@ -330,7 +330,7 @@ func assetContentType(name string) string {
 	}
 
 	if ctype == "" {
-		ctype = web.BinaryMediaType
+		ctype = httpserver.BinaryMediaType
 	}
 
 	if strings.HasPrefix(ctype, "text/") && !strings.Contains(ctype, "charset=") {

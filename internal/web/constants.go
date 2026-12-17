@@ -1,4 +1,7 @@
+// Package web implements the administrative HTTP API shared by the panel and master.
 package web
+
+const privateRepresentationCacheControl = "private, no-store, no-transform"
 
 const (
 	allowGetPatchDelete = "GET, PATCH, DELETE"

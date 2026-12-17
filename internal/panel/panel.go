@@ -20,6 +20,7 @@ import (
 	"github.com/wireguild/netaro/internal/panel/state"
 	"github.com/wireguild/netaro/internal/panel/sysmetrics"
 	"github.com/wireguild/netaro/internal/panel/webruntime"
+	"github.com/wireguild/netaro/internal/protection/templates"
 	"github.com/wireguild/netaro/internal/router"
 	"github.com/wireguild/netaro/internal/router/routelist"
 	"github.com/wireguild/netaro/internal/store"
@@ -42,6 +43,7 @@ type Panel struct {
 	db                     *sql.DB
 	clusterShareBase       atomic.Pointer[func() string]
 	auth                   *auth.Service
+	templates              *templates.Store
 	routes                 *router.Engine
 	tls                    *certificates.Manager
 	tlsJob                 sync.Mutex
@@ -122,8 +124,9 @@ func OpenCluster(ctx context.Context, cfg Config, db *sql.DB) (*Panel, error) {
 }
 
 func newPanel(cfg Config, db *sql.DB, st *state.Store, a *auth.Service) *Panel {
+	runtime := store.Runtime{Dir: cfg.DataDir, DB: db}
 	p := &Panel{
-		cfg: cfg, store: st, db: db, auth: a, routes: router.NewStored(store.Runtime{Dir: cfg.DataDir, DB: db}, cfg.Routing),
+		cfg: cfg, store: st, db: db, auth: a, templates: templates.New(runtime), routes: router.NewStored(runtime, cfg.Routing),
 		journal: operations.New(cfg.DataDir, db, cluster.OperationKeyTTL), openedAt: time.Now(),
 		trigger: make(chan struct{}, 1), reload: make(chan struct{}, 1), listDownload: make(chan struct{}, 1),
 		renew: make(chan struct{}, 1), updateCheck: make(chan struct{}, 1),

@@ -17,7 +17,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/certificates"
 	"github.com/wireguild/netaro/internal/cleanup"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 	"github.com/wireguild/netaro/internal/web/ui"
 )
 
@@ -56,7 +56,7 @@ func Run(ctx context.Context, dir string, reload <-chan struct{}) error {
 	defer transport.CloseIdleConnections()
 
 	handler := newPublishedHandler(dir, cfg, transport)
-	server := web.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httpserver.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream") &&
 			(strings.Contains(r.URL.Path, "/api/v1/") || strings.HasPrefix(r.URL.Path, "/s/api/")) {
 			// Shutdown waits for handlers. Stop the proxied stream when the
@@ -136,12 +136,12 @@ func Handler(base string, transport http.RoundTripper) http.Handler {
 			}
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			web.WriteError(w, http.StatusServiceUnavailable, "srv.manager_unavailable", "", nil)
+			httpserver.WriteError(w, http.StatusServiceUnavailable, "srv.manager_unavailable", "", nil)
 		},
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		web.SetHeaders(w)
+		httpserver.SetHeaders(w)
 
 		if ui.ServeAssets(w, r, base) {
 			return
@@ -155,6 +155,6 @@ func Handler(base string, transport http.RoundTripper) http.Handler {
 			}
 		}
 
-		web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+		httpserver.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
 	})
 }

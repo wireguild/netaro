@@ -36,13 +36,9 @@ func (p *Panel) updateSource() update.Source {
 	return update.Source{Repository: cfg.Repository, Branch: update.DefaultBranch, Channel: channel}
 }
 
-func (p *Panel) setUpdateChannel(channel string) (data.Object, error) {
-	return p.saveUpdateSettings(channel, nil)
-}
-
 func (p *Panel) saveUpdateSettings(channel string, interval any) (data.Object, error) {
-	hours, ok := data.Integer(interval)
-	if interval != nil && (!ok || hours < 24 || hours > 2562047) {
+	hours, ok := update.IntervalHours(interval)
+	if interval != nil && !ok {
 		return nil, invalid("err.bad_value", "interval_hours")
 	}
 
@@ -57,9 +53,7 @@ func (p *Panel) saveUpdateSettings(channel string, interval any) (data.Object, e
 		return nil, problem(http.StatusConflict, "err.update_running")
 	}
 
-	if err := p.store.Update(func(st data.Object) error {
-		settings := data.Map(st[keySettings])
-
+	if err := p.store.UpdateSettings(func(settings data.Object) error {
 		settings["update_channel"] = channel
 		if interval != nil {
 			settings["update_interval_hours"] = hours
@@ -82,19 +76,6 @@ func (p *Panel) rescheduleUpdates() {
 	}
 }
 
-func updateDelay(status data.Object, now float64) time.Duration {
-	interval := time.Duration(data.Number(status["interval_hours"])) * time.Hour
-
-	checked := data.Number(status["checked"])
-	if checked <= 0 {
-		return 0
-	}
-
-	elapsed := time.Duration(max(0, now-checked) * float64(time.Second))
-
-	return max(0, interval-elapsed)
-}
-
 func (p *Panel) watchUpdates(ctx context.Context) {
 	if p.cfg.Discovery.Demo {
 		return
@@ -112,15 +93,11 @@ func (p *Panel) watchUpdates(ctx context.Context) {
 		}
 
 		status := p.updateStatus()
-		delay := updateDelay(status, data.Now())
+		delay := update.CheckDelay(status, data.Now())
 
 		if delay == 0 {
 			result := p.checkUpdateIfDue(ctx, true)
-			delay = time.Duration(data.Number(result["interval_hours"])) * time.Hour
-
-			if retry := data.Number(result["retry_after"]); retry > 0 {
-				delay = time.Duration(retry) * time.Second
-			}
+			delay = update.AfterCheck(result)
 		}
 
 		timer.Reset(delay)
@@ -133,11 +110,7 @@ func (p *Panel) updateStatus() data.Object {
 
 func (p *Panel) updateStatusFor(source update.Source) data.Object {
 	status := source.StatusStored(p.runtimeStorage(), Version)
-	hours, ok := data.Integer(p.store.Revision().Field(keySettings, "update_interval_hours"))
-
-	if !ok || hours < 24 || hours > 2562047 {
-		hours = 24
-	}
+	hours, _ := update.IntervalHours(p.store.Revision().Field(keySettings, "update_interval_hours"))
 
 	status["interval_hours"] = hours
 
@@ -156,7 +129,7 @@ func (p *Panel) checkUpdateIfDue(ctx context.Context, automatic bool) data.Objec
 	source := p.updateSource()
 
 	previous := p.updateStatusFor(source)
-	if (automatic && updateDelay(previous, data.Now()) > 0) || !update.ValidRepository(source.Repository) {
+	if (automatic && update.CheckDelay(previous, data.Now()) > 0) || !update.ValidRepository(source.Repository) {
 		return previous
 	}
 

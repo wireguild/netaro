@@ -10,12 +10,13 @@ import (
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 func (m *Master) serveNodeResourceStream(w http.ResponseWriter, r *http.Request, node, resource, category string) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
-		web.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
+		httpserver.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
 
 		return
 	}

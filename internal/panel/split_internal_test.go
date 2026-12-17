@@ -26,7 +26,7 @@ import (
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/panel/webruntime"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 func TestSplitPanelSessionsTLSAndSystemRestart(t *testing.T) {
@@ -175,7 +175,7 @@ func TestSplitPanelSessionsTLSAndSystemRestart(t *testing.T) {
 
 func TestWebHealthPinsTLSCertificate(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("WWW-Authenticate", web.SessionChallenge)
+		w.Header().Set("WWW-Authenticate", httpserver.SessionChallenge)
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer server.Close()

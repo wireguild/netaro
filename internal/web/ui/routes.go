@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/wireguild/netaro/internal/opstate"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 // ServeAssets serves a matching asset and reports whether it handled the request.
@@ -23,13 +23,13 @@ func ServeAssets(w http.ResponseWriter, r *http.Request, base string) bool {
 		DashboardPage(w, r, base, "node")
 	case strings.HasPrefix(path, base+"/static/"):
 		if !Asset(w, r, strings.TrimPrefix(path, base+"/static/"), false) {
-			web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+			httpserver.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
 		}
 	case path == "/s/mini":
 		MiniAppPage(w)
 	case strings.HasPrefix(path, "/s/assets/"):
 		if !Asset(w, r, strings.TrimPrefix(path, "/s/assets/"), true) {
-			web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+			httpserver.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
 		}
 	default:
 		return false

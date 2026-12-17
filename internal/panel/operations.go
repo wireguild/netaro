@@ -21,6 +21,7 @@ import (
 	"github.com/wireguild/netaro/internal/router/routelist"
 	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -116,7 +117,7 @@ func operationRequestKeys(r *http.Request, key string) (legacyID string, retryKe
 }
 
 func (p *Panel) maintenanceReceipt(r *http.Request, kind string) (operations.Status, error) {
-	key := r.Header.Get(web.IdempotencyKeyHeader)
+	key := r.Header.Get(httpserver.IdempotencyKeyHeader)
 	if key == "" || len(key) > maxIdempotencyKeyLength {
 		return operations.Status{}, invalid("err.bad_value", "idempotencyKey")
 	}
@@ -154,7 +155,7 @@ func (p *Panel) maintenanceReceipt(r *http.Request, kind string) (operations.Sta
 }
 
 func (p *Panel) beginOperation(r *http.Request, kind, scope string, payload any, configure func(*operations.Record)) (operations.Record, bool, error) {
-	key := r.Header.Get(web.IdempotencyKeyHeader)
+	key := r.Header.Get(httpserver.IdempotencyKeyHeader)
 	if len(key) > maxIdempotencyKeyLength {
 		return operations.Record{}, false, invalid("err.bad_value", "idempotencyKey")
 	}

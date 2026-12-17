@@ -18,6 +18,7 @@ import (
 	installjob "github.com/wireguild/netaro/internal/installer/job"
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -240,7 +241,7 @@ func (c control) operationScope() string {
 // RequestContentType supplies the default for older jobs and internal callers.
 func (a Action) RequestContentType() string {
 	if a.ContentType == nil {
-		return web.JSONMediaType
+		return httpserver.JSONMediaType
 	}
 
 	return *a.ContentType

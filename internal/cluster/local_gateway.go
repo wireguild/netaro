@@ -6,9 +6,12 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"errors"
+	"os"
 	"time"
 
+	"github.com/wireguild/netaro/internal/auth"
 	"github.com/wireguild/netaro/internal/certificates"
+	"github.com/wireguild/netaro/internal/protection/templates"
 	"github.com/wireguild/netaro/internal/store"
 )
 
@@ -23,6 +26,42 @@ func UpgradePanel(ctx context.Context, db, node *sql.DB, export func([]byte) err
 	}
 
 	return InitPanel(ctx, db, nil, export)
+}
+
+// migratePanelSettings copies the persisted administrator settings to the
+// new controller transaction. Browser sessions stay with the old listener.
+func migratePanelSettings(ctx context.Context, src *sql.DB, dst *sql.Tx) error {
+	for _, name := range []string{auth.PasswordDocument, auth.TOTPDocument, auth.PasskeysDocument, auth.LimitsDocument} {
+		raw, err := store.ReadRaw(ctx, src, name)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) && name != auth.PasswordDocument {
+				continue
+			}
+
+			return err
+		}
+
+		if err = store.Insert(ctx, dst, name, raw); err != nil {
+			return err
+		}
+	}
+
+	for _, name := range []string{auth.AccessDocument, templates.Document} {
+		raw, err := (store.Runtime{DB: src}).Read(name)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+
+			return err
+		}
+
+		if err = store.InsertRuntime(ctx, dst, name, raw); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // HasLocalGateway distinguishes a combined installation from older controllers.

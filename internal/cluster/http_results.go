@@ -12,6 +12,7 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 func cachedView(action Action) bool {
@@ -67,8 +68,8 @@ func (m *Master) waitResult(ctx context.Context, id, operation string, wait time
 }
 
 func writeResult(w http.ResponseWriter, nodeBase string, result *Result) {
-	contentType := web.JSONContentType
-	if result.ContentType == web.ProblemMediaType {
+	contentType := httpserver.JSONContentType
+	if result.ContentType == httpserver.ProblemMediaType {
 		contentType = result.ContentType
 	}
 
@@ -94,7 +95,7 @@ func writeResult(w http.ResponseWriter, nodeBase string, result *Result) {
 func (m *Master) writeNodeResult(w http.ResponseWriter, r *http.Request, node string, result *Result) {
 	if r.Method == http.MethodGet && result.Code == http.StatusOK && result.ETag != "" {
 		if etag.IfMatchFailed(r.Header, result.ETag) {
-			web.WriteError(w, http.StatusPreconditionFailed, "err.revision_conflict", "", nil)
+			httpserver.WriteError(w, http.StatusPreconditionFailed, "err.revision_conflict", "", nil)
 			return
 		}
 

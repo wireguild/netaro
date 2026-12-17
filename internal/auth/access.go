@@ -13,7 +13,8 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 )
 
-const accessFile = "panel-access.json"
+// AccessDocument identifies the browser access policy during panel upgrades.
+const AccessDocument = "panel-access.json"
 
 // AccessPolicy is local to the service authenticating browsers. Node RPCs and
 // certificate enrollment never share the browser's network policy.
@@ -83,7 +84,7 @@ func (a *Service) SetAccess(c AccessPolicy, remote string) error {
 	}
 
 	c.Revision = data.Token(12)
-	if err := (store.Runtime{DB: a.db, Dir: a.dir}).WriteJSON(accessFile, c); err != nil {
+	if err := (store.Runtime{DB: a.db, Dir: a.dir}).WriteJSON(AccessDocument, c); err != nil {
 		return err
 	}
 
@@ -245,7 +246,7 @@ func RemoteIP(remote string) string {
 func (a *Service) initAccess() error {
 	c := AccessPolicy{Minutes: 240, WindowSeconds: 600, BanSeconds: 900, Revision: "initial"}
 
-	err := (store.Runtime{DB: a.db, Dir: a.dir}).ReadJSON(accessFile, &c)
+	err := (store.Runtime{DB: a.db, Dir: a.dir}).ReadJSON(AccessDocument, &c)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

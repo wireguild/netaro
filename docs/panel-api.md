@@ -52,3 +52,11 @@ An authenticated `GET /api/v1/session?scope=proof-cache` returns `authenticated:
 - `accepted`, `replayed`, `saturated` and `expired` count successful reservations, rejected duplicates, rejected fresh proofs due to capacity, and removed expired entries. They reset when the service restarts.
 
 When the cache is full the metrics request also receives HTTP 503. Check the structured warning `browser proof cache full` for `capacity`, `saturated_total` and `retry_after_seconds`. Warnings are limited to one per minute per instance. No identifiers are included.
+
+## Authentication challenges
+
+On HTTP 401, check `WWW-Authenticate` to identify the required credentials.
+
+- `Netaro-Session realm="Netaro"` requires a panel session.
+- `Bearer` on `GET /api/v1/monitoring/nodes` requires `Authorization: Bearer <monitoring-token>`.
+- `Netaro-Telegram realm="Netaro"` requires signed launch data in `X-Telegram-Init-Data` for the Mini App snapshot and stream, both directly and through the master.

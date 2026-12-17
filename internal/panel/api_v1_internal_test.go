@@ -973,3 +973,27 @@ func TestClientActivityWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestClientCursorResolvesNewIPOrder(t *testing.T) {
+	p := benchmarkPanel(t, 3, 0)
+	n, revision := p.current(), p.store.Revision()
+	q := catalogQuery{limit: 1, sort: "ip"}
+	first, err := p.pickClientPage(q, n, revision, nil, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.cursor = data.String(first.metadata["nextCursor"])
+	want := n.config.Peers[n.clientAddresses[1].index].Key
+
+	// Simulate a replacement snapshot in which two clients exchanged IPs.
+	conf := *n.config
+	conf.Peers = slices.Clone(conf.Peers)
+	i, j := n.clientAddresses[1].index, n.clientAddresses[2].index
+	conf.Peers[i].Key, conf.Peers[j].Key = conf.Peers[j].Key, conf.Peers[i].Key
+	n.config = &conf
+	n.clientCatalog = buildClientCatalog(n.config, n.names)
+	second, err := p.pickClientPage(q, n, revision, nil, 100)
+	if err != nil || len(second.addresses) != 1 || n.config.Peers[second.addresses[0].index].Key != want {
+		t.Fatalf("cursor lost the pinned peer after IP change: %+v, %v", second, err)
+	}
+}

@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/wireguild/netaro/internal/auth"
 	"github.com/wireguild/netaro/internal/cleanup"
+	"github.com/wireguild/netaro/internal/store"
 )
 
 func TestPanelLocalAndInvitedGateway(t *testing.T) {
@@ -105,5 +107,44 @@ func TestPanelLocalAndInvitedGateway(t *testing.T) {
 	}
 	if _, err = m.enroll(ctx, "other", code); err == nil {
 		t.Fatal("invitation was reusable")
+	}
+}
+
+func TestUpgradePanelCopiesRuntimeSettings(t *testing.T) {
+	ctx := t.Context()
+	controller, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close(controller)
+	if err := InitRouter(ctx, controller); err != nil {
+		t.Fatal(err)
+	}
+	node, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close(node)
+	if _, err := auth.OpenSQLite(ctx, node, "local test password"); err != nil {
+		t.Fatal(err)
+	}
+
+	settings := map[string]string{
+		"panel-access.json":         `{"Revision":"access"}`,
+		"protection-templates.json": `{"Items":[],"Revision":"policy","extra":1234567890123456789}`,
+	}
+	for name, raw := range settings {
+		if err := (store.Runtime{DB: node}).Write(name, []byte(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := UpgradePanel(ctx, controller, node, func([]byte) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range settings {
+		got, err := (store.Runtime{DB: controller}).Read(name)
+		if err != nil || string(got) != want {
+			t.Errorf("%s = %s, want %s, error %v", name, got, want, err)
+		}
 	}
 }

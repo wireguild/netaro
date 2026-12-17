@@ -47,9 +47,12 @@ type RuleDecision struct {
 type RuleCounters map[string]map[int][2]float64
 
 type ruleGroup struct {
-	row     policy.Rule
-	clients []string
-	recent  []balance.Sample
+	row         *policy.Rule
+	bucket      int
+	fallback    string
+	assignments map[string]string
+	clients     []string
+	recent      []balance.Sample
 }
 
 // Decide selects a routing rule for the supplied destination.
@@ -154,11 +157,9 @@ func (e *Engine) selectRules(p *Plan, usage map[string]float64, addresses map[st
 		}
 	}
 
-	buckets := map[string]int{}
 	p.RuleCaps = map[int]speeds{}
 	p.RuleGroups = map[string]map[string]int{}
 	choices := map[string]map[string]string{}
-	defaults := map[string]string{}
 
 	names := make([]string, 0, len(groups))
 	for key := range groups {
@@ -172,9 +173,9 @@ func (e *Engine) selectRules(p *Plan, usage map[string]float64, addresses map[st
 		row := g.row
 
 		d, u := shaping.Megabits(row.Download), shaping.Megabits(row.Upload)
-		if (d > 0 || u > 0) && len(buckets) < maxRuleBuckets {
-			slot := len(buckets)
-			buckets[id] = slot
+		if (d > 0 || u > 0) && len(p.RuleCaps) < maxRuleBuckets {
+			slot := len(p.RuleCaps)
+			g.bucket = slot
 			p.RuleCaps[slot] = speeds{down: d, up: u}
 		}
 
@@ -183,7 +184,7 @@ func (e *Engine) selectRules(p *Plan, usage map[string]float64, addresses map[st
 			continue
 		}
 
-		members := []balance.Candidate{}
+		members := make([]balance.Candidate, 0, len(exits))
 		resolved := map[string]int{}
 
 		for _, name := range exits {
@@ -196,7 +197,7 @@ func (e *Engine) selectRules(p *Plan, usage map[string]float64, addresses map[st
 			}
 		}
 
-		defaults[id] = data.Or(row.BalanceFallback, policy.OutboundBlock)
+		g.fallback = data.Or(row.BalanceFallback, policy.OutboundBlock)
 
 		b := e.rulePlanners[id]
 		if b == nil {
@@ -205,7 +206,11 @@ func (e *Engine) selectRules(p *Plan, usage map[string]float64, addresses map[st
 		}
 
 		recent := g.recent
-		if len(recent) > 0 {
+		if len(g.clients) == 1 {
+			recent = slices.DeleteFunc(recent, func(sample balance.Sample) bool {
+				return sample.Client != g.clients[0] || resolved[sample.Exit] == 0
+			})
+		} else if len(recent) > 0 {
 			current := make(map[string]bool, len(g.clients))
 			for _, client := range g.clients {
 				current[client] = true
@@ -223,16 +228,18 @@ func (e *Engine) selectRules(p *Plan, usage map[string]float64, addresses map[st
 			counts[x]++
 		}
 
+		g.assignments = plan
 		choices[id], p.RuleGroups[id] = plan, counts
+
 		if len(members) > 0 {
-			defaults[id] = members[0].ID
+			g.fallback = members[0].ID
 		}
 	}
 
-	p.Global = chooseRules(p.Global, "", false, buckets, defaults, choices, usage)
+	p.Global = chooseRules(p.Global, "", false, groups, usage)
 	for _, ip := range keys {
 		policy := p.Clients[ip]
-		p.Clients[ip] = chooseRules(policy, addresses[ip], policy.OwnRules, buckets, defaults, choices, usage)
+		p.Clients[ip] = chooseRules(policy, addresses[ip], policy.OwnRules, groups, usage)
 	}
 
 	p.RuleAssignments = choices
@@ -456,8 +463,10 @@ func collectRuleGroups(p *Plan, keys []string, addresses map[string]string) (map
 	groups := map[string]*ruleGroup{}
 	hasBalance := false
 	collect := func(policy policy.Policy, client string, own bool) {
-		for _, r := range policy.Rules {
+		for i := range policy.Rules {
+			r := &policy.Rules[i]
 			id := r.ID
+
 			if id == "" || r.Disabled {
 				continue
 			}
@@ -469,7 +478,7 @@ func collectRuleGroups(p *Plan, keys []string, addresses map[string]string) (map
 
 			x := groups[groupID]
 			if x == nil {
-				x = &ruleGroup{row: r}
+				x = &ruleGroup{row: r, bucket: -1}
 				groups[groupID] = x
 				hasBalance = hasBalance || len(r.Balance) > 0
 			}
@@ -489,7 +498,7 @@ func collectRuleGroups(p *Plan, keys []string, addresses map[string]string) (map
 	return groups, hasBalance
 }
 
-func chooseRules(in policy.Policy, client string, own bool, buckets map[string]int, defaults map[string]string, choices map[string]map[string]string, usage map[string]float64) policy.Policy {
+func chooseRules(in policy.Policy, client string, own bool, groups map[string]*ruleGroup, usage map[string]float64) policy.Policy {
 	in.Chosen = map[int]policy.RuleChoice{}
 	for i, r := range in.Rules {
 		if r.Disabled || i >= policy.MaxPolicyRules {
@@ -503,14 +512,10 @@ func chooseRules(in policy.Policy, client string, own bool, buckets map[string]i
 			rec.Group = client + "|" + rec.ID
 		}
 
-		if bucket, ok := buckets[rec.Group]; ok {
-			rec.Bucket = bucket
-		}
-
-		if def, ok := defaults[rec.Group]; ok {
-			rec.Outbound = def
-			if selected := choices[rec.Group][client]; selected != "" {
-				rec.Outbound = selected
+		if g := groups[rec.Group]; g != nil {
+			rec.Bucket = g.bucket
+			if g.fallback != "" {
+				rec.Outbound = data.Or(g.assignments[client], g.fallback)
 			}
 		}
 

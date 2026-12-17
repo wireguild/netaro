@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/wireguild/netaro/internal/cleanup"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const healthRequestTimeout = 4 * time.Second
@@ -99,7 +99,7 @@ func Health(ctx context.Context, cfg Config, dir string) error {
 	}
 	defer func() { cleanup.ReportClose(res.Body, res.Body.Close()) }()
 
-	if res.StatusCode != http.StatusUnauthorized || res.Header.Get("WWW-Authenticate") != web.SessionChallenge {
+	if res.StatusCode != http.StatusUnauthorized || res.Header.Get("WWW-Authenticate") != httpserver.SessionChallenge {
 		return fmt.Errorf("check Netaro web health: unexpected API response %s", res.Status)
 	}
 

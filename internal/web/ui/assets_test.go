@@ -14,14 +14,14 @@ import (
 	"testing"
 
 	"github.com/wireguild/netaro/internal/cleanup"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 	"github.com/wireguild/netaro/internal/web/ui"
 )
 
 func TestDashboardAllowsOnlyItsInlineReconnectScript(t *testing.T) {
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
-	web.SetHeaders(w)
+	httpserver.SetHeaders(w)
 	ui.DashboardPage(w, r, "", "cluster")
 	script := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindStringSubmatch(w.Body.String())
 	if len(script) != 2 {

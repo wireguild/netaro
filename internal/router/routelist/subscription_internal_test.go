@@ -454,3 +454,35 @@ func checkCatalogFeed(t *testing.T, kind, body string, networks bool) {
 		}
 	}
 }
+
+func TestClashSubdomainsUseCanonicalNames(t *testing.T) {
+	const source = "clash https://test.example/rules\nexclude:skip.example.org"
+	entries, err := subscriptionEntries(source, func(string) (string, error) {
+		return "payload: ['*.Example.ORG', '.Bücher.example', '+.Both.example']", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lists := policy.Lists{Domains: map[string][]string{testListID: entries}}
+	lists.PrepareIndex()
+	for name, want := range map[string]bool{
+		"example.org": false, "foo.example.org": true, "deep.foo.example.org": true,
+		"skip.example.org": false, "www.skip.example.org": false, "badexample.org": false,
+		"xn--bcher-kva.example": false, "shop.xn--bcher-kva.example": true,
+		"both.example": true, "shop.both.example": true,
+	} {
+		if got := lists.ContainsDomain(testListID, name); got != want {
+			t.Errorf("ContainsDomain(%q) = %t, want %t", name, got, want)
+		}
+	}
+}
+
+func TestClashFullyExcludedWildcardIsEmpty(t *testing.T) {
+	const source = "clash https://test.example/rules\nexclude:example.org"
+	_, err := subscriptionEntries(source, func(string) (string, error) {
+		return "payload: ['*.example.org']", nil
+	})
+	if !errors.Is(err, errFormat) {
+		t.Fatalf("fully excluded subscription should not replace the active list: %v", err)
+	}
+}

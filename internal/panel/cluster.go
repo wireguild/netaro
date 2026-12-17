@@ -18,6 +18,7 @@ import (
 	"github.com/wireguild/netaro/internal/telegram"
 	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 type (
@@ -116,7 +117,7 @@ func (p *Panel) clusterAction(ctx context.Context, action cluster.Action) cluste
 		if err := p.changeClient(ctx, key, clientChange{remove: true, confirmRemoval: true}); err != nil {
 			v1Failure(capture, clientOperationError(err))
 		} else {
-			web.WriteJSON(capture, http.StatusOK, success())
+			httpserver.WriteJSON(capture, http.StatusOK, success())
 		}
 
 		return capture.result()
@@ -163,7 +164,7 @@ func (p *Panel) clusterAction(ctx context.Context, action cluster.Action) cluste
 		r.Header.Set(etag.IfNoneMatchHeader, action.IfNoneMatch)
 	}
 
-	r.Header.Set(web.IdempotencyKeyHeader, action.RequestKey)
+	r.Header.Set(httpserver.IdempotencyKeyHeader, action.RequestKey)
 
 	if action.Command != (web.NodeCommand{}) {
 		path := strings.TrimPrefix(endpoint, "v1/")

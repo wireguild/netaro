@@ -19,6 +19,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -180,12 +181,12 @@ func (f *ViewFrame) UpdateJSON() json.RawMessage { return f.short.data }
 func (f *ViewFrame) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rep := f.representation(r.URL.Query().Get("since"))
 
-	w.Header().Set("Content-Type", JSONContentType)
+	w.Header().Set("Content-Type", httpserver.JSONContentType)
 	w.Header().Set("Cache-Control", privateRepresentationCacheControl)
 	w.Header().Set(etag.ETagHeader, rep.etag)
 
 	if etag.IfMatchFailed(r.Header, rep.etag) {
-		WriteError(w, http.StatusPreconditionFailed, "err.revision_conflict", "", nil)
+		httpserver.WriteError(w, http.StatusPreconditionFailed, "err.revision_conflict", "", nil)
 		return
 	}
 

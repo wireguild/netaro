@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/wireguild/netaro/internal/cleanup"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 func TestWebCertificateCacheHonorsWithdrawal(t *testing.T) {
@@ -189,7 +189,7 @@ func TestTLSResumptionUsesCurrentCertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := webCertificateCache{path: filepath.Join(dir, CertificateName)}
-	server := web.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httpserver.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	ConfigureTLS(server, cache.load)

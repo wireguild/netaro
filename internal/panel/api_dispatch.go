@@ -8,12 +8,13 @@ import (
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/panel/cps"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 func (p *Panel) dispatchV1(w http.ResponseWriter, r *http.Request, base, path string, route web.PanelRoute) (int, any, error) {
 	method := r.Method
 	if method == http.MethodGet && route.Maintenance() &&
-		(route.Kind != web.RouteEngineInstallation || r.Header.Get(web.IdempotencyKeyHeader) != "") {
+		(route.Kind != web.RouteEngineInstallation || r.Header.Get(httpserver.IdempotencyKeyHeader) != "") {
 		if r.URL.RawQuery != "" {
 			return 0, nil, invalid("err.bad_value", "query")
 		}

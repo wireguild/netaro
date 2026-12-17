@@ -52,7 +52,8 @@ Use one directive per line. Include at least one remote feed. The parser skips b
 - `domains` reads domain names. Use `full:` for an exact name, `keyword:` for a substring and `regexp:` for a Go regular expression.
 - `cidr` reads IP addresses and prefixes. `cloud` reads Google Cloud network JSON.
 - `geosite:tag` and `geoip:tag` select categories from DAT files. Only GeoSite accepts an attribute, as in `geosite:google@ads`.
-- `clash` reads a YAML `payload` array. `srs` reads supported sing-box binary destination rules.
+- `clash` reads a YAML `payload` array. Quote wildcard entries. Both `'*.example.org'` and `'.example.org'` match subdomains only. Use `'+.example.org'` to include `example.org` itself.
+- `srs` reads supported sing-box binary destination rules.
 
 Set `hours` to an integer from 1 through 720 to override the gateway schedule. Use `via direct` for direct downloads or `via <exit-id>` to select an exit. Keep passwords and keys out of URLs.
 

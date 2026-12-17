@@ -31,6 +31,10 @@ type catalogQuery struct {
 	soon                         bool
 }
 
+func (q catalogQuery) unfilteredIPOrder() bool {
+	return q.sort == "ip" && q.search == "" && q.status == "" && !q.soon
+}
+
 type catalogPage struct {
 	addresses []clientAddress
 	metadata  data.Object
@@ -151,7 +155,9 @@ func (p *Panel) pickClientPage(query catalogQuery, n network, revision state.Rev
 	var page []clientAddress
 
 	switch {
-	case query.cursor == "" && matches == nil:
+	case query.cursor == "" && matches == nil,
+		query.cursor != "" && query.unfilteredIPOrder() &&
+			count == len(n.clientAddresses) && orderKey == prefix+n.ipOrderID():
 		// The network snapshot is immutable. Limit capacity to this page.
 		page = n.clientAddresses[start:end:end]
 	case query.cursor == "":
@@ -267,7 +273,7 @@ func (p *Panel) catalogObservation(ctx context.Context, n network) (network, dat
 
 func (p *Panel) catalogMatches(query catalogQuery, n network, revision state.Revision, traffic data.Object, now float64, pinned []string) ([]int, []float64, map[string]int, int) {
 	var matches []int
-	if pinned == nil && (query.sort != "ip" || query.search != "" || query.status != "" || query.soon) {
+	if pinned == nil && !query.unfilteredIPOrder() {
 		matches = make([]int, 0, len(n.clientAddresses))
 	}
 

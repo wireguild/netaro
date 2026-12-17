@@ -9,6 +9,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 	"github.com/wireguild/netaro/internal/web/ui"
 )
 
@@ -53,8 +54,17 @@ func (p *Panel) sharePage(w http.ResponseWriter, r *http.Request) {
 
 	token, api := strings.CutPrefix(route, "api/")
 
+	mini := api && (token == "mini" || token == "mini/stream")
+	fail := func(err error) {
+		if failure, ok := errors.AsType[apiError](err); mini && ok && failure.status == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", httpserver.MiniAppChallenge)
+		}
+
+		apiFailure(w, err)
+	}
+
 	snapshot := p.shareSnapshot
-	if api && (token == "mini" || token == "mini/stream") {
+	if mini {
 		snapshot = func(_ string, _ bool) (data.Object, error) { return p.miniSnapshot(r) }
 	}
 
@@ -72,7 +82,7 @@ func (p *Panel) sharePage(w http.ResponseWriter, r *http.Request) {
 					err = problem(http.StatusServiceUnavailable, "srv.manager_unavailable")
 				}
 
-				apiFailure(w, err)
+				fail(err)
 			})
 
 		return
@@ -95,11 +105,11 @@ func (p *Panel) sharePage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		apiFailure(w, err)
+		fail(err)
 		return
 	}
 
-	web.WriteJSON(w, http.StatusOK, value)
+	httpserver.WriteJSON(w, http.StatusOK, value)
 }
 
 func (p *Panel) shareSnapshot(token string, includeData bool) (data.Object, error) {

@@ -6,7 +6,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/cluster/nodetemplate"
 	"github.com/wireguild/netaro/internal/data"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 func (m *Master) previewNodeTemplate(w http.ResponseWriter, r *http.Request) {
@@ -20,7 +20,7 @@ func (m *Master) previewNodeTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if source == target || !state.permitsNode(source) || !state.permitsNode(target) {
-		web.WriteError(w, http.StatusBadRequest, "cluster.template_gateways", "", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "cluster.template_gateways", "", nil)
 		return
 	}
 
@@ -38,7 +38,7 @@ func (m *Master) previewNodeTemplate(w http.ResponseWriter, r *http.Request) {
 
 	to, targetOK := decode(target)
 	if !sourceOK || !targetOK || from == nil || to == nil {
-		web.WriteError(w, http.StatusConflict, "cluster.template_unavailable", "", nil)
+		httpserver.WriteError(w, http.StatusConflict, "cluster.template_unavailable", "", nil)
 		return
 	}
 

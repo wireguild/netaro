@@ -8,7 +8,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/panel/webruntime"
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 	"github.com/wireguild/netaro/internal/web/ui"
 )
 
@@ -33,7 +33,7 @@ func (p *Panel) Handler() http.Handler { return p.withReadiness(http.HandlerFunc
 func (p *Panel) withReadiness(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == webruntime.HealthPath && localHTTPPeer(r) {
-			web.SetHeaders(w)
+			httpserver.SetHeaders(w)
 			p.serveReadiness(w, r)
 
 			return
@@ -44,7 +44,7 @@ func (p *Panel) withReadiness(next http.Handler) http.Handler {
 }
 
 func (p *Panel) serve(w http.ResponseWriter, r *http.Request) {
-	web.SetHeaders(w)
+	httpserver.SetHeaders(w)
 
 	base := p.config().Base
 	if !ui.ServeAssets(w, r, base) {
@@ -87,5 +87,5 @@ func apiFailure(w http.ResponseWriter, err error) {
 		e = apiError{status: http.StatusInternalServerError, label: "err.internal", params: data.Object{"detail": "operation failed"}}
 	}
 
-	web.WriteError(w, e.status, e.label, e.field, e.params)
+	httpserver.WriteError(w, e.status, e.label, e.field, e.params)
 }

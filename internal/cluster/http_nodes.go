@@ -12,6 +12,7 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -57,7 +58,7 @@ func (m *Master) nodeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if historyOnly && endpoint != operationsAPIPath && endpoint != operationsAPIPath+"/stream" {
-		web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+		httpserver.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
 		return
 	}
 
@@ -87,7 +88,7 @@ func (m *Master) nodeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if endpoint == sessionAPIPath {
 		w.Header().Set("Allow", http.MethodDelete)
-		web.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
+		httpserver.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
 
 		return
 	}
@@ -98,13 +99,13 @@ func (m *Master) nodeHTTP(w http.ResponseWriter, r *http.Request) {
 func (m *Master) nodeResourceHTTP(w http.ResponseWriter, r *http.Request, id, endpoint string, c control) {
 	resource, recognized := web.NodeResource(strings.TrimPrefix(endpoint, "v1/"), r.Method)
 	if !recognized {
-		web.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+		httpserver.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
 		return
 	}
 
 	if !resource.Allows(r.Method) {
 		w.Header().Set("Allow", resource.Methods)
-		web.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
+		httpserver.WriteError(w, http.StatusMethodNotAllowed, "err.method_not_allowed", "", nil)
 
 		return
 	}
@@ -116,7 +117,7 @@ func (m *Master) nodeResourceHTTP(w http.ResponseWriter, r *http.Request, id, en
 	}
 
 	if scope := r.Header.Get(web.OperationScopeHeader); scope != "" && scope != c.operationScope() {
-		web.WriteError(w, http.StatusConflict, "operation.scope_changed", "", nil)
+		httpserver.WriteError(w, http.StatusConflict, "operation.scope_changed", "", nil)
 		return
 	}
 
@@ -127,13 +128,13 @@ func (m *Master) nodeResourceHTTP(w http.ResponseWriter, r *http.Request, id, en
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
-		web.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
+		httpserver.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
 		return
 	}
 
 	contentType := r.Header.Get("Content-Type")
 
-	action := Action{Method: r.Method, Path: endpoint, Query: r.URL.RawQuery, Body: body, IfMatch: etag.IfMatch(r.Header), RequestKey: r.Header.Get(web.IdempotencyKeyHeader), Session: tokenDigest("panel-session:" + session(r)), Host: r.Host, ContentType: &contentType}
+	action := Action{Method: r.Method, Path: endpoint, Query: r.URL.RawQuery, Body: body, IfMatch: etag.IfMatch(r.Header), RequestKey: r.Header.Get(httpserver.IdempotencyKeyHeader), Session: tokenDigest("panel-session:" + session(r)), Host: r.Host, ContentType: &contentType}
 	if peer, ok := strings.CutPrefix(endpoint, clientsAPIPath+"/"); ok &&
 		((r.Method == http.MethodGet && !strings.Contains(peer, "/")) ||
 			(r.Method == http.MethodPost && strings.HasSuffix(peer, "/share-link"))) {
@@ -254,7 +255,7 @@ func (m *Master) nodeActionHTTP(w http.ResponseWriter, r *http.Request, id strin
 			}
 
 			if window == previewResultWindow {
-				web.WriteError(w, http.StatusGatewayTimeout, previewTimeoutCode, "", nil)
+				httpserver.WriteError(w, http.StatusGatewayTimeout, previewTimeoutCode, "", nil)
 			} else {
 				clusterAPIError(w, ErrOffline)
 			}

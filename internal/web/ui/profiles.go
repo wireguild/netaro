@@ -3,7 +3,7 @@ package ui
 import (
 	"net/http"
 
-	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 // ProfileLink identifies one downloadable gateway profile.
@@ -25,7 +25,7 @@ func RenderProfiles(w http.ResponseWriter, view ProfilesView) {
 		return
 	}
 
-	w.Header().Set("Content-Type", web.HTMLContentType)
+	w.Header().Set("Content-Type", httpserver.HTMLContentType)
 
 	if view.Status != 0 {
 		w.WriteHeader(view.Status)

@@ -15,6 +15,7 @@ import (
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/web/etag"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
@@ -77,17 +78,17 @@ func ServePasskeys(w http.ResponseWriter, r *http.Request, service *auth.Service
 
 	switch {
 	case path == tokenStatus && r.Method == http.MethodGet:
-		WriteJSON(w, http.StatusOK, data.Object{"mode": state.Mode, "available": state.Origin != "" && state.Origin == origin, "origin": state.Origin})
+		httpserver.WriteJSON(w, http.StatusOK, data.Object{"mode": state.Mode, "available": state.Origin != "" && state.Origin == origin, "origin": state.Origin})
 		return
 	case path == "" && r.Method == http.MethodGet:
-		WriteJSON(w, http.StatusOK, state)
+		httpserver.WriteJSON(w, http.StatusOK, state)
 		return
 	case login && r.Method == http.MethodPost:
 	case (path == registerOptionsPath || path == registerVerifyPath) && r.Method == http.MethodPost:
 	case path == tokenPolicy && r.Method == http.MethodPut:
 	case path != "" && !strings.Contains(path, "/") && path != tokenStatus && path != tokenPolicy && r.Method == http.MethodDelete:
 	default:
-		WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
+		httpserver.WriteError(w, http.StatusNotFound, "err.not_found", "", nil)
 		return
 	}
 
@@ -118,7 +119,7 @@ func RequirePasskey(w http.ResponseWriter, r *http.Request, service *auth.Servic
 		cleanup.Close(r.Body)
 
 		if err != nil {
-			WriteError(w, http.StatusRequestEntityTooLarge, "err.too_large", "", nil)
+			httpserver.WriteError(w, http.StatusRequestEntityTooLarge, "err.too_large", "", nil)
 			return "", false
 		}
 
@@ -131,7 +132,7 @@ func RequirePasskey(w http.ResponseWriter, r *http.Request, service *auth.Servic
 		Body                                 [sha256.Size]byte
 	}{
 		session, r.Method, r.URL.RequestURI(), r.Header.Get("Content-Type"),
-		r.Header.Values(etag.IfMatchHeader), r.Header.Values(IdempotencyKeyHeader), sha256.Sum256(body),
+		r.Header.Values(etag.IfMatchHeader), r.Header.Values(httpserver.IdempotencyKeyHeader), sha256.Sum256(body),
 	}
 	raw, _ := json.Marshal(request)
 	digest := sha256.Sum256(raw)
@@ -169,7 +170,7 @@ func RequirePasskey(w http.ResponseWriter, r *http.Request, service *auth.Servic
 	}
 
 	w.Header().Set(webAuthnHeader, "required")
-	WriteJSON(w, http.StatusPreconditionRequired, options)
+	httpserver.WriteJSON(w, http.StatusPreconditionRequired, options)
 
 	return "", false
 }
@@ -199,7 +200,7 @@ func WritePasskeyError(w http.ResponseWriter, err error) {
 		status, label = http.StatusConflict, "passkeys.policy"
 	}
 
-	WriteError(w, status, label, "", nil)
+	httpserver.WriteError(w, status, label, "", nil)
 }
 
 func servePasskeyAction(w http.ResponseWriter, r *http.Request, service *auth.Service, session, path, origin string, login bool, setCookie func(string)) {
@@ -223,14 +224,14 @@ func servePasskeyAction(w http.ResponseWriter, r *http.Request, service *auth.Se
 
 	if r.Method != http.MethodDelete {
 		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if media != JSONMediaType {
-			WriteError(w, http.StatusUnsupportedMediaType, "err.json_required", "", nil)
+		if media != httpserver.JSONMediaType {
+			httpserver.WriteError(w, http.StatusUnsupportedMediaType, "err.json_required", "", nil)
 			return
 		}
 
 		input, err = data.DecodeBounded[passkeyInput](r.Body, maxPasskeyBodyBytes)
 		if err != nil {
-			WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
+			httpserver.WriteError(w, http.StatusBadRequest, "err.bad_json", "", nil)
 			return
 		}
 	}
@@ -250,7 +251,7 @@ func servePasskeyAction(w http.ResponseWriter, r *http.Request, service *auth.Se
 
 		options, err = service.BeginPasskeyAssertion(ctx, origin, base64.RawURLEncoding.EncodeToString(request.Key), true)
 		if err == nil {
-			WriteJSON(w, http.StatusOK, options)
+			httpserver.WriteJSON(w, http.StatusOK, options)
 		}
 	case loginVerifyPath:
 		var token string
@@ -258,20 +259,20 @@ func servePasskeyAction(w http.ResponseWriter, r *http.Request, service *auth.Se
 		token, err = service.LoginPasskey(ctx, origin, input.ID, input.Credential, request)
 		if err == nil {
 			setCookie(token)
-			WriteJSON(w, http.StatusOK, data.Object{"ok": true})
+			httpserver.WriteJSON(w, http.StatusOK, data.Object{"ok": true})
 		}
 	case registerOptionsPath:
 		var options auth.PasskeyOptions
 
 		options, err = service.BeginRegistration(ctx, origin, session, input.Name, request, confirmation)
 		if err == nil {
-			WriteJSON(w, http.StatusOK, options)
+			httpserver.WriteJSON(w, http.StatusOK, options)
 		}
 	case registerVerifyPath:
 		err = service.FinishRegistration(ctx, origin, session, input.ID, input.Credential)
 		if err == nil {
 			service.Audit(auth.SecurityEvent{Kind: "passkey_added", IP: r.RemoteAddr})
-			WriteJSON(w, http.StatusOK, data.Object{"ok": true})
+			httpserver.WriteJSON(w, http.StatusOK, data.Object{"ok": true})
 		}
 	default:
 		id := ""
@@ -283,7 +284,7 @@ func servePasskeyAction(w http.ResponseWriter, r *http.Request, service *auth.Se
 		if err == nil {
 			service.Audit(auth.SecurityEvent{Kind: "passkey_changed", IP: r.RemoteAddr})
 			setCookie("")
-			WriteJSON(w, http.StatusOK, data.Object{"logout": true})
+			httpserver.WriteJSON(w, http.StatusOK, data.Object{"logout": true})
 		}
 	}
 
