@@ -213,9 +213,9 @@ export const networkMessages = {
   "Снять выбор": ["Clear selection", "取消选择"],
   Выбор: ["Selection", "选择"],
   "Выбрать {0}": ["Select {0}", "选择 {0}"],
-  "Токены дают доступ к состоянию шлюзов и их месячному трафику.": [
-    "Tokens can read gateway health and monthly traffic.",
-    "令牌可读取网关状态和月度流量。",
+  "Только чтение статуса и месячного трафика всех шлюзов.": [
+    "Read-only access to status and monthly traffic for all gateways.",
+    "只读访问所有网关的状态和月度流量。",
   ],
   "Отозвать токен мониторинга?": ["Revoke monitoring token?", "撤销监控令牌？"],
   "Выпустить токен мониторинга": ["Issue monitoring token", "签发监控令牌"],
@@ -253,6 +253,7 @@ export const networkMessages = {
     "Exits to configure on the target",
     "目标网关需要配置的出口",
   ],
+  "Токенов пока нет": ["No tokens yet", "暂无令牌"],
   "Токены мониторинга": ["Monitoring tokens", "监控令牌"],
   "Журнал применения": ["Application log", "应用日志"],
   "Последняя проверка выхода": ["Last exit check", "上次出口检查"],
@@ -678,7 +679,6 @@ export const networkMessages = {
   ],
   "Telegram WebApp": ["Telegram WebApp", "Telegram WebApp"],
   "Включить Telegram": ["Enable Telegram", "启用 Telegram"],
-  "Использовать адрес панели": ["Use panel address", "使用面板地址"],
   "Открыть бота в Telegram": [
     "Open bot in Telegram",
     "在 Telegram 中打开机器人",

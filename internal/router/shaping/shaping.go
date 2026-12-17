@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/nscmd"
 )
 
 const (
@@ -31,6 +31,13 @@ const (
 	MinMegabits = 0.1
 	MaxMegabits = 100_000
 )
+
+// Target describes the interface on which traffic control is applied.
+type Target struct {
+	Namespace nscmd.NetNS
+	Interface string
+	Demo      bool
+}
 
 // Plan describes the bandwidth limits to install.
 type Plan struct {
@@ -100,11 +107,11 @@ func Build(iface string, peers []config.Peer, limits data.Object, totalDown, tot
 }
 
 // Apply installs the shaping plan and reports its status.
-func (s *State) Apply(ctx context.Context, t *awg.Target, plan Plan, layout ExitLayout) data.Object {
+func (s *State) Apply(ctx context.Context, t Target, plan Plan, layout ExitLayout) data.Object {
 	raw, _ := json.Marshal(plan)
 	sig := sha256.Sum256(raw)
 
-	if t.Kind == awg.TargetDemo {
+	if t.Demo {
 		if len(plan.Rates) > 0 {
 			return data.Object{tokenState: "on"}
 		}
@@ -134,7 +141,7 @@ func (s *State) Apply(ctx context.Context, t *awg.Target, plan Plan, layout Exit
 }
 
 // Cleanup removes traffic shaping resources for the exit layout.
-func (layout ExitLayout) Cleanup(ctx context.Context, t *awg.Target) error {
+func (layout ExitLayout) Cleanup(ctx context.Context, t Target) error {
 	return applyShaping(ctx, t, Plan{}, map[string][sha256.Size]byte{}, layout)
 }
 
@@ -155,8 +162,8 @@ func shapeStatus(plan Plan, err error) data.Object {
 	return nil
 }
 
-func applyShaping(ctx context.Context, t *awg.Target, p Plan, installed map[string][sha256.Size]byte, layout ExitLayout) error {
-	if t.Kind == awg.TargetDemo {
+func applyShaping(ctx context.Context, t Target, p Plan, installed map[string][sha256.Size]byte, layout ExitLayout) error {
+	if t.Demo {
 		return nil
 	}
 
@@ -228,8 +235,13 @@ func applyShaping(ctx context.Context, t *awg.Target, p Plan, installed map[stri
 	return errors.Join(problems...)
 }
 
+// ValidRate accepts zero (no limit) or a supported rate in megabits per second.
+func ValidRate(n float64) bool {
+	return n == 0 || n >= MinMegabits && n <= MaxMegabits
+}
+
 func limitRate(n float64) float64 {
-	if n >= MinMegabits && n <= MaxMegabits {
+	if n != 0 && ValidRate(n) {
 		return n
 	}
 
@@ -320,13 +332,13 @@ func shapedExit(dev string, rate float64) []string {
 	}
 }
 
-func shapeBatch(ctx context.Context, t *awg.Target, lines ...string) error {
-	_, err := t.Net(ctx, strings.Join(lines, "\n")+"\n", "tc", "-batch", "-")
+func shapeBatch(ctx context.Context, t Target, lines ...string) error {
+	_, err := t.Namespace.Run(ctx, strings.Join(lines, "\n")+"\n", "tc", "-batch", "-")
 	return err
 }
 
-func qdiscState(ctx context.Context, t *awg.Target) ([]data.Object, error) {
-	out, err := t.Net(ctx, "", "tc", "-j", "qdisc", "show")
+func qdiscState(ctx context.Context, t Target) ([]data.Object, error) {
+	out, err := t.Namespace.Run(ctx, "", "tc", "-j", "qdisc", "show")
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +366,7 @@ func (layout ExitLayout) ingressIFB(server, source string) string {
 	return ifbPrefix + slot
 }
 
-func readableIfbs(t *awg.Target, qdiscs []data.Object, layout ExitLayout) map[string]string {
+func readableIfbs(t Target, qdiscs []data.Object, layout ExitLayout) map[string]string {
 	res := map[string]string{}
 
 	for _, row := range qdiscs {
@@ -385,8 +397,8 @@ func readableIfbs(t *awg.Target, qdiscs []data.Object, layout ExitLayout) map[st
 	return res
 }
 
-func ownsIngress(ctx context.Context, t *awg.Target, src, ifb string) bool {
-	raw, err := t.Net(ctx, "", "tc", "-j", "filter", "show", "dev", src, "parent", "ffff:")
+func ownsIngress(ctx context.Context, t Target, src, ifb string) bool {
+	raw, err := t.Namespace.Run(ctx, "", "tc", "-j", "filter", "show", "dev", src, "parent", "ffff:")
 	if err != nil {
 		return false
 	}
@@ -413,15 +425,15 @@ func ownsIngress(ctx context.Context, t *awg.Target, src, ifb string) bool {
 	return owned
 }
 
-func configureIFBs(ctx context.Context, t *awg.Target, p Plan, ownedIfbs map[string]string) (map[string]bool, map[string]bool, []error) {
+func configureIFBs(ctx context.Context, t Target, p Plan, ownedIfbs map[string]string) (map[string]bool, map[string]bool, []error) {
 	var problems []error
 
 	managed := map[string]bool{}
 	created := map[string]bool{}
 
 	for src, ifb := range p.Ingress {
-		if _, err := t.Net(ctx, "", "ip", "link", "show", "dev", ifb); err != nil {
-			if _, err = t.Net(ctx, "", "ip", "link", "add", ifb, "type", "ifb"); err != nil {
+		if _, err := t.Namespace.Run(ctx, "", "ip", "link", "show", "dev", ifb); err != nil {
+			if _, err = t.Namespace.Run(ctx, "", "ip", "link", "add", ifb, "type", "ifb"); err != nil {
 				problems = append(problems, err)
 				continue
 			}
@@ -433,11 +445,11 @@ func configureIFBs(ctx context.Context, t *awg.Target, p Plan, ownedIfbs map[str
 			continue
 		}
 
-		if _, err := t.Net(ctx, "", "ip", "link", "set", "dev", ifb, "up"); err != nil {
+		if _, err := t.Namespace.Run(ctx, "", "ip", "link", "set", "dev", ifb, "up"); err != nil {
 			problems = append(problems, err)
 
 			if created[ifb] {
-				_, _ = t.Net(ctx, "", "ip", "link", "del", ifb)
+				_, _ = t.Namespace.Run(ctx, "", "ip", "link", "del", ifb)
 			}
 
 			continue
@@ -449,7 +461,7 @@ func configureIFBs(ctx context.Context, t *awg.Target, p Plan, ownedIfbs map[str
 	return managed, created, problems
 }
 
-func applyRates(ctx context.Context, t *awg.Target, p Plan, installed map[string][sha256.Size]byte, foreign, ingressTargets, managed, created, ours map[string]bool) (map[string]bool, []error) {
+func applyRates(ctx context.Context, t Target, p Plan, installed map[string][sha256.Size]byte, foreign, ingressTargets, managed, created, ours map[string]bool) (map[string]bool, []error) {
 	var problems []error
 
 	ready := map[string]bool{}
@@ -483,7 +495,7 @@ func applyRates(ctx context.Context, t *awg.Target, p Plan, installed map[string
 			delete(installed, dev)
 
 			if created[dev] {
-				_, _ = t.Net(ctx, "", "ip", "link", "del", dev)
+				_, _ = t.Namespace.Run(ctx, "", "ip", "link", "del", dev)
 			}
 
 			continue
@@ -496,7 +508,7 @@ func applyRates(ctx context.Context, t *awg.Target, p Plan, installed map[string
 	return ready, problems
 }
 
-func redirectIngress(ctx context.Context, t *awg.Target, p Plan, ready map[string]bool, ingress, ownedIfbs map[string]string) []error {
+func redirectIngress(ctx context.Context, t Target, p Plan, ready map[string]bool, ingress, ownedIfbs map[string]string) []error {
 	var problems []error
 
 	for src, ifb := range p.Ingress {
@@ -512,7 +524,7 @@ func redirectIngress(ctx context.Context, t *awg.Target, p Plan, ready map[strin
 			problems = append(problems, fmt.Errorf("tc: %s already has an ingress qdisc", src))
 			if ownedIfbs[src] != ifb {
 				_ = shapeBatch(ctx, t, "qdisc del dev "+ifb+" root")
-				_, _ = t.Net(ctx, "", "ip", "link", "del", ifb)
+				_, _ = t.Namespace.Run(ctx, "", "ip", "link", "del", ifb)
 			}
 
 			continue
@@ -534,7 +546,7 @@ func redirectIngress(ctx context.Context, t *awg.Target, p Plan, ready map[strin
 
 			_ = shapeBatch(ctx, t, "qdisc del dev "+ifb+" root")
 			if ownedIfbs[src] != ifb {
-				_, _ = t.Net(ctx, "", "ip", "link", "del", ifb)
+				_, _ = t.Namespace.Run(ctx, "", "ip", "link", "del", ifb)
 			}
 		}
 	}
@@ -542,7 +554,7 @@ func redirectIngress(ctx context.Context, t *awg.Target, p Plan, ready map[strin
 	return problems
 }
 
-func cleanupShaping(ctx context.Context, t *awg.Target, p Plan, ownedIfbs, ingress map[string]string, ours map[string]bool, installed map[string][sha256.Size]byte) []error {
+func cleanupShaping(ctx context.Context, t Target, p Plan, ownedIfbs, ingress map[string]string, ours map[string]bool, installed map[string][sha256.Size]byte) []error {
 	var problems []error
 
 	for src, ifb := range ownedIfbs {
@@ -563,7 +575,7 @@ func cleanupShaping(ctx context.Context, t *awg.Target, p Plan, ownedIfbs, ingre
 			continue
 		}
 
-		if _, err := t.Net(ctx, "", "ip", "link", "del", ifb); err != nil {
+		if _, err := t.Namespace.Run(ctx, "", "ip", "link", "del", ifb); err != nil {
 			problems = append(problems, fmt.Errorf("remove shaping interface %s: %w", ifb, err))
 			continue
 		}

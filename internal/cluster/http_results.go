@@ -20,7 +20,7 @@ func cachedView(action Action) bool {
 		return false
 	}
 
-	return slices.Contains([]string{"v1/" + web.ServerConfigurationResource, "v1/" + web.RoutingPolicyResource}, action.Endpoint())
+	return slices.Contains([]string{web.NodeAPIPrefix + web.ServerConfigurationResource, web.NodeAPIPrefix + web.RoutingPolicyResource}, action.Endpoint())
 }
 
 func (m *Master) serveCachedView(w http.ResponseWriter, r *http.Request, id string, action Action) bool {

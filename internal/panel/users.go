@@ -8,6 +8,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
+	panelstate "github.com/wireguild/netaro/internal/panel/state"
 	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/httpserver"
 	"github.com/wireguild/netaro/internal/web/ui"
@@ -54,7 +55,7 @@ func (p *Panel) sharePage(w http.ResponseWriter, r *http.Request) {
 
 	token, api := strings.CutPrefix(route, "api/")
 
-	mini := api && (token == "mini" || token == "mini/stream")
+	mini := api && (token == web.MiniAppToken || token == web.MiniAppToken+"/stream")
 	fail := func(err error) {
 		if failure, ok := errors.AsType[apiError](err); mini && ok && failure.status == http.StatusUnauthorized {
 			w.Header().Set("WWW-Authenticate", httpserver.MiniAppChallenge)
@@ -119,7 +120,7 @@ func (p *Panel) shareSnapshot(token string, includeData bool) (data.Object, erro
 
 	n, revision := p.current(), p.store.Revision()
 
-	pk := data.String(revision.Field("shares", token, "pk"))
+	pk := data.String(revision.Field(keyShares, token, "pk"))
 	if pk == "" {
 		return nil, problem(http.StatusNotFound, "err.share_gone")
 	}
@@ -150,17 +151,17 @@ func (p *Panel) shareSnapshot(token string, includeData bool) (data.Object, erro
 	limits := limitView(data.Map(revision.Field(keyLimits, pk)))
 
 	traffic := trafficView(account)
-	if limits[keyPeriod] == limitPeriodTotal && data.Number(limits[keyQuota]) > 0 {
+	if limits[keyPeriod] == panelstate.LimitPeriodTotal && data.Number(limits[keyQuota]) > 0 {
 		// Retention trims the displayed counters but preserves the lifetime debit.
 		_, _, used := limitUsage(limits, account, month())
 		traffic["quota_used"] = used
 	}
 
-	delete(traffic, "by_out")
+	delete(traffic, keyTrafficByExit)
 
 	return data.Object{
 		keyEnabled: peer.Enabled, "now": data.Now(), "handshake": n.live[pk]["handshake"],
-		keyConfig: sharedConfig, "has_config": config.ValidKey(data.String(data.Map(state["keys"])[pk])),
+		keyConfig: sharedConfig, "has_config": config.ValidKey(data.String(data.Map(state[keyClientKeys])[pk])),
 		keyTraffic: traffic, keyLimits: limits,
 	}, nil
 }

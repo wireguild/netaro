@@ -23,7 +23,7 @@ func (a Action) requiresConditionalWriteSupport() bool {
 		return false
 	}
 
-	resource, ok := web.NodeResource(strings.TrimPrefix(a.Endpoint(), "v1/"), a.Method)
+	resource, ok := web.NodeResource(strings.TrimPrefix(a.Endpoint(), web.NodeAPIPrefix), a.Method)
 
 	return ok && resource.ConditionalWrite(a.Method)
 }

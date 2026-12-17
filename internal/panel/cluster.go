@@ -42,7 +42,9 @@ func (r *clusterResponse) WriteHeader(code int) { r.code = code }
 
 // Write captures the response body for the master.
 func (r *clusterResponse) Write(value []byte) (int, error) {
-	if r.body.Len()+len(value) > 64<<20 {
+	const maxResponseBytes = 64 << 20
+
+	if r.body.Len()+len(value) > maxResponseBytes {
 		r.limit = true
 		return len(value), nil
 	}
@@ -135,7 +137,7 @@ func (p *Panel) clusterAction(ctx context.Context, action cluster.Action) cluste
 	endpoint := action.Endpoint()
 	path := "/api/" + endpoint
 
-	if token, share := strings.CutPrefix(endpoint, "share/"); share {
+	if token, share := strings.CutPrefix(endpoint, web.ShareEndpointPrefix); share {
 		path = "/s/api/" + token
 	}
 
@@ -147,7 +149,7 @@ func (p *Panel) clusterAction(ctx context.Context, action cluster.Action) cluste
 	}
 
 	r.Host = action.Host
-	if endpoint == "share/mini" {
+	if endpoint == web.MiniAppEndpoint {
 		r.Header.Set(telegram.MiniAppInitHeader, action.TelegramInitData)
 	}
 
@@ -167,7 +169,7 @@ func (p *Panel) clusterAction(ctx context.Context, action cluster.Action) cluste
 	r.Header.Set(httpserver.IdempotencyKeyHeader, action.RequestKey)
 
 	if action.Command != (web.NodeCommand{}) {
-		path := strings.TrimPrefix(endpoint, "v1/")
+		path := strings.TrimPrefix(endpoint, web.NodeAPIPrefix)
 		route := web.ResolvePanelRoute(path, r.Method)
 
 		if path == "" || !route.Allows(r.Method) || route.Master {

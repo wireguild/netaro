@@ -25,19 +25,19 @@ func Validate(state data.Object) error {
 }
 
 func validateIDs(state data.Object) error {
-	if err := validateIDRows(state, "lists", "lists"); err != nil {
+	if err := validateIDRows(state, KeyLists, KeyLists); err != nil {
 		return err
 	}
 
-	if err := validateIDRows(state, keyUpstreams, keyUpstreams); err != nil {
+	if err := validateIDRows(state, KeyUpstreams, KeyUpstreams); err != nil {
 		return err
 	}
 
-	if err := validateIDRows(data.Map(state["routing"]), "rules", "routing.rules"); err != nil {
+	if err := validateIDRows(data.Map(state[KeyRouting]), "rules", "routing.rules"); err != nil {
 		return err
 	}
 
-	for key, value := range data.Map(state["clients"]) {
+	for key, value := range data.Map(state[KeyClients]) {
 		if err := validateIDRows(data.Map(value), "rules", "clients."+key+".rules"); err != nil {
 			return err
 		}
@@ -61,7 +61,7 @@ func validateIDRows(parent data.Object, key, path string) error {
 
 		seen[rowID] = true
 
-		if key == keyUpstreams {
+		if key == KeyUpstreams {
 			if own, present := row["own_list"]; present && own != "" && !routeid.Valid(data.String(own)) {
 				return fmt.Errorf("%s.own_list is invalid", path)
 			}
@@ -72,39 +72,39 @@ func validateIDRows(parent data.Object, key, path string) error {
 }
 
 func validateState(state data.Object) error {
-	for _, key := range []string{"clients", "client_names", "client_enabled_pending", "keys", keyLimits, "shares", "cps", "chost", "settings", "routing"} {
+	for _, key := range objectKeys() {
 		if value, present := state[key]; present && data.Map(value) == nil {
 			return fmt.Errorf("%s must be an object", key)
 		}
 	}
 
-	for key, value := range data.Map(state["client_names"]) {
+	for key, value := range data.Map(state[KeyClientNames]) {
 		if name, ok := value.(string); !ok || name == "" {
 			return fmt.Errorf("client_names.%s must be a non-empty string", key)
 		}
 	}
 
-	for key, value := range data.Map(state["client_enabled_pending"]) {
+	for key, value := range data.Map(state[KeyClientEnabledPending]) {
 		if _, ok := value.(bool); !ok {
 			return fmt.Errorf("client_enabled_pending.%s must be a boolean", key)
 		}
 	}
 
-	for _, key := range []string{keyUpstreams, "lists"} {
+	for _, key := range arrayKeys() {
 		if err := validateRows(state, key, key, nil); err != nil {
 			return err
 		}
 	}
 
-	if err := validateRouting(data.Map(state["routing"])); err != nil {
+	if err := validateRouting(data.Map(state[KeyRouting])); err != nil {
 		return err
 	}
 
-	if err := validateSettings(data.Map(state["settings"])); err != nil {
+	if err := validateSettings(data.Map(state[KeySettings])); err != nil {
 		return err
 	}
 
-	return validateClients(data.Map(state["clients"]))
+	return validateClients(data.Map(state[KeyClients]))
 }
 
 func validateRouting(routing data.Object) error {
@@ -112,7 +112,7 @@ func validateRouting(routing data.Object) error {
 		return errors.New("routing.default must be a non-empty string")
 	}
 
-	if err := validateBooleans(routing, "routing", "strict"); err != nil {
+	if err := validateBooleans(routing, KeyRouting, "strict"); err != nil {
 		return err
 	}
 
@@ -131,11 +131,11 @@ func validateRouting(routing data.Object) error {
 		}
 	}
 
-	return validateRules(routing, "routing")
+	return validateRules(routing, KeyRouting)
 }
 
 func validateSettings(settings data.Object) error {
-	if err := validateBooleans(settings, "settings", "panel_dns", "dns_history_enabled", "dom_filter", "fallback_dns_on", "exit_history_enabled"); err != nil {
+	if err := validateBooleans(settings, KeySettings, "panel_dns", "dns_history_enabled", "dom_filter", "fallback_dns_on", "exit_history_enabled"); err != nil {
 		return err
 	}
 
@@ -153,11 +153,11 @@ func validateSettings(settings data.Object) error {
 		return fmt.Errorf("settings.exit_history_raw_hours must be an integer from 1 to %d", maxExitHistoryHours)
 	}
 
-	if err := validateStrings(settings, "settings", "out_main", "out_main6", "panel_dns_enc", "on_stop"); err != nil {
+	if err := validateStrings(settings, KeySettings, "out_main", "out_main6", "panel_dns_enc", "on_stop"); err != nil {
 		return err
 	}
 
-	return validateStringLists(settings, "settings", "out_hosts", "extra_hosts", "client_dns", "fallback_dns")
+	return validateStringLists(settings, KeySettings, "out_hosts", "extra_hosts", "client_dns", "fallback_dns")
 }
 
 func validateClients(clients data.Object) error {

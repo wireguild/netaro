@@ -95,7 +95,7 @@ func (m *Master) schedule(ctx context.Context, node string, action Action, execu
 	command := local || monitoredCommand(action)
 
 	if (durable || command) && action.RevokeProfile == "" && action.Command == (web.NodeCommand{}) {
-		kind, ok := web.ResolveNodeCommand(strings.TrimPrefix(action.Path, "v1/"))
+		kind, ok := web.ResolveNodeCommand(strings.TrimPrefix(action.Path, web.NodeAPIPrefix))
 		if !ok {
 			return Operation{}, ErrAction
 		}
@@ -144,21 +144,30 @@ func (m *Master) schedule(ctx context.Context, node string, action Action, execu
 func (c *control) enqueue(ctx context.Context, tx *sql.Tx, node string, report Report, job *Operation, durable bool) error {
 	local, action, now := job.Local, job.Action, job.Submitted
 
-	if !c.permitsNode(node) {
+	if node == panelJournal {
+		if !local || action.Method != http.MethodPost || action.Endpoint() != web.NodeAPIPrefix+web.TLSRenewalResource {
+			return ErrAction
+		}
+	} else if !c.permitsNode(node) {
 		return ErrUnknownNode
 	}
 
+	const (
+		localIndependentTimeout = 5 * time.Minute
+		localCommandTimeout     = 4 * time.Minute
+	)
+
 	switch {
 	case local && action.independentCommand():
-		job.Deadline = now.Add(5 * time.Minute)
+		job.Deadline = now.Add(localIndependentTimeout)
 	case local:
-		job.Deadline = now.Add(4 * time.Minute)
+		job.Deadline = now.Add(localCommandTimeout)
 	case durable:
 		job.Version = c.Version
 	case action.telegramBackup():
-		job.Deadline = now.Add(web.TelegramBackupStartTimeout)
+		job.Deadline = now.Add(opstate.TelegramBackupStartTimeout)
 	default:
-		job.Deadline = now.Add(15 * time.Second)
+		job.Deadline = now.Add(remoteActionTimeout)
 	}
 
 	operations := c.Operations[node]
@@ -225,9 +234,9 @@ func (c *control) enqueue(ctx context.Context, tx *sql.Tx, node string, report R
 }
 
 func (c *control) checkMaintenance(node string, action Action, now time.Time) error {
-	if action.Method == http.MethodPost && web.MaintenanceCommand(strings.TrimPrefix(action.Endpoint(), "v1/")) {
+	if action.Method == http.MethodPost && web.MaintenanceCommand(strings.TrimPrefix(action.Endpoint(), web.NodeAPIPrefix)) {
 		for owner, jobs := range c.Operations {
-			if owner != node && action.Endpoint() != "v1/"+web.TLSRenewalResource {
+			if owner != node && action.Endpoint() != web.NodeAPIPrefix+web.TLSRenewalResource {
 				continue
 			}
 
@@ -248,7 +257,7 @@ func (c *control) checkMaintenance(node string, action Action, now time.Time) er
 }
 
 func actionMode(action Action) (bool, error) {
-	if action.TelegramInitData != "" && (action.Path != "share/mini" || !action.publicShareRead() ||
+	if action.TelegramInitData != "" && (action.Path != web.MiniAppEndpoint || !action.publicShareRead() ||
 		action.RequestKey != "" || action.RevokeProfile != "" || len(action.TelegramInitData) > telegram.MaxMiniAppInitBytes) {
 		return false, ErrAction
 	}
@@ -270,9 +279,9 @@ func actionMode(action Action) (bool, error) {
 		return false, ErrAction
 	}
 
-	path, versioned := strings.CutPrefix(action.Endpoint(), "v1/")
+	path, versioned := strings.CutPrefix(action.Endpoint(), web.NodeAPIPrefix)
 	if !versioned {
-		token, share := strings.CutPrefix(path, "share/")
+		token, share := strings.CutPrefix(path, web.ShareEndpointPrefix)
 		if !share || token == "" || strings.ContainsAny(token, "/\\?#") || action.Method != http.MethodGet {
 			return false, ErrAction
 		}
@@ -293,12 +302,20 @@ func actionMode(action Action) (bool, error) {
 }
 
 func validActionEnvelope(action Action) bool {
-	return len(action.Query) <= 8<<10 && len(action.IfMatch) <= 8<<10 && len(action.IfNoneMatch) <= 8<<10 && len(action.RequestKey) <= 256 && len(action.KeyScope) <= 64 &&
-		len(action.Session) <= 64 && len(action.Host) <= 255 && (len(action.Body) == 0 || json.Valid(action.Body))
+	const (
+		maxQueryBytes      = 8 << 10
+		maxConditionBytes  = 8 << 10
+		maxRequestKeyBytes = 256
+		maxHostBytes       = 255
+	)
+
+	return len(action.Query) <= maxQueryBytes && len(action.IfMatch) <= maxConditionBytes && len(action.IfNoneMatch) <= maxConditionBytes &&
+		len(action.RequestKey) <= maxRequestKeyBytes && len(action.KeyScope) <= tokenDigestLength &&
+		len(action.Session) <= tokenDigestLength && len(action.Host) <= maxHostBytes && (len(action.Body) == 0 || json.Valid(action.Body))
 }
 
 func monitoredCommand(action Action) bool {
-	route := web.ResolvePanelRoute(strings.TrimPrefix(action.Endpoint(), "v1/"), action.Method)
+	route := web.ResolvePanelRoute(strings.TrimPrefix(action.Endpoint(), web.NodeAPIPrefix), action.Method)
 	switch action.Method {
 	case http.MethodPatch:
 		return route.Kind == web.RoutePolicy

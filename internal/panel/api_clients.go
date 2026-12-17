@@ -96,7 +96,7 @@ func (p *Panel) clientV1(w http.ResponseWriter, r *http.Request, route web.Panel
 		revision := p.store.Revision()
 		st := clientConfigurationFields(revision, key)
 		st[keySettings] = revision.Field(keySettings)
-		st["keys"] = data.Object{key: revision.Field("keys", key)}
+		st[keyClientKeys] = data.Object{key: revision.Field(keyClientKeys, key)}
 
 		_, invite := p.botView(data.Map(data.Map(st[keySettings])["telegram"]))
 		share, botURL := clientLinks(revision.ClientShareToken(key), p.requestShareBase(r, st), invite)
@@ -190,11 +190,11 @@ func (p *Panel) clientsV1(r *http.Request) (data.Object, error) {
 
 		ipv6 := clientIPv6(peer)
 		row := clientListItem{
-			ID: peerID(peer.Key), Name: data.String(n.names[peer.Key]["clientName"]),
+			ID: peerID(peer.Key), Name: data.String(n.names[peer.Key][keyTableClientName]),
 			IP: ip, IPv6: ipv6, Status: p.catalogStatus(n, address, now),
 			Effective: effectiveOutbound(n.plan, configured), DefaultID: configured, EffectiveID: effective,
 			Traffic:    readTrafficTotals(data.Map(accounts[peer.Key]), currentMonth),
-			HasProfile: config.ValidKey(data.String(revision.Field("keys", peer.Key))),
+			HasProfile: config.ValidKey(data.String(revision.Field(keyClientKeys, peer.Key))),
 		}
 
 		routes := forwarded.clientRoutes(ip, ipv6, measuredAt)

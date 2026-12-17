@@ -379,6 +379,7 @@ type TableProps = {
   toolbar?: ReactNode
   footer?: ReactNode
   results?: { total: number; filtered: boolean }
+  inlineEditor?: { id?: string; content: ReactNode }
   feedback?: ReactNode
   loading?: boolean
   pageKey?: string
@@ -399,6 +400,7 @@ export function DataTable({
   footer,
   results,
   feedback,
+  inlineEditor,
   loading,
   pageKey = "",
   onReorder,
@@ -438,12 +440,19 @@ export function DataTable({
         page?.key === pageKey ? page.cursor : undefined
       )
   const visible = local?.visible ?? entries
-  const displayed = endRow && !local?.next ? [...visible, endRow] : visible
+  const displayed = [...visible]
+  const draftRow: RecordData = {}
+  if (inlineEditor) {
+    const index = visible.findIndex((row) => rowKey(row) === inlineEditor.id)
+    if (index >= 0) displayed.splice(index, 1, draftRow)
+    else displayed.push(draftRow)
+  }
+  if (endRow && !local?.next) displayed.push(endRow)
   const navigate = (cursor?: RowCursor) =>
     cursor ? () => setPage({ key: pageKey, cursor }) : undefined
   const navigation =
     footer ||
-    (local && (results || local.previous || local.next) && (
+    (local && !loading && (
       <Pager
         count={entries.length}
         unfilteredCount={results?.filtered ? results.total : undefined}
@@ -582,7 +591,13 @@ export function DataTable({
       )}
       {displayed.length && mobile ? (
         <div className="flex flex-col gap-3 bg-muted/30 p-2">
-          {displayed.map(renderCard)}
+          {displayed.map((row) =>
+            row === draftRow ? (
+              <div key="inline-editor">{inlineEditor?.content}</div>
+            ) : (
+              renderCard(row)
+            )
+          )}
         </div>
       ) : displayed.length ? (
         <Table>
@@ -610,128 +625,142 @@ export function DataTable({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {displayed.map((row) => (
-              <TableRow
-                key={rowKey(row)}
-                data-reorder-id={
-                  row !== endRow && onReorder ? rowKey(row) : undefined
-                }
-                data-end-row={row === endRow || undefined}
-                data-drag-target={
-                  dropTarget === rowKey(row) ? dropEdge : undefined
-                }
-                data-drag-source={dragging === rowKey(row) || undefined}
-                className={cn(
-                  "has-[[data-row-primary]]:cursor-pointer data-[drag-source=true]:bg-muted data-[drag-source=true]:text-muted-foreground data-[drag-target]:bg-primary/10 data-[end-row=true]:border-t-2 data-[end-row=true]:border-dashed data-[end-row=true]:bg-muted/40 [&[data-drag-source=true]>td]:opacity-45 [&[data-drag-target=after]>td]:shadow-[inset_0_-3px_0_var(--color-primary)] [&[data-drag-target=before]>td]:shadow-[inset_0_3px_0_var(--color-primary)]",
-                  rowClassName?.(row)
-                )}
-                onClick={activateRow}
-                onDragOver={
-                  onReorder && row !== endRow
-                    ? (event) => {
-                        if (!dragging || !canReorder) return
-                        event.preventDefault()
-                        event.dataTransfer.dropEffect = "move"
-                        setDropTarget(
-                          dragging === rowKey(row) ? undefined : rowKey(row)
-                        )
-                      }
-                    : undefined
-                }
-                onDragLeave={
-                  onReorder && row !== endRow
-                    ? (event) => {
-                        if (
-                          event.relatedTarget instanceof Node &&
-                          event.currentTarget.contains(event.relatedTarget)
-                        )
-                          return
-                        setDropTarget((current) =>
-                          current === rowKey(row) ? undefined : current
-                        )
-                      }
-                    : undefined
-                }
-                onDrop={
-                  onReorder && row !== endRow
-                    ? (event) => {
-                        if (!dragging) return
-                        event.preventDefault()
-                        void move(dragging, rowKey(row))
-                      }
-                    : undefined
-                }
-              >
-                {onReorder && (
-                  <TableCell className="w-12 ps-3 pe-1">
-                    {row !== endRow && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        className="cursor-grab text-muted-foreground hover:text-foreground active:cursor-grabbing"
-                        disabled={!canReorder}
-                        draggable={canReorder}
-                        aria-label={tr(
-                          "Переместить строку «{0}»",
-                          str(row.name, str(row.comment, rowKey(row)))
-                        )}
-                        title={tr(
-                          "Перетащите строку. Клавиши ↑ и ↓ меняют порядок."
-                        )}
-                        onDragStart={(event) => {
-                          event.dataTransfer.effectAllowed = "move"
-                          event.dataTransfer.setData(
-                            "text/plain",
-                            str(row.name, str(row.comment, rowKey(row)))
+            {displayed.map((row) =>
+              row === draftRow ? (
+                <TableRow key="inline-editor" className="hover:bg-transparent">
+                  <TableCell
+                    className="whitespace-normal"
+                    colSpan={
+                      columns.length + Number(!!actions) + Number(!!onReorder)
+                    }
+                  >
+                    {inlineEditor?.content}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                <TableRow
+                  key={rowKey(row)}
+                  data-reorder-id={
+                    row !== endRow && onReorder ? rowKey(row) : undefined
+                  }
+                  data-end-row={row === endRow || undefined}
+                  data-drag-target={
+                    dropTarget === rowKey(row) ? dropEdge : undefined
+                  }
+                  data-drag-source={dragging === rowKey(row) || undefined}
+                  className={cn(
+                    "has-[[data-row-primary]]:cursor-pointer data-[drag-source=true]:bg-muted data-[drag-source=true]:text-muted-foreground data-[drag-target]:bg-primary/10 data-[end-row=true]:border-t-2 data-[end-row=true]:border-dashed data-[end-row=true]:bg-muted/40 [&[data-drag-source=true]>td]:opacity-45 [&[data-drag-target=after]>td]:shadow-[inset_0_-3px_0_var(--color-primary)] [&[data-drag-target=before]>td]:shadow-[inset_0_3px_0_var(--color-primary)]",
+                    rowClassName?.(row)
+                  )}
+                  onClick={activateRow}
+                  onDragOver={
+                    onReorder && row !== endRow
+                      ? (event) => {
+                          if (!dragging || !canReorder) return
+                          event.preventDefault()
+                          event.dataTransfer.dropEffect = "move"
+                          setDropTarget(
+                            dragging === rowKey(row) ? undefined : rowKey(row)
                           )
-                          const preview = event.currentTarget.closest("tr")
-                          if (preview) {
-                            const rect = preview.getBoundingClientRect()
-                            event.dataTransfer.setDragImage(
-                              preview,
-                              event.clientX - rect.left,
-                              event.clientY - rect.top
-                            )
-                          }
-                          setDragging(rowKey(row))
-                        }}
-                        onDragEnd={() => {
-                          setDragging(undefined)
-                          setDropTarget(undefined)
-                        }}
-                        onKeyDown={(event) => {
+                        }
+                      : undefined
+                  }
+                  onDragLeave={
+                    onReorder && row !== endRow
+                      ? (event) => {
                           if (
-                            event.key !== "ArrowUp" &&
-                            event.key !== "ArrowDown"
+                            event.relatedTarget instanceof Node &&
+                            event.currentTarget.contains(event.relatedTarget)
                           )
                             return
+                          setDropTarget((current) =>
+                            current === rowKey(row) ? undefined : current
+                          )
+                        }
+                      : undefined
+                  }
+                  onDrop={
+                    onReorder && row !== endRow
+                      ? (event) => {
+                          if (!dragging) return
                           event.preventDefault()
-                          const neighbor =
-                            entries[
-                              entries.indexOf(row) +
-                                (event.key === "ArrowUp" ? -1 : 1)
-                            ]
-                          if (neighbor) void move(rowKey(row), rowKey(neighbor))
-                        }}
-                      >
-                        <GripVertical aria-hidden="true" />
-                      </Button>
-                    )}
-                  </TableCell>
-                )}
-                {columns.map((column, i) => (
-                  <TableCell key={column.label} className={column.className}>
-                    {renderCell(row, column, i)}
-                  </TableCell>
-                ))}
-                {actions && (
-                  <TableCell className={actionCell}>
-                    {renderActions(row)}
-                  </TableCell>
-                )}
-              </TableRow>
-            ))}
+                          void move(dragging, rowKey(row))
+                        }
+                      : undefined
+                  }
+                >
+                  {onReorder && (
+                    <TableCell className="w-12 ps-3 pe-1">
+                      {row !== endRow && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="cursor-grab text-muted-foreground hover:text-foreground active:cursor-grabbing"
+                          disabled={!canReorder}
+                          draggable={canReorder}
+                          aria-label={tr(
+                            "Переместить строку «{0}»",
+                            str(row.name, str(row.comment, rowKey(row)))
+                          )}
+                          title={tr(
+                            "Перетащите строку. Клавиши ↑ и ↓ меняют порядок."
+                          )}
+                          onDragStart={(event) => {
+                            event.dataTransfer.effectAllowed = "move"
+                            event.dataTransfer.setData(
+                              "text/plain",
+                              str(row.name, str(row.comment, rowKey(row)))
+                            )
+                            const preview = event.currentTarget.closest("tr")
+                            if (preview) {
+                              const rect = preview.getBoundingClientRect()
+                              event.dataTransfer.setDragImage(
+                                preview,
+                                event.clientX - rect.left,
+                                event.clientY - rect.top
+                              )
+                            }
+                            setDragging(rowKey(row))
+                          }}
+                          onDragEnd={() => {
+                            setDragging(undefined)
+                            setDropTarget(undefined)
+                          }}
+                          onKeyDown={(event) => {
+                            if (
+                              event.key !== "ArrowUp" &&
+                              event.key !== "ArrowDown"
+                            )
+                              return
+                            event.preventDefault()
+                            const neighbor =
+                              entries[
+                                entries.indexOf(row) +
+                                  (event.key === "ArrowUp" ? -1 : 1)
+                              ]
+                            if (neighbor)
+                              void move(rowKey(row), rowKey(neighbor))
+                          }}
+                        >
+                          <GripVertical aria-hidden="true" />
+                        </Button>
+                      )}
+                    </TableCell>
+                  )}
+                  {columns.map((column, i) => (
+                    <TableCell key={column.label} className={column.className}>
+                      {renderCell(row, column, i)}
+                    </TableCell>
+                  ))}
+                  {actions && (
+                    <TableCell className={actionCell}>
+                      {renderActions(row)}
+                    </TableCell>
+                  )}
+                </TableRow>
+              )
+            )}
           </TableBody>
         </Table>
       ) : loading ? (
@@ -739,7 +768,7 @@ export function DataTable({
       ) : !feedback ? (
         <Blank title={empty} description={emptyHint} />
       ) : null}
-      {endRow && !visible.length && !loading && !feedback && (
+      {endRow && !visible.length && !inlineEditor && !loading && !feedback && (
         <Blank title={empty} description={emptyHint} />
       )}
       {detail && (
@@ -885,9 +914,11 @@ function changed(form: HTMLFormElement, initial: FormData) {
 }
 
 export function EditorDialog({
+  inline = false,
   spec,
   close,
 }: {
+  inline?: boolean
   spec: DialogSpec
   close: () => void
 }) {
@@ -899,6 +930,13 @@ export function EditorDialog({
   const [selections, setSelections] = useState<RecordData>(spec.values ?? {})
   const formId = useId()
   const editor = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    if (!inline) return
+    editor.current
+      ?.querySelector<HTMLInputElement>('input:not([type="hidden"])')
+      ?.focus({ preventScroll: true })
+    editor.current?.closest("section")?.scrollIntoView({ block: "nearest" })
+  }, [inline])
   const baseline = useRef<FormData | null>(null)
   const lastField = useRef<HTMLElement | null>(null)
   const [discard, setDiscard] = useState(false)
@@ -998,8 +1036,8 @@ export function EditorDialog({
 
   function cancel() {
     submission.current?.abort()
-    if (spec.onCancel) spec.onCancel()
-    else close()
+    close()
+    spec.onCancel?.()
   }
 
   function reportError(reason: unknown) {
@@ -1055,10 +1093,14 @@ export function EditorDialog({
   const fullscreen =
     grouped || columns || spec.wide || (spec.fields?.length ?? 0) > 2
   const drawer = openedOnMobile && !fullscreen && !emergency
-  const EditorHeader = drawer ? DrawerHeader : DialogHeader
-  const EditorTitle = drawer ? DrawerTitle : DialogTitle
-  const EditorDescription = drawer ? DrawerDescription : DialogDescription
-  const EditorFooter = drawer ? DrawerFooter : DialogFooter
+  const EditorHeader = inline ? "header" : drawer ? DrawerHeader : DialogHeader
+  const EditorTitle = inline ? "h3" : drawer ? DrawerTitle : DialogTitle
+  const EditorDescription = inline
+    ? "p"
+    : drawer
+      ? DrawerDescription
+      : DialogDescription
+  const EditorFooter = inline ? "footer" : drawer ? DrawerFooter : DialogFooter
   function onOpenChange(open: boolean) {
     if (open || (busy && !spec.cancelWhileSubmitting) || discard) return
     if (busy) {
@@ -1076,7 +1118,7 @@ export function EditorDialog({
           !drawer && "pe-14"
         )}
       >
-        <EditorTitle className="wrap-anywhere max-md:text-base">
+        <EditorTitle className="font-semibold wrap-anywhere max-md:text-base">
           {spec.title}
         </EditorTitle>
         <EditorDescription
@@ -1478,7 +1520,7 @@ export function EditorDialog({
           <Notice error={error.text} />
         </div>
       )}
-      <EditorFooter className="shrink-0 flex-wrap px-4 pb-4 max-md:flex-row max-md:border-t max-md:py-2.5 [&>button]:h-auto [&>button]:wrap-anywhere [&>button]:whitespace-normal max-md:[&>button]:flex-[1_1_100px] md:[&>button]:min-h-8">
+      <EditorFooter className="flex shrink-0 flex-wrap justify-end gap-2 px-4 pb-4 max-md:flex-row max-md:border-t max-md:py-2.5 [&>button]:h-auto [&>button]:wrap-anywhere [&>button]:whitespace-normal max-md:[&>button]:flex-[1_1_100px] md:[&>button]:min-h-8">
         <Button
           type="button"
           variant="outline"
@@ -1527,6 +1569,15 @@ export function EditorDialog({
       </AlertDialog>
     </>
   )
+  if (inline)
+    return (
+      <section
+        aria-label={String(spec.title)}
+        className="rounded-lg border bg-muted/20 text-sm"
+      >
+        {content}
+      </section>
+    )
   if (drawer)
     return (
       <Drawer

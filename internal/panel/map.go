@@ -95,7 +95,7 @@ func (p *Panel) readMapObservation(ctx context.Context, measurements bool) netwo
 	}
 
 	revision := p.store.Revision()
-	configured := data.Rows(revision.Field("upstreams"))
+	configured := data.Rows(revision.Field(keyUpstreams))
 	setting := func(name string) any { return revision.Field(keySettings, name) }
 	shape := &networkmap.RouterShape{
 		Version: Version, Name: data.String(setting(keyPanelName)), Interface: n.target.Interface,

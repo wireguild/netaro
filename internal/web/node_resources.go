@@ -10,6 +10,7 @@ import (
 
 // Node resource paths are shared by HTTP dispatch and operation tracking.
 const (
+	NodeAPIPrefix              = "v1/"
 	UpdateResource             = opstate.UpdateKind
 	KernelInstallationResource = opstate.KernelInstallationKind
 	TLSRenewalResource         = "system/tls/renewals"
@@ -17,10 +18,20 @@ const (
 	RoutingPolicyResource      = "routing/policy/configuration"
 	countryPresetResource      = "routing/country-preset-applications"
 	listSourcesResource        = "routing/list-sources/configuration"
-	protectionResource         = "server/protection"
+	ProtectionResource         = "server/protection"
 	sessionResource            = "session"
 	routingListsResource       = "routing/lists"
+	TelegramBackupsResource    = "system/notifications/telegram/backups"
 	ServerRestartResource      = "server/restarts"
+)
+
+// Shared profile links reserve a short token for the Telegram Mini App.
+const (
+	ShareEndpointPrefix = "share/"
+	MiniAppToken        = "mini"
+	MiniAppEndpoint     = ShareEndpointPrefix + MiniAppToken
+	MinShareTokenBytes  = 20
+	MaxShareTokenBytes  = 128
 )
 
 // Client catalog query limits apply to each node, including requests from the cluster.
@@ -131,9 +142,9 @@ func ResolvePanelRoute(path, method string) PanelRoute {
 
 func staticPanelRoute(path string) (PanelRoute, bool) {
 	switch path {
-	case protectionResource + "/events":
+	case ProtectionResource + "/events":
 		return PanelRoute{Kind: RouteProtectionEvents, Methods: http.MethodGet}, true
-	case protectionResource:
+	case ProtectionResource:
 		return PanelRoute{Kind: RouteProtection, Methods: allowGetPost, Transient: true}, true
 	case "server/dns/history":
 		return PanelRoute{Kind: RouteDNSHistory, Methods: http.MethodGet}, true

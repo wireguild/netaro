@@ -198,7 +198,9 @@ func (e *Engine) reconcile(ctx, lifetime context.Context, t *awg.Target, c *conf
 	}
 
 	if t.Kind != awg.TargetDemo {
-		docker, err := e.dockerPolicy.Snapshot(ctx, t, config.Network.AllowDockerClients)
+		source := dockerpolicy.Discovery{Socket: t.DockerSocket, Optional: t.Kind == awg.TargetHost}
+
+		docker, err := e.dockerPolicy.Snapshot(ctx, source, config.Network.AllowDockerClients)
 		if err != nil {
 			return p, err
 		}

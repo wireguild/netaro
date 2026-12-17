@@ -18,7 +18,7 @@ import (
 )
 
 func (m *Master) panelMasterAPI(w http.ResponseWriter, r *http.Request, c control, node string, command Action) bool {
-	name := strings.TrimPrefix(command.Endpoint(), "v1/")
+	name := strings.TrimPrefix(command.Endpoint(), web.NodeAPIPrefix)
 	if node != "" && r.Method == http.MethodGet && web.MaintenanceCommand(name) &&
 		(name != web.KernelInstallationResource || command.RequestKey != "") {
 		m.maintenanceReceipt(w, r, c, node, command)

@@ -1,12 +1,29 @@
 package panel
 
+import "github.com/wireguild/netaro/internal/panel/state"
+
+// Keep panel field names aligned with the persisted document.
+const (
+	keyClients              = state.KeyClients
+	keyClientNames          = state.KeyClientNames
+	keyClientEnabledPending = state.KeyClientEnabledPending
+	keyClientKeys           = state.KeyClientKeys
+	keyLimits               = state.KeyLimits
+	keyShares               = state.KeyShares
+	keyCPS                  = state.KeyCPS
+	keyHostOverrides        = state.KeyHostOverrides
+	keySettings             = state.KeySettings
+	keyRouting              = state.KeyRouting
+	keyUpstreams            = state.KeyUpstreams
+	keyLists                = state.KeyLists
+)
+
 const (
 	keyDetected           = "detected"
 	keyShare              = "share"
 	keyOpenResty          = "openresty"
 	ipv4LoopbackAddress   = "127.0.0.1"
 	ipv6LoopbackAddress   = "::1"
-	keyActivity           = "activity"
 	keyAdd                = "add"
 	keyAddr               = "addr"
 	keyAddress            = "address"
@@ -19,8 +36,6 @@ const (
 	keyClientDNS          = "client_dns"
 	keyClientHost         = "client_host"
 	keyClientKeepalive    = "client_keepalive"
-	keyClientNames        = "client_names"
-	keyClients            = "clients"
 	keyConf               = "conf"
 	keyConfig             = "config"
 	keyContainer          = "container"
@@ -60,10 +75,8 @@ const (
 	keyKey                = "key"
 	keyKind               = "kind"
 	keyLatencyMs          = "latency_ms"
-	keyLimits             = "limits"
 	keyLinkRxMbps         = "link_rx_mbps"
 	keyLinkTxMbps         = "link_tx_mbps"
-	keyLists              = "lists"
 	keyManual             = "manual"
 	keyMax                = "max"
 	keyMenu               = "menu"
@@ -90,11 +103,9 @@ const (
 	keyRestart            = "restart"
 	keyRestore            = "restore"
 	keyRevision           = "revision"
-	keyRouting            = "routing"
 	keyRules              = "rules"
 	keyRulesMode          = "rules_mode"
 	keyServer             = "server"
-	keySettings           = "settings"
 	keySource             = "source"
 	keyStart              = "start"
 	keyState              = "state"

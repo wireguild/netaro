@@ -1,7 +1,10 @@
 export const coreMessages = {
   "Переместить выше": ["Move up", "上移"],
   "Переместить ниже": ["Move down", "下移"],
-  "Меняйте порядок кнопками со стрелками.": ["Use the arrows to reorder.", "使用箭头调整顺序。"],
+  "Меняйте порядок кнопками со стрелками.": [
+    "Use the arrows to reorder.",
+    "使用箭头调整顺序。",
+  ],
   Ещё: ["More", "更多"],
   "Проверить IP": ["Check IP", "检查 IP"],
   Порядок: ["Order", "顺序"],
@@ -154,11 +157,6 @@ export const coreMessages = {
       "客户端“{0}”将隐藏。VPN 访问和配置链接将失效。设置和流量历史将保留。",
     ],
   "Поэтапное обновление": ["Staged update", "分阶段更新"],
-  "Первый шлюз — «{0}». Каждый следующий шаг требует проверки предыдущего шлюза и вашего подтверждения.":
-    [
-      "First gateway: {0}. Each subsequent step requires a successful check of the previous gateway and your confirmation.",
-      "首先更新网关“{0}”。后续每一步都必须先检查上一个网关并由您确认。",
-    ],
   "Шлюз не готов или режимы работы шлюзов различаются.": [
     "The gateway is not ready or the gateway modes differ.",
     "网关未就绪或运行模式不同。",
@@ -270,6 +268,12 @@ export const coreMessages = {
   "Параметры шлюза, копии и обслуживание.": [
     "Gateway settings, backups and maintenance.",
     "网关设置、备份和维护。",
+  ],
+  "Настройки кластера": ["Cluster settings", "集群设置"],
+  "API и интеграции": ["API and integrations", "API 和集成"],
+  "Публичный адрес, API и токены мониторинга.": [
+    "Public URL, API and monitoring tokens.",
+    "公共地址、API 和监控令牌。",
   ],
   "Настройки пользователя": ["User settings", "用户设置"],
   "Предпочтения, безопасность и сессии.": [

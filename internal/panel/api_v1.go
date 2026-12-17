@@ -124,7 +124,7 @@ func (p *Panel) serveV1(w http.ResponseWriter, r *http.Request, base, path strin
 
 		r = r.WithContext(auth.WithRequestIdentity(r.Context(), identity))
 		if scope := r.Header.Get(web.OperationScopeHeader); scope != "" && scope != web.LocalOperationScope {
-			v1Failure(w, problem(http.StatusConflict, "operation.scope_changed"))
+			v1Failure(w, problem(http.StatusConflict, web.OperationScopeChanged))
 			return
 		}
 	}

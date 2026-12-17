@@ -45,7 +45,7 @@ func (p *Panel) recordClientConfiguration(key, source string, previous, saved da
 
 func (p *Panel) clientHistory(key string) (data.Object, error) {
 	account := data.Map(data.Map(p.trafficForView()[keyClients])[key])
-	months := data.Map(account["months"])
+	months := data.Map(account[keyTrafficMonths])
 	now := time.Now().UTC()
 	start := retention.Start(now)
 	periods := slices.Sorted(maps.Keys(months))

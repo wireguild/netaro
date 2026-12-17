@@ -18,9 +18,13 @@ import (
 )
 
 const (
-	trafficFile     = "traffic.json"
-	keyTrafficTotal = "total"
-	keyMonth        = "month"
+	trafficFile      = "traffic.json"
+	keyTrafficByExit = "by_out"
+	keyTrafficByRule = "by_rule"
+	keyTrafficTotal  = "total"
+	keyTrafficMonths = "months"
+	keyQuotaCarry    = "quota_carry"
+	keyMonth         = "month"
 )
 
 type trafficSnapshot struct {
@@ -131,10 +135,10 @@ func accountClientTraffic(v data.Object, live map[string]data.Object, currentMon
 			tRX, tTX := sumPair(current[keyTrafficTotal])
 			current[keyTrafficTotal] = []float64{tRX + dx, tTX + dy}
 
-			months := data.Map(current["months"])
+			months := data.Map(current[keyTrafficMonths])
 			if months == nil {
 				months = data.Object{}
-				current["months"] = months
+				current[keyTrafficMonths] = months
 			}
 
 			mRX, mTX := sumPair(months[currentMonth])
@@ -238,13 +242,13 @@ func accountExitTraffic(tr data.Object, family exitTrafficFamily, counters accou
 			id := data.Or(exitOf[dev], policy.OutboundDirect)
 			record := objectAt(outs, id)
 			addCounter(record, keyTrafficTotal, up, down)
-			addCounter(objectAt(record, "months"), currentMonth, up, down)
+			addCounter(objectAt(record, keyTrafficMonths), currentMonth, up, down)
 			protocol := objectAt(record, string(family))
 			addCounter(protocol, keyTrafficTotal, up, down)
-			addCounter(objectAt(protocol, "months"), currentMonth, up, down)
+			addCounter(objectAt(protocol, keyTrafficMonths), currentMonth, up, down)
 
 			if client := clientOf[ip]; client != "" {
-				addCounter(objectAt(objectAt(objectAt(clients, client), "by_out"), currentMonth), id, up, down)
+				addCounter(objectAt(objectAt(objectAt(clients, client), keyTrafficByExit), currentMonth), id, up, down)
 			}
 		}
 	}
@@ -257,9 +261,9 @@ func exitTrafficView(account data.Object) data.Object {
 	ipv4 := trafficView(data.Map(account[string(exitTrafficIPv4)]))
 	ipv6 := trafficView(data.Map(account[string(exitTrafficIPv6)]))
 
-	delete(ipv4, "by_out")
-	delete(ipv6, "by_out")
-	total["ipv4"], total["ipv6"] = ipv4, ipv6
+	delete(ipv4, keyTrafficByExit)
+	delete(ipv6, keyTrafficByExit)
+	total[string(exitTrafficIPv4)], total[string(exitTrafficIPv6)] = ipv4, ipv6
 
 	return total
 }
@@ -269,7 +273,7 @@ func exitMonthBytes(traffic data.Object, month string) float64 {
 
 	for _, raw := range data.Map(traffic["outs"]) {
 		account := data.Map(raw)
-		up, down := sumPair(data.Map(account["months"])[month])
+		up, down := sumPair(data.Map(account[keyTrafficMonths])[month])
 		total += up + down
 	}
 
@@ -333,7 +337,7 @@ func (p *Panel) ruleTop(id string) []data.Object {
 	result := make([]data.Object, 0, len(top))
 	for _, item := range top {
 		peer := n.config.Peers[item.index]
-		name := data.Or(data.String(n.names[peer.Key]["clientName"]), peer.IP().String())
+		name := data.Or(data.String(n.names[peer.Key][keyTableClientName]), peer.IP().String())
 		result = append(result, data.Object{"pk": peer.Key, keyName: name, "rx": item.rx, "tx": item.tx})
 	}
 
@@ -374,10 +378,10 @@ func sampleRules(tr data.Object, plan router.Plan, clientOf map[string]string, c
 				continue
 			}
 
-			addCounter(objectAt(objectAt(objectAt(clients, pk), "by_rule"), currentMonth), ref[0], up, down)
+			addCounter(objectAt(objectAt(objectAt(clients, pk), keyTrafficByRule), currentMonth), ref[0], up, down)
 
 			if ref[1] != "" {
-				addCounter(objectAt(objectAt(rules, ref[1]), "months"), currentMonth, up, down)
+				addCounter(objectAt(objectAt(rules, ref[1]), keyTrafficMonths), currentMonth, up, down)
 			}
 		}
 	}
@@ -386,7 +390,7 @@ func sampleRules(tr data.Object, plan router.Plan, clientOf map[string]string, c
 }
 
 func clientRules(tr data.Object, pk, currentMonth string) data.Object {
-	v := data.Map(data.Map(data.Map(tr[keyClients])[pk])["by_rule"])
+	v := data.Map(data.Map(data.Map(tr[keyClients])[pk])[keyTrafficByRule])
 	if row := data.Map(v[currentMonth]); row != nil {
 		return row
 	}
@@ -398,7 +402,7 @@ func ruleUsage(tr data.Object, currentMonth string) (data.Object, map[string]flo
 	monthTotals, usage := data.Object{}, map[string]float64{}
 
 	for id, v := range data.Map(tr[keyRules]) {
-		if pair := data.Map(data.Map(v)["months"])[currentMonth]; pair != nil {
+		if pair := data.Map(data.Map(v)[keyTrafficMonths])[currentMonth]; pair != nil {
 			a, b := sumPair(pair)
 			monthTotals[id], usage[id] = pair, a+b
 		}
@@ -415,7 +419,7 @@ func ruleUsage(tr data.Object, currentMonth string) (data.Object, map[string]flo
 }
 
 func exitUsage(account data.Object, currentMonth string) float64 {
-	rx, tx := sumPair(data.Map(account["months"])[currentMonth])
+	rx, tx := sumPair(data.Map(account[keyTrafficMonths])[currentMonth])
 	return rx + tx
 }
 
@@ -496,9 +500,9 @@ type trafficTotals struct {
 
 func readTrafficTotals(v data.Object, currentMonth string) trafficTotals {
 	rx, tx := sumPair(v[keyTrafficTotal])
-	mrx, mtx := sumPair(data.Map(v["months"])[currentMonth])
+	mrx, mtx := sumPair(data.Map(v[keyTrafficMonths])[currentMonth])
 
-	by := data.Map(data.Map(v["by_out"])[currentMonth])
+	by := data.Map(data.Map(v[keyTrafficByExit])[currentMonth])
 	if by == nil {
 		by = data.Object{}
 	}
@@ -508,7 +512,7 @@ func readTrafficTotals(v data.Object, currentMonth string) trafficTotals {
 
 func trafficView(v data.Object) data.Object {
 	t := readTrafficTotals(v, month())
-	return data.Object{"total_rx": t.TotalRx, "total_tx": t.TotalTx, "month_rx": t.MonthRx, "month_tx": t.MonthTx, "by_out": t.ByOut}
+	return data.Object{"total_rx": t.TotalRx, "total_tx": t.TotalTx, "month_rx": t.MonthRx, "month_tx": t.MonthTx, keyTrafficByExit: t.ByOut}
 }
 
 func serverTraffic(v data.Object) data.Object {
@@ -523,7 +527,7 @@ func serverTraffic(v data.Object) data.Object {
 	for _, raw := range data.Map(v[keyClients]) {
 		account := data.Map(raw)
 		totalRX, totalTX := sumPair(account[keyTrafficTotal])
-		monthRX, monthTX := sumPair(data.Map(account["months"])[currentMonth])
+		monthRX, monthTX := sumPair(data.Map(account[keyTrafficMonths])[currentMonth])
 		rx += totalRX
 		tx += totalTX
 		mrx += monthRX

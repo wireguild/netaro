@@ -15,7 +15,14 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/etag"
+)
+
+// Fields in the AmneziaWG clients table.
+const (
+	keyTableClientName   = "clientName"
+	keyTableCreationDate = "creationDate"
 )
 
 const clientRollbackTimeout = 10 * time.Second
@@ -88,10 +95,10 @@ func (p *Panel) createClient(ctx context.Context, name, host string) (string, er
 		return "", err
 	}
 
-	names[pub] = data.Object{"clientName": name, "creationDate": time.Now().Format("Mon Jan 2 15:04:05 2006")}
+	names[pub] = data.Object{keyTableClientName: name, keyTableCreationDate: time.Now().Format("Mon Jan 2 15:04:05 2006")}
 	if err = t.SaveNames(names, c); err == nil {
 		err = p.store.Update(func(st data.Object) error {
-			objectAt(st, "keys")[pub] = priv
+			objectAt(st, keyClientKeys)[pub] = priv
 			if host != "" {
 				objectAt(st, keyHostOverrides)[pub] = host
 			}
@@ -246,13 +253,13 @@ func (p *Panel) withClient(key string, change func() error) error {
 }
 
 func validShareToken(token string) bool {
-	return len(token) >= 20 && len(token) <= 128 && ascii.All(token, func(c byte) bool {
+	return len(token) >= web.MinShareTokenBytes && len(token) <= web.MaxShareTokenBytes && ascii.All(token, func(c byte) bool {
 		return ascii.Word(c) || c == '-'
 	})
 }
 
 func shareToken(state data.Object, pk string) string {
-	for k, v := range data.Map(state["shares"]) {
+	for k, v := range data.Map(state[keyShares]) {
 		if validShareToken(k) && data.String(data.Map(v)["pk"]) == pk {
 			return k
 		}
@@ -269,13 +276,13 @@ func makeShare(state data.Object, pk string, renew bool) string {
 	revokeShares(state, pk)
 
 	token := base64.RawURLEncoding.EncodeToString(data.Random(18))
-	objectAt(state, "shares")[token] = data.Object{"pk": pk, keyCreated: data.Now()}
+	objectAt(state, keyShares)[token] = data.Object{"pk": pk, keyCreated: data.Now()}
 
 	return token
 }
 
 func revokeShares(state data.Object, pk string) {
-	shares := data.Map(state["shares"])
+	shares := data.Map(state[keyShares])
 	for k, v := range shares {
 		if data.String(data.Map(v)["pk"]) == pk {
 			delete(shares, k)
@@ -286,7 +293,7 @@ func revokeShares(state data.Object, pk string) {
 // applyPendingClientAccess retries the live update even when the file has
 // already been written. The previous process may have stopped before syncing it.
 func (p *Panel) applyPendingClientAccess(ctx context.Context, target *awg.Target, current *config.Config, state data.Object) (*config.Config, error) {
-	pending := data.Map(state["client_enabled_pending"])
+	pending := data.Map(state[keyClientEnabledPending])
 	if len(pending) == 0 {
 		return current, nil
 	}
@@ -318,7 +325,7 @@ func (p *Panel) applyPendingClientAccess(ctx context.Context, target *awg.Target
 	}
 
 	err := p.store.Update(func(state data.Object) error {
-		settings := data.Map(state["client_enabled_pending"])
+		settings := data.Map(state[keyClientEnabledPending])
 		for key, value := range applied {
 			if settings[key] == value {
 				delete(settings, key)
@@ -361,7 +368,7 @@ func (change clientChange) applyPeer(c *config.Config, peer *config.Peer, names 
 				next = data.Object{}
 			}
 
-			next["clientName"] = name
+			next[keyTableClientName] = name
 			names[key] = next
 		}
 	}
@@ -385,7 +392,7 @@ func archiveClient(st data.Object, key string, peer *config.Peer, previous data.
 		}
 	}
 
-	for _, k := range []string{"keys", keyClients, keyClientNames, "client_enabled_pending", keyLimits, keyCPS, keyHostOverrides} {
+	for _, k := range []string{keyClientKeys, keyClients, keyClientNames, keyClientEnabledPending, keyLimits, keyCPS, keyHostOverrides} {
 		delete(data.Map(st[k]), key)
 	}
 

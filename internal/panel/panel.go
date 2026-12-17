@@ -12,8 +12,8 @@ import (
 
 	"github.com/wireguild/netaro/internal/auth"
 	"github.com/wireguild/netaro/internal/certificates"
-	"github.com/wireguild/netaro/internal/cluster"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/opstate"
 	"github.com/wireguild/netaro/internal/panel/chatlink"
 	"github.com/wireguild/netaro/internal/panel/exithistory"
 	"github.com/wireguild/netaro/internal/panel/operations"
@@ -127,7 +127,7 @@ func newPanel(cfg Config, db *sql.DB, st *state.Store, a *auth.Service) *Panel {
 	runtime := store.Runtime{Dir: cfg.DataDir, DB: db}
 	p := &Panel{
 		cfg: cfg, store: st, db: db, auth: a, templates: templates.New(runtime), routes: router.NewStored(runtime, cfg.Routing),
-		journal: operations.New(cfg.DataDir, db, cluster.OperationKeyTTL), openedAt: time.Now(),
+		journal: operations.New(cfg.DataDir, db, opstate.KeyTTL), openedAt: time.Now(),
 		trigger: make(chan struct{}, 1), reload: make(chan struct{}, 1), listDownload: make(chan struct{}, 1),
 		renew: make(chan struct{}, 1), updateCheck: make(chan struct{}, 1),
 	}

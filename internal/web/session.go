@@ -11,6 +11,9 @@ import (
 // OperationScopeHeader names the header that identifies the operation scope.
 const OperationScopeHeader = "Netaro-Operation-Scope"
 
+// OperationScopeChanged signals that a request refers to a previous scope.
+const OperationScopeChanged = "operation.scope_changed"
+
 // LocalOperationScope identifies operations on the local panel.
 const LocalOperationScope = "browser-v1"
 

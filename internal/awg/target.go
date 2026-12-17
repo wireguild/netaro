@@ -271,18 +271,14 @@ func (d Discovery) findContainer(ctx context.Context, previous *Target, iface st
 	return nil, nil
 }
 
-// Net runs a command in the server’s network namespace.
-func (t *Target) Net(ctx context.Context, input string, args ...string) (string, error) {
-	return nscmd.Run(ctx, input, t.NetArgs(args...)...)
+// NetNS identifies the network namespace used by the server.
+func (t *Target) NetNS() nscmd.NetNS {
+	return nscmd.NetNS{PID: t.PID, HostLocal: t.HostLocal}
 }
 
-// NetArgs builds a command that keeps the caller's filesystem and uses the target's network.
-func (t *Target) NetArgs(args ...string) []string {
-	if t.HostLocal {
-		return args
-	}
-
-	return nscmd.Enter(t.PID, nscmd.Network, args...)
+// Net runs a command in the server’s network namespace.
+func (t *Target) Net(ctx context.Context, input string, args ...string) (string, error) {
+	return t.NetNS().Run(ctx, input, args...)
 }
 
 // Native runs a command in the target environment.

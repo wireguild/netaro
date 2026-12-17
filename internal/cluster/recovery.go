@@ -21,6 +21,7 @@ const recoveryExportDocument = "cluster/recovery-export-pending"
 
 const (
 	securityReplicaVersion = 4
+	replicaOverheadBytes   = 12 + 16 // Random GCM nonce and authentication tag.
 	recoveryKeySize        = 32
 )
 

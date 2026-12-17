@@ -29,7 +29,7 @@ func (c *Manager) PrepareReload(config Config, hosts Hosts) (PreparedReload, err
 		return PreparedReload{}, err
 	}
 
-	for _, name := range []string{"source", "domain", "cert", "key"} {
+	for _, name := range []string{keySource, keyDomain, keyCert, keyPrivateKey} {
 		if value, present := settings[name]; present {
 			if _, valid := value.(string); !valid {
 				return PreparedReload{}, fmt.Errorf("TLS %s must be a string", name)

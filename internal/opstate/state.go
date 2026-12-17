@@ -2,7 +2,14 @@
 // cluster command tracking and HTTP API.
 package opstate
 
-import "github.com/wireguild/netaro/internal/ascii"
+import (
+	"time"
+
+	"github.com/wireguild/netaro/internal/ascii"
+)
+
+// KeyTTL is the retention period for idempotency keys in both operation journals.
+const KeyTTL = 24 * time.Hour
 
 // Operation IDs are hex encodings of the bytes generated for each operation kind.
 const (

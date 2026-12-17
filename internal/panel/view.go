@@ -42,8 +42,6 @@ func (p *Panel) state(r *http.Request) data.Object {
 }
 
 func viewState(revision panelstate.Revision, view string, paged bool) data.Object {
-	const upstreams = "upstreams"
-
 	switch {
 	case view == keyEvents:
 		return data.Object{keySettings: revision.Field(keySettings)}
@@ -52,7 +50,7 @@ func viewState(revision panelstate.Revision, view string, paged bool) data.Objec
 		// A catalog page adds its visible records from this same revision.
 		return data.Object{
 			keySettings: revision.Field(keySettings), keyRouting: revision.Field(keyRouting),
-			upstreams: revision.Field(upstreams), keyLists: revision.Field(keyLists),
+			keyUpstreams: revision.Field(keyUpstreams), keyLists: revision.Field(keyLists),
 			keyClients: revision.ClientRoutes(), keyHostOverrides: data.Object{"": revision.Field(keyHostOverrides, "")},
 		}
 	default:
@@ -127,7 +125,7 @@ func (p *Panel) buildView(ctx context.Context, view string, compact, wantSpeeds 
 
 	// Add live quota markers only after client rows have computed their configuration tags.
 	ruleTotals := viewRuleTotals(view, state, routing, tr, n, currentMonth)
-	configuredExits := data.Rows(state["upstreams"])
+	configuredExits := data.Rows(state[keyUpstreams])
 	balancedClients := balancedClientCounts(state, n, len(configuredExits))
 	upstreams, members := exitRows(state, n, tr, currentMonth, configuredExits, balancedClients)
 
@@ -151,7 +149,7 @@ func (p *Panel) buildView(ctx context.Context, view string, compact, wantSpeeds 
 		keyEngine: eng, keyRouting: routing, "addrs": addrs,
 		keySettings: settings,
 		keyVersion:  version, keyMonth: currentMonth, "notify_error": notifyError, "notify_pending": notifyPending,
-		"upstreams": upstreams, "balance": data.Object{"members": members, "new": nil}, "shaping": n.plan.Shaping,
+		keyUpstreams: upstreams, "balance": data.Object{"members": members, "new": nil}, "shaping": n.plan.Shaping,
 		"awg_engine": p.engineView(n), "acct": data.Object{keyState: acctState(n.plan)}, keyLists: lists, "sni": sni,
 		keyClients: clients,
 	}
@@ -221,7 +219,7 @@ func (p *Panel) journalScreen(state data.Object, n network, panelInfo data.Objec
 			"telegram":   data.Object{keyEnabled: telegram[keyEnabled]},
 		},
 		keyEngine: engine, keyVersion: version, "notify_error": notifyError, "notify_pending": notifyPending,
-		keyLists: empty, keyClients: empty, "upstreams": empty, keyRouting: data.Object{keyRules: empty},
+		keyLists: empty, keyClients: empty, keyUpstreams: empty, keyRouting: data.Object{keyRules: empty},
 	}
 	screen["tag"], screen["now"] = stateTag(screen), data.Now()
 	engine["last_apply"], engine["last_reconcile"] = n.lastApply, n.at

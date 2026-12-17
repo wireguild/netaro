@@ -23,7 +23,6 @@ import (
 	"github.com/wireguild/netaro/internal/router/policy"
 	"github.com/wireguild/netaro/internal/router/routeid"
 	"github.com/wireguild/netaro/internal/telegram"
-	"github.com/wireguild/netaro/internal/web"
 )
 
 const (
@@ -503,7 +502,7 @@ func applyTelegramSettings(st, b data.Object) error {
 	}
 
 	if telegramBackupRevision(tg) == "" || previous != backupTelegramConfiguration(tg) {
-		tg[telegramBackupRevisionKey] = data.Token(web.TelegramBackupRevisionBytes)
+		tg[telegramBackupRevisionKey] = data.Token(opstate.TelegramBackupRevisionBytes)
 		delete(tg, "backup_attempt")
 	}
 

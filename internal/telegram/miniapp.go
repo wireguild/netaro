@@ -21,6 +21,12 @@ const MaxMiniAppInitBytes = 16 << 10
 // MiniAppUser returns the verified Telegram user ID, or an empty string on failure.
 // https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
 func MiniAppUser(raw, token string, now time.Time) string {
+	const (
+		maxInitAge   = 30 * time.Minute
+		maxClockSkew = time.Minute
+		hashField    = "hash"
+	)
+
 	if !ValidToken(token) || len(raw) == 0 || len(raw) > MaxMiniAppInitBytes {
 		return ""
 	}
@@ -30,7 +36,7 @@ func MiniAppUser(raw, token string, now time.Time) string {
 		return ""
 	}
 
-	signature, err := hex.DecodeString(fields.Get("hash"))
+	signature, err := hex.DecodeString(fields.Get(hashField))
 	if err != nil || len(signature) != sha256.Size {
 		return ""
 	}
@@ -42,7 +48,7 @@ func MiniAppUser(raw, token string, now time.Time) string {
 			return ""
 		}
 
-		if k != "hash" {
+		if k != hashField {
 			lines = append(lines, k+"="+v[0])
 		}
 	}
@@ -59,7 +65,7 @@ func MiniAppUser(raw, token string, now time.Time) string {
 	}
 
 	date, err := strconv.ParseInt(fields.Get("auth_date"), 10, 64)
-	if err != nil || date < now.Add(-30*time.Minute).Unix() || date > now.Add(time.Minute).Unix() {
+	if err != nil || date < now.Add(-maxInitAge).Unix() || date > now.Add(maxClockSkew).Unix() {
 		return ""
 	}
 

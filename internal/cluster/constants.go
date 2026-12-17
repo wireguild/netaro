@@ -1,5 +1,7 @@
 package cluster
 
+import "github.com/wireguild/netaro/internal/web"
+
 const (
 	keyAuth           = "auth"
 	keyBusy           = "busy"
@@ -15,8 +17,8 @@ const (
 	keySystem         = "system"
 	keyTLS            = "tls"
 	keyURL            = "url"
-	clientsAPIPath    = "v1/clients"
-	operationsAPIPath = "v1/operations"
+	clientsAPIPath    = web.NodeAPIPrefix + "clients"
+	operationsAPIPath = web.NodeAPIPrefix + "operations"
 
 	keyNode    = "node"
 	keyWebroot = "webroot"

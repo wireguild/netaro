@@ -383,7 +383,7 @@ func TestSharedLifetimeQuotaAfterRetention(t *testing.T) {
 	p := openDemoPanel(t)
 	share, pk := linkMiniProfile(t, p, "test-bot")
 	if err := p.store.Update(func(st data.Object) error {
-		data.Map(st[keyLimits])[pk] = data.Object{keyPeriod: limitPeriodTotal, keyQuota: 100}
+		data.Map(st[keyLimits])[pk] = data.Object{keyPeriod: "total", keyQuota: 100}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

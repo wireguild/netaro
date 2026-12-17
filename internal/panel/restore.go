@@ -19,13 +19,13 @@ import (
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/datafile"
+	"github.com/wireguild/netaro/internal/opstate"
 	"github.com/wireguild/netaro/internal/panel/backup"
 	"github.com/wireguild/netaro/internal/panel/state"
 	"github.com/wireguild/netaro/internal/router"
 	"github.com/wireguild/netaro/internal/router/exitconf"
 	"github.com/wireguild/netaro/internal/router/routelist"
 	"github.com/wireguild/netaro/internal/store"
-	"github.com/wireguild/netaro/internal/web"
 )
 
 type serverRestore struct {
@@ -56,7 +56,7 @@ func (p *Panel) previewRestore(ctx context.Context, body data.Object) (data.Obje
 
 	current := p.store.Snapshot()
 	summary := data.Object{
-		"exitsBefore": len(data.Rows(current["upstreams"])), "exitsAfter": len(data.Rows(next["upstreams"])),
+		"exitsBefore": len(data.Rows(current[keyUpstreams])), "exitsAfter": len(data.Rows(next[keyUpstreams])),
 		"listsBefore": len(data.Rows(current[keyLists])), "listsAfter": len(data.Rows(next[keyLists])),
 		"rulesBefore": len(data.Array(data.Map(current[keyRouting])[keyRules])),
 		"rulesAfter":  len(data.Array(data.Map(next[keyRouting])[keyRules])),
@@ -176,7 +176,7 @@ func (p *Panel) prepareRestoreState(doc data.Object) (data.Object, error) {
 	settings := data.Map(next[keySettings])
 
 	r := data.Map(next[keyRouting])
-	if doc["format"] != backup.Format || settings == nil || r == nil || data.Array(next[keyLists]) == nil || data.Array(next["upstreams"]) == nil {
+	if doc["format"] != backup.Format || settings == nil || r == nil || data.Array(next[keyLists]) == nil || data.Array(next[keyUpstreams]) == nil {
 		return nil, invalid("err.backup_format", keyBackup)
 	}
 
@@ -191,7 +191,7 @@ func (p *Panel) prepareRestoreState(doc data.Object) (data.Object, error) {
 
 	numbers := map[int]bool{}
 
-	for _, u := range data.Rows(next["upstreams"]) {
+	for _, u := range data.Rows(next[keyUpstreams]) {
 		number, valid := data.Integer(u["num"])
 
 		num := int(number)
@@ -214,7 +214,7 @@ func (p *Panel) prepareRestoreState(doc data.Object) (data.Object, error) {
 	state := p.store.Snapshot()
 
 	if cfg := savedTelegram(next); cfg != nil {
-		cfg[telegramBackupRevisionKey] = data.Token(web.TelegramBackupRevisionBytes)
+		cfg[telegramBackupRevisionKey] = data.Token(opstate.TelegramBackupRevisionBytes)
 	}
 
 	own := data.Map(state[keySettings])
@@ -327,10 +327,13 @@ func buildServerRestore(server data.Object, t *awg.Target, old *config.Config, o
 			return nil, invalid("err.backup_format", "server.clientsTable")
 		}
 
+		// Backups accept longer names than newly created clients.
+		const maxRestoredNameRunes = 80
+
 		restoredNames = names
 
 		for key, v := range restoredNames {
-			if !config.ValidKey(key) || !config.LineValue(data.String(v["clientName"])) || len([]rune(data.String(v["clientName"]))) > 80 {
+			if !config.ValidKey(key) || !config.LineValue(data.String(v[keyTableClientName])) || len([]rune(data.String(v[keyTableClientName]))) > maxRestoredNameRunes {
 				return nil, invalid("err.backup_format", "server.clientsTable")
 			}
 		}

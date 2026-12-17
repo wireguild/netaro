@@ -317,7 +317,9 @@ func validReleaseVersion(version string) bool {
 }
 
 func validCommit(value string) bool {
-	return (len(value) == 40 || len(value) == 64) && ascii.All(value, ascii.LowerHex)
+	const sha1HexLength, sha256HexLength = 40, 64
+
+	return (len(value) == sha1HexLength || len(value) == sha256HexLength) && ascii.All(value, ascii.LowerHex)
 }
 
 func available(latest, current string) bool {

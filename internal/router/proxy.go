@@ -21,6 +21,9 @@ import (
 	proxyworker "github.com/wireguild/netaro/internal/router/proxy"
 )
 
+// Retired proxy ports must be handled immediately before the pending-port gate.
+const proxyRetirementPriority = proxyworker.GatePriority - 1
+
 // DNS transports supported by the proxy.
 const (
 	DNSPlain     = proxyworker.DNSPlain

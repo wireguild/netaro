@@ -290,7 +290,7 @@ func (p *Panel) botUpdate(ctx context.Context, bot *panelbot.Session, cfg, updat
 		}
 
 		arg = strings.TrimSpace(arg)
-		if validShareToken(arg) && data.Map(st["shares"])[arg] != nil {
+		if validShareToken(arg) && data.Map(st[keyShares])[arg] != nil {
 			rememberProfile(bot, id, arg, st)
 			bot.Languages[id] = lang
 			// The WebApp can be opened as soon as Telegram displays the button.

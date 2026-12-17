@@ -15,6 +15,11 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 )
 
+const (
+	sessionTokenBytes  = 32
+	sessionTokenLength = 2 * sessionTokenBytes // data.Token uses hex.
+)
+
 // CredentialGuard runs in the transaction issuing an admin session or changing credentials.
 type CredentialGuard func(context.Context, *sql.Tx, bool) error
 
@@ -44,7 +49,7 @@ func sessionDigest(value string) string {
 }
 
 func (a *Service) sessionKey(ctx context.Context, value string) ed25519.PublicKey {
-	if len(value) != 64 {
+	if len(value) != sessionTokenLength {
 		return nil
 	}
 
@@ -84,7 +89,7 @@ func storedSessionKey(ctx context.Context, db store.Queryer, value string) ed255
 }
 
 func (a *Service) revokeSession(ctx context.Context, value string) error {
-	if len(value) != 64 {
+	if len(value) != sessionTokenLength {
 		return nil
 	}
 
@@ -96,7 +101,7 @@ func (a *Service) revokeSession(ctx context.Context, value string) error {
 }
 
 func (a *Service) commitSession(ctx context.Context, password, totp data.Object, current string, key ed25519.PublicKey, client sessionClient, change credentialChange) (string, error) {
-	value := data.Token(32)
+	value := data.Token(sessionTokenBytes)
 
 	now := time.Now()
 	ttl := a.SessionDuration()

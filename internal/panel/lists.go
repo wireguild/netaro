@@ -504,10 +504,10 @@ func previewListReferences(st data.Object, id string) ([]string, int) {
 
 	clients := data.Map(st[keyClients])
 	for _, key := range slices.Sorted(maps.Keys(clients)) {
-		addRules(data.Rows(data.Map(clients[key])[keyRules]), configuredClientName(st, key, data.Object{"clientName": pkLabel(key)}))
+		addRules(data.Rows(data.Map(clients[key])[keyRules]), configuredClientName(st, key, data.Object{keyTableClientName: pkLabel(key)}))
 	}
 
-	for _, exit := range data.Rows(st["upstreams"]) {
+	for _, exit := range data.Rows(st[keyUpstreams]) {
 		if exit["own_list"] == id {
 			add(data.Or(data.String(exit[keyName]), data.String(exit["id"])))
 		}
@@ -543,7 +543,7 @@ func listReferences(st data.Object) map[string][]string {
 		}
 	}
 
-	for _, u := range data.Rows(st["upstreams"]) {
+	for _, u := range data.Rows(st[keyUpstreams]) {
 		if id := data.String(u["own_list"]); id != "" {
 			out[id] = append(out[id], data.String(u[keyName]))
 		}
@@ -631,7 +631,7 @@ func listFields(body, old data.Object) (data.Object, error) {
 func validateSubscriptionExit(st, next data.Object) error {
 	if next[keyKind] == routelist.KindSubscription {
 		sub, _ := routelist.ParseSubscription(data.String(next[keySource]))
-		if sub.Via != "" && sub.Via != policy.OutboundDirect && data.Find(st["upstreams"], sub.Via) == nil {
+		if sub.Via != "" && sub.Via != policy.OutboundDirect && data.Find(st[keyUpstreams], sub.Via) == nil {
 			return invalid("err.bad_outbound", keySource)
 		}
 	}

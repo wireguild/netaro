@@ -1,8 +1,4 @@
-import {
-  AccordionItem,
-  AccordionTrigger,
-  AccordionContent,
-} from "@/components/ui/accordion"
+import { FactGrid } from "./ui"
 import { Field, FieldLabel, FieldSet } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
 import { useState } from "react"
@@ -12,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import {
   message,
   object,
+  num,
   request,
   sessionBase,
   str,
@@ -24,30 +21,61 @@ import { Resource } from "./page-tools"
 const path = "system/security/access"
 const split = (s: string) => s.split(/[,\s]+/).filter(Boolean)
 const list = (x: unknown) => (Array.isArray(x) ? x.join(", ") : "")
-export function AccessPanel({ totp }: { totp: boolean }) {
+export function AccessPanel({ revision }: { revision: number }) {
   const [rev, bump] = useState(0)
-  const source = useResource(path, sessionBase, rev)
   const refresh = () => bump((v) => v + 1)
+  const source = useResource(path, sessionBase, revision + rev)
+  const info = useResource(
+    "system/security/status",
+    sessionBase,
+    revision + rev,
+    30000
+  )
+  const status = info.data
+  const activity = object(status?.activity)
+  const loginWindow = num(activity.window)
+  const loginFailures = num(activity.failures)
+  const loginLocks = num(activity.locked)
+
   return (
-    <AccordionItem
-      value="access"
-      className="data-[state=closed]:[&>[data-slot=accordion-content]]:hidden"
-    >
-      <AccordionTrigger>{tr("Правила входа в панель и API")}</AccordionTrigger>
-      {/* Keep the draft in Settings when the section is collapsed. */}
-      <AccordionContent forceMount>
-        <Resource source={source} retry={refresh}>
-          {(data) => (
-            <Settings
-              key={str(object(data.policy).Revision)}
-              data={data}
-              refresh={refresh}
-              totp={totp}
-            />
-          )}
-        </Resource>
-      </AccordionContent>
-    </AccordionItem>
+    <>
+      <Resource source={info} retry={refresh}>
+        {() => (
+          <FactGrid
+            entries={[
+              [
+                tr("Коды из приложения (TOTP)"),
+                status?.totp === true
+                  ? tr("Настроены")
+                  : status?.totp === false
+                    ? tr("Не настроены")
+                    : tr("Нет данных"),
+              ],
+              [
+                loginWindow === undefined
+                  ? tr("Ошибки пароля и кода")
+                  : tr("Ошибки пароля и кода за {0} мин.", loginWindow),
+                loginFailures ?? tr("Нет данных"),
+              ],
+              [
+                tr("Заблокированные IP и подсети"),
+                loginLocks ?? tr("Нет данных"),
+              ],
+            ]}
+          />
+        )}
+      </Resource>
+      <Resource source={source} retry={refresh}>
+        {(data) => (
+          <Settings
+            key={str(object(data.policy).Revision)}
+            data={data}
+            refresh={refresh}
+            totp={!!status?.totp}
+          />
+        )}
+      </Resource>
+    </>
   )
 }
 function Settings({

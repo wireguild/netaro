@@ -6,12 +6,12 @@ import (
 	"context"
 	"net"
 
-	"github.com/wireguild/netaro/internal/awg"
+	"github.com/wireguild/netaro/internal/nscmd"
 )
 
 // Open creates an unmarked UDP relay on the local host. Other targets or routing marks
 // return ErrUnsupported.
-func Open(ctx context.Context, t *awg.Target, local, remote string, mark int) (*Relay, error) {
+func Open(ctx context.Context, t nscmd.NetNS, local, remote string, mark int) (*Relay, error) {
 	if !t.HostLocal || mark != 0 {
 		return nil, ErrUnsupported
 	}

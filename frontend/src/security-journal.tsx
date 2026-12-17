@@ -16,7 +16,7 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card"
-import { clusterMode, rows, str, sessionBase, type RecordData } from "./api"
+import { rows, str, sessionBase, type RecordData } from "./api"
 import { useResource } from "./hooks"
 import { locale, tr } from "./locale"
 import { Blank, Loading, Notice, SearchBox } from "./ui"
@@ -66,29 +66,25 @@ function details(e: RecordData) {
 export function SecurityJournal({
   tools,
   sshOnly = false,
+  panel = false,
 }: {
   tools: PageTools
   sshOnly?: boolean
+  panel?: boolean
 }) {
-  const gateway = useResource(
-    "server/protection/events",
-    tools.base,
+  const journal = useResource(
+    panel ? "system/security/events" : "server/protection/events",
+    panel ? sessionBase : tools.base,
     tools.revision,
     15000
   )
-  const master = useResource(
-    clusterMode ? "system/security/events" : null,
-    sessionBase,
-    tools.revision,
-    15000
-  )
+  const source = panel ? tr("Общая панель") : tools.gatewayName
   const [query, search] = useState("")
   const [group, select] = useState(sshOnly ? 1 : 0)
   const [limit, show] = useState(25)
-  const items = [
-    ...rows(gateway.data?.items).map((e) => ({ e, source: tools.gatewayName })),
-    ...rows(master.data?.items).map((e) => ({ e, source: tr("Общая панель") })),
-  ].sort((a, b) => Number(b.e.at) - Number(a.e.at))
+  const items = rows(journal.data?.items)
+    .map((e) => ({ e, source }))
+    .sort((a, b) => Number(b.e.at) - Number(a.e.at))
   const visible = items.filter(({ e, source }) => {
     const k = str(e.kind)
     if (group && category(k) !== group) return false
@@ -121,10 +117,12 @@ export function SecurityJournal({
           </Button>
         </CardTitle>
         <CardDescription>
-          {tr(
-            "Последние {0} событий каждого источника. Отброшенные пакеты суммируются раз в минуту.",
-            gateway.data?.limit ?? master.data?.limit ?? 512
-          )}
+          {panel
+            ? tr("Общая панель")
+            : tr(
+                "Последние {0} событий каждого источника. Отброшенные пакеты суммируются раз в минуту.",
+                journal.data?.limit ?? 512
+              )}
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3">
@@ -146,28 +144,20 @@ export function SecurityJournal({
               show(25)
             }}
           >
-            {groups.map((label, i) => (
-              <PickerOption key={label} value={i}>
-                {label}
-              </PickerOption>
-            ))}
+            {groups.map((label, i) =>
+              panel && (i === 1 || i === 2) ? null : (
+                <PickerOption key={label} value={i}>
+                  {label}
+                </PickerOption>
+              )
+            )}
           </Picker>
         </div>
-        {gateway.error && (
-          <Notice
-            error={tools.gatewayName + " · " + gateway.error}
-            retry={tools.refresh}
-          />
+        {journal.error && (
+          <Notice error={journal.error} retry={tools.refresh} />
         )}
-        {master.error && (
-          <Notice
-            error={tr("Общая панель") + " · " + master.error}
-            retry={tools.refresh}
-          />
-        )}
-        {((!gateway.data && !gateway.error) ||
-          (clusterMode && !master.data && !master.error)) && <Loading />}
-        {!visible.length && gateway.data && (
+        {!journal.data && !journal.error && <Loading />}
+        {!visible.length && journal.data && (
           <Blank title={tr("Подходящих событий нет")} />
         )}
         <ItemGroup className="gap-0 not-empty:border-t">

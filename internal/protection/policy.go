@@ -201,8 +201,10 @@ func (p Policy) ShadowedRule(now int64) (int, bool) {
 }
 
 func (p Policy) validateRules() error {
+	const maxDeniedNetworksPerList = 128
+
 	for _, list := range [][]string{p.DenyVPN, p.DenyPanel} {
-		if len(list) > 128 {
+		if len(list) > maxDeniedNetworksPerList {
 			return errors.New("too many destination addresses")
 		}
 

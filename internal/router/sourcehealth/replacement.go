@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/wireguild/netaro/internal/awg"
+	"github.com/wireguild/netaro/internal/nscmd"
 	"github.com/wireguild/netaro/internal/router/sourceprobe"
 )
 
@@ -74,7 +74,7 @@ func (e *Tracker) TrackReplacement(slot int, cancel context.CancelFunc, done <-c
 
 // StartReplacement starts a replacement probe when the slot has no active probe and its
 // retry delay has elapsed.
-func (e *Tracker) StartReplacement(ctx context.Context, target *awg.Target, ip string, slot int, now time.Time) bool {
+func (e *Tracker) StartReplacement(ctx context.Context, target nscmd.NetNS, ip string, slot int, now time.Time) bool {
 	if h := e.replacementChecks[slot]; h != nil && (h.cancel != nil || now.Before(h.next)) {
 		return false
 	}

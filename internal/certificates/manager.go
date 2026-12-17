@@ -249,14 +249,14 @@ func (c *Manager) StatusFrom(hosts Hosts) data.Object {
 	config := c.options.Config()
 
 	result := data.Object{
-		"mode": config.Mode, "active": c.active, "expires": expiry, "error": c.issue, "domain": data.String(cfg[keyDomain]),
+		"mode": config.Mode, "active": c.active, "expires": expiry, "error": c.issue, keyDomain: data.String(cfg[keyDomain]),
 		"available": c.certificateAvailableLocked(config), "fallback_selfsigned": config.ACMEFallbackSelfSigned,
-		"host": certificateHost(config, hosts, data.String(cfg[keyDomain])), "source": data.Or(data.String(cfg[keySource]), LetsEncrypt), "challenge": challengeFor(config, cfg),
+		"host": certificateHost(config, hosts, data.String(cfg[keyDomain])), keySource: data.Or(data.String(cfg[keySource]), LetsEncrypt), "challenge": challengeFor(config, cfg),
 		"web": cfg["web"], "has_cf_token": hasToken, "cf_token": hasToken, "busy": c.busy, "port80": c.port80,
 		"acme_enabled": config.Mode == LetsEncrypt && !config.Demo && cfg[keySource] != Custom,
 	}
 	if cfg[keySource] == Custom {
-		for _, field := range []string{"cert", "key"} {
+		for _, field := range []string{keyCert, keyPrivateKey} {
 			if path := data.String(cfg[field]); c.options.ValidWebPath(path) {
 				result[field] = path
 			}

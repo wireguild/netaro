@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -311,7 +312,7 @@ func (p *Panel) exitHistoryFor(ctx context.Context, id, span, start string) (exi
 
 	history := p.exitHistory.Load()
 	if history == nil {
-		return exitHistoryResponse{}, problem(503, "err.internal")
+		return exitHistoryResponse{}, problem(http.StatusServiceUnavailable, "err.internal")
 	}
 
 	points, err := history.Read(ctx, id, r, from, before)

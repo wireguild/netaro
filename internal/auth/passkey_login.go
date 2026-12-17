@@ -22,7 +22,10 @@ func (a *Service) sealPasskeyLogin(exchange passkeyExchange) (string, error) {
 
 func (a *Service) openPasskeyLogin(value string) (passkeyExchange, error) {
 	var exchange passkeyExchange
-	if len(value) > 64<<10 {
+
+	const maxLoginChallengeBytes = 64 << 10
+
+	if len(value) > maxLoginChallengeBytes {
 		return exchange, ErrPasskeyInvalid
 	}
 
@@ -31,7 +34,7 @@ func (a *Service) openPasskeyLogin(value string) (passkeyExchange, error) {
 
 	mac, macErr := base64.RawURLEncoding.Strict().DecodeString(signature)
 	if !ok || err != nil || macErr != nil || !hmac.Equal(mac, a.passkeyLoginMAC(raw)) ||
-		json.Unmarshal(raw, &exchange) != nil || exchange.Purpose != "login" || !exchange.Expires.After(time.Now()) {
+		json.Unmarshal(raw, &exchange) != nil || exchange.Purpose != passkeyPurposeLogin || !exchange.Expires.After(time.Now()) {
 		return exchange, ErrPasskeyInvalid
 	}
 
@@ -63,7 +66,9 @@ func (a *Service) usedPasskeyLogin(challenge string, consume bool) bool {
 		}
 	}
 
-	if len(a.passkeyLogins) >= 1024 {
+	const maxUsedLoginChallenges = 1024
+
+	if len(a.passkeyLogins) >= maxUsedLoginChallenges {
 		return true
 	}
 

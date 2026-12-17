@@ -23,20 +23,24 @@ import (
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/nscmd"
 	"github.com/wireguild/netaro/internal/protection"
+	"github.com/wireguild/netaro/internal/web"
+	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
 const (
-	protectionFile    = "gateway-protection.json"
-	protectionPreview = "preview"
-	protectionUnban   = "unban"
+	protectionFile     = "gateway-protection.json"
+	protectionConfirm  = "confirm"
+	protectionRollback = "rollback"
+	protectionUnban    = "unban"
 )
 
 type protectionRecord struct {
-	Port     int
-	Policy   protection.Policy
-	Revision string
-	Cleared  map[string]int64
-	Bans     []protection.Ban
+	PreviewReceipt string `json:",omitempty"`
+	Port           int
+	Policy         protection.Policy
+	Revision       string
+	Cleared        map[string]int64
+	Bans           []protection.Ban
 }
 
 type gatewayProtection struct {
@@ -51,6 +55,7 @@ type gatewayProtection struct {
 	sync.Mutex
 	record                             protectionRecord
 	loaded                             bool
+	trialReceipt                       string
 	trial                              *protection.Policy
 	deadline                           int64
 	token, applied, warning, initiator string
@@ -275,6 +280,7 @@ func (p *Panel) expireTrial(now int64) {
 	if g.trial != nil && now >= g.deadline {
 		g.trial = nil
 		g.token = ""
+		g.trialReceipt = ""
 		g.deadline = 0
 		g.applied = ""
 
@@ -377,6 +383,7 @@ func (p *Panel) saveProtection(ctx context.Context, n network, rec protectionRec
 	g.record = rec
 	g.trial = nil
 	g.token = ""
+	g.trialReceipt = ""
 	g.deadline = 0
 
 	return nil
@@ -414,21 +421,26 @@ func (p *Panel) protectionAPI(w http.ResponseWriter, r *http.Request) (int, any,
 	p.expireTrial(now)
 
 	if r.Method == http.MethodPost {
-		if cmd.Action == keyConfirm && (!g.canConfirm(r) || g.trial != nil && g.trial.VPNOnly && !p.vpnProof(r.Context(), n)) {
-			return 0, nil, problem(403, "err.unauthorized")
+		if cmd.Action == protectionConfirm && (!g.canConfirm(r) || g.trial != nil && g.trial.VPNOnly && !p.vpnProof(r.Context(), n)) {
+			return 0, nil, problem(http.StatusForbidden, "err.unauthorized")
 		}
 
 		if err := p.applyProtectionCommand(r.Context(), n, cmd, now); err != nil {
 			return 0, nil, err
 		}
 
-		if cmd.Action == protectionPreview {
+		if cmd.Action == protection.ActionPreview {
 			g.initiator = configTag("session", sessionValue(r))
+
+			g.trialReceipt = ""
+			if isClusterRequest(r.Context()) {
+				g.trialReceipt = protection.PreviewReceipt(r.Header.Get(httpserver.IdempotencyKeyHeader))
+			}
 		}
 
 		if cmd.Action != protectionUnban {
 			event := auth.SecurityEvent{Kind: cmd.Action, IP: r.RemoteAddr, ViaMaster: isClusterRequest(r.Context())}
-			if cmd.Action == protectionPreview {
+			if cmd.Action == protection.ActionPreview {
 				event.Until = g.deadline
 			}
 
@@ -444,7 +456,7 @@ func (p *Panel) protectionAPI(w http.ResponseWriter, r *http.Request) (int, any,
 	if n.config != nil {
 		port = n.config.Port()
 		for _, peer := range n.config.Peers {
-			peers = append(peers, data.Object{"id": peerID(peer.Key), keyName: data.String(n.names[peer.Key]["clientName"]), "ip": peer.IP().String(), "enabled": peer.Enabled})
+			peers = append(peers, data.Object{"id": peerID(peer.Key), keyName: data.String(n.names[peer.Key][keyTableClientName]), "ip": peer.IP().String(), keyEnabled: peer.Enabled})
 		}
 	}
 
@@ -453,28 +465,38 @@ func (p *Panel) protectionAPI(w http.ResponseWriter, r *http.Request) (int, any,
 		g.checkedSSH = time.Now()
 	}
 
-	if time.Since(g.portsAt) > 15*time.Second || cmd.Action == protectionPreview {
+	if time.Since(g.portsAt) > 15*time.Second || cmd.Action == protection.ActionPreview {
 		g.ports, g.portsComplete = p.inspectPorts(r.Context())
 		g.portsAt = time.Now()
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
 
-	return 200, data.Object{keyDetected: gatewayIPs(n), "backupLast": data.Number(savedTelegram(p.store.Snapshot())["backup_last"]), "update": p.updateStatus()["available"], "dockerAllowed": data.Bool(data.Map(p.store.Snapshot()[keySettings])[keyAllowDockerClients]), "ports": g.ports, "portsComplete": g.portsComplete, "counters": p.firewallStatus(r.Context()), "ssh": g.ssh, "policy": g.record.Policy, "revision": g.record.Revision, "trial": g.trial, keyToken: g.token, "canConfirm": g.canConfirm(r) && (g.trial == nil || !g.trial.VPNOnly || p.vpnProof(r.Context(), n)), "remaining": max(0, g.deadline-now), "now": now, "bans": g.record.Bans, "warning": g.warning, "port": port, "peers": peers, "demo": p.cfg.Discovery.Demo}, nil
+	state := data.Object{keyDetected: gatewayIPs(n), "backupLast": data.Number(savedTelegram(p.store.Snapshot())["backup_last"]), keyUpdate: p.updateStatus()["available"], "dockerAllowed": data.Bool(data.Map(p.store.Snapshot()[keySettings])[keyAllowDockerClients]), "ports": g.ports, "portsComplete": g.portsComplete, "counters": p.firewallStatus(r.Context()), "ssh": g.ssh, keyPolicy: g.record.Policy, keyRevision: g.record.Revision, "trial": g.trial, keyToken: g.token, "canConfirm": g.canConfirm(r) && (g.trial == nil || !g.trial.VPNOnly || p.vpnProof(r.Context(), n)), "remaining": max(0, g.deadline-now), "now": now, "bans": g.record.Bans, keyWarning: g.warning, keyPort: port, "peers": peers, keyDemo: p.cfg.Discovery.Demo}
+	if isClusterRequest(r.Context()) {
+		receipt := g.record.PreviewReceipt
+		if g.trial != nil {
+			receipt = g.trialReceipt
+		}
+
+		state["previewReceipt"] = receipt
+	}
+
+	return http.StatusOK, state, nil
 }
 
 // The caller holds the protection lock through the update and response snapshot.
 func (p *Panel) applyProtectionCommand(ctx context.Context, n network, cmd protectionCommand, now int64) error {
 	g := &p.protection
 	if cmd.Revision != g.record.Revision || cmd.Token != g.token {
-		return problem(412, "operation.scope_changed")
+		return problem(http.StatusPreconditionFailed, web.OperationScopeChanged)
 	}
 
 	rec := g.record
 	rec.Revision = data.Token(16)
 
 	switch cmd.Action {
-	case protectionPreview:
+	case protection.ActionPreview:
 		if g.trial != nil || cmd.Policy == nil || cmd.Policy.Validate() != nil {
 			return invalid("err.bad_value", "Policy")
 		}
@@ -486,7 +508,9 @@ func (p *Panel) applyProtectionCommand(ctx context.Context, n network, cmd prote
 		next := g.plan()
 		next.Trial = cmd.Policy
 
-		next.Deadline = now + 120
+		const trialSeconds = int64(2 * time.Minute / time.Second)
+
+		next.Deadline = now + trialSeconds
 		if err := p.installProtection(ctx, n, next, g.plan()); err != nil {
 			return err
 		}
@@ -494,7 +518,7 @@ func (p *Panel) applyProtectionCommand(ctx context.Context, n network, cmd prote
 		g.trial = cmd.Policy
 		g.token = data.Token(16)
 		g.deadline = next.Deadline
-	case keyConfirm, "rollback", protectionUnban:
+	case protectionConfirm, protectionRollback, protectionUnban:
 		if cmd.Action == protectionUnban {
 			if g.trial != nil {
 				return invalid("err.bad_value", "Token")
@@ -505,11 +529,13 @@ func (p *Panel) applyProtectionCommand(ctx context.Context, n network, cmd prote
 			}
 		} else {
 			if g.trial == nil {
-				return problem(409, "operation.scope_changed")
+				return problem(http.StatusConflict, web.OperationScopeChanged)
 			}
 
-			if cmd.Action == keyConfirm {
+			if cmd.Action == protectionConfirm {
 				rec.Policy = *g.trial
+
+				rec.PreviewReceipt = g.trialReceipt
 				if !rec.Policy.AutoBan {
 					rec.Bans = nil
 				}
@@ -562,9 +588,11 @@ func (rec *protectionRecord) clearBan(address string, now int64) error {
 
 	rec.Bans = slices.DeleteFunc(slices.Clone(rec.Bans), func(b protection.Ban) bool { return b.IP == ip })
 
+	const clearedBanRetentionSeconds = int64(8 * 24 * time.Hour / time.Second)
+
 	rec.Cleared = maps.Clone(rec.Cleared)
 	for k, t := range rec.Cleared {
-		if t < now-691200 {
+		if t < now-clearedBanRetentionSeconds {
 			delete(rec.Cleared, k)
 		}
 	}

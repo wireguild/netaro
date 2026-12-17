@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wireguild/netaro/internal/awg"
 	resourcecleanup "github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/nscmd"
 	"github.com/wireguild/netaro/internal/router/policy"
 	"github.com/wireguild/netaro/internal/router/routemark"
 )
@@ -76,7 +76,7 @@ func Run(ctx context.Context, in io.Reader, out io.Writer) error {
 }
 
 // Check measures a bound source and the selected marked route on the AWG target.
-func Check(ctx context.Context, target *awg.Target, local string, slot int, staged bool) Observation {
+func Check(ctx context.Context, target nscmd.NetNS, local string, slot int, staged bool) Observation {
 	bin, err := os.Executable()
 	if err != nil {
 		return Observation{Err: err}
@@ -85,7 +85,7 @@ func Check(ctx context.Context, target *awg.Target, local string, slot int, stag
 	return observeSourceAddress(ctx, local, func(provider int, ip netip.Addr, bound sourceProbeResponse) Observation {
 		request, _ := json.Marshal(sourceProbeRequest{Slot: slot, Provider: provider, IP: ip.String(), Staged: staged})
 
-		raw, err := target.Net(ctx, string(request), bin, Command)
+		raw, err := target.Run(ctx, string(request), bin, Command)
 		if err != nil {
 			return Observation{Err: errors.New("no internet over the selected outgoing route")}
 		}

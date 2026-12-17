@@ -18,13 +18,15 @@ import (
 	"github.com/wireguild/netaro/internal/auth/authtest"
 )
 
+const panelSoakDuration = 130 * time.Second
+
 // TestPanelSoak spans two proof renewal windows. Keep the sustained rate
 // below the proof budget and report any final HTTP error without retrying it.
 func TestPanelSoak(t *testing.T) {
 	if os.Getenv("NETARO_TEST_SOAK") != "1" {
 		t.Skip("set NETARO_TEST_SOAK=1 for a 130s loopback run")
 	}
-	checkPanelLoad(t, 130*time.Second, 30*time.Millisecond)
+	checkPanelLoad(t, panelSoakDuration, 30*time.Millisecond)
 }
 
 // TestPanelBurst exercises the same handlers without pacing. Each run
@@ -41,12 +43,15 @@ func TestPanelProofWindow(t *testing.T) {
 	if os.Getenv("NETARO_TEST_SOAK") != "1" {
 		t.Skip("set NETARO_TEST_SOAK=1 for a 130s proof window run")
 	}
-	checkPanelLoad(t, 130*time.Second, 12*time.Millisecond)
+	checkPanelLoad(t, panelSoakDuration, 12*time.Millisecond)
 }
 
 func checkPanelLoad(t *testing.T, duration, interval time.Duration) {
 	t.Helper()
-	const clients = 12
+	const (
+		clients       = 12
+		burstRequests = 27_000
+	)
 	p := benchmarkPanel(t, 1000, 6000)
 	srv := httptest.NewServer(p.Handler())
 	defer srv.Close()
@@ -92,7 +97,7 @@ func checkPanelLoad(t *testing.T, duration, interval time.Duration) {
 			}
 			for x := 0; ; x++ {
 				if tick == nil {
-					if x == 27000/clients {
+					if x == burstRequests/clients {
 						return
 					}
 				} else if !time.Now().Before(end) {
@@ -141,7 +146,7 @@ func checkPanelLoad(t *testing.T, duration, interval time.Duration) {
 	if stats.Accepted != uint64(n) || stats.Saturated != 0 || stats.Replayed != 0 {
 		t.Errorf("unexpected proof accounting for %d requests", n)
 	}
-	if duration == 0 && n != 27000 || duration > 0 && n < int(duration/interval)*clients*95/100 {
+	if duration == 0 && n != burstRequests || duration > 0 && n < int(duration/interval)*clients*95/100 {
 		t.Fatalf("insufficient load: %d", n)
 	}
 	t.Logf("requests=%d rate=%.1f/s p50=%s p95=%s p99=%s max=%s", n, float64(n)/elapsed.Seconds(), all[n/2], all[n*95/100], all[n*99/100], all[n-1])

@@ -1,9 +1,12 @@
 package panel
 
 import (
+	"encoding/json"
+	"testing"
+
+	"github.com/wireguild/netaro/internal/cluster"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/protection"
-	"testing"
 )
 
 func TestProtectionLifecycle(t *testing.T) {
@@ -47,5 +50,47 @@ func TestProtectionLifecycle(t *testing.T) {
 	p.protection.deadline = 1
 	if result := get(); result["trial"] != nil || !data.Bool(data.Map(result["policy"])["Isolate"]) {
 		t.Fatal(result)
+	}
+}
+
+func TestClusterPreviewReceipt(t *testing.T) {
+	p := openDemoPanel(t)
+	call := func(session, key string, cmd any) data.Object {
+		t.Helper()
+		a := cluster.Action{Method: "GET", Path: "v1/server/protection", Session: session, RequestKey: key}
+		if cmd != nil {
+			a.Method = "POST"
+			a.Body, _ = json.Marshal(cmd)
+		}
+		result := p.clusterAction(t.Context(), a)
+		var state data.Object
+		if result.Code != 200 || json.Unmarshal(result.Body, &state) != nil {
+			t.Fatalf("protection returned %d", result.Code)
+		}
+		return state
+	}
+	initial := call("one", "", nil)
+	policy := protection.Default()
+	policy.Enabled = true
+	preview := data.Object{"Action": "preview", "Policy": policy, "Revision": initial["revision"]}
+	call("one", "first", preview)
+	state := call("one", "", nil)
+	receipt := protection.PreviewReceipt("first")
+	if state["previewReceipt"] != receipt || state["canConfirm"] != false {
+		t.Fatal("missing receipt or initiator can confirm")
+	}
+	call("two", "", data.Object{"Action": "confirm", "Token": state["token"], "Revision": initial["revision"]})
+	saved := call("one", "", nil)
+	if saved["previewReceipt"] != receipt || saved["trial"] != nil {
+		t.Fatal("confirmed receipt lost")
+	}
+	preview["Revision"] = saved["revision"]
+	call("one", "second", preview)
+	if call("one", "", nil)["previewReceipt"] != protection.PreviewReceipt("second") {
+		t.Fatal("new trial reused receipt")
+	}
+	p.protection.deadline = 1
+	if call("one", "", nil)["previewReceipt"] != receipt {
+		t.Fatal("expired trial retained receipt")
 	}
 }

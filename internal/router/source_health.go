@@ -45,7 +45,7 @@ func (e *Engine) startSourceChecks(ctx context.Context, target *awg.Target, sour
 			break
 		}
 
-		if route.prepared && e.sourceTracker.Start(ctx, target, ip, route.Number, now) {
+		if route.prepared && e.sourceTracker.Start(ctx, target.NetNS(), ip, route.Number, now) {
 			remaining--
 		}
 	}

@@ -25,6 +25,13 @@ const (
 	catalogOrderLimit = 64
 )
 
+const (
+	catalogSortIP       = "ip"
+	catalogSortName     = "name"
+	catalogSortTraffic  = "traffic"
+	catalogSortActivity = "activity"
+)
+
 type catalogQuery struct {
 	search, status, sort, cursor string
 	limit                        int
@@ -32,7 +39,7 @@ type catalogQuery struct {
 }
 
 func (q catalogQuery) unfilteredIPOrder() bool {
-	return q.sort == "ip" && q.search == "" && q.status == "" && !q.soon
+	return q.sort == catalogSortIP && q.search == "" && q.status == "" && !q.soon
 }
 
 type catalogPage struct {
@@ -53,7 +60,7 @@ type catalogOrderCache struct {
 func parseCatalogQuery(query url.Values) (catalogQuery, error) {
 	out := catalogQuery{
 		search: strings.ToLower(strings.TrimSpace(query.Get("q"))), status: query.Get("status"),
-		sort: data.Or(query.Get("sort"), "ip"), cursor: query.Get("cursor"), limit: defaultClientPageSize, soon: query.Get("soon") == "1",
+		sort: data.Or(query.Get("sort"), catalogSortIP), cursor: query.Get("cursor"), limit: defaultClientPageSize, soon: query.Get("soon") == "1",
 	}
 
 	if len(out.search) > web.MaxClientSearchBytes || len(out.cursor) > web.MaxClientCursorBytes {
@@ -68,7 +75,7 @@ func parseCatalogQuery(query url.Values) (catalogQuery, error) {
 		return out, invalid("err.bad_value", "status")
 	}
 
-	if !slices.Contains([]string{"ip", keyName, keyTraffic, keyActivity}, out.sort) {
+	if !slices.Contains([]string{catalogSortIP, catalogSortName, catalogSortTraffic, catalogSortActivity}, out.sort) {
 		return out, invalid("err.bad_value", "sort")
 	}
 
@@ -120,11 +127,11 @@ func (p *Panel) pickClientPage(query catalogQuery, n network, revision state.Rev
 		}
 
 		switch query.sort {
-		case keyName:
+		case catalogSortName:
 			slices.SortStableFunc(matches, func(a, b int) int {
 				return strings.Compare(n.clientAddresses[a].sortName, n.clientAddresses[b].sortName)
 			})
-		case keyTraffic, keyActivity:
+		case catalogSortTraffic, catalogSortActivity:
 			slices.SortStableFunc(matches, func(a, b int) int { return cmp.Compare(order[b], order[a]) })
 		}
 
@@ -256,7 +263,7 @@ func catalogEndingSoon(limit state.ClientLimit, account data.Object, enabled boo
 
 	if limit.Total {
 		rx, tx := sumPair(account[keyTrafficTotal])
-		used = rx + tx + data.Number(account["quota_carry"])
+		used = rx + tx + data.Number(account[keyQuotaCarry])
 	}
 
 	return used >= quota*limitWarningShare && used < quota
@@ -278,16 +285,22 @@ func (p *Panel) catalogMatches(query catalogQuery, n network, revision state.Rev
 	}
 
 	var order []float64
-	if pinned == nil && (query.sort == keyTraffic || query.sort == keyActivity) {
+	if pinned == nil && (query.sort == catalogSortTraffic || query.sort == catalogSortActivity) {
 		order = make([]float64, len(n.clientAddresses))
 	}
 
 	var online, offline, disabled int
 
 	soonCount := 0
-	month := month()
 	simulated := p.demoTrafficEnabled(n)
 	limits := revision.ClientLimits()
+	// Without observations or limits the immutable catalog determines all
+	// totals. Filtered first pages still need to select their matching rows.
+	if matches == nil && !simulated && len(n.live) == 0 && limits.Empty() {
+		return nil, nil, map[string]int{clientOnline: 0, clientOffline: len(n.clientAddresses) - n.disabledCount, clientDisabled: n.disabledCount}, 0
+	}
+
+	month := month()
 
 	for index, address := range n.clientAddresses {
 		peer := &n.config.Peers[address.index]
@@ -308,10 +321,10 @@ func (p *Panel) catalogMatches(query catalogQuery, n network, revision state.Rev
 			monthBytes float64
 			account    data.Object
 		)
-		if query.sort == keyTraffic || limit.Quota > 0 {
+		if query.sort == catalogSortTraffic || limit.Quota > 0 {
 			account = data.Map(traffic[peer.Key])
 			if account != nil {
-				rx, tx := sumPair(data.Map(account["months"])[month])
+				rx, tx := sumPair(data.Map(account[keyTrafficMonths])[month])
 				monthBytes = rx + tx
 			}
 		}
@@ -339,7 +352,7 @@ func (p *Panel) catalogMatches(query catalogQuery, n network, revision state.Rev
 		switch query.sort {
 		case keyTraffic:
 			order[index] = monthBytes
-		case keyActivity:
+		case catalogSortActivity:
 			if peer.Enabled {
 				order[index] = data.Number(n.live[peer.Key]["handshake"])
 			}

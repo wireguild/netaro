@@ -108,6 +108,12 @@ func TestPublicAddressIsIndependentOfAdminAndSyncHosts(t *testing.T) {
 		if want == "" {
 			want = installed
 		}
+		view := httptest.NewRecorder()
+		m.getPublicURL(view, httptest.NewRequestWithContext(ctx, "GET", "http://localhost:18089/api/v1/cluster/public-url", nil))
+		var panel struct{ PublicURL, PublicOverride string }
+		if err := json.Unmarshal(view.Body.Bytes(), &panel); err != nil || panel.PublicURL != want || panel.PublicOverride != override {
+			t.Fatalf("public URL settings: %+v, %v", panel, err)
+		}
 		agent.updateShareBase(m.publicOrigin(saved, r))
 		if agent.ShareBase() != want+"/s/node." {
 			t.Fatal(agent.ShareBase())

@@ -10,13 +10,13 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/wireguild/netaro/internal/awg"
+	"github.com/wireguild/netaro/internal/nscmd"
 	"github.com/wireguild/netaro/internal/router/routemark"
 )
 
 // Open creates a UDP relay for remote in the target network namespace, with the given local
 // address and routing mark.
-func Open(ctx context.Context, t *awg.Target, local, remote string, mark int) (*Relay, error) {
+func Open(ctx context.Context, t nscmd.NetNS, local, remote string, mark int) (*Relay, error) {
 	dialer := new(net.Dialer)
 	if mark != 0 {
 		dialer = routemark.Dialer(mark)

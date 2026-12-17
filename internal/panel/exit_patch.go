@@ -185,8 +185,7 @@ func patchExitField(st, exit data.Object, id, k string, v any) error {
 
 	if k == keyRateDown || k == keyRateUp {
 		rate, valid := limitNumber(v)
-		if !valid || rate < 0 || math.IsNaN(rate) || math.IsInf(rate, 0) ||
-			rate != 0 && (rate < shaping.MinMegabits || rate > shaping.MaxMegabits) {
+		if !valid || !shaping.ValidRate(rate) {
 			return invalidRate(k)
 		}
 	}

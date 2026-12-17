@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/dockerapi"
 )
 
@@ -28,24 +27,30 @@ type Policy struct {
 	Allow                bool
 }
 
-// Snapshot returns the Docker access policy for target, using cached Docker discovery data
-// when available.
-func (d *Policy) Snapshot(ctx context.Context, target *awg.Target, allow bool) (Policy, error) {
-	if target.Kind == awg.TargetHost && target.DockerSocket == "" {
+// Discovery describes the Docker socket used to discover networks.
+// Optional permits a host installation to run without Docker.
+type Discovery struct {
+	Socket   string
+	Optional bool
+}
+
+// Snapshot returns the Docker access policy using cached discovery data when available.
+func (d *Policy) Snapshot(ctx context.Context, source Discovery, allow bool) (Policy, error) {
+	if source.Optional && source.Socket == "" {
 		return Policy{}, nil
 	}
 
-	if d.socket != target.DockerSocket || !time.Now().Before(d.refresh) {
+	if d.socket != source.Socket || !time.Now().Before(d.refresh) {
 		job, cancel := context.WithTimeout(ctx, 2*time.Second)
-		next, err := readDockerPolicy(job, target.DockerSocket)
+		next, err := readDockerPolicy(job, source.Socket)
 
 		cancel()
 
 		switch {
-		case err == nil || errors.Is(err, os.ErrNotExist) && target.Kind == awg.TargetHost:
+		case err == nil || errors.Is(err, os.ErrNotExist) && source.Optional:
 			*d = next
-			d.socket, d.refresh = target.DockerSocket, time.Now().Add(5*time.Second)
-		case d.refresh.IsZero() || d.socket != target.DockerSocket:
+			d.socket, d.refresh = source.Socket, time.Now().Add(5*time.Second)
+		case d.refresh.IsZero() || d.socket != source.Socket:
 			return Policy{}, fmt.Errorf("read Docker networks for VPN isolation: %w", err)
 		default:
 			d.refresh = time.Now().Add(5 * time.Second)

@@ -29,7 +29,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
 import { Templates } from "./protection-templates"
-import { AccessPanel } from "./access-panel"
+
 import { labels } from "./security-kinds"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
@@ -63,7 +63,7 @@ import {
   rows,
   request,
   nodeBasePath,
-  sessionBase,
+  clusterMode,
   str,
   type RecordData,
 } from "./api"
@@ -128,12 +128,6 @@ function rule(Port: number, Source = "", Deny = false): Rule {
 export function Protection({ tools }: { tools: PageTools }) {
   const [reload, setReload] = useState(0)
   const resource = useResource(path, tools.base, reload, 5000)
-  const status = useResource(
-    "system/security/status",
-    sessionBase,
-    reload,
-    30000
-  )
   return (
     <Resource source={resource} retry={() => setReload((x) => x + 1)}>
       {(data) => (
@@ -141,7 +135,6 @@ export function Protection({ tools }: { tools: PageTools }) {
           key={str(data.revision) + str(data.token) + reload}
           tools={tools}
           data={data}
-          status={status.error ? undefined : status.data}
           reload={() => setReload((x) => x + 1)}
         />
       )}
@@ -163,17 +156,39 @@ function RuleValue({
   )
 }
 
+type TemplateActions = {
+  section: string
+  goSection: (section: string) => void
+  save: (policy: Policy) => Promise<void>
+  cancel: () => void
+  saving: boolean
+}
+
+export function TemplatePolicyEditor({
+  tools,
+  policy,
+  actions,
+}: {
+  tools: PageTools
+  policy: Policy
+  actions: TemplateActions
+}) {
+  const [now] = useState(() => Math.floor(Date.now() / 1000))
+  return <Editor tools={tools} data={{ policy, now }} template={actions} />
+}
+
 function Editor({
   tools,
   data,
-  status,
   reload,
+  template,
 }: {
   tools: PageTools
   data: RecordData
-  status?: RecordData
-  reload: () => void
-}) {
+} & (
+  | { reload: () => void; template?: never }
+  | { template: TemplateActions; reload?: never }
+)) {
   const mobile = useIsMobile()
   const trial = !!data.trial
   const [p, set] = useState(() =>
@@ -307,10 +322,6 @@ function Editor({
           (!r.Until || r.Until > now)
       )
   )
-  const activity = object(status?.activity)
-  const loginWindow = num(activity.window)
-  const loginFailures = num(activity.failures)
-  const loginLocks = num(activity.locked)
   const ssh = object(data.ssh)
   const missingTrusted =
     rules.some((r) => r.Source === "trusted") && !trusted.trim()
@@ -319,6 +330,7 @@ function Editor({
       Rules: rules.map((r, i) => (i === index ? { ...r, ...patch } : r)),
     })
   async function send(Action: string, IP = "") {
+    if (template) return
     working(true)
     let success = false
     try {
@@ -460,146 +472,111 @@ function Editor({
   const backupMissing = Number(data.backupLast || 0) < now - 604800
   return (
     <div className="grid min-w-0 gap-4">
-      <Card className="min-w-0">
-        <CardHeader>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 items-start gap-2">
-              <Shield
-                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <div className="grid min-w-0 gap-0.5">
-                <CardTitle>
-                  <h2>{tr("Защита сервера")}</h2>
-                </CardTitle>
-                <CardDescription className="wrap-anywhere">
-                  {tools.gatewayName}
-                </CardDescription>
+      {!template && (
+        <Card className="min-w-0">
+          <CardHeader>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2">
+                <Shield
+                  className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <div className="grid min-w-0 gap-0.5">
+                  <CardTitle>
+                    <h2>{tr("Защита сервера")}</h2>
+                  </CardTitle>
+                  <CardDescription className="wrap-anywhere">
+                    {tools.gatewayName}
+                  </CardDescription>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge tone={current.Enabled ? "good" : "neutral"}>
+                  {current.Enabled
+                    ? tr("Защита включена")
+                    : tr("Защита выключена")}
+                </StatusBadge>
+                <Button
+                  variant="outline"
+                  onClick={() => tools.go("server", "security-log")}
+                >
+                  <ListChecks data-icon="inline-start" />
+                  {tr("Журнал безопасности")}
+                </Button>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge tone={current.Enabled ? "good" : "neutral"}>
-                {current.Enabled
-                  ? tr("Защита включена")
-                  : tr("Защита выключена")}
-              </StatusBadge>
-              <Button
-                variant="outline"
-                onClick={() => tools.go("server", "security-log")}
-              >
-                <ListChecks data-icon="inline-start" />
-                {tr("Журнал безопасности")}
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="grid gap-3">
-          <dl className="grid min-w-0 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-3">
-            <div className="grid content-start gap-1 bg-card p-3">
-              <dt className="text-muted-foreground">AmneziaWG</dt>
-              <dd className="font-medium tabular-nums">
-                {vpnPort !== undefined ? `${vpnPort}/UDP` : "—"}
-              </dd>
-              {vpnPort !== undefined && (
-                <dd className="text-muted-foreground">
-                  {p.Enabled && p.DenyVPN?.length
-                    ? tr("С ограничениями по IP")
-                    : tr("Разрешён автоматически")}
+          </CardHeader>
+          <CardContent className="grid gap-3">
+            <dl className="grid min-w-0 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-2">
+              <div className="grid content-start gap-1 bg-card p-3">
+                <dt className="text-muted-foreground">AmneziaWG</dt>
+                <dd className="font-medium tabular-nums">
+                  {vpnPort !== undefined ? `${vpnPort}/UDP` : "—"}
                 </dd>
-              )}
-            </div>
-            <div className="grid content-start gap-1 bg-card p-3">
-              <dt className="text-muted-foreground">{tr("Блокировки SSH")}</dt>
-              <dd className="font-medium tabular-nums">{bans.length}</dd>
-              {data.demo !== true && (
-                <dd className="wrap-anywhere text-muted-foreground">
-                  {ssh.port
-                    ? tr(
-                        "SSH · порт {0} · пароль {1} · ключи {2} · root {3}",
-                        ssh.port,
-                        ssh.passwordauthentication,
-                        ssh.pubkeyauthentication,
-                        ssh.permitrootlogin
-                      )
-                    : tr("Настройки SSH недоступны")}
-                </dd>
-              )}
-            </div>
-            <div className="grid content-start gap-2 bg-card p-3">
-              <dt className="flex items-center gap-1.5 font-medium">
-                {tr("Вход в панель")}
-                <SettingHint
-                  label={tr("Вход в панель")}
-                  text={tr(
-                    "Считаются ошибки пароля и кода при входе и подтверждении действий в панели. IP-адрес или подсеть временно блокируется при достижении лимита ошибок."
-                  )}
-                />
-              </dt>
-              <dd>
-                <dl className="grid gap-1.5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                    <dt className="text-muted-foreground">
-                      {tr("Коды из приложения (TOTP)")}
-                    </dt>
-                    <dd className="font-medium">
-                      {status?.totp === true
-                        ? tr("Настроены")
-                        : status?.totp === false
-                          ? tr("Не настроены")
-                          : tr("Нет данных")}
-                    </dd>
-                  </div>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                    <dt className="text-muted-foreground">
-                      {loginWindow === undefined
-                        ? tr("Ошибки пароля и кода")
-                        : tr("Ошибки пароля и кода за {0} мин.", loginWindow)}
-                    </dt>
-                    <dd className="font-medium tabular-nums">
-                      {loginFailures ?? tr("Нет данных")}
-                    </dd>
-                  </div>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                    <dt className="text-muted-foreground">
-                      {tr("Заблокированные IP и подсети")}
-                    </dt>
-                    <dd className="font-medium tabular-nums">
-                      {loginLocks ?? tr("Нет данных")}
-                    </dd>
-                  </div>
-                </dl>
-              </dd>
-            </div>
-          </dl>
-          {(data.demo === true || data.update === true || backupMissing) && (
-            <div className="flex flex-wrap items-center gap-2">
-              {data.demo === true && (
-                <StatusBadge tone="info">
-                  {tr("Демо без изменения сети")}
-                </StatusBadge>
-              )}
-              {data.update === true && (
-                <StatusBadge tone="info">
-                  {tr("Доступно обновление Netaro")}
-                </StatusBadge>
-              )}
-              {backupMissing && (
-                <StatusBadge tone="warn">
-                  {tr("Нет свежей копии Telegram")}
-                </StatusBadge>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                {vpnPort !== undefined && (
+                  <dd className="text-muted-foreground">
+                    {p.Enabled && p.DenyVPN?.length
+                      ? tr("С ограничениями по IP")
+                      : tr("Разрешён автоматически")}
+                  </dd>
+                )}
+              </div>
+              <div className="grid content-start gap-1 bg-card p-3">
+                <dt className="text-muted-foreground">
+                  {tr("Блокировки SSH")}
+                </dt>
+                <dd className="font-medium tabular-nums">{bans.length}</dd>
+                {data.demo !== true && (
+                  <dd className="wrap-anywhere text-muted-foreground">
+                    {ssh.port
+                      ? tr(
+                          "SSH · порт {0} · пароль {1} · ключи {2} · root {3}",
+                          ssh.port,
+                          ssh.passwordauthentication,
+                          ssh.pubkeyauthentication,
+                          ssh.permitrootlogin
+                        )
+                      : tr("Настройки SSH недоступны")}
+                  </dd>
+                )}
+              </div>
+            </dl>
+            {(data.demo === true || data.update === true || backupMissing) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {data.demo === true && (
+                  <StatusBadge tone="info">
+                    {tr("Демо без изменения сети")}
+                  </StatusBadge>
+                )}
+                {data.update === true && (
+                  <StatusBadge tone="info">
+                    {tr("Доступно обновление Netaro")}
+                  </StatusBadge>
+                )}
+                {backupMissing && (
+                  <StatusBadge tone="warn">
+                    {tr("Нет свежей копии Telegram")}
+                  </StatusBadge>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
       {p.VPNOnly && (
         <Alert variant="destructive">
           <TriangleAlert />
           <AlertDescription>
-            {tr(
-              "Нужен активный администратор VPN. Откройте новое подключение к SSH или панели через туннель. Общий порт master также будет закрыт для внешних шлюзов."
-            )}{" "}
-            {!hasAdmin && tr("Назначьте права SSH и панели одному клиенту.")}
+            {clusterMode
+              ? tr(
+                  "Нужен активный администратор VPN. Откройте новое подключение к SSH или панели через туннель. Общий порт master также будет закрыт для внешних шлюзов."
+                )
+              : tr(
+                  "Для доступа через VPN нужен администратор VPN. Проверьте новое подключение к SSH или панели через туннель."
+                )}{" "}
+            {!template &&
+              !hasAdmin &&
+              tr("Назначьте права SSH и панели одному клиенту.")}
           </AlertDescription>
         </Alert>
       )}
@@ -629,9 +606,13 @@ function Editor({
                     tr(
                       "Откройте новое подключение к SSH или панели через VPN."
                     )}{" "}
-                  {tr(
-                    "Проверьте SSH и связь шлюзов. На каждом шлюзе отметьте «Доступ проверен» и нажмите «Подтвердить» до конца отсчёта."
-                  )}
+                  {clusterMode
+                    ? tr(
+                        "Проверьте SSH и связь шлюзов. На каждом шлюзе отметьте «Доступ проверен» и нажмите «Подтвердить» до конца отсчёта."
+                      )
+                    : tr(
+                        "Проверьте SSH и панель. Отметьте «Доступ проверен» и подтвердите изменения до конца отсчёта."
+                      )}
                 </p>
               )}
             </AlertDescription>
@@ -662,8 +643,16 @@ function Editor({
           </div>
         </div>
       )}
-      <FieldSet disabled={busy || trial} className="grid min-w-0 gap-4">
-        <Card className="min-w-0">
+      <FieldSet
+        disabled={busy || trial || template?.saving}
+        hidden={template?.section === "gateways"}
+        className="grid min-w-0 gap-4"
+      >
+        <Card
+          className={
+            template && template.section !== "rules" ? "hidden" : "min-w-0"
+          }
+        >
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Network
@@ -673,9 +662,15 @@ function Editor({
               <h2>{tr("Входящие подключения")}</h2>
               <SettingHint
                 label={tr("Входящие подключения")}
-                text={tr(
-                  "Пустой источник означает любой адрес. Для доверенных адресов введите trusted. Проверьте порты SSH, панели и связи с master."
-                )}
+                text={
+                  clusterMode
+                    ? tr(
+                        "Пустой источник означает любой адрес. Для доверенных адресов введите trusted. Проверьте порты SSH, панели и связи с master."
+                      )
+                    : tr(
+                        "Пустой источник означает любой адрес. Для доверенных адресов введите trusted. Проверьте порты SSH и панели."
+                      )
+                }
               />
             </CardTitle>
             <CardDescription>
@@ -737,7 +732,8 @@ function Editor({
                 )}
               </p>
             )}
-            {p.Enabled &&
+            {!template &&
+              p.Enabled &&
               ((p.DenyVPN?.length ?? 0) > 0 ||
                 (p.DenyPanel?.length ?? 0) > 0) && (
                 <div className="grid gap-1 text-sm wrap-anywhere">
@@ -880,16 +876,18 @@ function Editor({
                             change({ AutoBan: event.currentTarget.checked })
                           }
                         />
-                        <Hint text={tr("Журнал блокировок SSH")}>
-                          <Button asChild variant="ghost" size="icon-sm">
-                            <a
-                              href="#/server/security-log-ssh"
-                              aria-label={tr("Журнал блокировок SSH")}
-                            >
-                              <ListChecks aria-hidden="true" />
-                            </a>
-                          </Button>
-                        </Hint>
+                        {!template && (
+                          <Hint text={tr("Журнал блокировок SSH")}>
+                            <Button asChild variant="ghost" size="icon-sm">
+                              <a
+                                href="#/server/security-log-ssh"
+                                aria-label={tr("Журнал блокировок SSH")}
+                              >
+                                <ListChecks aria-hidden="true" />
+                              </a>
+                            </Button>
+                          </Hint>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -1434,7 +1432,11 @@ function Editor({
             )}
           </CardContent>
         </Card>
-        <Card className="min-w-0">
+        <Card
+          className={
+            template && template.section !== "settings" ? "hidden" : "min-w-0"
+          }
+        >
           <CardHeader>
             <CardTitle>
               <h2>{tr("Параметры защиты")}</h2>
@@ -1527,7 +1529,7 @@ function Editor({
             </FieldSet>
           </CardContent>
         </Card>
-        {p.Isolate && (
+        {!template && p.Isolate && (
           <Card className="min-w-0">
             <CardHeader>
               <CardTitle>
@@ -1633,17 +1635,28 @@ function Editor({
             </CardContent>
           </Card>
         )}
-        <Card className="min-w-0">
+        <Card
+          className={
+            template && template.section !== "notify" ? "hidden" : "min-w-0"
+          }
+        >
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <h2>{tr("Уведомления и синхронизация")}</h2>
+              <h2>
+                {!template && clusterMode && tools.routers.length > 1
+                  ? tr("Уведомления и синхронизация")
+                  : tr("Уведомления")}
+              </h2>
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <Accordion type="multiple">
+            <Accordion
+              type="multiple"
+              defaultValue={template ? ["notifications"] : []}
+            >
               <AccordionItem value="notifications">
                 <AccordionTrigger>
-                  {tr("События Telegram на шлюзе")}
+                  {clusterMode ? tr("События Telegram на шлюзе") : "Telegram"}
                 </AccordionTrigger>
                 <AccordionContent>
                   <div className={grid}>
@@ -1667,7 +1680,7 @@ function Editor({
                   </div>
                 </AccordionContent>
               </AccordionItem>
-              {tools.routers.length > 1 && (
+              {!template && tools.routers.length > 1 && (
                 <AccordionItem value="targets">
                   <AccordionTrigger>
                     {tr("Также применить на других шлюзах")}
@@ -1704,7 +1717,7 @@ function Editor({
             </Accordion>
           </CardContent>
         </Card>
-        {!trial && (
+        {!template && !trial && (
           <Card className="min-w-0">
             <CardContent className="flex flex-wrap items-center justify-between gap-3">
               <p className="max-w-prose text-muted-foreground">
@@ -1759,20 +1772,57 @@ function Editor({
           </Card>
         )}
       </FieldSet>
-      <Card className="min-w-0">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <LockKeyhole
-              className="size-4 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <h2>{tr("Доступ и шаблоны")}</h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Accordion type="multiple">
-            <AccessPanel totp={!!status?.totp} />
-            {!trial && (
+      {template && (
+        <div className="sticky bottom-2 z-10 flex flex-wrap items-center justify-end gap-2 rounded-lg border bg-card p-3 shadow-md">
+          {(missingTrusted || ruleErrors.some(Boolean)) && (
+            <Button
+              variant="link"
+              className="me-auto h-auto whitespace-normal text-destructive"
+              onClick={() =>
+                template.goSection(missingTrusted ? "settings" : "rules")
+              }
+            >
+              {missingTrusted
+                ? tr("Укажите хотя бы один доверенный адрес")
+                : ruleErrors.find(Boolean)}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            disabled={template.saving}
+            onClick={template.cancel}
+          >
+            {tr("Отмена")}
+          </Button>
+          <Button
+            disabled={
+              template.saving || ruleErrors.some(Boolean) || missingTrusted
+            }
+            onClick={() =>
+              void template.save({
+                ...p,
+                Rules: savedRules,
+                Trusted: trusted.split(/[,\s]+/).filter(Boolean),
+              })
+            }
+          >
+            {tr("Сохранить шаблон")}
+          </Button>
+        </div>
+      )}
+      {!template && !trial && (
+        <Card className="min-w-0">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <LockKeyhole
+                className="size-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <h2>{tr("Шаблоны защиты")}</h2>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Accordion type="multiple">
               <Templates
                 tools={tools}
                 policy={{
@@ -1787,10 +1837,10 @@ function Editor({
                   choose(bases)
                 }}
               />
-            )}
-          </Accordion>
-        </CardContent>
-      </Card>
+            </Accordion>
+          </CardContent>
+        </Card>
+      )}
     </div>
   )
 }

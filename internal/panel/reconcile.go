@@ -181,7 +181,7 @@ func routingSettings(state data.Object) router.Settings {
 			Balance: data.Bool(balance["on"]), BalanceSkip: data.Strings(balance["skip"]),
 		},
 		Clients: clients, Limits: data.Map(state[keyLimits]),
-		Upstreams: data.Array(state["upstreams"]), Lists: data.Array(state[keyLists]), Network: network,
+		Upstreams: data.Array(state[keyUpstreams]), Lists: data.Array(state[keyLists]), Network: network,
 		ExitCheckInterval:    time.Duration(data.Number(settings[panelstate.ExitCheckIntervalKey])) * time.Second,
 		ExitFailureThreshold: int(data.Number(settings[panelstate.ExitFailureThresholdKey])),
 	}

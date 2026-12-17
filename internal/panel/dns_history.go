@@ -35,7 +35,10 @@ func (p *Panel) dnsHistoryV1(r *http.Request) (dnsHistoryResponse, error) {
 	}
 
 	search := strings.ToLower(strings.TrimSpace(query.Get("q")))
-	if utf8.RuneCountInString(search) > 255 {
+
+	const maxSearchRunes = 255
+
+	if utf8.RuneCountInString(search) > maxSearchRunes {
 		return dnsHistoryResponse{}, invalid("err.bad_value", "q")
 	}
 

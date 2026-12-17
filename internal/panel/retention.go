@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/wireguild/netaro/internal/data"
+	panelstate "github.com/wireguild/netaro/internal/panel/state"
 	"github.com/wireguild/netaro/internal/retention"
 	"github.com/wireguild/netaro/internal/router/dnshistory"
 )
@@ -68,14 +69,14 @@ func trimTraffic(tr, st data.Object, now time.Time) []string {
 	}
 
 	trim := func(rec data.Object, lifetime bool) {
-		for _, field := range []string{"months", "by_out", "by_rule"} {
+		for _, field := range []string{keyTrafficMonths, keyTrafficByExit, keyTrafficByRule} {
 			maps.DeleteFunc(data.Map(rec[field]), func(period string, _ any) bool {
 				return len(period) != len(retention.MonthLayout) || period < first || period > last
 			})
 		}
 
 		if !lifetime {
-			delete(rec, "quota_carry")
+			delete(rec, keyQuotaCarry)
 		}
 
 		if rec[keyTrafficTotal] == nil {
@@ -84,7 +85,7 @@ func trimTraffic(tr, st data.Object, now time.Time) []string {
 
 		var rx, tx float64
 
-		for _, pair := range data.Map(rec["months"]) {
+		for _, pair := range data.Map(rec[keyTrafficMonths]) {
 			a, b := sumPair(pair)
 			rx += a
 			tx += b
@@ -94,7 +95,7 @@ func trimTraffic(tr, st data.Object, now time.Time) []string {
 		if lifetime {
 			// Keep only the scalar debit needed to enforce an active lifetime limit.
 			if debit := oldRX + oldTX - rx - tx; debit > 0 {
-				rec["quota_carry"] = data.Number(rec["quota_carry"]) + debit
+				rec[keyQuotaCarry] = data.Number(rec[keyQuotaCarry]) + debit
 			}
 		}
 
@@ -103,7 +104,7 @@ func trimTraffic(tr, st data.Object, now time.Time) []string {
 
 	for key, raw := range clients {
 		rule := data.Map(data.Map(st[keyLimits])[key])
-		trim(data.Map(raw), rule[keyPeriod] == limitPeriodTotal && data.Number(rule[keyQuota]) > 0)
+		trim(data.Map(raw), rule[keyPeriod] == panelstate.LimitPeriodTotal && data.Number(rule[keyQuota]) > 0)
 	}
 
 	trim(data.Map(tr[keyServer]), false)
@@ -111,8 +112,8 @@ func trimTraffic(tr, st data.Object, now time.Time) []string {
 	for _, raw := range data.Map(tr["outs"]) {
 		out := data.Map(raw)
 		trim(out, false)
-		trim(data.Map(out["ipv4"]), false)
-		trim(data.Map(out["ipv6"]), false)
+		trim(data.Map(out[string(exitTrafficIPv4)]), false)
+		trim(data.Map(out[string(exitTrafficIPv6)]), false)
 	}
 
 	for _, raw := range data.Map(tr[keyRules]) {

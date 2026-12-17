@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"time"
 
@@ -20,6 +21,7 @@ const (
 
 // Network gate and control socket identifiers for the proxy worker.
 const (
+	GatePriority  = math.MaxInt32
 	GateTable     = "awgr_proxy_stage"
 	ClearGate     = "table inet " + GateTable + "\ndelete table inet " + GateTable + "\n"
 	ControlSuffix = ".sock"

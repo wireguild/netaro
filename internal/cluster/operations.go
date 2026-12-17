@@ -13,7 +13,6 @@ import (
 	"github.com/wireguild/netaro/internal/cleanup"
 	"github.com/wireguild/netaro/internal/opstate"
 	"github.com/wireguild/netaro/internal/store"
-	"github.com/wireguild/netaro/internal/web"
 	"github.com/wireguild/netaro/internal/web/httpserver"
 )
 
@@ -21,9 +20,6 @@ const (
 	maxPendingOperations  = 4096
 	dashboardFailureLimit = 25
 )
-
-// OperationKeyTTL sets the retention period for operation idempotency keys.
-const OperationKeyTTL = 24 * time.Hour
 
 var errOperationAlreadyScheduled = errors.New("operation already scheduled")
 
@@ -56,7 +52,7 @@ func archiveCompleted(ctx context.Context, tx *sql.Tx, c *control) error {
 		for _, job := range jobs {
 			if job.Result == nil && job.monitorExpired(time.Now()) {
 				if job.Action.telegramBackup() && !job.Dispatched {
-					job.Result = operationProblem(http.StatusConflict, web.TelegramBackupExpiredCode)
+					job.Result = operationProblem(http.StatusConflict, opstate.TelegramBackupExpiredCode)
 				} else {
 					job.Result = &Result{Code: http.StatusConflict, Body: json.RawMessage(`{"state":"` + opstate.Unknown + `","code":"` + opstate.TrackingLostCode + `"}`)}
 				}
@@ -165,7 +161,7 @@ func archivedRequest(ctx context.Context, db store.Queryer, node string, action 
 	)
 	if action.KeyScope != "" {
 		entry, err = readArchivedOperation(store.ArchiveByScope(ctx, db, node, action.archiveKey()))
-		if err == nil && !now.Before(entry.Operation.Submitted.Add(OperationKeyTTL)) {
+		if err == nil && !now.Before(entry.Operation.Submitted.Add(opstate.KeyTTL)) {
 			return archivedOperation{}, sql.ErrNoRows
 		}
 

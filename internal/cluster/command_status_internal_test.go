@@ -449,3 +449,45 @@ func commandMasterFixture(t *testing.T) (*Master, *sql.DB) {
 	}
 	return m, db
 }
+
+func TestPanelRenewalWithoutGateways(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close(db)
+	if _, err := InitMaster(ctx, db, "fixture master password"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := OpenMaster(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := Action{Method: http.MethodPost, Path: "v1/" + web.TLSRenewalResource, RequestKey: "panel-renewal"}
+	run := func(context.Context, Action) *Result {
+		return &Result{Code: http.StatusOK, Body: json.RawMessage(`{"ok":true}`)}
+	}
+	job, err := m.schedule(ctx, panelJournal, action, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	m.writeCommandReceipt(w, panelJournal, job)
+	if got := w.Header().Get("Location"); got != m.panelBase+"/api/v1/operations/"+job.ID {
+		t.Fatalf("unexpected panel receipt %q", got)
+	}
+	result, err := m.waitResult(ctx, panelJournal, job.ID, 5*time.Second)
+	if err != nil || result == nil || result.Code != http.StatusOK {
+		t.Fatalf("panel result = %+v, %v", result, err)
+	}
+	retry, err := m.schedule(ctx, panelJournal, action, run)
+	if err != nil || retry.ID != job.ID {
+		t.Fatalf("duplicate renewal = %+v, %v", retry, err)
+	}
+	history, err := m.commandList(ctx, panelJournal)
+	items, ok := history[keyItems].([]data.Object)
+	if err != nil || !ok || len(items) != 1 || items[0]["operationId"] != job.ID || items[0]["state"] != "succeeded" {
+		t.Fatalf("journal = %+v, %v", history, err)
+	}
+}

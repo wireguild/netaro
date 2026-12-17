@@ -881,21 +881,32 @@ try {
 
   await section("server", "VPN-сервер");
   await button("Защита сервера");
+  await button(cluster ? "Выбор и сохранение шаблона" : "Локальные шаблоны", "main");
+  await shown("#template-name");
+  if (cluster) {
+    await button("Управление шаблонами");
+    await heading("Настройки кластера");
+    await button("Проверить все шлюзы");
+    await textIn("main", "Нет свежей копии Telegram");
+  } else {
+    await section("settings", "Настройки");
+  }
+  await button("Безопасность", "main");
   await textIn("main", "Правила входа в панель и API");
-  await button("Шаблоны и состояние шлюзов", "main");
-  await button("Проверить все шлюзы");
-  await textIn("main", "Нет свежей копии Telegram");
-  await button("Правила входа в панель и API", "main");
   await button("Сохранить правила входа");
   await shown("#netaro-approval-password");
   await fill("#netaro-approval-password", password);
   await button("Подтвердить", '[role="dialog"]:has(#netaro-approval-password)');
   await textIn("body", "Готово");
   apiSeen("system/security/reconfirm");
-  await button("Журнал безопасности");
+  if (!cluster) await section("server", "VPN-сервер");
+  await button("Журнал безопасности", "main");
   await textIn("main", "Журнал безопасности");
   await textIn("main", "Изменены правила входа");
-  // The merged journal can show a master event before the gateway responds.
+  if (cluster) {
+    await section("server", "VPN-сервер");
+    await button("Журнал безопасности", "main");
+  }
   const journals = ["server/protection/events"];
   if (cluster) journals.push("system/security/events");
   for (const path of journals) {
@@ -931,7 +942,7 @@ try {
   await shown('[role="dialog"] input[name="Jc"]');
   await button("Отмена", '[role="dialog"]');
 
-  await section("settings", "Настройки");
+  await section("settings", cluster ? "Настройки шлюза" : "Настройки");
   await checkTabLabels();
   await button("Изменить");
   await shown('[role="dialog"] input[name="panel_name"]');
@@ -949,8 +960,11 @@ try {
   await button("Диагностика");
   await shown('[role="dialog"] [data-slot="accordion-trigger"]');
   await button("Закрыть", '[role="dialog"]');
-  await button("HTTPS");
   if (cluster) {
+    await section("cluster", "Настройки кластера");
+    await button("API и интеграции");
+    await textIn("main", "GET /api/v1/monitoring/nodes");
+    await button("Основное");
     const field = '[role="dialog"] input[name="url"]';
     await button("Изменить адрес");
     const previous = await evaluate(selector => document.querySelector(selector).value, field);
@@ -968,6 +982,7 @@ try {
     await button("Сохранить", '[role="dialog"]');
     await wait(value => !document.querySelector("main").textContent.includes(value) && !document.querySelector('[role="dialog"]'), custom);
   }
+  await button("HTTPS");
   if (!cluster) {
     await button("Сертификат HTTPS");
     await fill('[role="dialog"] input[name="domain"]', prefix.toLowerCase().replace(/ /g, "-") + ".invalid");
@@ -979,7 +994,7 @@ try {
   if (tls.acme_enabled === false) {
     await textIn("main", tls.source === "custom"
       ? "Для выпуска выберите Let’s Encrypt в настройках сертификата."
-      : "Автоматический выпуск выключен на этом шлюзе.");
+      : "Автоматический выпуск сертификата выключен.");
     assert.equal(await evaluate(() => [...document.querySelectorAll("main button")]
       .some(b => b.textContent.trim() === "Настроить HTTP-проверку")), false);
     // Demo mode disables issuance. Still exercise the read-only status endpoint.
@@ -989,6 +1004,7 @@ try {
     await textIn('[role="dialog"]', "Веб-сервер");
     await button("Закрыть", '[role="dialog"]');
   }
+  if (cluster) await section("settings", "Настройки шлюза");
   await button("Резервные копии");
   await button("Скачать копию");
   await shown('[role="dialog"] input[name="password"]');
@@ -1037,7 +1053,7 @@ try {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: true });
     await wait(() => !document.querySelector('[data-slot="sidebar"][data-state="expanded"]'));
     const mobileSidebar = '[data-slot="sidebar"][data-mobile="true"]';
-    for (const [page, title] of [["clients", "Клиенты"], ["routing", "Маршрутизация"], ["traffic", "Трафик"], ["settings", "Настройки"]]) {
+    for (const [page, title] of [["clients", "Клиенты"], ["routing", "Маршрутизация"], ["traffic", "Трафик"], ["settings", cluster ? "Настройки шлюза" : "Настройки"]]) {
       await click('header button[aria-label="Переключить боковую панель"]');
       await click(mobileSidebar + ` nav a[href="#/${page}"]`);
       await heading(title);
@@ -1142,7 +1158,7 @@ try {
     await heading(title);
     await wait(code => document.documentElement.lang === code && document.querySelector('main [role="combobox"]')?.value === code, language);
     if (language === "en") {
-      await section("settings", "Settings");
+      await section("settings", cluster ? "Gateway settings" : "Settings");
       await checkTabLabels();
       await click('[aria-label="Administrator menu"]');
       await accountItem("Settings");

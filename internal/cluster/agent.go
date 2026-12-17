@@ -832,7 +832,7 @@ func (a *Agent) refreshNode(ctx context.Context, execute Execute, node *nodeStat
 
 func (a *Agent) receiveSnapshot(ctx context.Context, node *nodeState, reply response, backup replicaRevision) error {
 	if reply.Snapshot != nil {
-		if reply.Snapshot.Cluster != node.Cluster || reply.Snapshot.Epoch != reply.Epoch || len(reply.Snapshot.Ciphertext) < 28 {
+		if reply.Snapshot.Cluster != node.Cluster || reply.Snapshot.Epoch != reply.Epoch || len(reply.Snapshot.Ciphertext) < replicaOverheadBytes {
 			return errors.New("invalid recovery copy")
 		}
 
@@ -903,7 +903,7 @@ func (a *Agent) handleOperation(ctx context.Context, execute Execute, node nodeS
 		return false, err
 	}
 
-	result := execute(context.WithValue(ctx, operationDeadlineKey{}, op.Deadline), op.Action)
+	result := execute(opstate.WithStartDeadline(ctx, op.Deadline), op.Action)
 	if op.hasStatus() && result.Code == http.StatusAccepted {
 		node.PanelOperation = panelReceiptID(result)
 		if node.PanelOperation == "" {
@@ -1044,7 +1044,7 @@ func parseConfigurationSnapshot(raw json.RawMessage) (configurationSnapshot, boo
 }
 
 func captureConfiguration(ctx context.Context, node *nodeState, execute Execute) {
-	backup := execute(ctx, Action{Method: http.MethodGet, Path: "v1/" + web.BackupResource})
+	backup := execute(ctx, Action{Method: http.MethodGet, Path: web.NodeAPIPrefix + web.BackupResource})
 
 	if backup.Code != http.StatusOK {
 		return

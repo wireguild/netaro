@@ -39,11 +39,11 @@ func (g *proxyPortGate) add(ctx context.Context, rule string) error {
 
 	rules := ClearGate + fmt.Sprintf(`table inet %s {
  chain pending_ports {
-  type filter hook input priority 2147483647; policy accept;
+  type filter hook input priority %d; policy accept;
   %s
  }
 }
-`, GateTable, strings.Join(g.rules, "\n  "))
+`, GateTable, GatePriority, strings.Join(g.rules, "\n  "))
 	if _, err := nscmd.Run(ctx, rules, "nft", "-f", "-"); err != nil {
 		return fmt.Errorf("isolate prepared proxy sockets: %w", err)
 	}

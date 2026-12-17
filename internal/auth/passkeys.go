@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -29,13 +30,15 @@ import (
 
 // Passkey policies for administrator login.
 const (
-	PasskeysOff      = "off"
-	PasskeysOptional = "optional"
-	PasskeysRequired = "required"
-	passkeyFile      = "passkeys.json"
-	PasskeysDocument = documentPrefix + passkeyFile
-	passkeyTTL       = 2 * time.Minute
-	maxPasskeys      = 16
+	PasskeysOff         = "off"
+	PasskeysOptional    = "optional"
+	PasskeysRequired    = "required"
+	passkeyFile         = "passkeys.json"
+	PasskeysDocument    = documentPrefix + passkeyFile
+	passkeyTTL          = 2 * time.Minute
+	maxPasskeys         = 16
+	maxPasskeyNameRunes = 80
+	passkeyUserIDBytes  = 32
 )
 
 // Errors returned by passkey registration and authentication.
@@ -74,6 +77,12 @@ type passkeyEntry struct {
 	Added      time.Time           `json:"added"`
 	Used       *time.Time          `json:"used,omitempty"`
 }
+
+const (
+	passkeyPurposeRegister = "register"
+	passkeyPurposeLogin    = "login"
+	passkeyPurposeConfirm  = "confirm"
+)
 
 type passkeyExchange struct {
 	Purpose, Scope, Origin, Generation string
@@ -175,7 +184,7 @@ func (a *Service) BeginRegistration(ctx context.Context, origin, session, name s
 	}
 
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 80 || len(state.Keys) >= maxPasskeys {
+	if name == "" || utf8.RuneCountInString(name) > maxPasskeyNameRunes || len(state.Keys) >= maxPasskeys {
 		return PasskeyOptions{}, ErrPasskeyPolicy
 	}
 
@@ -196,7 +205,7 @@ func (a *Service) BeginRegistration(ctx context.Context, origin, session, name s
 			}
 		}
 
-		state.UserID = data.Random(32)
+		state.UserID = data.Random(passkeyUserIDBytes)
 	} else if state.Origin != origin || confirmation != state.Generation {
 		return PasskeyOptions{}, ErrPasskeyRequired
 	}
@@ -213,7 +222,7 @@ func (a *Service) BeginRegistration(ctx context.Context, origin, session, name s
 	}
 
 	return a.issuePasskey(passkeyExchange{
-		Purpose: "register", Scope: sessionDigest(session), Origin: origin,
+		Purpose: passkeyPurposeRegister, Scope: sessionDigest(session), Origin: origin,
 		Generation: state.Generation, UserID: state.UserID, Name: name, Data: *ceremony,
 	}, options)
 }
@@ -228,7 +237,7 @@ func (a *Service) FinishRegistration(ctx context.Context, origin, session, id st
 		return err
 	}
 
-	challenge, err := a.takePasskey(id, "register", sessionDigest(session), origin, state.Generation)
+	challenge, err := a.takePasskey(id, passkeyPurposeRegister, sessionDigest(session), origin, state.Generation)
 	if err != nil {
 		return err
 	}
@@ -290,11 +299,11 @@ func (a *Service) BeginPasskeyAssertion(ctx context.Context, origin, scope strin
 	}
 
 	exchange := passkeyExchange{
-		Purpose: "confirm", Scope: scope, Origin: origin,
+		Purpose: passkeyPurposeConfirm, Scope: scope, Origin: origin,
 		Generation: state.Generation, Data: *ceremony,
 	}
 	if login {
-		exchange.Purpose = "login"
+		exchange.Purpose = passkeyPurposeLogin
 		exchange.Expires = time.Now().Add(passkeyTTL)
 		id, err := a.sealPasskeyLogin(exchange)
 
@@ -309,7 +318,7 @@ func (a *Service) LoginPasskey(ctx context.Context, origin, id string, raw []byt
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if len(request.Key) != 32 {
+	if len(request.Key) != ed25519.PublicKeySize {
 		return "", ErrUnauthorized
 	}
 
@@ -374,7 +383,7 @@ func (a *Service) ConfirmPasskey(ctx context.Context, origin, session, scope, id
 		return "", err
 	}
 
-	challenge, err := a.takePasskey(id, "confirm", scope, origin, old.Generation)
+	challenge, err := a.takePasskey(id, passkeyPurposeConfirm, scope, origin, old.Generation)
 	if err != nil {
 		return "", err
 	}
@@ -491,7 +500,7 @@ func (a *Service) readPasskeys(ctx context.Context, db store.Queryer) (passkeySt
 	}
 
 	if err == nil && (state.Mode != "" && state.Mode != PasskeysOptional && state.Mode != PasskeysRequired ||
-		state.Mode != "" && (len(state.Keys) == 0 || state.Origin == "" || len(state.UserID) != 32 || state.Generation == "") ||
+		state.Mode != "" && (len(state.Keys) == 0 || state.Origin == "" || len(state.UserID) != passkeyUserIDBytes || state.Generation == "") ||
 		state.Mode == "" && len(state.Keys) != 0) {
 		err = ErrPasskeyPolicy
 	}

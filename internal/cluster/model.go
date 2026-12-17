@@ -22,19 +22,20 @@ import (
 )
 
 const (
-	masterDocument    = "cluster/master"
-	recoveryDocument  = "cluster/recovery-key"
-	nodeDocument      = "cluster/node"
-	reportPrefix      = "cluster/report/"
-	observedPrefix    = "cluster/observed/"
-	cachedPrefix      = "cluster/cached/"
-	cachedViewFormat  = cachedPrefix + "%s/%s"
-	maxPayload        = 64 << 20
-	maxSyncReply      = maxPayload * 4
-	shortPollInterval = 2 * time.Second
-	pollMinHold       = 10 * time.Second
-	pollMaxHold       = 15 * time.Second
-	onlineFor         = pollMaxHold + 8*time.Second
+	masterDocument      = "cluster/master"
+	recoveryDocument    = "cluster/recovery-key"
+	nodeDocument        = "cluster/node"
+	reportPrefix        = "cluster/report/"
+	observedPrefix      = "cluster/observed/"
+	cachedPrefix        = "cluster/cached/"
+	cachedViewFormat    = cachedPrefix + "%s/%s"
+	maxPayload          = 64 << 20
+	maxSyncReply        = maxPayload * 4
+	remoteActionTimeout = 15 * time.Second
+	shortPollInterval   = 2 * time.Second
+	pollMinHold         = 10 * time.Second
+	pollMaxHold         = 15 * time.Second
+	onlineFor           = pollMaxHold + 8*time.Second
 )
 
 const maxResultStatusCode = 599
@@ -254,14 +255,14 @@ func (a Action) Endpoint() string {
 	}
 
 	if path := a.Command.PanelPath(); path != "" {
-		return "v1/" + path
+		return web.NodeAPIPrefix + path
 	}
 
 	return ""
 }
 
 func (a Action) publicShareRead() bool {
-	return a.Method == http.MethodGet && strings.HasPrefix(a.Endpoint(), "share/")
+	return a.Method == http.MethodGet && strings.HasPrefix(a.Endpoint(), web.ShareEndpointPrefix)
 }
 
 func (op Operation) monitorExpired(now time.Time) bool {
@@ -277,11 +278,11 @@ func (op Operation) monitorExpired(now time.Time) bool {
 		return now.After(op.Deadline.Add(localResultGrace))
 	}
 
-	if op.Running && op.Action.Endpoint() == "v1/"+web.UpdateResource {
+	if op.Running && op.Action.Endpoint() == web.NodeAPIPrefix+web.UpdateResource {
 		return now.After(op.Deadline.Add(installjob.UpdateTimeout + time.Minute))
 	}
 
-	if op.Running && op.Action.Endpoint() == "v1/"+web.KernelInstallationResource {
+	if op.Running && op.Action.Endpoint() == web.NodeAPIPrefix+web.KernelInstallationResource {
 		return now.After(op.Deadline.Add(installjob.KernelInstallationTimeout + time.Minute))
 	}
 
@@ -297,7 +298,7 @@ func (op Operation) viewRead() bool {
 		return false
 	}
 
-	path, versioned := strings.CutPrefix(op.Action.Endpoint(), "v1/")
+	path, versioned := strings.CutPrefix(op.Action.Endpoint(), web.NodeAPIPrefix)
 	if !versioned {
 		return op.Action.publicShareRead()
 	}
@@ -341,6 +342,8 @@ func readReport(ctx context.Context, db store.Queryer, node string) (Report, err
 
 	return report, err
 }
+
+const tokenDigestLength = 2 * sha256.Size
 
 func tokenDigest(value string) string {
 	sum := sha256.Sum256([]byte(value))

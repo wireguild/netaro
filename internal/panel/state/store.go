@@ -28,12 +28,15 @@ import (
 // DefaultListUpdateHours sets the default interval between routing list refreshes.
 const DefaultListUpdateHours = 24
 
-const (
-	stateFile = "state.json"
-	keyLimits = "limits"
-)
+const stateFile = "state.json"
 
 const limitsPerPage = 128
+
+// Billing periods stored in client quota rules.
+const (
+	LimitPeriodMonth = "month"
+	LimitPeriodTotal = "total"
+)
 
 // Store publishes immutable revisions of panel settings.
 type Store struct {
@@ -44,10 +47,11 @@ type Store struct {
 }
 
 type storedState struct {
-	raw     []byte
-	object  data.Object
-	limits  *limitIndex
-	version int64
+	raw       []byte
+	object    data.Object
+	limits    *limitIndex
+	routeKeys func() []string
+	version   int64
 	// A non-nil overlay marks a snapshot backed by individual SQLite rows.
 	edits data.Object
 }
@@ -139,7 +143,7 @@ func OpenSQLite(db *sql.DB) (*Store, error) {
 func (r Revision) Snapshot() data.Object {
 	result := cloneObject(r.state.object)
 	for key, rule := range r.state.edits {
-		data.Map(result[keyLimits])[key] = cloneValue(rule)
+		data.Map(result[KeyLimits])[key] = cloneValue(rule)
 	}
 
 	return result
@@ -148,9 +152,9 @@ func (r Revision) Snapshot() data.Object {
 // Field returns a detached value at path from the same immutable revision.
 func (r Revision) Field(path ...string) any {
 	var value any = r.state.object
-	if len(path) > 0 && path[0] == keyLimits && len(r.state.edits) != 0 {
+	if len(path) > 0 && path[0] == KeyLimits && len(r.state.edits) != 0 {
 		if len(path) == 1 {
-			all := cloneObject(data.Map(r.state.object[keyLimits]))
+			all := cloneObject(data.Map(r.state.object[KeyLimits]))
 			maps.Copy(all, cloneObject(r.state.edits))
 
 			return all
@@ -171,7 +175,7 @@ func (r Revision) Field(path ...string) any {
 
 // ClientShareToken looks up a single client without copying the share registry.
 func (r Revision) ClientShareToken(key string) string {
-	for token, raw := range data.Map(r.state.object["shares"]) {
+	for token, raw := range data.Map(r.state.object[KeyShares]) {
 		if data.String(data.Map(raw)["pk"]) == key {
 			return token
 		}
@@ -183,9 +187,23 @@ func (r Revision) ClientShareToken(key string) string {
 // ClientRoutes returns detached policies for computing routing references.
 // Clients inheriting the default without rules contribute no references.
 func (r Revision) ClientRoutes() data.Object {
-	routes := data.Object{}
+	keys := r.state.routeKeys()
+	clients := data.Map(r.state.object[KeyClients])
 
-	for key, raw := range data.Map(r.state.object["clients"]) {
+	routes := make(data.Object, len(keys))
+	for _, key := range keys {
+		routes[key] = cloneObject(data.Map(clients[key]))
+	}
+
+	return routes
+}
+
+// Cache only keys from the immutable client tree. Limit-only changes share
+// that tree, while callers still receive detached policies on every read.
+func clientRouteKeys(clients data.Object) []string {
+	var keys []string
+
+	for key, raw := range clients {
 		client := data.Map(raw)
 		out := data.String(client["outbound"])
 
@@ -193,10 +211,10 @@ func (r Revision) ClientRoutes() data.Object {
 			continue
 		}
 
-		routes[key] = cloneObject(client)
+		keys = append(keys, key)
 	}
 
-	return routes
+	return keys
 }
 
 // ClientLimit returns quota and expiration settings for a client.
@@ -213,7 +231,7 @@ func (r Revision) ClientLimits() ClientLimits {
 
 	index.once.Do(func() {
 		if index.value.byKey == nil {
-			index.value = buildLimits(data.Map(r.state.object[keyLimits]), r.state.edits)
+			index.value = buildLimits(data.Map(r.state.object[KeyLimits]), r.state.edits)
 		}
 
 		index.used.Store(true)
@@ -226,7 +244,7 @@ func parseClientLimit(raw any) ClientLimit {
 	v := data.Map(raw)
 
 	return ClientLimit{
-		Expires: limitNumber(v["expires"]), Quota: limitNumber(v["quota"]), Total: v["period"] == "total",
+		Expires: limitNumber(v["expires"]), Quota: limitNumber(v["quota"]), Total: v["period"] == LimitPeriodTotal,
 	}
 }
 
@@ -251,6 +269,9 @@ func limitNumber(value any) float64 {
 
 	return data.Number(value)
 }
+
+// Empty reports whether this revision has no indexed limits.
+func (limits ClientLimits) Empty() bool { return len(limits.pages) == 0 }
 
 // Get returns the zero value for a client without limits.
 func (limits ClientLimits) Get(key string) ClientLimit {
@@ -382,7 +403,7 @@ func (s *storedState) limit(key string) any {
 		return rule
 	}
 
-	return data.Map(s.object[keyLimits])[key]
+	return data.Map(s.object[KeyLimits])[key]
 }
 
 func (next *storedState) canReuseLimits(previous *storedState) bool {
@@ -390,7 +411,7 @@ func (next *storedState) canReuseLimits(previous *storedState) bool {
 }
 
 func (next *storedState) reuseLimits(previous *storedState) {
-	next.limits.value = previous.limits.value.refresh(data.Map(next.object[keyLimits]))
+	next.limits.value = previous.limits.value.refresh(data.Map(next.object[KeyLimits]))
 }
 
 // Snapshot returns a copy of the proposed settings.
@@ -467,10 +488,10 @@ func (s *Store) Update(change func(data.Object) error) error {
 // revisions can keep their immutable limit rows and pending edits untouched.
 func (s *Store) UpdateSettings(change func(data.Object) error) error {
 	return s.update(func(root data.Object) error {
-		settings := data.Map(root["settings"])
+		settings := data.Map(root[KeySettings])
 		if settings == nil {
 			settings = data.Object{}
-			root["settings"] = settings
+			root[KeySettings] = settings
 		}
 
 		return change(settings)
@@ -487,7 +508,7 @@ func (s *Store) update(change func(data.Object) error, settingsOnly bool) error 
 
 	if settingsOnly && previous.edits != nil {
 		root := maps.Clone(previous.object)
-		delete(root, keyLimits)
+		delete(root, KeyLimits)
 		current = cloneObject(root)
 	} else {
 		current = s.Snapshot()
@@ -499,7 +520,7 @@ func (s *Store) update(change func(data.Object) error, settingsOnly bool) error 
 
 	defaults(current)
 
-	if previous.edits != nil && (settingsOnly || previous.sameLimits(data.Map(current[keyLimits]))) {
+	if previous.edits != nil && (settingsOnly || previous.sameLimits(data.Map(current[KeyLimits]))) {
 		return s.updateSettings(previous, current)
 	}
 
@@ -624,7 +645,7 @@ func (s *Store) publish(next *storedState) {
 // lazy index, never a value the callback may still hold.
 func (s *Store) updateSettings(previous *storedState, current data.Object) error {
 	root := maps.Clone(current)
-	delete(root, keyLimits)
+	delete(root, KeyLimits)
 
 	raw, err := json.Marshal(root)
 	if err != nil {
@@ -642,7 +663,7 @@ func (s *Store) updateSettings(previous *storedState, current data.Object) error
 	}
 
 	next.raw = nil
-	next.object[keyLimits] = previous.object[keyLimits]
+	next.object[KeyLimits] = previous.object[KeyLimits]
 	next.edits = previous.edits
 	next.limits = previous.limits
 	s.state.Store(next)
@@ -667,11 +688,11 @@ func (s *Store) limitRevision(previous *storedState, key string, edited data.Obj
 	// defaults writes only the root, settings and routing. Other subtrees
 	// already have JSON types and can be shared by immutable revisions.
 	current := maps.Clone(previous.object)
-	current["settings"] = maps.Clone(data.Map(current["settings"]))
-	current["routing"] = maps.Clone(data.Map(current["routing"]))
-	current[keyLimits] = maps.Clone(data.Map(current[keyLimits]))
+	current[KeySettings] = maps.Clone(data.Map(current[KeySettings]))
+	current[KeyRouting] = maps.Clone(data.Map(current[KeyRouting]))
+	current[KeyLimits] = maps.Clone(data.Map(current[KeyLimits]))
 	defaults(current)
-	data.Map(current[keyLimits])[key] = edited
+	data.Map(current[KeyLimits])[key] = edited
 
 	if err := validateState(current); err != nil {
 		return nil, err
@@ -682,7 +703,7 @@ func (s *Store) limitRevision(previous *storedState, key string, edited data.Obj
 		return nil, err
 	}
 
-	next := &storedState{object: current, raw: raw, limits: &limitIndex{}}
+	next := &storedState{object: current, raw: raw, routeKeys: previous.routeKeys, limits: &limitIndex{}}
 
 	return next, nil
 }
@@ -799,8 +820,10 @@ func validatedState(object data.Object, raw []byte) (*storedState, error) {
 		return nil, err
 	}
 
-	current := &storedState{raw: raw, object: object}
-	if len(data.Map(object[keyLimits])) != 0 {
+	clients := data.Map(object[KeyClients])
+
+	current := &storedState{raw: raw, object: object, routeKeys: sync.OnceValue(func() []string { return clientRouteKeys(clients) })}
+	if len(data.Map(object[KeyLimits])) != 0 {
 		current.limits = &limitIndex{}
 	}
 
@@ -854,8 +877,8 @@ func cloneValue(value any) any {
 // Imported sparse documents need one full write on the first edit.
 func hasDefaults(state data.Object) bool {
 	probe := maps.Clone(state)
-	probe["settings"] = maps.Clone(data.Map(state["settings"]))
-	probe["routing"] = maps.Clone(data.Map(state["routing"]))
+	probe[KeySettings] = maps.Clone(data.Map(state[KeySettings]))
+	probe[KeyRouting] = maps.Clone(data.Map(state[KeyRouting]))
 
 	return !applyDefaults(probe)
 }
@@ -869,21 +892,21 @@ func defaults(state data.Object) data.Object {
 func applyDefaults(state data.Object) bool {
 	changed := false
 
-	for _, key := range []string{"clients", "client_names", "client_enabled_pending", "keys", keyLimits, "shares", "cps", "chost", "settings", "routing"} {
+	for _, key := range objectKeys() {
 		if data.Map(state[key]) == nil {
 			changed = true
 			state[key] = data.Object{}
 		}
 	}
 
-	for _, key := range []string{keyUpstreams, "lists"} {
+	for _, key := range arrayKeys() {
 		if !hasArray(state[key]) {
 			changed = true
 			state[key] = []any{}
 		}
 	}
 
-	routing, settings := data.Map(state["routing"]), data.Map(state["settings"])
+	routing, settings := data.Map(state[KeyRouting]), data.Map(state[KeySettings])
 	if data.String(routing["default"]) == "" {
 		changed = true
 		routing["default"] = policy.OutboundDirect

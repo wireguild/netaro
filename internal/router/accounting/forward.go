@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/nscmd"
 )
 
 // Table names the forwarding counter table. Up and Down identify upload and download
@@ -32,8 +32,8 @@ type ForwardCounters struct {
 }
 
 // Sample reads forwarding counters for the selected address family from the AWG target.
-func Sample(ctx context.Context, t *awg.Target, family string) (Counters, error) {
-	counters, err := readForwardCounters(ctx, t, family)
+func Sample(ctx context.Context, ns nscmd.NetNS, iface, family string) (Counters, error) {
+	counters, err := readForwardCounters(ctx, ns, iface, family)
 	if err == nil {
 		return counters.Bytes, nil
 	}
@@ -43,45 +43,47 @@ func Sample(ctx context.Context, t *awg.Target, family string) (Counters, error)
 		address = "ipv6_addr"
 	}
 
-	marker := counterMarkerPrefix + t.Interface
+	const maxForwardCounters = 65_535
+
+	marker := counterMarkerPrefix + iface
 
 	source := fmt.Sprintf(`table %[1]s %[2]s
 delete table %[1]s %[2]s
 table %[1]s %[2]s {
- set `+Up+` { type %[3]s . ifname; size 65535; flags dynamic; }
- set `+Down+` { type %[3]s . ifname; size 65535; flags dynamic; }
+ set `+Up+` { type %[3]s . ifname; size %[6]d; flags dynamic; }
+ set `+Down+` { type %[3]s . ifname; size %[6]d; flags dynamic; }
  chain c_acct { type filter hook forward priority filter + 10; policy accept;
    iifname %[4]q oifname != %[4]q update @`+Up+` { %[1]s saddr . oifname counter } comment %[5]q
    oifname %[4]q iifname != %[4]q update @`+Down+` { %[1]s daddr . iifname counter }
  }
 }
-`, family, Table, address, t.Interface, marker)
-	if _, err = t.Net(ctx, source, "nft", "-f", "-"); err != nil {
+`, family, Table, address, iface, marker, maxForwardCounters)
+	if _, err = ns.Run(ctx, source, "nft", "-f", "-"); err != nil {
 		return nil, err
 	}
 
-	counters, err = readForwardCounters(ctx, t, family)
+	counters, err = readForwardCounters(ctx, ns, iface, family)
 
 	return counters.Bytes, err
 }
 
 // ReadForward reads the installed IPv4 accounting table unchanged.
-func ReadForward(ctx context.Context, t *awg.Target) (ForwardCounters, error) {
-	return readForwardCounters(ctx, t, "ip")
+func ReadForward(ctx context.Context, ns nscmd.NetNS, iface string) (ForwardCounters, error) {
+	return readForwardCounters(ctx, ns, iface, "ip")
 }
 
 // ReadForward6 reads the installed IPv6 accounting table unchanged.
-func ReadForward6(ctx context.Context, t *awg.Target) (ForwardCounters, error) {
-	return readForwardCounters(ctx, t, "ip6")
+func ReadForward6(ctx context.Context, ns nscmd.NetNS, iface string) (ForwardCounters, error) {
+	return readForwardCounters(ctx, ns, iface, "ip6")
 }
 
-func readForwardCounters(ctx context.Context, t *awg.Target, family string) (ForwardCounters, error) {
-	raw, err := t.Net(ctx, "", "nft", "-j", "list", "table", family, Table)
+func readForwardCounters(ctx context.Context, ns nscmd.NetNS, iface, family string) (ForwardCounters, error) {
+	raw, err := ns.Run(ctx, "", "nft", "-j", "list", "table", family, Table)
 	if err != nil {
 		return ForwardCounters{}, err
 	}
 
-	return decodeForwardCounters(raw, t.Interface)
+	return decodeForwardCounters(raw, iface)
 }
 
 func decodeForwardCounters(raw, iface string) (ForwardCounters, error) {

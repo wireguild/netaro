@@ -61,6 +61,10 @@ func loadMasterCertificate(cert, key string) (tls.Certificate, string, error) {
 }
 
 func (m *Master) runTLS(ctx context.Context, address string, config *tls.Config) error {
+	if err := m.StartProtectionQueue(ctx); err != nil {
+		return err
+	}
+
 	server := httpserver.NewServer(m.Handler())
 	server.Addr = address
 	server.BaseContext = func(net.Listener) context.Context { return ctx }

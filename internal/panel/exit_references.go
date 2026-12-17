@@ -15,7 +15,7 @@ func isUsed(st data.Object, out string) bool {
 
 	replaceFields(st, out, out, func() { seen = true })
 
-	return seen || len(exitReferences(st, data.Rows(st["upstreams"]))[out]) != 0
+	return seen || len(exitReferences(st, data.Rows(st[keyUpstreams]))[out]) != 0
 }
 
 func exitReferences(st data.Object, exits []data.Object) map[string][]string {
@@ -216,7 +216,7 @@ func replaceFields(st data.Object, old, next string, mark func()) {
 
 	visit(st[keyRouting])
 	visit(st[keyClients])
-	visit(st["upstreams"])
+	visit(st[keyUpstreams])
 	visit(st[keySettings])
 }
 
@@ -246,7 +246,7 @@ func deleteExit(st data.Object, items []any, body data.Object, id, replacementRe
 
 	replaceOutbound(st, id, data.Or(replace, policy.OutboundBlock))
 	removeRuleBalanceMember(st, id)
-	st["upstreams"] = slices.DeleteFunc(items, func(raw any) bool { return data.String(data.Map(raw)["id"]) == id })
+	st[keyUpstreams] = slices.DeleteFunc(items, func(raw any) bool { return data.String(data.Map(raw)["id"]) == id })
 
 	return nil
 }

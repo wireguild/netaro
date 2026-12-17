@@ -119,7 +119,7 @@ func (p *Panel) dispatchResourceV1(w http.ResponseWriter, r *http.Request, base,
 			return 0, nil, methodRequired(w, route.Methods)
 		}
 
-		if exit := data.Find(p.store.Snapshot()["upstreams"], route.ID); exit != nil {
+		if exit := data.Find(p.store.Snapshot()[keyUpstreams], route.ID); exit != nil {
 			return http.StatusOK, data.Object{keyConfig: exit[keyConfig]}, nil
 		}
 	case web.RouteIncident:

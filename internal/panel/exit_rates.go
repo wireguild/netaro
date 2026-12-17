@@ -108,11 +108,11 @@ func (s *exitTrafficCapture) exitRates(id string) data.Object {
 
 	ipv4, ipv6 := s.ipv4.rates, s.ipv6.rates
 	if ipv4 != nil {
-		rates["ipv4"] = ipv4[id]
+		rates[string(exitTrafficIPv4)] = ipv4[id]
 	}
 
 	if ipv6 != nil {
-		rates["ipv6"] = ipv6[id]
+		rates[string(exitTrafficIPv6)] = ipv6[id]
 	}
 
 	if ipv4 != nil && ipv6 != nil {
@@ -159,13 +159,13 @@ func (p *Panel) captureExitTraffic(ctx context.Context, n network) *exitTrafficC
 		ipv4, ipv6 = previous.ipv4, previous.ipv6
 	}
 
-	if raw, err := accounting.ReadForward(ctx, n.target); err == nil {
+	if raw, err := accounting.ReadForward(ctx, n.target.NetNS(), n.target.Interface); err == nil {
 		capture.ipv4 = measureExitCounters(ipv4, raw.Bytes, exitOf, time.Now())
 		capture.ipv4.packets = raw.Packets
 	}
 
 	if len(n.plan.IPv6Clients) != 0 {
-		if raw, err := accounting.ReadForward6(ctx, n.target); err == nil {
+		if raw, err := accounting.ReadForward6(ctx, n.target.NetNS(), n.target.Interface); err == nil {
 			capture.ipv6 = measureExitCounters(ipv6, raw.Bytes, exitOf, time.Now())
 			capture.ipv6.packets = raw.Packets
 		}

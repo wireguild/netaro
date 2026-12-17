@@ -14,6 +14,16 @@ Use the panel’s configured path prefix before the API path. At the default roo
 
 Keep session requests on the master when switching gateways. A response with `X-Netaro-Stale: 1` contains cached data. A successful HTTP status alone does not establish that the node is online.
 
+## Panel HTTPS
+
+Use **Cluster settings → HTTPS** on a master or **Gateway settings → HTTPS** on a standalone panel. Both use the following paths under the panel prefix, without a gateway ID.
+
+- `GET` and `PUT /api/v1/system/tls/configuration` read certificate status and update the configuration.
+- `GET`, `PUT` and `DELETE /api/v1/system/tls/web` manage HTTP validation.
+- `POST /api/v1/system/tls/renewals` requests issuance. Follow the returned `Location` to check progress. Use `GET` on the renewal endpoint with the original operation scope and idempotency key to recover a missing receipt.
+
+On a master, `GET /api/v1/operations` lists panel operations. Existing gateway-prefixed requests and their receipts continue to use the gateway journal.
+
 ## Load a view
 
 Request `GET /api/v1/views/{view}` with one of `clients`, `exits`, `routing`, `server`, `system` or `events`. Only the client view accepts `q`, `status`, `sort`, `soon`, `limit` and `cursor`. Send each parameter once. Start a new page sequence when you change the filters or sort order.
@@ -58,5 +68,27 @@ When the cache is full the metrics request also receives HTTP 503. Check the str
 On HTTP 401, check `WWW-Authenticate` to identify the required credentials.
 
 - `Netaro-Session realm="Netaro"` requires a panel session.
-- `Bearer` on `GET /api/v1/monitoring/nodes` requires `Authorization: Bearer <monitoring-token>`.
+- `Bearer` on `GET /api/v1/monitoring/nodes` requires `Authorization: Bearer <monitoring-token>`. Issue or revoke tokens under **Cluster settings → API and integrations**.
 - `Netaro-Telegram realm="Netaro"` requires signed launch data in `X-Telegram-Init-Data` for the Mini App snapshot and stream, both directly and through the master.
+
+## Cluster protection rollout
+
+Send a signed POST to `/api/v1/system/security/templates/rollout` with the template
+`name`, collection `revision` and an ordered `targets` array. Each entry contains
+the assigned gateway's panel `base` and the protection `revision` shown in preview.
+The controller loads the saved policy and retains each gateway's local access,
+profiles and IP restrictions. Only one rollout can run at a time.
+
+GET on the same path returns the current or most recent run. Its zero-based
+`index` identifies the gateway in `gateways`. Closing the browser leaves the
+controller running. Confirm each trial from another session within 120 seconds.
+The controller verifies the committed policy before moving on. POST
+`{"stop":"<run id>"}` to skip remaining gateways. A pending trial expires on the
+gateway. Confirmed changes remain in place. The controller saves the active step in SQLite before
+dispatch and after receiving a trial. Restarting resumes verification against
+the gateway's original deadline. A confirmed step is skipped on recovery.
+If a preview reply is lost, the controller reads the gateway's protection
+state. It verifies the per-step receipt, policy and revision before resuming
+a trial or accepting a change already confirmed from another session.
+A missing receipt (including on older gateways) or conflicting state stops
+the queue. The controller never resends the preview. The last result remains available until a new rollout starts.

@@ -13,6 +13,7 @@ import (
 	"github.com/wireguild/netaro/internal/data"
 	panelbot "github.com/wireguild/netaro/internal/panel/bot"
 	"github.com/wireguild/netaro/internal/telegram"
+	"github.com/wireguild/netaro/internal/web"
 )
 
 // Resolve permissions on every read and action, including each streamed frame.
@@ -68,7 +69,7 @@ func (p *Panel) miniSnapshot(r *http.Request) (data.Object, error) {
 	profiles := []data.Object{}
 
 	for _, link := range append([]string{bot.Links[id]}, bot.OtherLinks[id]...) {
-		key := data.String(rev.Field("shares", link, "pk"))
+		key := data.String(rev.Field(keyShares, link, "pk"))
 		if key == "" {
 			continue
 		}
@@ -80,7 +81,7 @@ func (p *Panel) miniSnapshot(r *http.Request) (data.Object, error) {
 
 		ref := botHash(link)
 
-		profiles = append(profiles, data.Object{"id": ref, keyName: data.Or(data.String(n.names[key]["clientName"]), peer.IP().String()), "ip": peer.IP().String()})
+		profiles = append(profiles, data.Object{"id": ref, keyName: data.Or(data.String(n.names[key][keyTableClientName]), peer.IP().String()), "ip": peer.IP().String()})
 		if selected == ref || selected == "" && token == "" {
 			token = link
 		}
@@ -103,7 +104,7 @@ func rememberProfile(bot *panelbot.Session, id, share string, st data.Object) {
 		}
 
 		links := append([]string{old}, bot.OtherLinks[id]...)
-		links = slices.DeleteFunc(links, func(token string) bool { return token == share || data.Map(st["shares"])[token] == nil })
+		links = slices.DeleteFunc(links, func(token string) bool { return token == share || data.Map(st[keyShares])[token] == nil })
 		bot.OtherLinks[id] = links[:min(len(links), 11)]
 	}
 
@@ -115,7 +116,7 @@ func miniButton(base, label string) data.Object {
 		return nil
 	}
 
-	return data.Object{keyText: label, "web_app": data.Object{keyURL: base + "mini"}}
+	return data.Object{keyText: label, "web_app": data.Object{keyURL: base + web.MiniAppToken}}
 }
 
 func (p *Panel) setMiniMenu(ctx context.Context, token, via, id, base string) {

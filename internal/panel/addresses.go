@@ -78,7 +78,7 @@ func (p *Panel) addressChangePreview(state, settings data.Object, n network) dat
 			}
 		})
 
-		for _, exit := range data.Rows(state["upstreams"]) {
+		for _, exit := range data.Rows(state[keyUpstreams]) {
 			name := data.Or(data.String(exit[keyName]), data.String(exit["id"]))
 			if bind := data.String(exit[keyBind]); bind != "" {
 				if removed(bind) {
@@ -97,7 +97,7 @@ func (p *Panel) addressChangePreview(state, settings data.Object, n network) dat
 		kept := p.hosts(next)
 		for key, raw := range data.Map(state[keyHostOverrides]) {
 			if !slices.Contains(kept, data.String(raw)) {
-				clients = append(clients, data.Or(data.String(n.names[key]["clientName"]), pkLabel(key)))
+				clients = append(clients, data.Or(data.String(n.names[key][keyTableClientName]), pkLabel(key)))
 			}
 		}
 	}
@@ -130,7 +130,7 @@ func (p *Panel) addresses() any {
 		direct = append(direct, data.Object{keyKey: place.key, "label": place.label, keyAddr: placeAddress(st, place)})
 	})
 	settings := data.Map(st[keySettings])
-	upstreams := data.Rows(st["upstreams"])
+	upstreams := data.Rows(st[keyUpstreams])
 
 	exits := make([]data.Object, 0, len(upstreams))
 
@@ -170,7 +170,7 @@ func (p *Panel) changeAddress(direction string, body data.Object) (any, error) {
 			}
 		})
 
-		for _, u := range data.Rows(st["upstreams"]) {
+		for _, u := range data.Rows(st[keyUpstreams]) {
 			here := exitAddress(settings, u) == addr
 			if slices.Contains(exits, data.String(u["id"])) {
 				if !here {
@@ -230,7 +230,7 @@ func walkAddressPlaces(st data.Object, visit func(addressPlace)) {
 
 	add("telegram", "Telegram", keyVia, data.Map(data.Map(st[keySettings])["telegram"]))
 
-	for _, row := range data.Rows(st["upstreams"]) {
+	for _, row := range data.Rows(st[keyUpstreams]) {
 		id, name := data.String(row["id"]), data.String(row[keyName])
 		add("fallback:"+id, name, keyFallback, row)
 		add("quota:"+id, name, keyQuotaAction, row)
@@ -273,7 +273,7 @@ func addressUses(st data.Object) data.Object {
 	})
 
 	settings := data.Map(st[keySettings])
-	for _, exit := range data.Rows(st["upstreams"]) {
+	for _, exit := range data.Rows(st[keyUpstreams]) {
 		row := get(exitAddress(settings, exit))
 		row[keyExits] = append(data.Strings(row[keyExits]), data.String(exit[keyName]))
 	}
@@ -320,7 +320,7 @@ func (p *Panel) changeInboundAddress(body data.Object) (any, error) {
 			}
 
 			if after := data.Or(data.String(overrides[peer.Key]), main); before != after {
-				moved = append(moved, data.Or(data.String(n.names[peer.Key]["clientName"]), pkLabel(peer.Key)))
+				moved = append(moved, data.Or(data.String(n.names[peer.Key][keyTableClientName]), pkLabel(peer.Key)))
 			}
 		}
 

@@ -102,7 +102,7 @@ func probeStagedSource(ctx context.Context, target *awg.Target, route SourceRout
 	var observation sourceprobe.Observation
 
 	err := withStagedSourcePath(ctx, target, route, "tcp dport 443", func(int) error {
-		observation = sourceprobe.Check(ctx, target, route.IP, route.Number, true)
+		observation = sourceprobe.Check(ctx, target.NetNS(), route.IP, route.Number, true)
 		return observation.Err
 	})
 	if err != nil {

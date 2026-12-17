@@ -12,14 +12,14 @@ import (
 func (s *storedState) withLimit(key string, edited data.Object) *storedState {
 	const maxEdits = 64
 
-	next := &storedState{object: s.object, limits: &limitIndex{}, edits: maps.Clone(s.edits)}
+	next := &storedState{object: s.object, routeKeys: s.routeKeys, limits: &limitIndex{}, edits: maps.Clone(s.edits)}
 	next.edits[key] = edited
 
 	if len(next.edits) >= maxEdits {
-		limits := maps.Clone(data.Map(s.object[keyLimits]))
+		limits := maps.Clone(data.Map(s.object[KeyLimits]))
 		maps.Copy(limits, next.edits)
 		next.object = maps.Clone(s.object)
-		next.object[keyLimits] = limits
+		next.object[KeyLimits] = limits
 		next.edits = data.Object{}
 	}
 
@@ -29,7 +29,7 @@ func (s *storedState) withLimit(key string, edited data.Object) *storedState {
 // Compare the entire JSON tree, including extension fields and overlay-only
 // keys. ClientLimit is a projection and cannot establish equality here.
 func (s *storedState) sameLimits(candidate data.Object) bool {
-	base := data.Map(s.object[keyLimits])
+	base := data.Map(s.object[KeyLimits])
 	count := len(base)
 
 	for key := range s.edits {

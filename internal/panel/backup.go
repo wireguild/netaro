@@ -19,8 +19,10 @@ func (p *Panel) backup(ctx context.Context, method, name string, b data.Object) 
 	case name == keyBackup && method == http.MethodGet:
 		return p.makeBackup(ctx)
 	case name == "backup/encrypted" && method == http.MethodPost:
+		const minBackupPasswordRunes, maxBackupPasswordRunes = 8, 128
+
 		pw := data.String(b["password"])
-		if n := len([]rune(pw)); n < 8 || n > 128 || strings.ContainsRune(pw, 0) {
+		if n := len([]rune(pw)); n < minBackupPasswordRunes || n > maxBackupPasswordRunes || strings.ContainsRune(pw, 0) {
 			return invalidResult("err.backup_pw", "password")
 		}
 

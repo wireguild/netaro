@@ -1,7 +1,14 @@
+import { AccessPanel } from "./access-panel"
+import { Templates } from "./protection-templates"
+import {
+  clusterSections,
+  gatewaySections,
+  settingsTitle,
+} from "./settings-sections"
 import { memoryUsage, usagePercent } from "./resource-usage"
 import { EnginePanel } from "./engine-panel"
 import { SecurityJournal } from "./security-journal"
-import { Protection } from "./protection"
+import { Protection, TemplatePolicyEditor } from "./protection"
 import { ListSourcesSettings } from "./list-sources-settings"
 import { routingSections } from "./routing-sections"
 import { reorderRuleIds } from "./routing-order"
@@ -70,6 +77,7 @@ import {
 } from "@/components/ui/item"
 import { Badge } from "@/components/ui/badge"
 import {
+  clusterMode,
   bytes,
   message,
   dateTime,
@@ -134,6 +142,8 @@ import {
 } from "./network-pages"
 import {
   Blank,
+  EditorDialog,
+  type DialogSpec,
   DataTable,
   Details,
   FactGrid,
@@ -148,12 +158,14 @@ import {
 } from "./ui"
 
 function SectionCard({
+  stickyActions,
   icon: Icon,
   title,
   description,
   children,
   action,
 }: {
+  stickyActions?: boolean
   icon: typeof Settings2
   title: string
   description?: string
@@ -161,7 +173,11 @@ function SectionCard({
   action?: ReactNode
 }) {
   return (
-    <Card className="min-w-0 gap-4">
+    <Card
+      className={
+        stickyActions ? "min-w-0 gap-4 overflow-clip" : "min-w-0 gap-4"
+      }
+    >
       <CardHeader className="flex flex-wrap items-center justify-between gap-3">
         <div className="grid min-w-0 flex-1 basis-44 gap-1">
           <CardTitle className="flex min-w-0 items-center gap-2 text-base font-semibold">
@@ -332,6 +348,16 @@ const routingActions =
 
 export function RoutingPage(tools: PageTools) {
   const [filters, setFilters] = useState<Record<string, string>>({})
+  const [draft, setDraft] = useState<{
+    spec: DialogSpec
+    key: number
+    id?: string
+  }>()
+  const inlineTools = (id?: string) => ({
+    ...tools,
+    show: (spec: DialogSpec) =>
+      setDraft((prev) => ({ spec, id, key: (prev?.key ?? 0) + 1 })),
+  })
   const [pendingRule, setPendingRule] = useState<string>()
   const routingWrite = useRef(false)
   const [rulePreview, setRulePreview] = useState<{
@@ -400,12 +426,7 @@ export function RoutingPage(tools: PageTools) {
       configureExit(tools, undefined, flow)(),
   }
   return (
-    <PageSections
-      tools={tools}
-      page="routing"
-      label={tr("Маршрутизация")}
-      sections={routingSections}
-    >
+    <RoutingSections tools={tools}>
       {(tab) =>
         tab === "trace" ? (
           <RouteTrace tools={tools} />
@@ -431,6 +452,10 @@ export function RoutingPage(tools: PageTools) {
           <Resource source={list} retry={tools.refresh}>
             {(data) => (
               <DataTable
+                results={{
+                  total: rows(data.items).length,
+                  filtered: !!query.trim(),
+                }}
                 entries={rows(data.items).filter((row) =>
                   matches(row.name, row.id)
                 )}
@@ -653,6 +678,10 @@ export function RoutingPage(tools: PageTools) {
                   <DataTable
                     toolbar={searchBox(tr("Клиент или VPN-адрес"))}
                     pageKey={query}
+                    results={{
+                      total: rows(data.clients).length,
+                      filtered: !!search,
+                    }}
                     entries={rows(data.clients)
                       .filter((row) => matches(row.name, row.ip))
                       .map((row) => ({
@@ -903,7 +932,8 @@ export function RoutingPage(tools: PageTools) {
               const totals = object(object(data.rule_traffic).rules)[
                 defaultRule.id
               ]
-              const ruleChangesLocked = Boolean(pendingRule) || view.pending
+              const ruleChangesLocked =
+                Boolean(draft) || Boolean(pendingRule) || view.pending
               async function withRoutingWrite(
                 id: string,
                 operation: () => Promise<void>
@@ -1165,6 +1195,7 @@ export function RoutingPage(tools: PageTools) {
                     </div>
                   </SectionCard>
                   <DataTable
+                    results={{ total: numbered.length, filtered: !!search }}
                     entries={
                       !search
                         ? numbered
@@ -1176,6 +1207,19 @@ export function RoutingPage(tools: PageTools) {
                               outbound(row)
                             )
                           )
+                    }
+                    inlineEditor={
+                      draft && {
+                        id: draft.id,
+                        content: (
+                          <EditorDialog
+                            inline
+                            key={draft.key}
+                            spec={draft.spec}
+                            close={() => setDraft(undefined)}
+                          />
+                        ),
+                      }
                     }
                     endRow={defaultRule}
                     rowClassName={(row) =>
@@ -1199,7 +1243,7 @@ export function RoutingPage(tools: PageTools) {
                         <div className={routingActions}>
                           <Button
                             disabled={ruleChangesLocked}
-                            onClick={ruleEditor(tools, ruleResources)}
+                            onClick={ruleEditor(inlineTools(), ruleResources)}
                           >
                             <Plus data-icon="inline-start" />{" "}
                             {tr("Добавить правило")}
@@ -1280,7 +1324,7 @@ export function RoutingPage(tools: PageTools) {
                                 variant="link"
                                 className="h-auto max-w-full min-w-0 p-0 text-start text-sm font-semibold whitespace-normal"
                                 disabled={ruleChangesLocked}
-                                onClick={ruleEditor(tools, {
+                                onClick={ruleEditor(inlineTools(str(row.id)), {
                                   ...ruleResources,
                                   ruleId: str(row.id),
                                 })}
@@ -1335,7 +1379,7 @@ export function RoutingPage(tools: PageTools) {
                       {
                         label: tr("Редактировать"),
                         disabled: ruleChangesLocked,
-                        act: ruleEditor(tools, {
+                        act: ruleEditor(inlineTools(str(row.id)), {
                           ...ruleResources,
                           ruleId: str(row.id),
                         }),
@@ -1383,6 +1427,52 @@ export function RoutingPage(tools: PageTools) {
               )
             }}
           </Resource>
+        )
+      }
+    </RoutingSections>
+  )
+}
+
+function RoutingSections({
+  tools,
+  children: renderSection,
+}: {
+  tools: PageTools
+  children: (tab: string) => React.ReactNode
+}) {
+  const listTabs = routingSections.filter(([id]) =>
+    ["lists", "catalog", "sources"].includes(id)
+  )
+  const inLists = listTabs.some(([id]) => id === tools.id)
+  return (
+    <PageSections
+      tools={inLists ? { ...tools, id: "lists" } : tools}
+      page="routing"
+      label={tr("Маршрутизация")}
+      sections={routingSections.filter(
+        ([id]) => id !== "catalog" && id !== "sources"
+      )}
+    >
+      {(tab) =>
+        tab === "lists" ? (
+          <>
+            <div className="flex flex-wrap gap-1">
+              {listTabs.map(([id, title]) => (
+                <Button
+                  key={id}
+                  size="sm"
+                  variant={tools.id === id ? "secondary" : "ghost"}
+                  aria-pressed={tools.id === id}
+                  onClick={() => tools.go("routing", id)}
+                >
+                  {title}
+                </Button>
+              ))}
+            </div>
+            {renderSection(tools.id)}
+          </>
+        ) : (
+          renderSection(tab)
         )
       }
     </PageSections>
@@ -3001,6 +3091,10 @@ export function UsersPage(tools: PageTools) {
         if (!tools.id)
           return (
             <DataTable
+              results={{
+                total: rows(data.items).length,
+                filtered: !!query.trim(),
+              }}
               entries={rows(data.items).filter((row) =>
                 str(row.name).toLowerCase().includes(query.trim().toLowerCase())
               )}
@@ -3320,6 +3414,147 @@ export function createUser(tools: PageTools) {
         tools.go("users", str(result.id))
       },
     })
+}
+
+function MonitoringTokens({ tools }: { tools: PageTools }) {
+  const [issuing, setIssuing] = useState(false)
+  const [secret, setSecret] = useState("")
+  const tokens = useResource(
+    "cluster/monitoring-tokens",
+    sessionBase,
+    tools.revision
+  )
+  return (
+    <SectionCard
+      icon={KeyRound}
+      title={tr("Токены мониторинга")}
+      description={tr("Только чтение статуса и месячного трафика всех шлюзов.")}
+      action={
+        !issuing &&
+        !secret && (
+          <Button onClick={() => setIssuing(true)}>
+            <Plus data-icon="inline-start" />
+            {tr("Выпустить токен")}
+          </Button>
+        )
+      }
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b pb-4 text-sm">
+        <code className="break-all">GET /api/v1/monitoring/nodes</code>
+        <a
+          className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          href="/api/v1/openapi.json"
+          target="_blank"
+          rel="noreferrer"
+        >
+          OpenAPI ↗
+        </a>
+      </div>
+      {issuing && (
+        <EditorDialog
+          inline
+          close={() => setIssuing(false)}
+          spec={{
+            title: tr("Выпустить токен мониторинга"),
+            action: tr("Выпустить"),
+            fields: [
+              nameField,
+              {
+                key: "days",
+                label: tr("Срок в днях"),
+                type: "number",
+                min: 1,
+                max: 90,
+                required: true,
+              },
+            ],
+            values: { days: 30 },
+            submit: async (values) => {
+              const created = await request(
+                "cluster/monitoring-tokens",
+                sessionBase,
+                {
+                  method: "POST",
+                  data: { name: str(values.name), days: num(values.days) },
+                }
+              )
+
+              setSecret(str(created.token))
+              tools.refresh()
+            },
+          }}
+        />
+      )}
+      {secret && (
+        <div className="grid gap-3 rounded-lg border p-4 text-sm" role="status">
+          <strong>{tr("Токен мониторинга выпущен")}</strong>
+          <p>{tr("Скопируйте токен сейчас. Он показывается один раз.")}</p>
+          <Input
+            className="font-mono"
+            aria-label={tr("Токен мониторинга выпущен")}
+            readOnly
+            value={secret}
+            onFocus={(event) => event.target.select()}
+          />
+          <div className="flex flex-wrap gap-2">
+            <CopyButton value={secret} label={tr("Копировать токен")} />
+            <Button variant="outline" onClick={() => setSecret("")}>
+              {tr("Закрыть")}
+            </Button>
+          </div>
+        </div>
+      )}
+      <Resource source={tokens} retry={tools.refresh}>
+        {(data) =>
+          rows(data.items).length ? (
+            <ItemGroup className="gap-0 divide-y">
+              {rows(data.items).map((token) => (
+                <SettingRow
+                  key={str(token.id)}
+                  title={str(token.name)}
+                  description={
+                    <>
+                      {tr("Истекает")} · {dateTime(token.expiresAt)}
+                    </>
+                  }
+                >
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      tools.show({
+                        title: tr("Отозвать токен мониторинга?"),
+                        description: str(token.name),
+                        action: tr("Отозвать"),
+                        danger: true,
+                        submit: async () => {
+                          await request(
+                            "cluster/monitoring-tokens/" + segment(token.id),
+                            sessionBase,
+                            { method: "DELETE" }
+                          )
+                          tools.refresh()
+                        },
+                      })
+                    }
+                  >
+                    {tr("Отозвать")}
+                  </Button>
+                </SettingRow>
+              ))}
+            </ItemGroup>
+          ) : (
+            !issuing &&
+            !secret && (
+              <p className="py-4 text-center text-sm text-muted-foreground">
+                {tr("Токенов пока нет")}
+              </p>
+            )
+          )
+        }
+      </Resource>
+    </SectionCard>
+  )
 }
 
 export function UserSettingsPage(tools: PageTools) {
@@ -3833,6 +4068,215 @@ export function UserSettingsPage(tools: PageTools) {
   )
 }
 
+function CertificateSettings({
+  tools,
+  tls,
+}: {
+  tools: PageTools
+  tls: RecordData
+}) {
+  const canIssue =
+    tls.acme_enabled === true ||
+    (tls.acme_enabled === undefined &&
+      tls.mode === "letsencrypt" &&
+      tls.source !== "custom")
+  const checkHTTP =
+    canIssue &&
+    str(tls.challenge, "http") === "http" &&
+    tls.source !== "cloudflare"
+  return (
+    <SectionCard icon={Shield} title="HTTPS">
+      <FactGrid
+        entries={[
+          [
+            tr("Домен или IP"),
+            <code>{str(tls.host) || str(tls.domain) || "—"}</code>,
+          ],
+          [tr("Активный сертификат"), certificateSource(tls.active)],
+          [tr("Действует до"), dateTime(tls.expires)],
+        ]}
+      />
+      {str(tls.error) && <Notice error={str(tls.error)} />}
+      <ItemGroup className="gap-0">
+        <SettingRow
+          title={tr("Сертификат панели")}
+          description={tr("Выберите источник сертификата и способ проверки.")}
+        >
+          <Button onClick={manageTLS(tools)}>{tr("Сертификат HTTPS")}</Button>
+        </SettingRow>
+        <ItemSeparator className="my-1" />
+        <SettingRow
+          title={tr("Выпуск сертификата ACME")}
+          description={
+            canIssue
+              ? tr("Запросите сертификат для текущего адреса панели.")
+              : tls.source === "custom"
+                ? tr(
+                    "Для выпуска выберите Let’s Encrypt в настройках сертификата."
+                  )
+                : tr("Автоматический выпуск сертификата выключен.")
+          }
+        >
+          <MaintenanceActions
+            key={tools.base}
+            tools={tools}
+            kind="system/tls/renewals"
+            tls={tls}
+          />
+        </SettingRow>
+        {(checkHTTP || Boolean(tls.web)) && (
+          <>
+            <ItemSeparator className="my-1" />
+            <SettingRow
+              title={tr("HTTP-проверка Let’s Encrypt")}
+              description={tr(
+                "Веб-сервер должен отдавать проверочный файл на пути /.well-known/acme-challenge/."
+              )}
+            >
+              {checkHTTP && (
+                <Button variant="outline" onClick={webChallenge(tools)}>
+                  {tr("Настроить HTTP-проверку")}
+                </Button>
+              )}
+              {Boolean(tls.web) && (
+                <Button
+                  variant="outline"
+                  onClick={simpleAction(
+                    tools,
+                    tr("Убрать настройки HTTP-проверки?"),
+                    "system/tls/web",
+                    "DELETE",
+                    undefined,
+                    undefined,
+                    undefined,
+                    {
+                      action: tr("Убрать настройки"),
+                      success: tr("Настройки HTTP-проверки удалены"),
+                    }
+                  )}
+                >
+                  {tr("Убрать HTTP-проверку")}
+                </Button>
+              )}
+            </SettingRow>
+          </>
+        )}
+      </ItemGroup>
+    </SectionCard>
+  )
+}
+
+function PanelSecurity({ tools }: { tools: PageTools }) {
+  return (
+    <SectionCard
+      icon={Shield}
+      title={tr("Правила входа в панель и API")}
+      description={tr(
+        "Считаются ошибки пароля и кода при входе и подтверждении действий в панели. IP-адрес или подсеть временно блокируется при достижении лимита ошибок."
+      )}
+    >
+      <h3 className="font-medium">{tr("Вход в панель")}</h3>
+      <AccessPanel revision={tools.revision} />
+    </SectionCard>
+  )
+}
+
+export function ClusterSettingsPage(tools: PageTools) {
+  const certificate = useResource(
+    tools.id === "tls" ? "system/tls/configuration" : null,
+    sessionBase,
+    tools.revision
+  )
+  const address = useResource(
+    clusterSections.slice(1).some(([id]) => id === tools.id)
+      ? null
+      : "cluster/public-url",
+    sessionBase,
+    tools.revision
+  )
+  return (
+    <PageSections
+      tools={tools}
+      page="cluster"
+      label={tr("Настройки кластера")}
+      sections={clusterSections}
+    >
+      {(section) =>
+        section === "security" ? (
+          <PanelSecurity tools={tools} />
+        ) : section === "security-log" ? (
+          <SecurityJournal tools={tools} panel />
+        ) : section === "templates" ? (
+          <SectionCard stickyActions icon={Shield} title={tr("Шаблоны защиты")}>
+            <Templates tools={tools} policyEditor={TemplatePolicyEditor} />
+          </SectionCard>
+        ) : section === "maintenance" ? (
+          <SectionCard icon={Activity} title={tr("Поэтапное обновление")}>
+            <StagedUpdate tools={tools} />
+          </SectionCard>
+        ) : section === "tls" ? (
+          <Resource source={certificate} retry={tools.refresh}>
+            {(tls) => <CertificateSettings tools={tools} tls={tls} />}
+          </Resource>
+        ) : section === "api" ? (
+          <MonitoringTokens tools={tools} />
+        ) : (
+          <Resource source={address} retry={tools.refresh}>
+            {(panel) => {
+              const editPublicURL = (url: string) =>
+                tools.show({
+                  title: tr("Публичный адрес Netaro"),
+                  description: tr(
+                    "Адрес для ссылок на профили и приглашений шлюзов. Сертификат должен покрывать этот домен или IP."
+                  ),
+                  values: { url },
+                  fields: [
+                    {
+                      key: "url",
+                      label: tr("Публичный адрес Netaro"),
+                      placeholder: str(panel.publicURL),
+                      help: tr(
+                        "Укажите HTTPS-адрес без пути, например https://[2001:db8::1]:8443. Очистите поле, чтобы вернуть автоматический выбор."
+                      ),
+                    },
+                  ],
+                  submit: async ({ url }) => {
+                    await request("cluster/public-url", sessionBase, {
+                      method: "PUT",
+                      data: { url: str(url).trim() },
+                    })
+                    tools.refresh()
+                    toast.success(tr("Публичный адрес сохранён"))
+                  },
+                })
+
+              return (
+                <SectionCard
+                  icon={Globe2}
+                  title={tr("Публичный адрес Netaro")}
+                  description={tr(
+                    "Адрес для ссылок на профили и приглашений шлюзов. Сертификат должен покрывать этот домен или IP."
+                  )}
+                  action={
+                    <Button
+                      variant="outline"
+                      onClick={() => editPublicURL(str(panel.publicOverride))}
+                    >
+                      {tr("Изменить адрес")}
+                    </Button>
+                  }
+                >
+                  <code className="wrap-anywhere">{str(panel.publicURL)}</code>
+                </SectionCard>
+              )
+            }}
+          </Resource>
+        )
+      }
+    </PageSections>
+  )
+}
+
 export function SettingsPage(tools: PageTools) {
   const source = useResource("views/system", tools.base, tools.revision)
   return (
@@ -3845,58 +4289,17 @@ export function SettingsPage(tools: PageTools) {
         const tls = object(panel.tls)
         const bot = object(data.tg_bot)
         const botUsername = str(bot.username)
-        const publicAddress = str(panel.publicURL)
-        const editPublicURL = (url: string) =>
-          tools.show({
-            title: tr("Публичный адрес Netaro"),
-            description: tr(
-              "Адрес для ссылок на профили и приглашений шлюзов. Сертификат должен покрывать этот домен или IP."
-            ),
-            values: { url },
-            fields: [
-              {
-                key: "url",
-                label: tr("Публичный адрес Netaro"),
-                placeholder: str(panel.publicURL),
-                help: tr(
-                  "Укажите HTTPS-адрес без пути, например https://[2001:db8::1]:8443. Очистите поле, чтобы вернуть автоматический выбор."
-                ),
-              },
-            ],
-            submit: async ({ url }) => {
-              await request("cluster/public-url", sessionBase, {
-                method: "PUT",
-                data: { url: str(url).trim() },
-              })
-              tools.refresh()
-              toast.success(tr("Публичный адрес сохранён"))
-            },
-          })
-        const canIssue =
-          tls.acme_enabled === true ||
-          (tls.acme_enabled === undefined &&
-            tls.mode === "letsencrypt" &&
-            tls.source !== "custom")
-        const checkHTTP =
-          canIssue &&
-          str(tls.challenge, "http") === "http" &&
-          tls.source !== "cloudflare"
         return (
           <PageSections
             tools={tools}
             page="settings"
-            label={tr("Настройки шлюза")}
-            sections={[
-              ["general", tr("Основное")],
-              ["list-sources", tr("Источники списков")],
-              ["backup", tr("Резервные копии")],
-              ["notifications", "Telegram"],
-              ["tls", "HTTPS"],
-              ["diagnostics", tr("Обслуживание")],
-            ]}
+            label={settingsTitle}
+            sections={gatewaySections}
           >
             {(section) =>
-              section === "list-sources" ? (
+              section === "security" ? (
+                <PanelSecurity tools={tools} />
+              ) : section === "list-sources" ? (
                 <ListSourcesSettings
                   tools={tools}
                   editList={(row) => listEditor(tools, row)()}
@@ -3991,17 +4394,10 @@ export function SettingsPage(tools: PageTools) {
                     >
                       {tr("Найти чат")}
                     </Button>
-                    {publicAddress.startsWith("https://") ? (
+                    {clusterMode && (
                       <Button
                         variant="outline"
-                        onClick={() => editPublicURL(publicAddress)}
-                      >
-                        {tr("Использовать адрес панели")}
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="outline"
-                        onClick={() => tools.go("settings", "tls")}
+                        onClick={() => tools.go("cluster")}
                       >
                         {tr("Публичный адрес Netaro")}
                       </Button>
@@ -4021,124 +4417,14 @@ export function SettingsPage(tools: PageTools) {
                   </div>
                 </SectionCard>
               ) : section === "tls" ? (
-                <SectionCard icon={Shield} title="HTTPS">
-                  <FactGrid
-                    entries={[
-                      [
-                        tr("Домен или IP"),
-                        <code>{str(tls.host) || str(tls.domain) || "—"}</code>,
-                      ],
-                      [
-                        tr("Активный сертификат"),
-                        certificateSource(tls.active),
-                      ],
-                      [tr("Действует до"), dateTime(tls.expires)],
-                    ]}
-                  />
-                  {str(tls.error) && <Notice error={str(tls.error)} />}
-                  <ItemGroup className="gap-0">
-                    {str(panel.publicURL) && (
-                      <>
-                        <SettingRow
-                          title={tr("Публичный адрес Netaro")}
-                          description={
-                            <code className="wrap-anywhere">
-                              {str(panel.publicURL)}
-                            </code>
-                          }
-                        >
-                          <Button
-                            variant="outline"
-                            onClick={() =>
-                              editPublicURL(str(panel.publicOverride))
-                            }
-                          >
-                            {tr("Изменить адрес")}
-                          </Button>
-                        </SettingRow>
-                        <ItemSeparator className="my-1" />
-                      </>
-                    )}
-                    <SettingRow
-                      title={tr("Сертификат панели")}
-                      description={tr(
-                        "Выберите источник сертификата и способ проверки."
-                      )}
-                    >
-                      <Button onClick={manageTLS(tools)}>
-                        {tr("Сертификат HTTPS")}
-                      </Button>
-                    </SettingRow>
-                    <ItemSeparator className="my-1" />
-                    <SettingRow
-                      title={tr("Выпуск сертификата ACME")}
-                      description={
-                        canIssue
-                          ? tr(
-                              "Запросите сертификат для текущего адреса панели."
-                            )
-                          : tls.source === "custom"
-                            ? tr(
-                                "Для выпуска выберите Let’s Encrypt в настройках сертификата."
-                              )
-                            : tr(
-                                "Автоматический выпуск выключен на этом шлюзе."
-                              )
-                      }
-                    >
-                      <MaintenanceActions
-                        key={tools.base}
-                        tools={tools}
-                        kind="system/tls/renewals"
-                        tls={tls}
-                      />
-                    </SettingRow>
-                    {(checkHTTP || Boolean(tls.web)) && (
-                      <>
-                        <ItemSeparator className="my-1" />
-                        <SettingRow
-                          title={tr("HTTP-проверка Let’s Encrypt")}
-                          description={tr(
-                            "Веб-сервер должен отдавать проверочный файл на пути /.well-known/acme-challenge/."
-                          )}
-                        >
-                          {checkHTTP && (
-                            <Button
-                              variant="outline"
-                              onClick={webChallenge(tools)}
-                            >
-                              {tr("Настроить HTTP-проверку")}
-                            </Button>
-                          )}
-                          {Boolean(tls.web) && (
-                            <Button
-                              variant="outline"
-                              onClick={simpleAction(
-                                tools,
-                                tr("Убрать настройки HTTP-проверки?"),
-                                "system/tls/web",
-                                "DELETE",
-                                undefined,
-                                undefined,
-                                undefined,
-                                {
-                                  action: tr("Убрать настройки"),
-                                  success: tr(
-                                    "Настройки HTTP-проверки удалены"
-                                  ),
-                                }
-                              )}
-                            >
-                              {tr("Убрать HTTP-проверку")}
-                            </Button>
-                          )}
-                        </SettingRow>
-                      </>
-                    )}
-                  </ItemGroup>
-                </SectionCard>
+                <CertificateSettings tools={tools} tls={tls} />
               ) : section === "diagnostics" ? (
-                <SectionCard icon={Activity} title={tr("Обслуживание шлюза")}>
+                <SectionCard
+                  icon={Activity}
+                  title={
+                    clusterMode ? tr("Обслуживание шлюза") : tr("Обслуживание")
+                  }
+                >
                   <ItemGroup className="gap-0">
                     <SettingRow
                       title={tr("Состояние служб")}
@@ -4273,30 +4559,24 @@ export function SettingsPage(tools: PageTools) {
                         kind="system/updates"
                       />
                     </SettingRow>
-                    {tools.routers.length > 1 &&
-                      version.channel !== "unstable" && (
-                        <SettingRow
-                          title={tr("Поэтапное обновление")}
-                          description={tr(
-                            "Первый шлюз — «{0}». Каждый следующий шаг требует проверки предыдущего шлюза и вашего подтверждения.",
-                            tools.gatewayName
-                          )}
-                        >
-                          <StagedUpdate tools={tools} />
-                        </SettingRow>
-                      )}
                   </ItemGroup>
                 </SectionCard>
               ) : (
                 <SectionCard
                   icon={Settings2}
-                  title={tr("Параметры панели")}
+                  title={
+                    clusterMode
+                      ? tr("Основные параметры шлюза")
+                      : tr("Основные параметры")
+                  }
                   action={
                     <Button
                       variant="outline"
                       onClick={simpleAction(
                         tools,
-                        tr("Параметры панели"),
+                        clusterMode
+                          ? tr("Основные параметры шлюза")
+                          : tr("Основные параметры"),
                         "system/preferences",
                         "PATCH",
                         [

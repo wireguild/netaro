@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
@@ -78,7 +79,7 @@ func profileResult(ctx context.Context, db store.Queryer, c control, node, id st
 
 func validProfilePeer(id string) bool {
 	key, err := base64.RawURLEncoding.Strict().DecodeString(id)
-	return err == nil && len(key) == 32
+	return err == nil && len(key) == config.KeyBytes
 }
 
 func profilePeer(result *Result) string {
@@ -145,7 +146,7 @@ func recordClientDeletion(ctx context.Context, tx *sql.Tx, c *control, node stri
 		return nil
 	}
 
-	route := web.ResolvePanelRoute(strings.TrimPrefix(op.Action.Endpoint(), "v1/"), op.Action.Method)
+	route := web.ResolvePanelRoute(strings.TrimPrefix(op.Action.Endpoint(), web.NodeAPIPrefix), op.Action.Method)
 	if route.Kind != web.RouteClientConfiguration || !validProfilePeer(route.ID) {
 		return nil
 	}

@@ -48,7 +48,7 @@ type sessionRow struct {
 
 // ListSessions lists the administrator’s sessions.
 func (a *Service) ListSessions(ctx context.Context, current string) ([]AdminSession, error) {
-	if len(current) != 64 {
+	if len(current) != sessionTokenLength {
 		return nil, ErrUnauthorized
 	}
 
@@ -122,7 +122,7 @@ func (a *Service) ListSessions(ctx context.Context, current string) ([]AdminSess
 
 // EndSessions ends one session by public ID, or every other session when id is empty.
 func (a *Service) EndSessions(ctx context.Context, current, id string) error {
-	if len(current) != 64 {
+	if len(current) != sessionTokenLength {
 		return ErrUnauthorized
 	}
 

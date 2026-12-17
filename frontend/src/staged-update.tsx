@@ -1,9 +1,13 @@
+import { ArrowUpToLine, RefreshCw } from "lucide-react"
+import { StatusBadge } from "@/components/status-badge"
+import { useResource } from "./hooks"
 import { useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { tr } from "./locale"
 import {
   message,
+  object,
   nodeBasePath,
   request,
   segment,
@@ -11,7 +15,7 @@ import {
   type OperationRequest,
 } from "./api"
 import { type PageTools } from "./page-tools"
-import { sameVersion, releaseStep } from "./update-version"
+import { sameVersion, releaseStep, stagedOrder } from "./update-version"
 import { Details } from "./ui"
 
 type Step =
@@ -54,6 +58,7 @@ function load(): Plan | undefined {
 async function checkNode(node: string, demo?: boolean) {
   const view = await request("views/system", nodeBasePath(node))
   if (
+    object(view.version).channel === "unstable" ||
     view.phase !== "running" ||
     (demo !== undefined && (view.demo === true) !== demo)
   )
@@ -102,10 +107,92 @@ async function verify(plan: Plan) {
   }
 }
 
+function UpdateRow({
+  node,
+  label,
+  index,
+  plan,
+  revision,
+  choose,
+}: {
+  node: string
+  label: string
+  index: number
+  plan?: Plan
+  revision: number
+  choose?: () => void
+}) {
+  const step = plan?.steps[index]
+  const active =
+    step && index === plan!.steps.length - 1 && !("installed" in step)
+  const status = useResource(
+    updates + "/status",
+    nodeBasePath(node),
+    revision,
+    active ? 5000 : 0
+  )
+  const job = status.data
+  const current = str(job?.current)
+  const running = job?.state === "running"
+  return (
+    <div className="flex flex-wrap items-center gap-3 px-3 py-3">
+      <span className="flex size-7 items-center justify-center rounded-full border bg-muted font-mono text-xs">
+        {index + 1}
+      </span>
+      <div className="min-w-0 flex-1 basis-32 wrap-anywhere">
+        <strong>{label}</strong>
+        <p className="font-mono text-xs text-muted-foreground">
+          {current || "—"}
+        </p>
+      </div>
+      {status.error || job?.nodeStale === true ? (
+        <StatusBadge tone="warn">
+          {active ? tr("Ожидаем подключения") : tr("Нет данных")}
+        </StatusBadge>
+      ) : !job ? (
+        <StatusBadge tone="busy">{tr("Проверяется…")}</StatusBadge>
+      ) : running ? (
+        <StatusBadge tone="busy">{tr("Идёт обновление шлюза")}</StatusBadge>
+      ) : job.staged !== true ? (
+        <StatusBadge tone="warn">
+          {tr("Шлюз не поддерживает поэтапное обновление.")}
+        </StatusBadge>
+      ) : active ? (
+        <StatusBadge tone={job.state === "failed" ? "warn" : "info"}>
+          {job.state === "failed"
+            ? tr("Установка не удалась")
+            : tr("Ожидает проверки")}
+        </StatusBadge>
+      ) : step ? (
+        <StatusBadge tone="good">{tr("Проверено")}</StatusBadge>
+      ) : index === (plan?.steps.length ?? 0) ? (
+        <StatusBadge tone="info">
+          {plan ? tr("Следующий шлюз") : tr("Первый шлюз")}
+        </StatusBadge>
+      ) : plan ? (
+        <StatusBadge tone="neutral">{tr("В очереди")}</StatusBadge>
+      ) : null}
+      {!plan && index > 0 && (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!choose || running || !job?.staged || !!status.error}
+          onClick={choose}
+        >
+          <ArrowUpToLine />
+          {tr("Начать с него")}
+        </Button>
+      )}
+    </div>
+  )
+}
 export function StagedUpdate({ tools }: { tools: PageTools }) {
   const [plan, setPlan] = useState(load)
+  const [preferred, choose] = useState("")
   const [busy, setBusy] = useState(false)
   const ids = tools.routers.map((r) => str(r.id))
+  const first = ids.includes(preferred) ? preferred : ids[0]
+  const order = plan?.nodes ?? stagedOrder(ids, first) ?? ids
   const name = (node: string) =>
     str(tools.routers.find((r) => r.id === node)?.name, node)
   function save(next?: Plan) {
@@ -113,16 +200,12 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
     else sessionStorage.removeItem(storage)
     setPlan(next)
   }
-  async function advance() {
+  async function advance(now: number) {
     setBusy(true)
     try {
-      const pilot = ids.find((id) => nodeBasePath(id) === tools.base)
-      if (!pilot) throw new Error(tr("Выберите шлюз"))
-      const nodes = plan?.nodes ?? [pilot, ...ids.filter((id) => id !== pilot)]
-      if (
-        nodes.some((id) => !ids.includes(id)) ||
-        (plan && Date.now() - plan.created > 23 * 3600000)
-      )
+      const nodes = stagedOrder(ids, first, plan?.nodes)
+      if (!plan && !nodes) throw new Error(tr("Выберите шлюз"))
+      if (!nodes || (plan && now - plan.created > 23 * 3600000))
         throw new Error(tr("План устарел. Завершите его и начните заново."))
       if (plan) await verify(plan)
       const index = plan?.steps.length ?? 0
@@ -170,7 +253,7 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
         version,
         nodes,
         steps: [],
-        created: Date.now(),
+        created: now,
       }
       if (decision === "installed") {
         save({
@@ -252,39 +335,78 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
       setBusy(false)
     }
   }
+  if (!plan && ids.length < 2)
+    return (
+      <p className="text-sm text-muted-foreground">
+        {tr("Для поэтапного обновления нужны хотя бы два шлюза.")}
+      </p>
+    )
   return (
-    <>
-      {plan && (
-        <span className="text-sm wrap-anywhere">
-          {tr(
-            "Шаг {0} из {1} · {2}",
-            plan.steps.length,
-            plan.nodes.length,
-            name(plan.nodes[plan.steps.length - 1])
-          )}
-        </span>
-      )}
-      <Button disabled={busy} onClick={advance}>
-        {plan ? tr("Проверить результат") : tr("Начать поэтапно")}
-      </Button>
-      {plan && (
-        <Button
-          variant="outline"
-          disabled={busy}
-          onClick={() =>
-            tools.show({
-              title: tr("Завершить план?"),
-              description: tr(
-                "Текущая установка продолжится. Новые установки не запустятся."
-              ),
-              action: tr("Завершить план"),
-              submit: async () => save(),
-            })
-          }
-        >
-          {tr("Завершить план")}
+    <div className="grid min-w-0 gap-4">
+      <p className="text-sm text-muted-foreground">
+        {tr(
+          "Шлюзы обновляются по одному. Перед каждым следующим шагом панель проверит предыдущий шлюз и запросит подтверждение."
+        )}
+      </p>
+      <div className="divide-y overflow-hidden rounded-lg border">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/40 px-3 py-2">
+          <strong>{tr("Порядок обновления")}</strong>
+          <Button size="sm" variant="ghost" onClick={tools.refresh}>
+            <RefreshCw />
+            {tr("Обновить данные")}
+          </Button>
+        </div>
+        {order.map((node, index) => (
+          <UpdateRow
+            key={node}
+            node={node}
+            index={index}
+            label={name(node)}
+            plan={plan}
+            revision={tools.revision}
+            choose={busy ? undefined : () => choose(node)}
+          />
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1 basis-40 text-sm wrap-anywhere text-muted-foreground">
+          {plan
+            ? tr(
+                "Шаг {0} из {1} · {2}",
+                plan.steps.length,
+                order.length,
+                name(order[plan.steps.length - 1])
+              )
+            : tr("Первый шлюз · {0}", name(first))}
+        </p>
+        <Button disabled={busy} onClick={() => void advance(Date.now())}>
+          {busy
+            ? tr("Проверяется…")
+            : plan
+              ? plan.steps.length === order.length
+                ? tr("Проверить результат")
+                : tr("Проверить и продолжить")
+              : tr("Начать поэтапно")}
         </Button>
-      )}
-    </>
+        {plan && (
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              tools.show({
+                title: tr("Завершить план?"),
+                description: tr(
+                  "Текущая установка продолжится. Новые установки не запустятся."
+                ),
+                action: tr("Завершить план"),
+                submit: async () => save(),
+              })
+            }
+          >
+            {tr("Завершить план")}
+          </Button>
+        )}
+      </div>
+    </div>
   )
 }

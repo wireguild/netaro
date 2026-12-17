@@ -29,17 +29,17 @@ func (a Action) independentCommand() bool {
 		return true
 	}
 
-	if a.Method != http.MethodPost || !strings.HasPrefix(a.Endpoint(), "v1/") {
+	if a.Method != http.MethodPost || !strings.HasPrefix(a.Endpoint(), web.NodeAPIPrefix) {
 		return false
 	}
 
-	route := web.ResolvePanelRoute(strings.TrimPrefix(a.Endpoint(), "v1/"), a.Method)
+	route := web.ResolvePanelRoute(strings.TrimPrefix(a.Endpoint(), web.NodeAPIPrefix), a.Method)
 
 	return route.Allows(a.Method) && (route.Kind == web.RouteListRefresh || route.Kind == web.RouteExitProbe)
 }
 
 func (a Action) independentDiagnostic() bool {
-	path := strings.TrimPrefix(a.Endpoint(), "v1/")
+	path := strings.TrimPrefix(a.Endpoint(), web.NodeAPIPrefix)
 	if path == a.Endpoint() {
 		return false
 	}
@@ -134,7 +134,7 @@ func (l *localExecutor) runDiagnostic(ctx context.Context, action Action) (Resul
 	result := l.execute(run, action)
 	if run.Err() != nil {
 		code := "srv.manager_unavailable"
-		kind := web.ResolvePanelRoute(strings.TrimPrefix(action.Endpoint(), "v1/"), action.Method).Kind
+		kind := web.ResolvePanelRoute(strings.TrimPrefix(action.Endpoint(), web.NodeAPIPrefix), action.Method).Kind
 
 		if kind == web.RouteListPreview || kind == web.RouteRestorePreview {
 			code = previewTimeoutCode

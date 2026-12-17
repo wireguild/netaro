@@ -137,7 +137,7 @@ func (p *Panel) exitsView(ctx context.Context) data.Object {
 		traffic = p.trafficForView()
 	}
 
-	exits := data.Rows(state["upstreams"])
+	exits := data.Rows(state[keyUpstreams])
 	balancedClients := balancedClientCounts(state, n, len(exits))
 	rows, _ := exitRows(state, n, traffic, month(), exits, balancedClients)
 

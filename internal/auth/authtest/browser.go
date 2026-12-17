@@ -20,6 +20,12 @@ import (
 	"github.com/wireguild/netaro/internal/cleanup"
 )
 
+// Keep the test client independent of the server header definitions.
+const (
+	proofHeader = "DPoP"
+	nonceHeader = "DPoP-Nonce"
+)
+
 // Browser signs test requests with a browser key pair.
 type Browser struct {
 	key   ed25519.PrivateKey
@@ -100,14 +106,14 @@ func (b *Browser) Serve(t testing.TB, h http.Handler, r *http.Request) *httptest
 	}
 
 	state := b.scope(r, nil)
-	r.Header.Set("DPoP", b.Sign(r, b.challenge(state), time.Now()))
+	r.Header.Set(proofHeader, b.Sign(r, b.challenge(state), time.Now()))
 
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 
-	if nonce := w.Header().Get("DPoP-Nonce"); w.Code == http.StatusUnauthorized && nonce != "" {
+	if nonce := w.Header().Get(nonceHeader); w.Code == http.StatusUnauthorized && nonce != "" {
 		b.save(state, nonce)
-		r.Header.Set("DPoP", b.Sign(r, nonce, time.Now()))
+		r.Header.Set(proofHeader, b.Sign(r, nonce, time.Now()))
 
 		if raw != nil {
 			r.Body = io.NopCloser(bytes.NewReader(raw))
@@ -123,14 +129,14 @@ func (b *Browser) Serve(t testing.TB, h http.Handler, r *http.Request) *httptest
 // Do sends a test request through client.
 func (b *Browser) Do(client *http.Client, r *http.Request) (*http.Response, error) {
 	state := b.scope(r, client.Jar)
-	r.Header.Set("DPoP", b.Sign(r, b.challenge(state), time.Now()))
+	r.Header.Set(proofHeader, b.Sign(r, b.challenge(state), time.Now()))
 
 	response, err := client.Do(r)
 	if err != nil || response.StatusCode != http.StatusUnauthorized {
 		return response, err
 	}
 
-	nonce := response.Header.Get("DPoP-Nonce")
+	nonce := response.Header.Get(nonceHeader)
 	if nonce == "" || r.Body != nil && r.Body != http.NoBody && r.GetBody == nil {
 		return response, nil
 	}
@@ -146,7 +152,7 @@ func (b *Browser) Do(client *http.Client, r *http.Request) (*http.Response, erro
 		}
 	}
 
-	r.Header.Set("DPoP", b.Sign(r, nonce, time.Now()))
+	r.Header.Set(proofHeader, b.Sign(r, nonce, time.Now()))
 
 	return client.Do(r)
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/awg/config"
 	"github.com/wireguild/netaro/internal/data"
+	panelstate "github.com/wireguild/netaro/internal/panel/state"
 	"github.com/wireguild/netaro/internal/router/shaping"
 )
 
@@ -27,8 +28,6 @@ const (
 const (
 	keyQuotaGiB        = "quota_gb"
 	keyAutoOff         = "auto_off"
-	limitPeriodMonth   = "month"
-	limitPeriodTotal   = "total"
 	autoOffExpired     = "exp"
 	autoOffQuotaPrefix = "quota:"
 )
@@ -82,7 +81,7 @@ func (p *Panel) enforceLimits(ctx context.Context, t *awg.Target, c *config.Conf
 		switch {
 		case reason != "" && peer.Enabled:
 		case reason == "" && !peer.Enabled && prev != "":
-			reset[peer.Key] = period == limitPeriodMonth && strings.HasPrefix(prev, autoOffQuotaPrefix) && prev != autoOffQuotaPrefix+tag
+			reset[peer.Key] = period == panelstate.LimitPeriodMonth && strings.HasPrefix(prev, autoOffQuotaPrefix) && prev != autoOffQuotaPrefix+tag
 		default:
 			continue
 		}
@@ -129,14 +128,14 @@ func (p *Panel) enforceLimits(ctx context.Context, t *awg.Target, c *config.Conf
 }
 
 func limitUsage(rule, account data.Object, currentMonth string) (string, string, float64) {
-	if rule[keyPeriod] == limitPeriodTotal {
+	if rule[keyPeriod] == panelstate.LimitPeriodTotal {
 		rx, tx := sumPair(account[keyTrafficTotal])
-		return limitPeriodTotal, limitPeriodTotal, rx + tx + data.Number(account["quota_carry"])
+		return panelstate.LimitPeriodTotal, panelstate.LimitPeriodTotal, rx + tx + data.Number(account[keyQuotaCarry])
 	}
 
-	rx, tx := sumPair(data.Map(account["months"])[currentMonth])
+	rx, tx := sumPair(data.Map(account[keyTrafficMonths])[currentMonth])
 
-	return limitPeriodMonth, currentMonth, rx + tx
+	return panelstate.LimitPeriodMonth, currentMonth, rx + tx
 }
 
 func patchClientLimits(current, body data.Object) error {
@@ -162,14 +161,14 @@ func patchClientLimits(current, body data.Object) error {
 		}
 	}
 
-	if period := data.String(body[keyPeriod]); period == limitPeriodMonth || period == limitPeriodTotal {
+	if period := data.String(body[keyPeriod]); period == panelstate.LimitPeriodMonth || period == panelstate.LimitPeriodTotal {
 		current[keyPeriod] = period
 	}
 
 	for _, key := range []string{keyRateUp, keyRateDown} {
 		if value, ok := body[key]; ok {
 			v, valid := limitNumber(value)
-			if !valid || v != 0 && !(v >= shaping.MinMegabits && v <= shaping.MaxMegabits) {
+			if !valid || !shaping.ValidRate(v) {
 				return invalid("err.bad_value", key)
 			}
 
@@ -292,7 +291,7 @@ func applyLimitChanges(state, limits data.Object, auto map[string]string, warnin
 
 func limitView(v data.Object) data.Object {
 	return data.Object{
-		keyExpires: v[keyExpires], keyQuota: v[keyQuota], keyPeriod: data.Or(data.String(v[keyPeriod]), limitPeriodMonth),
+		keyExpires: v[keyExpires], keyQuota: v[keyQuota], keyPeriod: data.Or(data.String(v[keyPeriod]), panelstate.LimitPeriodMonth),
 		keyAutoOff: v[keyAutoOff], keyRateUp: v[keyRateUp], keyRateDown: v[keyRateDown],
 	}
 }

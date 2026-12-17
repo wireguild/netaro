@@ -95,6 +95,16 @@ func (m *Master) publicOrigin(c control, r *http.Request) string {
 	return (&url.URL{Scheme: scheme, Host: r.Host}).String()
 }
 
+func (m *Master) getPublicURL(w http.ResponseWriter, r *http.Request) {
+	c, err := m.readSyncControl(r.Context())
+	if err != nil {
+		clusterAPIError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, data.Object{"publicURL": m.publicOrigin(c, r), "publicOverride": c.PublicURL})
+}
+
 func (m *Master) setPublicURL(w http.ResponseWriter, r *http.Request) {
 	body, ok := clusterInput[struct {
 		URL *string `json:"url"`

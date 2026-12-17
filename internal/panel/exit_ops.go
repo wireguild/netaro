@@ -35,13 +35,13 @@ func exitReplacementTag(st data.Object, id string) string {
 		}
 	}
 
-	return configTag("exit-replacement", []any{id, st[keyRouting], st[keyClients], st["upstreams"], st[keySettings], dependent})
+	return configTag("exit-replacement", []any{id, st[keyRouting], st[keyClients], st[keyUpstreams], st[keySettings], dependent})
 }
 
 // createExit validates the same settings on a detached snapshot before WARP
 // registration and again on the current state when committing the profile.
 func createExit(st, body data.Object, pendingWarp bool) (data.Object, error) {
-	items := data.Array(st["upstreams"])
+	items := data.Array(st[keyUpstreams])
 
 	used := map[int]bool{}
 	for _, e := range data.Rows(items) {
@@ -70,7 +70,7 @@ func createExit(st, body data.Object, pendingWarp bool) (data.Object, error) {
 		return nil, err
 	}
 
-	st["upstreams"] = append(items, exit)
+	st[keyUpstreams] = append(items, exit)
 	if err := patchExitRouting(st, body, exit, id); err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func (p *Panel) updateExit(method, id string, body data.Object, preconditions et
 	var response any = success()
 
 	err := p.store.Update(func(st data.Object) error {
-		items := data.Array(st["upstreams"])
+		items := data.Array(st[keyUpstreams])
 
 		exit := data.Find(items, id)
 		if !create && exit == nil {

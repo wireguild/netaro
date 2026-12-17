@@ -16,6 +16,7 @@ import type { useResource } from "./hooks"
 import { Loading, Notice, type DialogSpec, type FormField } from "./ui"
 
 export type PageTools = {
+  chooseNode: (id: string) => void
   prepareDialog: () => AbortSignal
   gatewayName: string
   base: string
@@ -49,12 +50,17 @@ export function PageSections({
   const mobile = useIsMobile()
   const first = sections[0][0]
   const section = sections.find(([id]) => id === tools.id)?.[0] ?? first
-  if (mobile)
-    return (
-      <div
-        data-page-section={page}
-        className="flex min-w-0 flex-col gap-4 text-sm"
-      >
+  return (
+    <Tabs
+      value={section}
+      data-page-section={page}
+      orientation="horizontal"
+      className="min-w-0 gap-3"
+      onValueChange={(value) =>
+        tools.go(page, value === first ? undefined : value)
+      }
+    >
+      {mobile ? (
         <Picker
           aria-label={label}
           className="w-full"
@@ -69,34 +75,31 @@ export function PageSections({
             </PickerOption>
           ))}
         </Picker>
-        {children(section)}
-      </div>
-    )
-  return (
-    <Tabs
-      value={section}
-      data-page-section={page}
-      orientation="horizontal"
-      className="min-w-0 gap-3"
-      onValueChange={(value) =>
-        tools.go(page, value === first ? undefined : value)
-      }
-    >
-      <TabsList
-        aria-label={label}
-        className="w-full flex-wrap group-data-horizontal/tabs:h-auto"
-      >
-        {sections.map(([key, title]) => (
-          <TabsTrigger
-            key={key}
-            value={key}
-            className="h-7 flex-auto max-sm:h-9"
-          >
-            {title}
-          </TabsTrigger>
-        ))}
-      </TabsList>
+      ) : (
+        <TabsList
+          aria-label={label}
+          className="w-full flex-wrap group-data-horizontal/tabs:h-auto"
+        >
+          {sections.map(([key, title]) => (
+            <TabsTrigger
+              key={key}
+              value={key}
+              className="h-7 flex-auto max-sm:h-9"
+            >
+              {title}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      )}
       <TabsContent
+        {...(mobile
+          ? {
+              role: "region",
+              "aria-label": label,
+              "aria-labelledby": undefined,
+              tabIndex: -1,
+            }
+          : {})}
         value={section}
         className="flex min-w-0 flex-col gap-4 text-sm focus-visible:outline-2 focus-visible:outline-ring"
       >

@@ -63,7 +63,7 @@ func (p *Panel) exitV1(w http.ResponseWriter, r *http.Request, id string) (int, 
 	if r.Method == http.MethodGet {
 		st := p.store.Snapshot()
 
-		exit := data.Find(st["upstreams"], id)
+		exit := data.Find(st[keyUpstreams], id)
 		if exit == nil {
 			return 0, nil, missing()
 		}
@@ -114,13 +114,13 @@ func (p *Panel) exitReplacementV1(w http.ResponseWriter, r *http.Request, id str
 	switch r.Method {
 	case http.MethodGet:
 		st := p.store.Snapshot()
-		if data.Find(st["upstreams"], id) == nil {
+		if data.Find(st[keyUpstreams], id) == nil {
 			return 0, nil, missing()
 		}
 
 		return http.StatusOK, data.Object{
 			keyRevision:  exitReplacementTag(st, id),
-			"references": exitReferences(st, data.Rows(st["upstreams"]))[id],
+			"references": exitReferences(st, data.Rows(st[keyUpstreams]))[id],
 		}, nil
 	case http.MethodPost:
 		body, err := v1Decode[struct {

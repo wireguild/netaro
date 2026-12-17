@@ -11,6 +11,10 @@ import (
 
 type speeds struct{ down, up float64 }
 
+func shapingTarget(t *awg.Target) shaping.Target {
+	return shaping.Target{Namespace: t.NetNS(), Interface: t.Interface, Demo: t.Kind == awg.TargetDemo}
+}
+
 func shapingExitLayout() shaping.ExitLayout {
 	return shaping.ExitLayout{Prefix: exitLinkPrefix, Slots: maxExitSlots}
 }
@@ -32,5 +36,5 @@ func (e *Engine) configureShaping(ctx context.Context, target *awg.Target, cfg *
 
 	plan := shaping.Build(target.Interface, cfg.Peers, settings.Limits, settings.Network.DownloadLimit, settings.Network.UploadLimit, limits)
 
-	return e.shaping.Apply(ctx, target, plan, shapingExitLayout())
+	return e.shaping.Apply(ctx, shapingTarget(target), plan, shapingExitLayout())
 }

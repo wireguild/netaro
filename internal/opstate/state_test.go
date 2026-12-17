@@ -3,6 +3,7 @@ package opstate_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wireguild/netaro/internal/opstate"
 )
@@ -33,5 +34,28 @@ func TestRecordedStates(t *testing.T) {
 	}
 	if !opstate.Installer("system/updates") || !opstate.Installer("server/engine/installations") || opstate.Installer("system/restores") {
 		t.Error("installer kinds changed")
+	}
+}
+
+func TestTelegramBackupDeadline(t *testing.T) {
+	start := time.Unix(1700000000, 0)
+	limit := start.Add(15 * time.Minute)
+	earlier := start.Add(-time.Second)
+	if got := opstate.TelegramBackupDeadline(t.Context(), start); !got.Equal(limit) {
+		t.Fatalf("unassigned deadline = %v, want %v", got, limit)
+	}
+
+	for _, tc := range []struct{ assigned, want time.Time }{
+		{time.Time{}, limit},
+		{earlier, earlier},
+		{start.Add(time.Hour), limit},
+	} {
+		ctx := opstate.WithStartDeadline(t.Context(), tc.assigned)
+		if got := opstate.TelegramBackupDeadline(ctx, start); !got.Equal(tc.want) {
+			t.Fatalf("assigned %v, got %v, want %v", tc.assigned, got, tc.want)
+		}
+		if ctx.Err() != nil {
+			t.Fatal("start limit canceled execution")
+		}
 	}
 }

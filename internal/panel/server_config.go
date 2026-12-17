@@ -685,7 +685,7 @@ func shapingLimits(body data.Object) (data.Object, error) {
 
 	for name, raw := range data.Map(body["shaping"]) {
 		rate, valid := limitNumber(raw)
-		if !valid || rate != 0 && !(rate >= shaping.MinMegabits && rate <= shaping.MaxMegabits) {
+		if !valid || !shaping.ValidRate(rate) {
 			return nil, invalid("err.bad_value", name)
 		}
 

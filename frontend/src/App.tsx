@@ -1,3 +1,8 @@
+import {
+  clusterSections,
+  gatewaySections,
+  settingsTitle,
+} from "./settings-sections"
 import { useTelegramBack } from "./mobile"
 import { routingSections } from "./routing-sections"
 import { ValidatedForm } from "./validated-form"
@@ -25,6 +30,7 @@ import {
   EyeOff,
   Globe2,
   LayoutGrid,
+  Layers,
   Menu,
   Laptop,
   Network,
@@ -91,6 +97,7 @@ import {
   createUser,
   NoGateway,
   RoutingPage,
+  ClusterSettingsPage,
   UserSettingsPage,
   ServerPage,
   SettingsPage,
@@ -165,9 +172,15 @@ const destinations = {
     icon: Bell,
     description: tr("События сети и результаты операций."),
   },
+  cluster: {
+    id: "cluster",
+    name: tr("Настройки кластера"),
+    icon: Layers,
+    description: tr("Публичный адрес, API и токены мониторинга."),
+  },
   settings: {
     id: "settings",
-    name: tr("Настройки"),
+    name: settingsTitle,
     icon: Settings,
     description: tr("Параметры шлюза, копии и обслуживание."),
   },
@@ -202,7 +215,10 @@ const navigation = [
   },
   {
     title: tr("Управление"),
-    items: [destinations.settings],
+    items: [
+      ...(clusterMode ? [destinations.cluster] : []),
+      destinations.settings,
+    ],
   },
 ]
 const menu = [
@@ -225,11 +241,8 @@ const sections: Record<string, string> = {
   "security-log": tr("Журнал безопасности"),
   obfuscation: tr("Маскировка"),
   limits: tr("Ограничения"),
-  backup: tr("Резервные копии"),
-  tls: "HTTPS",
-  notifications: "Telegram",
-  "list-sources": tr("Источники списков"),
-  diagnostics: tr("Обслуживание"),
+  ...Object.fromEntries(clusterSections),
+  ...Object.fromEntries(gatewaySections),
   access: tr("Безопасность"),
   preferences: tr("Предпочтения"),
   sessions: tr("Сессии"),
@@ -242,7 +255,8 @@ const subpages = Object.fromEntries(
     routing: routingSections.slice(1).map(([id]) => id),
     server: ["dns", "engine", "protection", "security-log"],
     events: ["operations"],
-    settings: ["list-sources", "backup", "notifications", "tls", "diagnostics"],
+    cluster: clusterSections.slice(1).map(([id]) => id),
+    settings: gatewaySections.slice(1).map(([id]) => id),
   }).map(([page, ids]) => [page, ids.map((id) => ({ id, name: sections[id] }))])
 )
 
@@ -258,6 +272,13 @@ function identifyRoute() {
   const [page = "", encoded = "", inner = ""] = cleaned.split("/")
   try {
     const id = decodeURIComponent(encoded)
+    if (
+      (id === "tls" || (id === "security" && page !== "system")) &&
+      ["settings", "system", "cluster"].includes(page)
+    )
+      return { page: clusterMode ? "cluster" : "settings", id }
+    if (clusterMode && page === "account" && id === "monitoring")
+      return { page: "cluster", id: "api" }
     if (page === "security") return { page: "account", id: id || "access" }
     if (!location.hash) {
       if (page === "cluster") {
@@ -538,17 +559,30 @@ function QuickSearch({
       ["routing", "sources"],
       ["routing", "addresses"],
       ["routing", "clients"],
-      ["settings", "list-sources"],
-      ["settings", "backup"],
-      ["settings", "notifications"],
-      ["settings", "tls"],
-      ["settings", "diagnostics"],
+      ...gatewaySections.slice(1).map(([id]) => ["settings", id]),
+      ...(clusterMode
+        ? clusterSections.slice(1).map(([id]) => ["cluster", id])
+        : []),
       ["account", "access"],
       ["account", "preferences"],
       ["account", "sessions"],
     ].flatMap(([page, section]) => {
       const item = menu.find((entry) => entry.id === page)
-      return item ? [{ ...item, section, name: sections[section] }] : []
+      if (!item) return []
+      const scoped =
+        (clusterMode &&
+          ["maintenance", "diagnostics", "security-log"].includes(section)) ||
+        section === "security" ||
+        section === "access"
+      return [
+        {
+          ...item,
+          section,
+          name: scoped
+            ? item.name + " · " + sections[section]
+            : sections[section],
+        },
+      ]
     }),
   ]
   return (
@@ -784,6 +818,7 @@ function Workspace({ signOut }: { signOut: () => void }) {
   }, [route.page, route.id])
 
   const tools: PageTools = {
+    chooseNode,
     base: nodeBase,
     prepareDialog: preparation.start,
     gatewayName: str(gateway?.name) || tr("Локальный шлюз"),
@@ -859,7 +894,7 @@ function Workspace({ signOut }: { signOut: () => void }) {
     clients: <ClientsPage {...tools} />,
     exits: <ExitsPage {...tools} />,
     nodes: (
-      <NodesPage {...tools} chooseNode={chooseNode} clustered={clusterMode} />
+      <NodesPage {...tools} clustered={clusterMode} />
     ),
     users: clusterMode ? (
       <UsersPage {...tools} />
@@ -870,6 +905,7 @@ function Workspace({ signOut }: { signOut: () => void }) {
     traffic: <TrafficPage {...tools} />,
     events: <EventsPage {...tools} />,
     server: <ServerPage {...tools} />,
+    cluster: <ClusterSettingsPage {...tools} base={sessionBase} />,
     account: <UserSettingsPage {...tools} />,
     settings: <SettingsPage {...tools} />,
   }
@@ -1108,7 +1144,11 @@ function Workspace({ signOut }: { signOut: () => void }) {
           </div>
           <div
             className="flex min-w-0 grow flex-col gap-4"
-            key={route.page + ":" + (route.page === "overview" ? "" : nodeBase)}
+            key={
+              route.page +
+              ":" +
+              (nodePages.includes(route.page) ? nodeBase : "")
+            }
           >
             {body}
           </div>

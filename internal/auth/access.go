@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net"
 	"net/netip"
@@ -174,7 +175,7 @@ func (a *Service) Reconfirm(ctx context.Context, session, remote, password, scop
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if !a.Authorized(session) || len(scope) != 64 {
+	if !a.Authorized(session) || len(scope) != 2*sha256.Size {
 		return ErrUnauthorized
 	}
 
@@ -206,7 +207,9 @@ func (a *Service) Reconfirm(ctx context.Context, session, remote, password, scop
 		}
 	}
 
-	if len(a.access.grants) >= 256 {
+	const maxPendingApprovals = 256
+
+	if len(a.access.grants) >= maxPendingApprovals {
 		return ErrUnauthorized
 	}
 
@@ -244,7 +247,7 @@ func RemoteIP(remote string) string {
 }
 
 func (a *Service) initAccess() error {
-	c := AccessPolicy{Minutes: 240, WindowSeconds: 600, BanSeconds: 900, Revision: "initial"}
+	c := AccessPolicy{Minutes: int(SessionTTL / time.Minute), WindowSeconds: int(10 * time.Minute / time.Second), BanSeconds: int(15 * time.Minute / time.Second), Revision: "initial"}
 
 	err := (store.Runtime{DB: a.db, Dir: a.dir}).ReadJSON(AccessDocument, &c)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -259,7 +262,22 @@ func (a *Service) initAccess() error {
 }
 
 func (c AccessPolicy) valid() bool {
-	if c.Minutes < 5 || c.Minutes > 240 || c.LoginFailures < 0 || c.LoginFailures > 100 || c.APIFailures < 0 || c.APIFailures > 500 || c.WindowSeconds < 30 || c.WindowSeconds > 86400 || c.BanSeconds < 30 || c.BanSeconds > 86400 || len(c.Allowed)+len(c.VPN) > 256 {
+	const (
+		minSessionMinutes  = 5
+		maxSessionMinutes  = 4 * 60
+		maxLoginFailures   = 100
+		maxAPIFailures     = 500
+		minDurationSeconds = 30
+		maxDurationSeconds = 24 * 60 * 60
+		maxAccessNetworks  = 256
+	)
+
+	if c.Minutes < minSessionMinutes || c.Minutes > maxSessionMinutes ||
+		c.LoginFailures < 0 || c.LoginFailures > maxLoginFailures ||
+		c.APIFailures < 0 || c.APIFailures > maxAPIFailures ||
+		c.WindowSeconds < minDurationSeconds || c.WindowSeconds > maxDurationSeconds ||
+		c.BanSeconds < minDurationSeconds || c.BanSeconds > maxDurationSeconds ||
+		len(c.Allowed)+len(c.VPN) > maxAccessNetworks {
 		return false
 	}
 

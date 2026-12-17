@@ -34,7 +34,7 @@ func (m *Master) serveNodeResourceStream(w http.ResponseWriter, r *http.Request,
 					return web.NewJSONFrame(items)
 				}
 
-				action := Action{Method: http.MethodGet, Path: "v1/" + resource, Host: r.Host, Query: r.URL.RawQuery}
+				action := Action{Method: http.MethodGet, Path: web.NodeAPIPrefix + resource, Host: r.Host, Query: r.URL.RawQuery}
 
 				result, err := m.readFinite(ctx, &m.finiteReads, node, action)
 				if err != nil {

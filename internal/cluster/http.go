@@ -43,6 +43,13 @@ func (m *Master) Handler() http.Handler {
 
 	handlePanel("GET /{$}", m.workspace)
 	handlePanel("GET /cluster", m.settings())
+
+	for _, path := range []string{"system/tls/configuration", "system/tls/web", web.TLSRenewalResource} {
+		handlePanel("/api/v1/"+path, m.admin(m.panelResourceHTTP))
+	}
+
+	handlePanel("GET /api/v1/operations", m.admin(m.panelResourceHTTP))
+	handlePanel("GET /api/v1/operations/{operation}", m.admin(m.panelResourceHTTP))
 	handlePanel("GET /api/v1/cluster/nodes", m.admin(m.workspaceNodes))
 	handlePanel("GET /api/v1/cluster/nodes/{id}/template-preview", m.admin(m.previewNodeTemplate))
 	handlePanel("GET /api/v1/system/security/events", m.admin(func(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +61,9 @@ func (m *Master) Handler() http.Handler {
 
 		httpserver.WriteJSON(w, http.StatusOK, history)
 	}))
+
+	handlePanel("GET /api/v1/"+web.TemplatesRolloutPath, m.admin(m.rollout.status))
+	handlePanel("POST /api/v1/"+web.TemplatesRolloutPath, m.admin(m.confirmed(m.changeRollout)))
 
 	for _, endpoint := range []string{web.AccessPath, web.TemplatesPath, web.ReconfirmPath} {
 		handlePanel("/api/v1/"+endpoint, m.admin(func(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +104,7 @@ func (m *Master) Handler() http.Handler {
 			http.NotFound(w, r)
 		}
 	})
+	handlePanel("GET /api/v1/cluster/public-url", m.admin(m.getPublicURL))
 	handlePanel("PUT /api/v1/cluster/public-url", m.admin(m.confirmed(m.setPublicURL)))
 	handlePanel("GET /api/v1/cluster/invitations/preview", m.admin(m.invitationPreview))
 	handlePanel("POST /api/v1/cluster/invitations", m.admin(m.confirmed(m.inviteHTTP)))

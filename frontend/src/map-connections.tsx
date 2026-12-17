@@ -582,7 +582,7 @@ export function ConnectionMap({
             type="button"
             data-map-node="router"
             data-live={connected(router)}
-            className="relative z-10 grid h-auto w-full justify-items-center p-0"
+            className="relative z-10 grid h-auto w-fit justify-items-center justify-self-center rounded-xl p-0 hover:bg-transparent dark:hover:bg-transparent"
             aria-pressed={selected.group === "router"}
             onClick={() => pick(router.group, router.id)}
             data-preview={summary(router)}
@@ -596,7 +596,7 @@ export function ConnectionMap({
             >
               <Server className="size-6" />
             </span>
-            <span className="absolute top-full mt-2 grid w-fit max-w-full min-w-0 rounded-md bg-card px-1.5">
+            <span className="absolute top-full mt-2 grid w-max max-w-32 min-w-0 rounded-md bg-card px-1.5">
               <strong className="truncate text-xs/5 font-semibold">
                 {router.label}
               </strong>

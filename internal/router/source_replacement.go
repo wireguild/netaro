@@ -74,7 +74,7 @@ func (e *Engine) startSourceReplacementChecks(ctx context.Context, target *awg.T
 			break
 		}
 
-		if e.sourceTracker.StartReplacement(ctx, target, route.IP, route.Number, now) {
+		if e.sourceTracker.StartReplacement(ctx, target.NetNS(), route.IP, route.Number, now) {
 			remaining--
 		}
 	}

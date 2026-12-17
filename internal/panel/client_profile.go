@@ -12,9 +12,7 @@ import (
 )
 
 const (
-	unsetClientHost  = "SERVER_IP"
-	keyHostOverrides = "chost"
-	keyCPS           = "cps"
+	unsetClientHost = "SERVER_IP"
 
 	defaultClientMTU = 1376
 	minClientMTU     = 1100
@@ -30,7 +28,7 @@ type clientProfile struct {
 
 func clientProfileFields(revision state.Revision, key string) data.Object {
 	fields := data.Object{keySettings: revision.Field(keySettings)}
-	for _, name := range []string{"keys", keyHostOverrides, keyCPS} {
+	for _, name := range []string{keyClientKeys, keyHostOverrides, keyCPS} {
 		fields[name] = data.Object{key: revision.Field(name, key)}
 	}
 
@@ -47,13 +45,13 @@ func (p *Panel) clientConfig(st data.Object, n network, pk string) (clientProfil
 		return clientProfile{}, errClientNotFound
 	}
 
-	private := data.String(data.Map(st["keys"])[pk])
+	private := data.String(data.Map(st[keyClientKeys])[pk])
 	if !config.ValidKey(private) {
 		return clientProfile{}, errClientConfigUnavailable
 	}
 
 	s := data.Map(st[keySettings])
-	name := data.Or(data.String(n.names[pk]["clientName"]), pkLabel(pk))
+	name := data.Or(data.String(n.names[pk][keyTableClientName]), pkLabel(pk))
 
 	mtu := int(data.Number(s["client_mtu"]))
 	if mtu < minClientMTU || mtu > maxClientMTU {

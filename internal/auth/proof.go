@@ -29,7 +29,13 @@ const (
 	maxProofs = 65536
 )
 
-const proofIDSize = 16
+const (
+	proofIDSize       = 16
+	nonceExpiryBytes  = 8 // Big-endian Unix seconds.
+	nonceRandomBytes  = 16
+	noncePayloadBytes = nonceExpiryBytes + nonceRandomBytes
+	nonceBytes        = noncePayloadBytes + sha256.Size
+)
 
 type proofState struct {
 	key   func() []byte
@@ -109,14 +115,14 @@ func (a *Service) acceptProof(w http.ResponseWriter, proof proofClaims, key ed25
 	now := time.Now()
 
 	nonce, err := jwtEncoding().DecodeString(proof.Nonce)
-	if err == nil && len(nonce) == 8+16+sha256.Size {
-		seconds := binary.BigEndian.Uint64(nonce[:8])
+	if err == nil && len(nonce) == nonceBytes {
+		seconds := binary.BigEndian.Uint64(nonce[:nonceExpiryBytes])
 		if seconds > math.MaxInt64 {
 			seconds = 0
 		}
 
 		expires := time.Unix(int64(seconds), 0)
-		if expires.After(now) && hmac.Equal(nonce[24:], a.proofs.nonceMAC(nonce[:24], key, session)) {
+		if expires.After(now) && hmac.Equal(nonce[noncePayloadBytes:], a.proofs.nonceMAC(nonce[:noncePayloadBytes], key, session)) {
 			// A repeated login proof can only obtain a session bound to the same key.
 			// Keep the replay cache for authenticated requests, so anonymous traffic cannot fill it.
 			if session == "" {
@@ -133,7 +139,7 @@ func (a *Service) acceptProof(w http.ResponseWriter, proof proofClaims, key ed25
 	}
 
 	nonce = binary.BigEndian.AppendUint64(nil, uint64(max(0, now.Add(proofTTL).Unix())))
-	nonce = append(nonce, data.Random(16)...)
+	nonce = append(nonce, data.Random(nonceRandomBytes)...)
 	nonce = append(nonce, a.proofs.nonceMAC(nonce, key, session)...)
 	w.Header().Set(NonceHeader, jwtEncoding().EncodeToString(nonce))
 	w.Header().Set("Netaro-Dpop-Nonce-Ttl", strconv.FormatInt(int64(proofTTL/time.Second), 10))
@@ -151,10 +157,12 @@ func (p *proofState) nonceMAC(nonce []byte, key ed25519.PublicKey, session strin
 }
 
 func requestProof(r *http.Request, now time.Time) (proofClaims, ed25519.PublicKey) {
+	const maxProofHeaderBytes = 4096
+
 	var claims proofClaims
 
 	values := r.Header.Values(ProofHeader)
-	if len(values) != 1 || len(values[0]) > 4096 {
+	if len(values) != 1 || len(values[0]) > maxProofHeaderBytes {
 		return claims, nil
 	}
 

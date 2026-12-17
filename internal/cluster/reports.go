@@ -188,7 +188,7 @@ func (m *Master) recordResult(ctx context.Context, node string, c control, repor
 		}
 
 		return m.updateControl(ctx, func(tx *sql.Tx, c *control) error {
-			if !c.permitsNode(node) {
+			if node != panelJournal && !c.permitsNode(node) {
 				return ErrUnknownNode
 			}
 

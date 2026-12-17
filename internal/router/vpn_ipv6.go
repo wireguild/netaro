@@ -210,7 +210,7 @@ func writeIPv6Policy(p Plan, line func(string, ...any)) {
 	}
 
 	if p.proxyListenerMark != 0 {
-		line("chain proxy_retirement6 { type filter hook input priority 2147483646; policy accept;")
+		line("chain proxy_retirement6 { type filter hook input priority %d; policy accept;", proxyRetirementPriority)
 
 		for _, port := range []int{p.ProxyPort, p.DNSPort} {
 			if port > 0 {

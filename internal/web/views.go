@@ -104,8 +104,10 @@ func LiveSampleInterval(category string, query url.Values) time.Duration {
 // ViewQuery returns only parameters that affect the sampled data. A resume
 // revision selects the representation of that sample at delivery time.
 func ViewQuery(raw, view string) (url.Values, string, error) {
+	const maxViewQueryBytes = 8 << 10
+
 	query, err := url.ParseQuery(raw)
-	if err != nil || len(raw) > 8<<10 {
+	if err != nil || len(raw) > maxViewQueryBytes {
 		return nil, "", ErrViewQuery
 	}
 

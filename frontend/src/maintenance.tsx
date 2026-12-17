@@ -350,7 +350,7 @@ function CertificateStatus({
         />
       )}
       {error && <Notice error={error} />}
-      <OperationLink tools={tools} id={operationId} />
+      {!clusterMode && <OperationLink tools={tools} id={operationId} />}
     </>
   )
 }

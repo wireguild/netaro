@@ -128,7 +128,7 @@ func (m *Master) nodeReadAccess(r *http.Request, node string, operationHistory b
 }
 
 func (m *Master) readNodeView(ctx context.Context, r *http.Request, id, name, query string, fresh bool) (*nodeView, error) {
-	endpoint := "v1/views/" + name
+	endpoint := web.NodeAPIPrefix + "views/" + name
 	key := id + "/" + r.Host + "/" + name + "?" + query
 
 	var origin, override string

@@ -1288,6 +1288,7 @@ func TestClientRoutesAndSharesFollowRevision(t *testing.T) {
 	}
 	rules[0]["outbound"] = "direct"
 	if err := s.Update(func(st data.Object) error {
+		delete(data.Map(st["clients"]), "c")
 		st["shares"] = data.Object{"new": data.Object{"pk": "a"}}
 		return nil
 	}); err != nil {
@@ -1295,6 +1296,9 @@ func TestClientRoutesAndSharesFollowRevision(t *testing.T) {
 	}
 	if got := data.Rows(before.Field("clients", "c", "rules"))[0]["outbound"]; got != "block" {
 		t.Fatal("route mutation leaked into the revision")
+	}
+	if got := data.Rows(data.Map(before.ClientRoutes()["c"])["rules"]); len(got) != 1 || got[0]["outbound"] != "block" || s.Revision().ClientRoutes()["c"] != nil {
+		t.Fatal("route selection or data leaked across reads")
 	}
 	if before.ClientShareToken("a") != "old" || s.Revision().ClientShareToken("a") != "new" || before.ClientShareToken("b") != "" {
 		t.Fatal("share lookup crossed revisions or clients")
@@ -1423,6 +1427,82 @@ func TestUpdateSettingsRollbackAndIsolation(t *testing.T) {
 					t.Fatalf("settings leaked a mutation: %v", got)
 				}
 			}
+		})
+	}
+}
+
+func BenchmarkClientRoutes(b *testing.B) {
+	for _, custom := range []int{0, 100, 10000} {
+		b.Run(fmt.Sprintf("custom-%d", custom), func(b *testing.B) {
+			s, err := state.Open(b.TempDir())
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err := s.Update(func(st data.Object) error {
+				clients := make(data.Object, 10000)
+				for i := range 10000 {
+					out := "inherit"
+					if i < custom {
+						out = "direct"
+					}
+					clients[strconv.Itoa(i)] = data.Object{"outbound": out}
+				}
+				st["clients"] = clients
+				return nil
+			}); err != nil {
+				b.Fatal(err)
+			}
+			rev := s.Revision()
+			for b.Loop() {
+				if len(rev.ClientRoutes()) != custom {
+					b.Fatal("wrong route count")
+				}
+			}
+		})
+	}
+}
+
+func TestConcurrentClientRoutesAcrossLimitEdit(t *testing.T) {
+	for _, sqlite := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sqlite-%t", sqlite), func(t *testing.T) {
+			var s *state.Store
+			if sqlite {
+				var err error
+				s, err = state.OpenSQLite(sqliteWithLimits(t))
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				s = openStore(t, t.TempDir())
+			}
+			const key = "client-0000"
+			if err := s.Update(func(st data.Object) error {
+				st["clients"] = data.Object{key: data.Object{"outbound": "direct"}}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			before := s.Revision()
+			if err := s.UpdateClientLimit(key, func(_ state.Revision, rule data.Object) error {
+				rule["quota"] = 123
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var wg sync.WaitGroup
+			for _, rev := range []state.Revision{before, s.Revision()} {
+				for range 8 {
+					wg.Go(func() {
+						route := data.Map(rev.ClientRoutes()[key])
+						if route["outbound"] != "direct" {
+							t.Errorf("unexpected route %v", route)
+							return
+						}
+						route["outbound"] = "block"
+					})
+				}
+			}
+			wg.Wait()
 		})
 	}
 }

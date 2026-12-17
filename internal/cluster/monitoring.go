@@ -66,6 +66,11 @@ func (m *Master) listMonitoringTokens(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Master) createMonitoringToken(w http.ResponseWriter, r *http.Request) {
+	const (
+		maxMonitoringTokens = 20
+		maxLifetimeDays     = 90
+	)
+
 	body, ok := clusterInput[struct {
 		Name string `json:"name"`
 		Days int    `json:"days"`
@@ -75,7 +80,7 @@ func (m *Master) createMonitoringToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	name := strings.TrimSpace(body.Name)
-	if !safeLabel(name) || body.Days < 1 || body.Days > 90 {
+	if !safeLabel(name) || body.Days < 1 || body.Days > maxLifetimeDays {
 		httpserver.WriteError(w, http.StatusBadRequest, "cluster.monitoring_token_fields", "", nil)
 		return
 	}
@@ -90,7 +95,8 @@ func (m *Master) createMonitoringToken(w http.ResponseWriter, r *http.Request) {
 		*tokens = slices.DeleteFunc(*tokens, func(token monitoringToken) bool {
 			return !now.Before(token.ExpiresAt)
 		})
-		if len(*tokens) >= 20 {
+
+		if len(*tokens) >= maxMonitoringTokens {
 			return ErrConflict
 		}
 

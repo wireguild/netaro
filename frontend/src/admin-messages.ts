@@ -1,4 +1,122 @@
 export const adminMessages = {
+  "Пробный режим · подтвердите в новом сеансе": [
+    "Trial · confirm in a new session",
+    "试用中 · 请在新会话中确认",
+  ],
+
+  Да: ["Yes", "是"],
+  Нет: ["No", "否"],
+  "Измените правила шаблона, затем сравните их с настройками шлюзов и выберите, где применить изменения.":
+    [
+      "Edit the rules, compare them with each gateway and choose where to apply the changes.",
+      "编辑规则，与每个网关的设置进行比较，然后选择应用更改的网关。",
+    ],
+  "Выберите исходные настройки. Перед сохранением их можно изменить.": [
+    "Choose a starting configuration. You can edit it before saving.",
+    "选择初始设置。保存前可以修改。",
+  ],
+  "Список шаблонов изменился. Откройте шаблон заново.": [
+    "Templates have changed. Reopen this template.",
+    "模板已更改。请重新打开此模板。",
+  ],
+  "Что применится на шлюзе": ["Settings to apply", "将应用的设置"],
+  "Этот шаблон отключает защиту сервера.": [
+    "This template turns off server protection.",
+    "此模板将关闭服务器防护。",
+  ],
+  "Применить изменения": ["Apply changes", "应用更改"],
+  "Очередь выполняется на сервере. Вкладку можно закрыть. На каждом шлюзе подтвердите доступ в разделе «Защита сервера» в другом сеансе за 120 секунд. При откате очередь остановится. Уже подтверждённые изменения сохранятся.":
+    [
+      "The queue runs on the server. You can close this tab. For each gateway, confirm access in Server protection from another session within 120 seconds. A rollback stops the queue. Confirmed changes stay in place.",
+      "队列在服务器上运行，可关闭此标签页。每个网关需在 120 秒内从另一会话的服务器防护页面确认访问。回滚会停止队列，已确认的更改将保留。",
+    ],
+  "Все выбранные шлюзы подтвердили изменения.": [
+    "Changes verified on all selected gateways.",
+    "已验证所有选定网关的更改。",
+  ],
+  "Возвращены прежние правила. Очередь остановлена.": [
+    "Previous rules restored. Queue stopped.",
+    "已恢复之前的规则，队列已停止。",
+  ],
+  "Шаблон или настройки шлюза изменились. Проверьте различия заново.": [
+    "The template or gateway changed. Review the differences again.",
+    "模板或网关设置已更改。请重新检查差异。",
+  ],
+  "Не удалось подтвердить результат. Очередь остановлена.": [
+    "Could not verify the result. Queue stopped.",
+    "无法验证结果，队列已停止。",
+  ],
+  "Очередь остановлена. Неподтверждённые правила отменятся автоматически.": [
+    "Queue stopped. Unconfirmed rules will roll back automatically.",
+    "队列已停止。未确认的规则将自动回滚。",
+  ],
+  Пропущено: ["Skipped", "已跳过"],
+  Остановлено: ["Stopped", "已停止"],
+  Было: ["Before", "更改前"],
+  "По шаблону": ["Template", "模板"],
+  "Остановить очередь": ["Stop queue", "停止队列"],
+  "Начать применение · {0}": ["Start rollout · {0}", "开始应用 · {0}"],
+  "Не назначен": ["Not assigned", "未分配"],
+  "Изменить шаблон": ["Edit template", "编辑模板"],
+  "Создать шаблон": ["Create template", "创建模板"],
+  "Сохранение не меняет шлюзы. Права клиентов и ограничения доступа по IP остаются локальными.":
+    [
+      "Saving does not change gateways. Client permissions and IP restrictions stay local.",
+      "保存不会更改网关。客户端权限和 IP 限制保留在各网关上。",
+    ],
+  "Скопировать правила со шлюза": ["Copy rules from gateway", "从网关复制规则"],
+  "Пользовательских правил — {0}": ["Custom rules · {0}", "自定义规则 · {0}"],
+  "Назначено шлюзов — {0}": ["Assigned gateways · {0}", "已分配网关 · {0}"],
+  "Ожидаем подключения": ["Waiting for connection", "等待连接"],
+  "Идёт обновление шлюза": ["Installing", "正在安装"],
+  "Ожидает проверки": ["Awaiting verification", "等待验证"],
+  Проверено: ["Verified", "已验证"],
+  "Следующий шлюз": ["Next gateway", "下一网关"],
+  "Начать с него": ["Move to first", "移至首位"],
+  "Шлюзы обновляются по одному. Перед каждым следующим шагом панель проверит предыдущий шлюз и запросит подтверждение.":
+    [
+      "Gateways update one at a time. The panel verifies each update and asks for confirmation before starting the next one.",
+      "网关将逐个更新。面板将验证每次更新，并在开始下一步前请求确认。",
+    ],
+  "Порядок обновления": ["Update order", "更新顺序"],
+  "Первый шлюз · {0}": ["First gateway · {0}", "首个网关 · {0}"],
+  "Проверить и продолжить": ["Verify and continue", "验证并继续"],
+  "Шаблоны защиты": ["Protection templates", "防护模板"],
+  "Основные параметры шлюза": ["General gateway settings", "网关基本设置"],
+  "Основные параметры": ["General settings", "基本设置"],
+  "Для доступа через VPN нужен администратор VPN. Проверьте новое подключение к SSH или панели через туннель.":
+    [
+      "VPN access requires a VPN administrator. Test a new SSH or console connection through the tunnel.",
+      "通过 VPN 访问需要 VPN 管理员。请通过隧道测试新的 SSH 或面板连接。",
+    ],
+  "Проверьте SSH и панель. Отметьте «Доступ проверен» и подтвердите изменения до конца отсчёта.":
+    [
+      "Check SSH and console access. Mark access as verified and confirm before the countdown ends.",
+      "检查 SSH 和面板访问。请在倒计时结束前标记已验证并确认更改。",
+    ],
+  "Пустой источник означает любой адрес. Для доверенных адресов введите trusted. Проверьте порты SSH и панели.":
+    [
+      "Leave the source blank for any address. Enter trusted for trusted addresses. Check the SSH and console ports.",
+      "来源留空表示任意地址。可信地址请输入 trusted。请检查 SSH 和面板端口。",
+    ],
+  "Для поэтапного обновления нужны хотя бы два шлюза.": [
+    "Staged updates require at least two gateways.",
+    "分阶段更新至少需要两个网关。",
+  ],
+  "Первый шлюз": ["First gateway", "首个网关"],
+  "Удалить шаблон?": ["Delete template?", "删除模板？"],
+  "Укажите уникальное имя шаблона.": [
+    "Enter a unique template name.",
+    "请输入唯一的模板名称。",
+  ],
+  "Шаблон сохраняет правила защиты без прав клиентов.": [
+    "Templates save protection rules without client permissions.",
+    "模板保存防护规则，不包含客户端权限。",
+  ],
+  "Шаблонов пока нет": ["No templates yet", "暂无模板"],
+  "Загрузить шаблон": ["Load template", "加载模板"],
+  "Локальные шаблоны": ["Local templates", "本地模板"],
+  "Управление шаблонами": ["Manage templates", "管理模板"],
   "Туннель работает только по IPv4. Для IPv6 укажите выданный адрес в Address и добавьте ::/0 в AllowedIPs.":
     [
       "This tunnel is IPv4 only. For IPv6, add the assigned address to Address and ::/0 to AllowedIPs.",
@@ -219,10 +337,7 @@ export const adminMessages = {
     "API 授权错误阈值",
   ],
   "Сохранить правила входа": ["Save access policy", "保存访问策略"],
-  "Шаблоны и состояние шлюзов": [
-    "Templates and gateway status",
-    "模板和网关状态",
-  ],
+  "Выбор и сохранение шаблона": ["Select or save a template", "选择或保存模板"],
   "Шаблон сохраняет правила и выбранные шлюзы. Права клиентов остаются на каждом шлюзе. Синхронизация запускает проверку на 120 секунд.":
     [
       "Templates save rules and selected gateways. Client permissions stay local. Synchronization starts a 120-second trial.",
@@ -232,7 +347,6 @@ export const adminMessages = {
   "Заменить шаблон": ["Replace template", "替换模板"],
   "Сохранить шаблон": ["Save template", "保存模板"],
   "Загрузить для синхронизации": ["Load for synchronization", "加载以同步"],
-  "Проверить все шлюзы": ["Check all gateways", "检查所有网关"],
   "Совпадает с шаблоном": ["Matches template", "与模板相符"],
   "Есть отличия": ["Differences found", "存在差异"],
   "SSH · порт {0} · пароль {1} · ключи {2} · root {3}": [
@@ -317,7 +431,7 @@ export const adminMessages = {
   "Уровни защиты": ["Protection levels", "防护等级"],
   "Сетевой доступ": ["Network access", "网络访问"],
   "SSH и порты": ["SSH and ports", "SSH 与端口"],
-  "Доступ и шаблоны": ["Access and templates", "访问与模板"],
+
   "Уведомления и синхронизация": [
     "Notifications and synchronization",
     "通知与同步",
@@ -1138,9 +1252,9 @@ export const adminMessages = {
     "Select Let’s Encrypt in the certificate settings to request a certificate.",
     "请在证书设置中选择 Let’s Encrypt 以申请证书。",
   ],
-  "Автоматический выпуск выключен на этом шлюзе.": [
-    "Automatic issuance is disabled on this gateway.",
-    "此网关已停用自动签发。",
+  "Автоматический выпуск сертификата выключен.": [
+    "Automatic certificate issuance is disabled.",
+    "已停用自动签发证书。",
   ],
   "HTTP-проверка Let’s Encrypt": [
     "Let’s Encrypt HTTP validation",
@@ -1189,7 +1303,7 @@ export const adminMessages = {
     "Installed version: {0}.",
     "已安装版本为 {0}。",
   ],
-  "Параметры панели": ["Console settings", "控制台设置"],
+
   "Имя панели": ["Console name", "控制台名称"],
   "При остановке Netaro": ["When Netaro stops", "Netaro 停止时"],
   "Сохранять правила": ["Keep rules", "保留规则"],

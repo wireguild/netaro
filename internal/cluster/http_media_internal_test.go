@@ -100,6 +100,11 @@ func TestMasterJSONRequestMediaTypes(t *testing.T) {
 		t.Fatalf("JSON sign-in got %d and %d cookies", login.Code, len(cookies))
 	}
 	session := login.Result().Cookies()[0]
+	for _, path := range []string{"system/tls/configuration", "system/tls/web", "operations"} {
+		wantStatus(call(http.MethodGet, "/api/v1/"+path, "", "", session), path, http.StatusOK)
+	}
+	wantStatus(call(http.MethodGet, "/api/v1/system/tls/renewals", "", "", session), "missing request key", http.StatusBadRequest)
+	wantStatus(call(http.MethodPut, "/api/v1/system/tls/configuration", "{}", "text/plain", session), "panel TLS configuration", http.StatusUnsupportedMediaType)
 	wantStatus(call(http.MethodPost, "/login", "password=unused", "application/x-www-form-urlencoded", nil), "/login", http.StatusNotFound)
 
 	for _, endpoint := range []struct{ method, path string }{

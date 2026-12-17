@@ -21,7 +21,7 @@ func (op Operation) hasStatus() bool { return op.Command || op.Version != 0 }
 
 // Operation history remains available for the VPN node that took over as master.
 func (c control) permitsOperationRead(node string) bool {
-	return c.permitsNode(node) || node != "" && node == c.MasterNode && !c.Nodes[node].Revoked
+	return node == panelJournal || c.permitsNode(node) || node != "" && node == c.MasterNode && !c.Nodes[node].Revoked
 }
 
 func commandHistoryPath(path string) bool {
@@ -55,7 +55,12 @@ func (m *Master) commandStatus(ctx context.Context, c control, node, id string) 
 }
 
 func (m *Master) writeCommandReceipt(w http.ResponseWriter, node string, job Operation) {
-	location := m.nodeBase(node) + "/api/" + operationsAPIPath + "/" + job.ID
+	base := m.panelBase
+	if node != panelJournal {
+		base = m.nodeBase(node)
+	}
+
+	location := base + "/api/" + operationsAPIPath + "/" + job.ID
 	w.Header().Set("Location", location)
 	writeJSON(w, http.StatusAccepted, commandView(job))
 }
@@ -151,7 +156,7 @@ func (m *Master) serveCommandStatus(w http.ResponseWriter, r *http.Request, c co
 }
 
 func commandView(job Operation) data.Object {
-	kind := strings.TrimPrefix(job.Action.Endpoint(), "v1/")
+	kind := strings.TrimPrefix(job.Action.Endpoint(), web.NodeAPIPrefix)
 	if job.Action.RevokeProfile != "" {
 		kind = "clients/profile-revocations"
 	}
@@ -173,7 +178,7 @@ func commandView(job Operation) data.Object {
 	if job.Result == nil {
 		if job.monitorExpired(time.Now()) {
 			if job.Action.telegramBackup() && !job.Dispatched {
-				out["state"], out["code"] = opstate.Failed, web.TelegramBackupExpiredCode
+				out["state"], out["code"] = opstate.Failed, opstate.TelegramBackupExpiredCode
 			} else {
 				out["state"], out["code"] = opstate.Unknown, opstate.TrackingLostCode
 			}

@@ -228,6 +228,11 @@ func (p *Panel) runListener(ctx context.Context, m *cluster.Master) error {
 	}
 
 	m.UsePanelTLS(p.tls, p.renew, tlsConfig)
+
+	if err := m.StartProtectionQueue(ctx); err != nil {
+		return err
+	}
+
 	site.handler = p.withReadiness(m.Handler())
 
 	return p.run(ctx, site, func(ctx context.Context) error { return p.RunAgent(ctx, agent) })

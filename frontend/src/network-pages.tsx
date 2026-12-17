@@ -1297,6 +1297,7 @@ export function ClientsPage(tools: PageTools) {
         catalog.data && (
           <Pager
             count={num(data.count ?? data.total)}
+            unfilteredCount={filtered ? num(data.total) : undefined}
             previous={
               !catalog.pending && data.hasPrevious
                 ? () => setCursor(str(data.previousCursor))
@@ -2129,119 +2130,6 @@ export function inviteNode(tools: PageTools) {
   })()
 }
 
-function MonitoringTokens({ tools }: { tools: PageTools }) {
-  const tokens = useResource(
-    "cluster/monitoring-tokens",
-    sessionBase,
-    tools.revision
-  )
-  return (
-    <Resource source={tokens} retry={tools.refresh}>
-      {(data) => (
-        <div className="space-y-4">
-          <p className="text-sm">
-            {tr(
-              "Токены дают доступ к состоянию шлюзов и их месячному трафику."
-            )}
-          </p>
-          <a
-            className="underline"
-            href="/api/v1/openapi.json"
-            target="_blank"
-            rel="noreferrer"
-          >
-            OpenAPI
-          </a>
-          <ItemGroup>
-            {rows(data.items).map((token) => (
-              <Item
-                role="listitem"
-                size="xs"
-                variant="outline"
-                key={str(token.id)}
-              >
-                <ItemContent className="min-w-0 wrap-anywhere">
-                  <ItemTitle className="line-clamp-none max-w-full">
-                    {str(token.name)}
-                  </ItemTitle>
-                  <ItemDescription>{dateTime(token.expiresAt)}</ItemDescription>
-                </ItemContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    tools.show({
-                      title: tr("Отозвать токен мониторинга?"),
-                      description: str(token.name),
-                      action: tr("Отозвать"),
-                      danger: true,
-                      submit: async () => {
-                        await request(
-                          "cluster/monitoring-tokens/" + segment(token.id),
-                          sessionBase,
-                          { method: "DELETE" }
-                        )
-                        tools.refresh()
-                      },
-                    })
-                  }
-                >
-                  {tr("Отозвать")}
-                </Button>
-              </Item>
-            ))}
-          </ItemGroup>
-          <Button
-            onClick={() =>
-              tools.show({
-                title: tr("Выпустить токен мониторинга"),
-                action: tr("Выпустить"),
-                fields: [
-                  nameField,
-                  {
-                    key: "days",
-                    label: tr("Срок в днях"),
-                    type: "number",
-                    min: 1,
-                    max: 90,
-                    required: true,
-                  },
-                ],
-                values: { days: 30 },
-                submit: async (values) => {
-                  const created = await request(
-                    "cluster/monitoring-tokens",
-                    sessionBase,
-                    {
-                      method: "POST",
-                      data: { name: str(values.name), days: num(values.days) },
-                    }
-                  )
-                  tools.refresh()
-                  tools.show({
-                    title: tr("Токен мониторинга выпущен"),
-                    description: tr(
-                      "Скопируйте токен сейчас. Он показывается один раз."
-                    ),
-                    content: (
-                      <CopyButton
-                        value={str(created.token)}
-                        label={tr("Копировать токен")}
-                      />
-                    ),
-                  })
-                },
-              })
-            }
-          >
-            {tr("Выпустить токен")}
-          </Button>
-        </div>
-      )}
-    </Resource>
-  )
-}
-
 function previewNodeTemplate(tools: PageTools) {
   const gateways = tools.routers.map((node) => ({
     value: str(node.id),
@@ -2334,6 +2222,7 @@ export function NodesPage(
       feedback={
         review.error && <Notice error={review.error} retry={tools.refresh} />
       }
+      results={{ total: tools.routers.length, filtered: !!query.trim() }}
       entries={tools.routers.filter((row) =>
         [
           row.name,
@@ -2352,28 +2241,13 @@ export function NodesPage(
             onChange={setQuery}
             placeholder={tr("Поиск шлюза")}
           />
-          {tools.clustered && (
-            <>
-              <Button
-                variant="outline"
-                onClick={() =>
-                  tools.show({
-                    title: tr("Токены мониторинга"),
-                    content: <MonitoringTokens tools={tools} />,
-                  })
-                }
-              >
-                {tr("Токены мониторинга")}
-              </Button>
-              {tools.routers.length > 1 && (
-                <Button
-                  variant="outline"
-                  onClick={() => previewNodeTemplate(tools)}
-                >
-                  {tr("Сравнить шаблон шлюза")}
-                </Button>
-              )}
-            </>
+          {tools.clustered && tools.routers.length > 1 && (
+            <Button
+              variant="outline"
+              onClick={() => previewNodeTemplate(tools)}
+            >
+              {tr("Сравнить шаблон шлюза")}
+            </Button>
           )}
         </>
       }

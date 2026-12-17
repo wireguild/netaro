@@ -59,7 +59,7 @@ func (e *Engine) sampleRouting(ctx context.Context, t *awg.Target, p *Plan, addr
 
 	byDevice := p.SampledExitIDsByInterface()
 
-	counters, err := accounting.Sample(ctx, t, "ip")
+	counters, err := accounting.Sample(ctx, t.NetNS(), t.Interface, "ip")
 	if err == nil {
 		collectBalance(e.counters, counters, byDevice, addresses, nil, &samples)
 		e.counters = counters
@@ -67,7 +67,7 @@ func (e *Engine) sampleRouting(ctx context.Context, t *awg.Target, p *Plan, addr
 	}
 
 	if len(p.IPv6Clients) != 0 {
-		if counters6, err := accounting.Sample(ctx, t, tokenIP6); err == nil {
+		if counters6, err := accounting.Sample(ctx, t.NetNS(), t.Interface, tokenIP6); err == nil {
 			collectBalance(e.counters6, counters6, byDevice, addresses, p.IPv6Clients, &samples)
 			e.counters6 = counters6
 			p.Counters6 = counters6

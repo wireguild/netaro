@@ -116,7 +116,7 @@ func (m *Master) scheduleLive(ctx context.Context, node string, job Operation, r
 		return Operation{}, web.ErrViewBusy
 	}
 
-	job.Deadline = job.Submitted.Add(15 * time.Second)
+	job.Deadline = job.Submitted.Add(remoteActionTimeout)
 	jobs[job.ID] = job
 
 	if !job.Local {

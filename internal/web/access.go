@@ -19,9 +19,10 @@ import (
 // AccessPath, ReconfirmPath, and TemplatesPath identify the browser access settings
 // endpoints.
 const (
-	AccessPath    = "system/security/access"
-	ReconfirmPath = "system/security/reconfirm"
-	TemplatesPath = "system/security/templates"
+	AccessPath           = "system/security/access"
+	ReconfirmPath        = "system/security/reconfirm"
+	TemplatesPath        = "system/security/templates"
+	TemplatesRolloutPath = TemplatesPath + "/rollout"
 )
 
 // BrowserAllowed reports whether the browser address is allowed and writes an error response
@@ -52,7 +53,7 @@ func RequireApproval(w http.ResponseWriter, r *http.Request, a *auth.Service, se
 
 	critical := r.Method == http.MethodDelete
 
-	for _, prefix := range []string{protectionResource, ServerConfigurationResource, UpdateResource, RestoreResource, "system/security/", "system/tls/", "cluster/", BackupResource, ServerRestartResource, "server/engine/"} {
+	for _, prefix := range []string{ProtectionResource, ServerConfigurationResource, UpdateResource, RestoreResource, "system/security/", "system/tls/", "cluster/", BackupResource, ServerRestartResource, "server/engine/"} {
 		if strings.HasPrefix(path, prefix) {
 			critical = true
 		}
@@ -64,7 +65,7 @@ func RequireApproval(w http.ResponseWriter, r *http.Request, a *auth.Service, se
 
 	if status, err := a.PasskeyStatus(r.Context()); err == nil && status.Mode != auth.PasskeysOff {
 		// Routes already using RequirePasskey verify their scoped assertion there.
-		if path == AccessPath || path == TemplatesPath || strings.HasPrefix(path, protectionResource) {
+		if path == AccessPath || path == TemplatesPath || path == TemplatesRolloutPath || strings.HasPrefix(path, ProtectionResource) {
 			return true
 		}
 	}

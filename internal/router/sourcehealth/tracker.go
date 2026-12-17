@@ -5,8 +5,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/wireguild/netaro/internal/awg"
 	"github.com/wireguild/netaro/internal/data"
+	"github.com/wireguild/netaro/internal/nscmd"
 	"github.com/wireguild/netaro/internal/router/sourceprobe"
 	"github.com/wireguild/netaro/internal/store"
 )
@@ -191,7 +191,7 @@ func (e *Tracker) Remaining() int {
 }
 
 // Start starts a probe for a tracked address if a probe is due and none is active.
-func (e *Tracker) Start(ctx context.Context, target *awg.Target, ip string, number int, now time.Time) bool {
+func (e *Tracker) Start(ctx context.Context, target nscmd.NetNS, ip string, number int, now time.Time) bool {
 	h := e.sourceHealth[ip]
 	if h == nil || h.cancel != nil || now.Before(h.next) {
 		return false

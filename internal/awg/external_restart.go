@@ -20,7 +20,10 @@ import (
 	"github.com/wireguild/netaro/internal/store"
 )
 
-const externalRestartFile = "awg-restart.json"
+const (
+	externalRestartFile = "awg-restart.json"
+	containerIDLength   = 64
+)
 
 type externalRestartPolicy struct {
 	Name              string
@@ -111,7 +114,7 @@ func (d Discovery) ManageExternalRestart(ctx context.Context, target *Target, po
 		return nil
 	}
 
-	if len(status.ID) != 64 || !ascii.All(status.ID, ascii.LowerHex) {
+	if len(status.ID) != containerIDLength || !ascii.All(status.ID, ascii.LowerHex) {
 		return errors.New("invalid external AWG container identity")
 	}
 
@@ -234,6 +237,14 @@ func (d Discovery) ReleaseExternalRestart(ctx context.Context) error {
 }
 
 func (d Discovery) restartExited(ctx context.Context, journal externalRestart, info containerStatus) (string, error) {
+	const (
+		stableRun           = 10 * time.Second
+		initialBackoff      = 100 * time.Millisecond
+		maxBackoff          = time.Minute
+		maxBackoffShift     = 10
+		maxRecordedAttempts = 1_000_000
+	)
+
 	disk, err := d.externalContainerState(journal)
 	if err != nil {
 		return "", err
@@ -256,7 +267,7 @@ func (d Discovery) restartExited(ctx context.Context, journal externalRestart, i
 
 	if !journal.Finished.Equal(info.State.FinishedAt) {
 		journal.Finished = info.State.FinishedAt
-		if info.State.FinishedAt.Sub(info.State.StartedAt) >= 10*time.Second {
+		if info.State.FinishedAt.Sub(info.State.StartedAt) >= stableRun {
 			journal.Attempts = 0
 			journal.NextAttempt = time.Time{}
 		}
@@ -283,9 +294,9 @@ func (d Discovery) restartExited(ctx context.Context, journal externalRestart, i
 	// Keep the previous generation until we observe a running container.
 	// A failed start must not consume the reboot exception for a manually
 	// stopped container with the original always policy.
-	journal.Attempts = min(journal.Attempts+1, 1_000_000)
+	journal.Attempts = min(journal.Attempts+1, maxRecordedAttempts)
 
-	journal.NextAttempt = time.Now().Add(min(time.Minute, (100*time.Millisecond)<<min(journal.Attempts-1, 10)))
+	journal.NextAttempt = time.Now().Add(min(maxBackoff, initialBackoff<<min(journal.Attempts-1, maxBackoffShift)))
 	if err := d.runtime().WriteJSON(externalRestartFile, journal); err != nil {
 		return "", err
 	}
@@ -398,7 +409,7 @@ func readExternalRestartStored(storage store.Runtime) (externalRestart, error) {
 
 	state, err := data.DecodeBounded[externalRestart](bytes.NewReader(raw), maxJournalBytes)
 
-	if err == nil && (len(state.ID) != 64 || !ascii.All(state.ID, ascii.LowerHex) ||
+	if err == nil && (len(state.ID) != containerIDLength || !ascii.All(state.ID, ascii.LowerHex) ||
 		state.Name == "" || !filepath.IsAbs(state.DockerRoot) || !state.Policy.automatic() ||
 		state.Policy.MaximumRetryCount < 0 || state.Attempts < 0) {
 		err = errors.New("invalid external AWG restart journal")

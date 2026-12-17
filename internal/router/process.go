@@ -16,7 +16,7 @@ type workerProcess struct {
 
 // Workers outlive the reconcile call that started them. Their owner stops them during teardown.
 func startWorker(t *awg.Target, args ...string) (*workerProcess, error) {
-	args = t.NetArgs(args...)
+	args = t.NetNS().Args(args...)
 	cmd := exec.CommandContext(context.Background(), args[0], args[1:]...) // #nosec G204 -- Only internal callers select the worker binary or namespace wrapper.
 
 	cmd.Stderr = os.Stderr

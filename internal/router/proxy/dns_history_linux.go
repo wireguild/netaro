@@ -41,7 +41,7 @@ func dnsHistoryResponse(answer []byte) string {
 
 	code := header.RCode
 
-	if binary.BigEndian.Uint16(answer[10:12]) != 0 &&
+	if binary.BigEndian.Uint16(answer[10:dnsHeaderSize]) != 0 &&
 		parser.SkipAllQuestions() == nil && parser.SkipAllAnswers() == nil && parser.SkipAllAuthorities() == nil {
 		for item, err := parser.AdditionalHeader(); err == nil; item, err = parser.AdditionalHeader() {
 			if item.Type == dnsmessage.TypeOPT {

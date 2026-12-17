@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-const { releaseStep, sameVersion } = await import(process.env.NETARO_TEST_ROOT
+const { releaseStep, sameVersion, stagedOrder } = await import(process.env.NETARO_TEST_ROOT
   ? pathToFileURL(resolve(process.env.NETARO_TEST_ROOT, "frontend/src/update-version.ts"))
   : new URL("../frontend/src/update-version.ts", import.meta.url));
 
@@ -14,4 +14,16 @@ test("staged updates recognize a tagged installation without reinstalling", () =
   assert.equal(releaseStep("v0.1.4", "0.1.3", false), "stop");
   assert.equal(sameVersion("v0.1.3-rc1", "0.1.3"), false);
   assert.equal(sameVersion("", ""), false);
+});
+
+test("staged updates require an explicit pilot and preserve the confirmed plan", () => {
+  const ids = ["east", "west", "north"];
+  assert.equal(stagedOrder(ids, ""), null);
+  assert.equal(stagedOrder(ids, "removed"), null);
+  assert.equal(stagedOrder(["east"], "east"), null);
+  const plan = stagedOrder(ids, "west");
+  assert.deepEqual(plan, ["west", "east", "north"]);
+  assert.deepEqual(stagedOrder(["north", "new", "east", "west"], "", plan), plan);
+  assert.equal(stagedOrder(["west", "north"], "", plan), null);
+  assert.equal(stagedOrder(ids, "", ["east", "east"]), null);
 });

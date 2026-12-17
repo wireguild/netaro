@@ -52,7 +52,7 @@ func clientSettingsProjection(state data.Object, key string) data.Object {
 
 func configuredClientName(state data.Object, key string, fallback data.Object) string {
 	name, _ := data.Map(state[keyClientNames])[key].(string)
-	return data.Or(name, data.String(fallback["clientName"]))
+	return data.Or(name, data.String(fallback[keyTableClientName]))
 }
 
 func mergeClientNames(names map[string]data.Object, state data.Object) map[string]data.Object {
@@ -71,7 +71,7 @@ func mergeClientNames(names map[string]data.Object, state data.Object) map[strin
 			row = data.Object{}
 		}
 
-		row["clientName"] = name
+		row[keyTableClientName] = name
 		names[key] = row
 	}
 
@@ -79,7 +79,7 @@ func mergeClientNames(names map[string]data.Object, state data.Object) map[strin
 }
 
 func clientConfigurationKeys() []string {
-	return []string{keyClients, keyLimits, keyClientNames, "client_enabled_pending", keyHostOverrides, keyCPS}
+	return []string{keyClients, keyLimits, keyClientNames, keyClientEnabledPending, keyHostOverrides, keyCPS}
 }
 
 func clientConfigurationFields(revision state.Revision, key string) data.Object {
@@ -99,7 +99,7 @@ func clientConfiguration(state data.Object, peer config.Peer, name data.Object) 
 	result[keyName] = configuredClientName(state, peer.Key, name)
 
 	result[keyEnabled] = peer.Enabled
-	if desired, exists := data.Map(state["client_enabled_pending"])[peer.Key].(bool); exists {
+	if desired, exists := data.Map(state[keyClientEnabledPending])[peer.Key].(bool); exists {
 		result[keyEnabled] = desired
 	}
 
@@ -125,7 +125,7 @@ func (p *Panel) validateClientConfigurationPatch(r *http.Request, patch clientCo
 		}
 	}
 
-	if value, ok := patch.Limits[keyPeriod]; ok && value != limitPeriodMonth && value != limitPeriodTotal {
+	if value, ok := patch.Limits[keyPeriod]; ok && value != state.LimitPeriodMonth && value != state.LimitPeriodTotal {
 		return invalid("err.bad_value", keyPeriod)
 	}
 
@@ -335,7 +335,7 @@ func (p *Panel) saveClientPatch(state data.Object, key string, patch clientConfi
 	}
 
 	if patch.Enabled != nil {
-		objectAt(state, "client_enabled_pending")[key] = *patch.Enabled
+		objectAt(state, keyClientEnabledPending)[key] = *patch.Enabled
 		delete(data.Map(data.Map(state[keyLimits])[key]), keyAutoOff)
 	}
 

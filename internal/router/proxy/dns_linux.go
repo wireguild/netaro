@@ -37,24 +37,28 @@ import (
 )
 
 const (
-	dnsMessageType     = "application/dns-message"
-	dnsUDPDefaultSize  = 512
-	dnsUDPMaxSize      = 1232
-	dnsBadEDNSVersion  = 16
-	dnsFailureCacheTTL = 1 // Seconds.
-	maxDNSMessageBytes = math.MaxUint16
-	dnsCacheCapacity   = 2048
-	dnsCacheSweepEvery = time.Second
-	maxDNSAnswerTTL    = 3600 // Seconds.
-	maxDNSNegativeTTL  = 300  // Seconds.
-	dohPath            = "/dns-query"
-	dnsRetryDelay      = 2 * time.Minute
-	dnsPathStatusAge   = 15 * time.Minute
-	dnsHedgeAfter      = 1500 * time.Millisecond
-	dnsHedgesPerMark   = 8
-	dnsFollowersPerKey = 1024
-	dnsFollowersTotal  = 8192
-	dnsFlightsPerStage = 256
+	dnsHeaderSize = 12
+	// QDCOUNT, ANCOUNT, NSCOUNT and ARCOUNT as one big-endian word.
+	dnsSingleQuestionCounts = 1 << 48
+	dnsSingleAnswerCounts   = dnsSingleQuestionCounts | 1<<32
+	dnsMessageType          = "application/dns-message"
+	dnsUDPDefaultSize       = 512
+	dnsUDPMaxSize           = 1232
+	dnsBadEDNSVersion       = 16
+	dnsFailureCacheTTL      = 1 // Seconds.
+	maxDNSMessageBytes      = math.MaxUint16
+	dnsCacheCapacity        = 2048
+	dnsCacheSweepEvery      = time.Second
+	maxDNSAnswerTTL         = 3600 // Seconds.
+	maxDNSNegativeTTL       = 300  // Seconds.
+	dohPath                 = "/dns-query"
+	dnsRetryDelay           = 2 * time.Minute
+	dnsPathStatusAge        = 15 * time.Minute
+	dnsHedgeAfter           = 1500 * time.Millisecond
+	dnsHedgesPerMark        = 8
+	dnsFollowersPerKey      = 1024
+	dnsFollowersTotal       = 8192
+	dnsFlightsPerStage      = 256
 )
 
 const (
@@ -185,7 +189,7 @@ func (d *dnsResolver) resolveQuery(p *workerConfig, client string, query []byte,
 	)
 
 	switch {
-	case len(query) >= 12 && binary.BigEndian.Uint64(query[4:12]) == 0x0001000000000000:
+	case len(query) >= dnsHeaderSize && binary.BigEndian.Uint64(query[4:dnsHeaderSize]) == dnsSingleQuestionCounts:
 		var parser dnsmessage.Parser
 
 		header, err := parser.Start(query)
@@ -649,7 +653,7 @@ func dnsCacheKey(mark int, direct bool, config string, packet []byte) string {
 }
 
 func dnsQuestionEnd(packet []byte) int {
-	for i := 12; i < len(packet); {
+	for i := dnsHeaderSize; i < len(packet); {
 		length := int(packet[i])
 		if length == 0 {
 			return i + 1
@@ -667,7 +671,7 @@ func dnsQuestionEnd(packet []byte) int {
 
 func dnsQueryKey(packet []byte) []byte {
 	end := dnsQuestionEnd(packet)
-	for i := 12; i < end; i++ {
+	for i := dnsHeaderSize; i < end; i++ {
 		if c := packet[i]; c >= 'A' && c <= 'Z' {
 			key := bytes.Clone(packet[2:])
 			for j := i; j < end; j++ {
@@ -696,11 +700,19 @@ func (d *dnsResolver) cachedReply(p *workerConfig, name string, query []byte, q 
 }
 
 func cachedAddressReply(item dnsCacheEntry, now time.Time, query []byte, q dnsmessage.Message) []byte {
-	size := 4
+	const (
+		questionFields = 4 // QTYPE and QCLASS.
+		ownerPointer   = 0xc000 | dnsHeaderSize
+		ttlOffset      = 2 + questionFields // Compressed owner, TYPE and CLASS.
+		lengthOffset   = ttlOffset + 4
+		addressOffset  = lengthOffset + 2
+	)
+
+	size := net.IPv4len
 
 	switch q.Questions[0].Type {
 	case dnsmessage.TypeAAAA:
-		size = 16
+		size = net.IPv6len
 	case dnsmessage.TypeA:
 	default:
 		return nil
@@ -708,21 +720,21 @@ func cachedAddressReply(item dnsCacheEntry, now time.Time, query []byte, q dnsme
 	// The cached packet was validated before insertion. Require an exact
 	// question and a compressed owner pointing to that question (RFC 1035).
 	raw, end := item.reply, len(query)
-	if end < 17 || len(raw) != end+12+size || dnsQuestionEnd(query) != end-4 ||
-		binary.BigEndian.Uint64(raw[4:12]) != 0x0001000100000000 ||
-		!bytes.Equal(raw[12:end], query[12:]) ||
-		binary.BigEndian.Uint16(raw[end:]) != 0xc00c ||
-		!bytes.Equal(raw[end+2:end+6], query[end-4:]) ||
-		int(binary.BigEndian.Uint16(raw[end+10:])) != size {
+	if end < dnsHeaderSize+1+questionFields || len(raw) != end+addressOffset+size || dnsQuestionEnd(query) != end-questionFields ||
+		binary.BigEndian.Uint64(raw[4:dnsHeaderSize]) != dnsSingleAnswerCounts ||
+		!bytes.Equal(raw[dnsHeaderSize:end], query[dnsHeaderSize:]) ||
+		binary.BigEndian.Uint16(raw[end:]) != ownerPointer ||
+		!bytes.Equal(raw[end+2:end+ttlOffset], query[end-questionFields:]) ||
+		int(binary.BigEndian.Uint16(raw[end+lengthOffset:])) != size {
 		return nil
 	}
 
 	reply := bytes.Clone(raw)
 	copy(reply[:2], query[:2])
 
-	ttl := binary.BigEndian.Uint32(raw[end+6:])
+	ttl := binary.BigEndian.Uint32(raw[end+ttlOffset:])
 	age := uint32(now.Sub(item.saved) / time.Second)
-	binary.BigEndian.PutUint32(reply[end+6:], ttl-min(ttl, age))
+	binary.BigEndian.PutUint32(reply[end+ttlOffset:], ttl-min(ttl, age))
 
 	return reply
 }
@@ -822,7 +834,7 @@ func (d *dnsResolver) reply(p *workerConfig, name string, query []byte, q dnsmes
 	}
 
 	replyEnd, queryEnd := dnsQuestionEnd(result.reply), dnsQuestionEnd(query)
-	if !sameCase && (replyEnd < 12 || replyEnd != queryEnd) {
+	if !sameCase && (replyEnd < dnsHeaderSize || replyEnd != queryEnd) {
 		msg := result.msg
 		msg.ID, msg.Questions = q.ID, q.Questions
 
@@ -838,7 +850,7 @@ func (d *dnsResolver) reply(p *workerConfig, name string, query []byte, q dnsmes
 	binary.BigEndian.PutUint16(packet, q.ID)
 
 	if !sameCase {
-		copy(packet[12:replyEnd], query[12:queryEnd])
+		copy(packet[dnsHeaderSize:replyEnd], query[dnsHeaderSize:queryEnd])
 	}
 
 	return packet
@@ -1560,7 +1572,6 @@ func queryServerTransport(ctx context.Context, server string, mark int, query []
 }
 
 func exchangeDoH(ctx context.Context, transport http.RoundTripper, endpoint string, query []byte) ([]byte, error) {
-	const dnsHeaderSize = 12
 	if len(query) < dnsHeaderSize {
 		return nil, errors.New("invalid DNS query")
 	}

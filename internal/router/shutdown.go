@@ -187,7 +187,7 @@ func (problems *cleanupErrors) report(err error, operation string, absent ...str
 }
 
 func cleanup(ctx context.Context, t *awg.Target) error {
-	shapingErr := shapingExitLayout().Cleanup(ctx, t)
+	shapingErr := shapingExitLayout().Cleanup(ctx, shapingTarget(t))
 	if shapingErr != nil {
 		shapingErr = fmt.Errorf("remove traffic shaping: %w", shapingErr)
 	}

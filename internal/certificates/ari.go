@@ -14,6 +14,11 @@ import (
 	"time"
 )
 
+const (
+	ariFailureRetry    = time.Hour
+	ariMaxRefreshDelay = 24 * time.Hour
+)
+
 type renewalWindow struct {
 	start, end time.Time
 }
@@ -33,7 +38,7 @@ func (c *Manager) fetchRenewalWindow(ctx context.Context, target renewalTarget) 
 		if source := c.options.OwnSource(); source != "" {
 			dial := c.options.ACMEDialContext(source)
 			if dial == nil {
-				return renewalWindow{}, time.Now().Add(time.Hour)
+				return renewalWindow{}, time.Now().Add(ariFailureRetry)
 			}
 
 			transport := &http.Transport{
@@ -51,7 +56,7 @@ func (c *Manager) fetchRenewalWindow(ctx context.Context, target renewalTarget) 
 	}
 
 	if retry, err := acmeJSON(ctx, client, target.server, &directory); err != nil {
-		return renewalWindow{}, ariRefreshTime(retry, time.Now(), time.Hour)
+		return renewalWindow{}, ariRefreshTime(retry, time.Now(), ariFailureRetry)
 	}
 
 	if directory.RenewalInfo == "" {
@@ -60,7 +65,7 @@ func (c *Manager) fetchRenewalWindow(ctx context.Context, target renewalTarget) 
 
 	endpoint, err := url.JoinPath(directory.RenewalInfo, url.PathEscape(id))
 	if err != nil {
-		return renewalWindow{}, time.Now().Add(time.Hour)
+		return renewalWindow{}, time.Now().Add(ariFailureRetry)
 	}
 
 	var info struct {
@@ -72,7 +77,7 @@ func (c *Manager) fetchRenewalWindow(ctx context.Context, target renewalTarget) 
 
 	retry, err := acmeJSON(ctx, client, endpoint, &info)
 	if err != nil {
-		return renewalWindow{}, ariRefreshTime(retry, time.Now(), time.Hour)
+		return renewalWindow{}, ariRefreshTime(retry, time.Now(), ariFailureRetry)
 	}
 
 	window := renewalWindow{start: info.SuggestedWindow.Start.UTC(), end: info.SuggestedWindow.End.UTC()}
@@ -81,10 +86,10 @@ func (c *Manager) fetchRenewalWindow(ctx context.Context, target renewalTarget) 
 	}
 
 	if window.start.IsZero() || !window.end.After(window.start) {
-		return renewalWindow{}, ariRefreshTime(retry, time.Now(), time.Hour)
+		return renewalWindow{}, ariRefreshTime(retry, time.Now(), ariFailureRetry)
 	}
 
-	return window, ariRefreshTime(retry, time.Now(), 24*time.Hour)
+	return window, ariRefreshTime(retry, time.Now(), ariMaxRefreshDelay)
 }
 
 func ariCertificateID(leaf *x509.Certificate) string {
@@ -132,10 +137,10 @@ func acmeJSON(ctx context.Context, client *http.Client, endpoint string, value a
 func ariRefreshTime(header string, now time.Time, fallback time.Duration) time.Time {
 	delay := fallback
 	if seconds, err := strconv.ParseUint(header, 10, 64); err == nil {
-		delay = time.Duration(min(seconds, 86400)) * time.Second
+		delay = time.Duration(min(seconds, uint64(ariMaxRefreshDelay/time.Second))) * time.Second
 	} else if retry, err := http.ParseTime(header); err == nil {
 		delay = retry.Sub(now)
 	}
 
-	return now.Add(max(time.Minute, min(24*time.Hour, delay)))
+	return now.Add(max(time.Minute, min(ariMaxRefreshDelay, delay)))
 }

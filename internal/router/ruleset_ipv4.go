@@ -179,7 +179,7 @@ func writeIPv4Redirects(p Plan, clientIPs []string, webFilter string, line func(
 	if p.proxyListenerMark != 0 {
 		// A retired listener must finish intercepted TCP handshakes while
 		// refusing direct connections to its old address and port.
-		line("chain proxy_retirement { type filter hook input priority 2147483646; policy accept;")
+		line("chain proxy_retirement { type filter hook input priority %d; policy accept;", proxyRetirementPriority)
 
 		for _, port := range []int{p.ProxyPort, p.DNSPort} {
 			if port > 0 {

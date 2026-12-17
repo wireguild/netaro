@@ -22,7 +22,7 @@ func outboundOK(state data.Object, out string) bool {
 		return slices.Contains(data.Strings(data.Map(state[keySettings])[keyOutHosts]), addr.String())
 	}
 
-	return data.Find(state["upstreams"], out) != nil
+	return data.Find(state[keyUpstreams], out) != nil
 }
 
 func validateRules(state data.Object, rules any) ([]any, error) {
@@ -146,7 +146,7 @@ func normalizeRuleBalance(state, row data.Object) error {
 	if members := data.Strings(row["balance"]); len(members) > 0 {
 		unique := make([]string, 0, len(members))
 		for _, exit := range members {
-			if data.Find(state["upstreams"], exit) == nil {
+			if data.Find(state[keyUpstreams], exit) == nil {
 				return invalid("err.bad_outbound", "balance")
 			}
 
@@ -204,7 +204,7 @@ func normalizeRuleLimits(state, row data.Object) error {
 		switch {
 		case valid && v == 0:
 			delete(row, field)
-		case valid && v >= shaping.MinMegabits && v <= shaping.MaxMegabits:
+		case valid && shaping.ValidRate(v):
 			row[field] = math.Round(v*1000) / 1000
 		default:
 			return invalidRate(field)

@@ -18,7 +18,7 @@ func BenchmarkWarmLimitIndexEdit(b *testing.B) {
 			for i := range count {
 				raw[strconv.Itoa(i)] = data.Object{"quota": i}
 			}
-			previous := Revision{&storedState{object: data.Object{keyLimits: raw}, limits: &limitIndex{}}}
+			previous := Revision{&storedState{object: data.Object{KeyLimits: raw}, limits: &limitIndex{}}}
 			index := previous.ClientLimits()
 			i := 0
 			b.ReportAllocs()
@@ -152,7 +152,7 @@ func TestSQLiteSettingsShareLazyIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.Update(func(obj data.Object) error {
-		data.Map(obj[keyLimits])["client"] = data.Object{"quota": 10}
+		data.Map(obj[KeyLimits])["client"] = data.Object{"quota": 10}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

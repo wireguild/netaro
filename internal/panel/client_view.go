@@ -22,6 +22,7 @@ type clientAddress struct {
 
 type clientCatalog struct {
 	clientAddresses []clientAddress
+	disabledCount   int
 	ipOrderID       func() string
 }
 
@@ -38,7 +39,7 @@ func overviewClients(n network, live map[string]data.Object) []data.Object {
 		}
 
 		clients = append(clients, data.Object{
-			"public_key": peer.Key, keyName: data.String(n.names[peer.Key]["clientName"]),
+			"public_key": peer.Key, keyName: data.String(n.names[peer.Key][keyTableClientName]),
 			"ip": ip, "ipv6": clientIPv6(peer), keyEnabled: peer.Enabled, keyDefault: def, keyEffectiveID: out,
 			keyEffective: effectiveOutbound(n.plan, def), "live": data.Object{"handshake": data.Number(live[peer.Key]["handshake"])},
 		})
@@ -81,15 +82,24 @@ func buildClientCatalog(conf *config.Config, names map[string]data.Object) clien
 		return strings.Compare(conf.Peers[a.index].Key, conf.Peers[b.index].Key)
 	})
 
+	// Count only the selected peer for each key, after deduplication.
+	disabled := 0
+
+	for _, address := range addresses {
+		if !conf.Peers[address.index].Enabled {
+			disabled++
+		}
+	}
+
 	// The default order changes only when this catalog is replaced.
 	// Avoid hashing every peer during reconciliation if nobody requests a cursor.
-	return clientCatalog{clientAddresses: addresses, ipOrderID: sync.OnceValue(func() string {
+	return clientCatalog{clientAddresses: addresses, disabledCount: disabled, ipOrderID: sync.OnceValue(func() string {
 		return catalogOrderID(len(addresses), func(i int) string { return conf.Peers[addresses[i].index].Key })
 	})}
 }
 
 func catalogAddress(index int, ip netip.Addr, peer config.Peer, name data.Object) clientAddress {
-	sortName := strings.ToLower(data.String(name["clientName"]))
+	sortName := strings.ToLower(data.String(name[keyTableClientName]))
 
 	return clientAddress{
 		index: index, ip: ip, sortName: sortName,
@@ -106,7 +116,7 @@ func clientRowsAt(state data.Object, n network, tr data.Object, shareBase, invit
 	var tokens map[string]string
 
 	if details {
-		shares := data.Map(state["shares"])
+		shares := data.Map(state[keyShares])
 
 		tokens = make(map[string]string, len(shares))
 		for tok, raw := range shares {
@@ -156,8 +166,8 @@ func clientRow(state data.Object, n network, tr data.Object, peer config.Peer, a
 
 	row := data.Object{
 		"public_key": pk, keyRevision: revision, "ip": ip, "ipv6": clientIPv6(peer), "allowed_ips": peer.Allowed, keyEnabled: peer.Enabled,
-		keyName: projection[keyName], keyCreated: data.String(n.names[pk]["creationDate"]), "live": n.live[pk],
-		"has_config": config.ValidKey(data.String(data.Map(state["keys"])[pk])), keyTraffic: trafficView(account),
+		keyName: projection[keyName], keyCreated: data.String(n.names[pk][keyTableCreationDate]), "live": n.live[pk],
+		"has_config": config.ValidKey(data.String(data.Map(state[keyClientKeys])[pk])), keyTraffic: trafficView(account),
 		keyLimits: limits, keyHost: data.Map(state[keyHostOverrides])[pk], keyDefault: def,
 		keyPolicy:  clientPolicy,
 		"balanced": clientBalanced(n.plan, out, def), keyEffective: effectiveOutbound(n.plan, def), keyEffectiveID: effectiveID,
@@ -209,7 +219,7 @@ func (p *Panel) viewClientPage(query catalogQuery, n network, revision panelstat
 
 	// Keep off-page routes for references and attach the visible rules before
 	// viewRuleTotals annotates them with runtime quota markers.
-	for _, field := range append(clientConfigurationKeys(), "keys") {
+	for _, field := range append(clientConfigurationKeys(), keyClientKeys) {
 		values := data.Map(state[field])
 
 		for _, address := range page.addresses {

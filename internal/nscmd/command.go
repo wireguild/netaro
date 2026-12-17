@@ -22,6 +22,27 @@ const (
 // Scope selects the namespaces to enter.
 type Scope uint8
 
+// NetNS identifies the network namespace without changing the caller's filesystem.
+// HostLocal selects the current namespace even when PID is set.
+type NetNS struct {
+	PID       int
+	HostLocal bool
+}
+
+// Args prepares a command for this network namespace.
+func (ns NetNS) Args(args ...string) []string {
+	if ns.HostLocal {
+		return args
+	}
+
+	return Enter(ns.PID, Network, args...)
+}
+
+// Run executes a command in this network namespace.
+func (ns NetNS) Run(ctx context.Context, input string, args ...string) (string, error) {
+	return Run(ctx, input, ns.Args(args...)...)
+}
+
 // Enter builds the arguments for nsenter.
 func Enter(pid int, scope Scope, args ...string) []string {
 	prefix := []string{"nsenter", "-t", strconv.Itoa(pid)}

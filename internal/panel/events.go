@@ -346,7 +346,7 @@ func (p *Panel) recoverPersistedVPNIncident() {
 
 func (p *Panel) recordClientEvents(auto map[string]string, reset map[string]bool, warnings map[string]data.Object, names map[string]data.Object) {
 	for pk, w := range warnings {
-		name := data.Or(data.String(names[pk]["clientName"]), pkLabel(pk))
+		name := data.Or(data.String(names[pk][keyTableClientName]), pkLabel(pk))
 		if w["exp_warned"] != nil {
 			p.addEventWithHint(keyClients, keyWarn, name+" reaches the expiration date within three days.", pk, "rm_expiring")
 		}
@@ -357,7 +357,7 @@ func (p *Panel) recordClientEvents(auto map[string]string, reset map[string]bool
 	}
 
 	for pk, reason := range auto {
-		name := data.Or(data.String(names[pk]["clientName"]), pkLabel(pk))
+		name := data.Or(data.String(names[pk][keyTableClientName]), pkLabel(pk))
 		msg := name + " is active again."
 		level := keyInfo
 
@@ -413,12 +413,12 @@ func (p *Panel) monthlyReport() {
 		return
 	}
 
-	pair := data.Map(data.Map(traffic[keyServer])["months"])[previous]
+	pair := data.Map(data.Map(traffic[keyServer])[keyTrafficMonths])[previous]
 
 	a, b := sumPair(pair)
 	if pair == nil {
 		for _, raw := range data.Map(traffic[keyClients]) {
-			rx, tx := sumPair(data.Map(data.Map(raw)["months"])[previous])
+			rx, tx := sumPair(data.Map(data.Map(raw)[keyTrafficMonths])[previous])
 			a, b = a+rx, b+tx
 		}
 	}
@@ -506,7 +506,7 @@ func (p *Panel) eventChats(event panelEvent, st, cfg data.Object, bot panelbot.S
 	}
 
 	if event.Peer != "" && cfg[keyClients] != false && bot.TokenHash == botHash(token) {
-		shares := data.Map(st["shares"])
+		shares := data.Map(st[keyShares])
 		matches := func(link string) bool { return data.Map(shares[link])["pk"] == event.Peer }
 
 		for chat, share := range bot.Links {

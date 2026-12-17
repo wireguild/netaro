@@ -75,7 +75,9 @@ func (c *proofCache) reserve(id string, key ed25519.PublicKey, expires int64) (i
 	var rejected uint64
 
 	if warn {
-		c.nextWarning = now + 60
+		const warningIntervalSeconds = int64(time.Minute / time.Second)
+
+		c.nextWarning = now + warningIntervalSeconds
 		rejected = c.stats.Saturated
 	}
 

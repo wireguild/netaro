@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/wireguild/netaro/internal/cluster"
 	"github.com/wireguild/netaro/internal/data"
 	"github.com/wireguild/netaro/internal/opstate"
 	"github.com/wireguild/netaro/internal/panel/operations"
@@ -23,7 +22,7 @@ func initTelegramBackupRevision(st *state.Store) error {
 	return st.Update(func(current data.Object) error {
 		cfg := savedTelegram(current)
 		if len(cfg) != 0 && telegramBackupRevision(cfg) == "" {
-			cfg[telegramBackupRevisionKey] = data.Token(web.TelegramBackupRevisionBytes)
+			cfg[telegramBackupRevisionKey] = data.Token(opstate.TelegramBackupRevisionBytes)
 		}
 
 		return nil
@@ -31,15 +30,12 @@ func initTelegramBackupRevision(st *state.Store) error {
 }
 
 func (p *Panel) queueTelegramBackup(w http.ResponseWriter, r *http.Request, base, revision string) (int, any, error) {
-	if !web.ValidTelegramBackupRevision(revision) {
+	if !opstate.ValidTelegramBackupRevision(revision) {
 		return 0, nil, invalid("err.bad_value", keyRevision)
 	}
 
 	op, exists, err := p.beginOperation(r, web.TelegramBackupsResource, "telegram-backup", revision, func(op *operations.Record) {
-		deadline := op.Started.Add(web.TelegramBackupStartTimeout)
-		if assigned := cluster.OperationDeadline(r.Context()); !assigned.IsZero() && assigned.Before(deadline) {
-			deadline = assigned
-		}
+		deadline := opstate.TelegramBackupDeadline(r.Context(), op.Started)
 
 		op.Backup = &operations.BackupIntent{Revision: revision, Deadline: deadline, FromCluster: isClusterRequest(r.Context())}
 	})
@@ -72,13 +68,13 @@ func (p *Panel) startTelegramBackup(ctx context.Context, op operations.Record) {
 	startPanelTask(ctx, func(lifetime context.Context) {
 		revision := op.Backup.Revision
 		if !time.Now().Before(op.Backup.Deadline) {
-			p.finishOperation(lifetime, op, nil, problem(http.StatusConflict, web.TelegramBackupExpiredCode))
+			p.finishOperation(lifetime, op, nil, problem(http.StatusConflict, opstate.TelegramBackupExpiredCode))
 			return
 		}
 
 		result, err := p.telegramBackup(lifetime, revision, false, func() error {
 			if !time.Now().Before(op.Backup.Deadline) {
-				return problem(http.StatusConflict, web.TelegramBackupExpiredCode)
+				return problem(http.StatusConflict, opstate.TelegramBackupExpiredCode)
 			}
 
 			return p.journal.StartBackup(&op)

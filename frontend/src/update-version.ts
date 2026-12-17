@@ -14,3 +14,15 @@ export function releaseStep(
   if (sameVersion(current, latest)) return "installed"
   return available === true ? "install" : "stop"
 }
+
+// An existing rollout keeps its original order, even when the roster changes.
+export function stagedOrder(ids: string[], first: string, planned?: string[]) {
+  const order = planned ?? [first, ...ids.filter((id) => id !== first)]
+  if (
+    order.length < 2 ||
+    new Set(order).size !== order.length ||
+    order.some((id) => !id || !ids.includes(id))
+  )
+    return null
+  return order
+}

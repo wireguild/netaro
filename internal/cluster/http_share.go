@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -26,7 +27,7 @@ func setMiniAppRequest(w http.ResponseWriter, r *http.Request, action *Action) b
 	action.TelegramInitData = init[0]
 
 	if profile := r.URL.Query().Get("profile"); profile != "" {
-		if len(profile) != 64 {
+		if len(profile) != 2*sha256.Size {
 			http.NotFound(w, r)
 			return false
 		}
@@ -40,8 +41,8 @@ func setMiniAppRequest(w http.ResponseWriter, r *http.Request, action *Action) b
 func (m *Master) shareHTTP(w http.ResponseWriter, r *http.Request) {
 	id, token, ok := strings.Cut(r.PathValue("token"), ".")
 
-	mini := token == "mini"
-	if !ok || (!mini && len(token) < 20) || len(token) > 128 || len(id) != 64 {
+	mini := token == web.MiniAppToken
+	if !ok || (!mini && len(token) < web.MinShareTokenBytes) || len(token) > web.MaxShareTokenBytes || len(id) != 2*sha256.Size {
 		http.NotFound(w, r)
 		return
 	}
@@ -62,7 +63,7 @@ func (m *Master) shareHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	action := Action{Method: http.MethodGet, Path: "share/" + token, Host: r.Host}
+	action := Action{Method: http.MethodGet, Path: web.ShareEndpointPrefix + token, Host: r.Host}
 	if mini && !setMiniAppRequest(w, r, &action) {
 		return
 	}

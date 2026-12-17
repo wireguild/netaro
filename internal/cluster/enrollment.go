@@ -37,7 +37,7 @@ func (m *Master) enroll(ctx context.Context, id, code string) (response, error) 
 
 	err := m.updateControl(ctx, func(tx *sql.Tx, c *control) error {
 		reply.Cluster, reply.Epoch = c.ID, c.Epoch
-		if id == c.MasterNode {
+		if id == c.MasterNode || id == panelJournal {
 			return ErrUnknownNode
 		}
 

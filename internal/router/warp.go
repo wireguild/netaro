@@ -23,7 +23,7 @@ func (rt *tunnel) connectWarp(ctx context.Context, t *awg.Target, iface string, 
 		return errors.New("invalid WireGuard listen port")
 	}
 
-	relay, err := warp.Open(ctx, t, "127.0.0.1:"+strings.TrimSpace(output), endpoint, rt.sourceMark)
+	relay, err := warp.Open(ctx, t.NetNS(), "127.0.0.1:"+strings.TrimSpace(output), endpoint, rt.sourceMark)
 	if err != nil {
 		return err
 	}

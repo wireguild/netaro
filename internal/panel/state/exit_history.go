@@ -31,7 +31,7 @@ func ValidExitHistoryHours(value any) bool {
 
 // ExitHistorySettings returns the current exit history settings.
 func (s *Store) ExitHistorySettings() ExitHistorySettings {
-	settings := data.Map(s.state.Load().object["settings"])
+	settings := data.Map(s.state.Load().object[KeySettings])
 
 	hours := data.Number(settings["exit_history_raw_hours"])
 	if hours == 0 {

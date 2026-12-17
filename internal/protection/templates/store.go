@@ -52,6 +52,12 @@ func (s *Store) Load() (Collection, error) {
 
 // Save validates and replaces the templates if their revision is current.
 func (s *Store) Save(t Collection) error {
+	const (
+		maxTemplates           = 32
+		maxNameBytes           = 128
+		maxGatewaysPerTemplate = 256
+	)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -60,7 +66,7 @@ func (s *Store) Save(t Collection) error {
 		return err
 	}
 
-	if old.Revision != t.Revision || len(t.Items) > 32 {
+	if old.Revision != t.Revision || len(t.Items) > maxTemplates {
 		return errors.New("outdated revision or too many templates")
 	}
 
@@ -70,7 +76,7 @@ func (s *Store) Save(t Collection) error {
 		v := &t.Items[i]
 
 		v.Name = strings.TrimSpace(v.Name)
-		if v.Name == "" || len(v.Name) > 128 || names[v.Name] || len(v.Gateways) > 256 || v.Policy.Validate() != nil {
+		if v.Name == "" || len(v.Name) > maxNameBytes || names[v.Name] || len(v.Gateways) > maxGatewaysPerTemplate || v.Policy.Validate() != nil {
 			return errors.New("invalid protection template")
 		}
 

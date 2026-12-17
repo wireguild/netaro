@@ -1,13 +1,14 @@
 package shaping
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/wireguild/netaro/internal/awg"
+	"github.com/wireguild/netaro/internal/nscmd"
 )
 
 func TestShapingRestoresRootOwnedByExistingRedirect(t *testing.T) {
@@ -28,7 +29,7 @@ esac
 			t.Fatal(err)
 		}
 	}
-	target := &awg.Target{Kind: awg.TargetHost, Interface: "awg0", HostLocal: true}
+	target := Target{Interface: "awg0", Namespace: nscmd.NetNS{HostLocal: true}}
 	plan := Plan{Rates: map[string][]string{"awgq0": shapedExit("awgq0", 10)},
 		Ingress: map[string]string{"awg0": "awgq0"}}
 	if err := applyShaping(t.Context(), target, plan, make(map[string][32]byte), ExitLayout{}); err != nil {
@@ -69,7 +70,7 @@ printf 'ip %s\n' "$*" >> "$NETARO_SHAPING_TEST_LOG"
 			t.Fatal(err)
 		}
 	}
-	target := &awg.Target{Kind: awg.TargetHost, Interface: "awg0", HostLocal: true}
+	target := Target{Interface: "awg0", Namespace: nscmd.NetNS{HostLocal: true}}
 	if err := (ExitLayout{Prefix: "awgr", Slots: 3}).Cleanup(t.Context(), target); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ printf 'ip %s\n' "$*" >> "$NETARO_SHAPING_TEST_LOG"
 					t.Fatal(err)
 				}
 			}
-			target := &awg.Target{Kind: awg.TargetHost, Interface: iface, HostLocal: true}
+			target := Target{Interface: iface, Namespace: nscmd.NetNS{HostLocal: true}}
 			plan := Build(iface, nil, nil, 10, 0, nil)
 			if err := applyShaping(t.Context(), target, plan, make(map[string][32]byte), ExitLayout{Prefix: "awgr", Slots: 10}); err != nil {
 				t.Fatal(err)
@@ -130,7 +131,7 @@ printf 'ip %s\n' "$*" >> "$NETARO_SHAPING_TEST_LOG"
 
 func TestShapingReportsConflictBetweenServerAndIngressIFB(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	target := &awg.Target{Kind: awg.TargetHost, Interface: "awgq0", HostLocal: true}
+	target := Target{Interface: "awgq0", Namespace: nscmd.NetNS{HostLocal: true}}
 	plan := Build(target.Interface, nil, nil, 10, 10, nil)
 	var state State
 	if got := state.Apply(t.Context(), target, plan, ExitLayout{}); got["state"] != "error" || state.err == nil ||
@@ -169,7 +170,7 @@ if [ "$NETARO_SHAPING_TEST_MODE" = fail ]; then echo 'permission denied' >&2; ex
 					t.Fatal(err)
 				}
 			}
-			target := &awg.Target{Kind: awg.TargetHost, Interface: "awg0", HostLocal: true}
+			target := Target{Interface: "awg0", Namespace: nscmd.NetNS{HostLocal: true}}
 			state := State{installed: map[string][32]byte{tt.iface: {1}}}
 			if got := state.Apply(t.Context(), target, Plan{}, ExitLayout{}); got["state"] != "error" {
 				t.Fatalf("cleanup state = %v, want the removal error even with no remaining limits", got)
@@ -187,5 +188,19 @@ if [ "$NETARO_SHAPING_TEST_MODE" = fail ]; then echo 'permission denied' >&2; ex
 				t.Fatalf("cleanup commands = %q, err=%v, want %q", raw, err, want)
 			}
 		})
+	}
+}
+
+func TestValidRate(t *testing.T) {
+	for _, rate := range []float64{0, 0.1, 10, 100_000} {
+		if !ValidRate(rate) || limitRate(rate) != rate {
+			t.Errorf("rejected supported rate %v", rate)
+		}
+	}
+
+	for _, rate := range []float64{-1, 0.099, 100_001, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if ValidRate(rate) || limitRate(rate) != 0 {
+			t.Errorf("accepted invalid rate %v", rate)
+		}
 	}
 }

@@ -101,3 +101,18 @@ func TestRunKeepsCompleteUTF8InDiagnostics(t *testing.T) {
 		t.Fatalf("unexpected truncated diagnostic: %q", err)
 	}
 }
+
+func TestNetNSArgs(t *testing.T) {
+	command := []string{"tool", "one argument"}
+	local := NetNS{PID: 123, HostLocal: true}
+
+	if got := local.Args(command...); !slices.Equal(got, command) {
+		t.Fatalf("host command = %q", got)
+	}
+
+	remote := NetNS{PID: 123}
+	want := []string{"nsenter", "-t", "123", "-n", "--", "tool", "one argument"}
+	if got := remote.Args(command...); !slices.Equal(got, want) {
+		t.Fatalf("namespace command = %q, want %q", got, want)
+	}
+}

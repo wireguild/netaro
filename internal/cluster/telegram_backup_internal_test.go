@@ -14,6 +14,7 @@ import (
 	"github.com/wireguild/netaro/internal/auth"
 	"github.com/wireguild/netaro/internal/auth/authtest"
 	"github.com/wireguild/netaro/internal/cleanup"
+	"github.com/wireguild/netaro/internal/opstate"
 	"github.com/wireguild/netaro/internal/store"
 	"github.com/wireguild/netaro/internal/web"
 )
@@ -201,7 +202,7 @@ func TestTelegramBackupKeySurvivesReloginAndExpiresWithoutPruning(t *testing.T) 
 		if err != nil {
 			return err
 		}
-		entry.Operation.Submitted = time.Now().Add(-OperationKeyTTL - time.Minute)
+		entry.Operation.Submitted = time.Now().Add(-opstate.KeyTTL - time.Minute)
 		raw, err := json.Marshal(entry)
 		if err != nil {
 			return err

@@ -33,6 +33,7 @@ const clusterField = "cluster"
 
 // Master manages node enrollment, reports and operations.
 type Master struct {
+	rollout             protectionQueue
 	localID             string
 	localExecutor       atomic.Pointer[localExecutor]
 	installURL          string
