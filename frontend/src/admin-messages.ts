@@ -1,4 +1,25 @@
 export const adminMessages = {
+  "Предпросмотр. Защита включится после применения настроек.": [
+    "Preview. Protection will start when you apply the settings.",
+    "预览。应用设置后防护将启用。",
+  ],
+  "Правил VPN: {0}": ["VPN rules · {0}", "VPN 规则 · {0}"],
+  "Netaro разрешает порты VPN до пользовательских правил. При запуске сервера или смене порта список обновляется автоматически. При остановке или удалении сервера разрешение снимается.":
+    [
+      "When protection is enabled, Netaro allows VPN ports before custom rules. Starting a server or changing its port updates the list. Stopping or deleting a server removes its exception.",
+      "启用防护后，Netaro 会在自定义规则之前自动放行 VPN 端口。启动服务器或更改端口时会更新列表，停止或删除服务器时会移除对应的放行规则。",
+    ],
+  "Нет включённых VPN-серверов с внешними портами.": [
+    "No enabled VPN servers with external ports.",
+    "没有已启用且具有外部端口的 VPN 服务器。",
+  ],
+  "Источник → IP назначения": ["Source → Destination IP", "来源 → 目标 IP"],
+  Неактивно: ["Inactive", "未生效"],
+  "Пока сервер включён": ["While enabled", "服务器启用期间"],
+  "Для совпадающего VPN-трафика автоматическое правило сработает раньше.": [
+    "The automatic rule takes precedence for matching VPN traffic.",
+    "匹配的 VPN 流量会优先应用自动规则。",
+  ],
   "Пробный режим · подтвердите в новом сеансе": [
     "Trial · confirm in a new session",
     "试用中 · 请在新会话中确认",
@@ -182,7 +203,7 @@ export const adminMessages = {
       "如果需要重启网关，Netaro 会通知您。安装程序不会自动重启网关。",
     ],
   "Проверка доступности выходов": ["Exit health checks", "出口可用性检查"],
-  "Интервал проверок, с": ["Check interval, s", "检查间隔（秒）"],
+  "Интервал проверок, s": ["Check interval, s", "检查间隔（秒）"],
   "Ошибок подряд до переключения": [
     "Consecutive failures before failover",
     "切换前的连续失败次数",
@@ -225,11 +246,6 @@ export const adminMessages = {
     "One-time codes from an authenticator app (TOTP).",
     "验证器应用提供的一次性验证码 (TOTP)。",
   ],
-  "Подтвердите действие паролем администратора": [
-    "Confirm with your administrator password",
-    "使用管理员密码确认",
-  ],
-  "Действие отменено": ["Action canceled", "操作已取消"],
   "Источник блокировки firewall": ["Firewall block source", "防火墙封禁来源"],
   "Доступ к панели временно заблокирован": [
     "Panel access temporarily blocked",
@@ -327,24 +343,13 @@ export const adminMessages = {
     "Only accept sign-ins from listed VPN networks",
     "仅允许从指定 VPN 网络登录",
   ],
-  "Требовать TOTP при входе с паролем": [
-    "Require TOTP for password sign-in",
-    "密码登录必须使用 TOTP",
-  ],
-  "Повторно подтверждать критические операции": [
-    "Reconfirm critical operations",
-    "再次确认重要操作",
-  ],
-  "Сначала подключите TOTP в настройках аккаунта.": [
-    "Set up TOTP in account settings first.",
-    "请先在账户设置中启用 TOTP。",
-  ],
+
   "Время сессии действует для новых входов. Нулевой порог отключает дополнительную блокировку. Базовые лимиты остаются.":
     [
       "Session length applies to new sign-ins. Zero disables the extra ban. Basic limits still apply.",
       "会话时长适用于新登录。阈值为零会停用额外封禁。基本限制仍然有效。",
     ],
-  "Срок сессии, мин": ["Session length, minutes", "会话时长（分钟）"],
+  "Срок сессии, min": ["Session length, minutes", "会话时长（分钟）"],
   "Порог ошибок входа": ["Sign-in failure threshold", "登录失败阈值"],
   "Порог ошибок авторизации API": [
     "API authorization failure threshold",
@@ -376,8 +381,8 @@ export const adminMessages = {
   Готово: ["Done", "完成"],
   "Порт SSH": ["SSH port", "SSH 端口"],
   "Порог ошибок SSH": ["SSH failure threshold", "SSH 失败次数阈值"],
-  "Интервал, с": ["Window, seconds", "时间窗口（秒）"],
-  "Срок блокировки, с": ["Ban duration, seconds", "封禁时长（秒）"],
+  "Интервал, s": ["Window, seconds", "时间窗口（秒）"],
+  "Срок блокировки, s": ["Ban duration, seconds", "封禁时长（秒）"],
   "TCP-порт, на котором SSH принимает подключения. Укажите фактический порт службы SSH.":
     [
       "Enter the TCP port on which the SSH service listens.",
@@ -481,20 +486,17 @@ export const adminMessages = {
     "Incorrect passwords and codes",
     "密码和验证码错误次数",
   ],
-  "Ошибки пароля и кода за {0} мин.": [
-    "Incorrect passwords and codes in the last {0} min",
-    "过去 {0} 分钟内的密码和验证码错误次数",
-  ],
+
   "Заблокированные IP и подсети": [
     "Blocked IPs and subnets",
     "已封禁的 IP 和子网",
   ],
-  "Считаются ошибки пароля и кода при входе и подтверждении действий в панели. IP-адрес или подсеть временно блокируется при достижении лимита ошибок.":
+  "Учитываются ошибки входа и проверки учётных данных в панели. IP-адрес или подсеть временно блокируется при достижении лимита ошибок.":
     [
-      "The count includes incorrect passwords and codes when signing in or confirming actions in the console. IP addresses or subnets are temporarily blocked when their failure limit is reached.",
-      "统计登录和确认控制台操作时的密码与验证码错误。达到错误次数上限后，相关 IP 地址或子网会被暂时封禁。",
+      "The count includes failed sign-ins and credential checks in the console. IP addresses or subnets are temporarily blocked when their failure limit is reached.",
+      "统计控制台登录和凭据验证失败的次数。达到错误次数上限后，相关 IP 地址或子网会被暂时封禁。",
     ],
-  "Автооткат через {0} с": ["Automatic rollback in {0} s", "{0} 秒后自动回滚"],
+  "Автооткат через {0} s": ["Automatic rollback in {0} s", "{0} 秒后自动回滚"],
   "Автооткат через": ["Automatic rollback in", "自动回滚倒计时"],
   "Заранее войдите в панель в приватном окне. После применения у вас будет 120 секунд на подтверждение в другой сессии.":
     [
@@ -856,10 +858,6 @@ export const adminMessages = {
   Содержимое: ["Contents", "内容"],
   Редактировать: ["Edit", "编辑"],
   "Клиент или VPN-адрес": ["Client or VPN address", "客户端或 VPN 地址"],
-  "Добавьте устройство в разделе «Клиенты».": [
-    "Add a device under Clients.",
-    "请在“客户端”中添加设备。",
-  ],
   Собственные: ["Custom", "自定义"],
   Общие: ["Shared", "共用"],
   "Адреса шлюза": ["Gateway addresses", "网关地址"],
@@ -914,11 +912,7 @@ export const adminMessages = {
     "Address for client profiles",
     "客户端配置文件使用的地址",
   ],
-  "Интервал keepalive, с": ["Keepalive interval (s)", "保活间隔（秒）"],
-  "Разрешить доступ к контейнерам": [
-    "Allow access to containers",
-    "允许访问容器",
-  ],
+  "Интервал keepalive, s": ["Keepalive interval (s)", "保活间隔（秒）"],
   "MTU клиента": ["Client MTU", "客户端 MTU"],
   "Адрес системных запросов": ["System request address", "系统请求地址"],
   "Исходящие адреса": ["Outbound addresses", "出站地址"],
@@ -926,6 +920,72 @@ export const adminMessages = {
     "Additional inbound addresses",
     "其他入站地址",
   ],
+  "Клиенты VPN": ["VPN clients", "VPN 客户端"],
+  "Порт 53 · без шифрования": ["Port 53 · unencrypted", "端口 53 · 未加密"],
+  "Публичный IP, например 1.1.1.1": [
+    "Public IP, e.g. 1.1.1.1",
+    "公网 IP，例如 1.1.1.1",
+  ],
+  "Адрес резервного DNS": ["Fallback DNS address", "备用 DNS 地址"],
+  "Транспорт от шлюза до DNS-сервера": [
+    "Gateway to DNS server transport",
+    "网关到 DNS 服务器的传输协议",
+  ],
+  "DNS over TLS · порт 853": [
+    "DNS over TLS · port 853",
+    "DNS over TLS · 端口 853",
+  ],
+  "DNS over HTTPS · порт 443 · /dns-query": [
+    "DNS over HTTPS · port 443 · /dns-query",
+    "DNS over HTTPS · 端口 443 · /dns-query",
+  ],
+  "Без имени сертификат проверяется по IP.": [
+    "Leave the name blank to verify the certificate by IP.",
+    "留空时将按 IP 地址验证证书。",
+  ],
+  "Кэш, с": ["Cache, s", "缓存（秒）"],
+  "Таймаут, мс": ["Timeout, ms", "超时（毫秒）"],
+  "От {0} до {1}": ["From {0} to {1}", "{0} 至 {1}"],
+  "Добавлять DNS в профили": [
+    "Include DNS in profiles",
+    "在配置文件中添加 DNS",
+  ],
+  "WireGuard, AmneziaWG и OpenVPN": [
+    "WireGuard, AmneziaWG and OpenVPN",
+    "WireGuard、AmneziaWG 和 OpenVPN",
+  ],
+  "Перенаправлять запросы к другим DNS на порту 53. DoH и DoT клиентов это не затронет.":
+    [
+      "Redirect queries to other DNS servers on port 53. Client DoH and DoT are unaffected.",
+      "重定向发往其他 DNS 服务器 53 端口的请求。不影响客户端的 DoH 和 DoT。",
+    ],
+  "Только адреса из доменных правил": [
+    "Only addresses from domain rules",
+    "仅允许域名规则中的地址",
+  ],
+  "Отключает IP-правила и прямой выход по умолчанию.": [
+    "Disables IP rules and the default direct route.",
+    "禁用 IP 规则和默认直连出口。",
+  ],
+  "Популярные DNS": ["Popular DNS", "常用 DNS"],
+  "Без фильтрации": ["Unfiltered", "无过滤"],
+  "Общедоступный DNS": ["Public DNS", "公共 DNS"],
+  "Блокирует вредоносные домены": ["Blocks malicious domains", "拦截恶意域名"],
+  "Блокирует рекламу и трекеры": [
+    "Blocks ads and trackers",
+    "拦截广告和跟踪器",
+  ],
+  "Яндекс DNS": ["Yandex DNS", "Yandex DNS"],
+  "Базовый · только UDP и TCP": [
+    "Basic · UDP and TCP only",
+    "基础版 · 仅限 UDP 和 TCP",
+  ],
+  "Заменить основной и резервный DNS": [
+    "Replace primary and fallback DNS",
+    "替换主 DNS 和备用 DNS",
+  ],
+  "Адреса заполнены": ["Addresses filled in", "地址已填入"],
+  Отменить: ["Undo", "撤销"],
   "DNS для клиентов": ["Client DNS", "客户端 DNS"],
   "Разделяйте адреса пробелами или запятыми.": [
     "Separate addresses with spaces or commas.",
@@ -1014,7 +1074,7 @@ export const adminMessages = {
   Процессор: ["CPU", "处理器"],
   Память: ["Memory", "内存"],
   "Ограничение приёма": ["Receive limit", "接收限速"],
-  "{0} Мбит/с": ["{0} Mbps", "{0} Mbps"],
+  "{0} Mbps": ["{0} Mbps", "{0} Mbps"],
   "Ограничение передачи": ["Transmit limit", "发送限速"],
   "Ограничение скорости": ["Speed limit", "限速"],
   "Лимиты скорости сохранены": ["Speed limits saved", "已保存限速设置"],
@@ -1030,111 +1090,31 @@ export const adminMessages = {
   "Инициализировать сервер": ["Initialize server", "初始化服务器"],
   "Подсеть (CIDR)": ["Subnet (CIDR)", "子网 (CIDR)"],
   Инициализировать: ["Initialize", "初始化"],
-  "Выпустить ссылку на профили?": [
-    "Create a link to profiles?",
-    "创建配置文件链接？",
-  ],
-  "Устройство: {0}": ["Device: {0}", "设备：{0}"],
-  "Ссылка откроет страницу с готовыми VPN-профилями этого устройства по шлюзам.":
-    [
-      "The link opens a download page listing this device’s available VPN profiles by gateway.",
-      "链接会打开下载页面，按网关列出此设备可用的 VPN 配置文件。",
-    ],
-  "В течение 24 часов любой, у кого есть ссылка, сможет скачать файлы без входа. Истечение срока ссылки не отзывает скачанные профили.":
-    [
-      "Anyone with the link can download the files without signing in for 24 hours. Downloaded profiles are not revoked when the link expires.",
-      "在 24 小时内，任何获得链接的人都可以免登录下载文件。链接过期不会撤销已下载的配置。",
-    ],
-  "Ссылка на профили": ["Profile download link", "配置文件下载链接"],
-  "Любой, у кого есть ссылка, может скачать профили без входа. Отправьте её только владельцу устройства.":
-    [
-      "Anyone with the link can download profiles without signing in. Share it only with the device owner.",
-      "任何获得链接的人都可以免登录下载配置文件。请仅与设备所有者分享。",
-    ],
-  "Выпуск профиля не подтверждён.": [
-    "Profile issuance has not been confirmed.",
-    "尚未确认配置文件是否已签发。",
-  ],
-  "Повторить выпуск": ["Retry issuance", "重新签发"],
-  "Шлюз готовит профиль. Ссылка станет доступна после выпуска.": [
-    "The gateway is preparing the profile. The link will be available once it is issued.",
-    "网关正在准备配置文件。签发后即可获取链接。",
-  ],
-  "Выдать VPN-профиль": ["Issue VPN profile", "签发 VPN 配置文件"],
-  "Выпуск профиля запрошен": [
-    "Profile issuance requested",
-    "已请求签发配置文件",
-  ],
-  "Выпуск VPN-профиля": ["Issue VPN profile", "签发 VPN 配置文件"],
-  "Поиск пользователя": ["Search users", "搜索用户"],
+
   "Добавьте пользователя, затем укажите его устройства и выдайте им VPN-профили.":
     [
       "Add a user, register their devices and issue VPN profiles.",
       "请添加用户，登记其设备并签发 VPN 配置文件。",
     ],
-  "Пользователи не найдены": ["No matching users", "没有匹配的用户"],
+
   "Пользователи ещё не добавлены": ["No users yet", "暂无用户"],
   Пользователь: ["User", "用户"],
-  "Устройств:": ["Devices:", "设备数："],
-  "· профилей:": ["· profiles:", "· 配置文件数："],
+
   Устройства: ["Devices", "设备"],
-  "VPN-профили": ["VPN profiles", "VPN 配置文件"],
-  "← Все пользователи": ["← All users", "← 所有用户"],
-  "Устройств: {0} · VPN-профилей: {1}": [
-    "Devices: {0} · VPN profiles: {1}",
-    "设备数：{0} · VPN 配置文件数：{1}",
-  ],
-  "Владелец: {0}": ["Owner: {0}", "所属用户：{0}"],
-  "Название устройства": ["Device name", "设备名称"],
+
   "Добавить устройство": ["Add device", "添加设备"],
-  "Устройство добавлено": ["Device added", "已添加设备"],
-  "Для выдачи профиля подключите шлюз.": [
-    "Connect a gateway to issue a profile.",
-    "请连接网关以签发配置文件。",
-  ],
+
   "Открыть шлюзы": ["View gateways", "查看网关"],
-  "Нет зарегистрированных устройств": [
-    "No registered devices",
-    "暂无已登记的设备",
-  ],
-  "Добавьте устройство, чтобы назначить ему профиль шлюза.": [
-    "Add a device to assign it a gateway profile.",
-    "请添加设备以分配网关配置文件。",
-  ],
+
   Устройство: ["Device", "设备"],
-  "Отзыв запрошен": ["Revocation requested", "已请求吊销"],
-  Готов: ["Ready", "就绪"],
-  Создаётся: ["Creating", "正在创建"],
-  "Отозвать · ": ["Revoke · ", "吊销 · "],
-  "Отозвать VPN-профиль?": ["Revoke VPN profile?", "吊销 VPN 配置文件？"],
-  "Устройство «{0}» · шлюз «{1}».": [
-    "Device “{0}” · gateway “{1}”.",
-    "设备“{0}” · 网关“{1}”。",
-  ],
-  "Отзыв профиля запрошен": [
-    "Profile revocation requested",
-    "已请求吊销配置文件",
-  ],
-  "Отозвать все VPN-профили пользователя?": [
-    "Revoke all VPN profiles for this user?",
-    "吊销此用户的所有 VPN 配置文件？",
-  ],
-  "Пользователь «{0}» потеряет доступ со всех устройств.": [
-    "User “{0}” will lose access on all devices.",
-    "用户“{0}”的所有设备都将失去访问权限。",
-  ],
-  "Отзыв профилей запрошен": [
-    "Profile revocation requested",
-    "已请求吊销配置文件",
-  ],
-  "Отозвать все профили": ["Revoke all profiles", "吊销所有配置文件"],
+
   "После создания пользователя можно добавить его устройства и выдать им VPN-профили.":
     [
       "Once the user is created, you can add devices and issue VPN profiles.",
       "创建用户后，即可添加设备并签发 VPN 配置文件。",
     ],
   Имя: ["Name", "名称"],
-  "Пользователь добавлен": ["User added", "已添加用户"],
+
   "Добавить ключ доступа": ["Add passkey", "添加通行密钥"],
   "Текущий пароль": ["Current password", "当前密码"],
   Зарегистрировать: ["Register", "注册"],
@@ -1323,7 +1303,7 @@ export const adminMessages = {
   "Сохранять правила": ["Keep rules", "保留规则"],
   "Восстанавливать системные правила": ["Restore system rules", "恢复系统规则"],
   "Собирать историю выходов": ["Record exit history", "记录出口历史"],
-  "Хранение подробной истории, ч": [
+  "Хранение подробной истории, h": [
     "Detailed history retention (hours)",
     "详细历史记录保留时长（小时）",
   ],
@@ -1331,7 +1311,7 @@ export const adminMessages = {
   "История выходов": ["Exit history", "出口历史"],
   "Подробная история": ["Detailed history", "详细历史记录"],
   "Не собирается": ["Not recorded", "未记录"],
-  "{0} ч": ["{0} h", "{0} 小时"],
+  "{0} h": ["{0} h", "{0} h"],
   "Восстановить системные правила": ["Restore system rules", "恢复系统规则"],
   "Сохранить правила": ["Keep rules", "保留规则"],
   Версия: ["Version", "版本"],
@@ -1510,7 +1490,7 @@ export const adminMessages = {
     "Could not confirm the connection to the console.",
     "无法确认是否已连接到控制台。",
   ],
-  "Интервал автопроверки, ч": [
+  "Интервал автопроверки, h": [
     "Automatic check interval, hours",
     "自动检查间隔（小时）",
   ],
@@ -1522,22 +1502,8 @@ export const adminMessages = {
     "Check again in {0} s.",
     "{0} 秒后可再次检查。",
   ],
-  "Проверка каждые {0} ч": ["Check every {0} h", "每 {0} 小时检查一次"],
-  "Доступна версия Netaro {0}": [
-    "Netaro {0} is available",
-    "Netaro {0} 已可用",
-  ],
-  "Открыть релиз": ["View release", "查看版本"],
-  "Версии шлюзов различаются": ["Gateway versions differ", "网关版本不一致"],
-  "Не все шлюзы сообщили версию": [
-    "Some gateway versions are unknown",
-    "部分网关版本未知",
-  ],
-  "Выберите Stable на всех шлюзах. В разделе «Обслуживание» обновляйте их поэтапно до одного релиза, проверяя связь после каждого шага.":
-    [
-      "Select Stable on all gateways. In Maintenance, use staged updates to reach the same release, checking connectivity after each step.",
-      "请在所有网关上选择 Stable。在维护中分阶段升级至同一版本，每次升级后检查连接。",
-    ],
+  "Проверка каждые {0} h": ["Check every {0} h", "每 {0} 小时检查一次"],
+
   "На шлюзе «{0}» уже установлена версия {1}.": [
     "Gateway “{0}” already runs version {1}.",
     "网关“{0}”已安装版本 {1}。",

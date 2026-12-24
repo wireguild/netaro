@@ -1,0 +1,18 @@
+# Netaro release contents
+
+**English** · [Русский](distribution.ru.md)
+
+The [release workflow](../.github/workflows/release.yml) publishes `install.sh`, Linux amd64 and arm64 binaries, `netaro.tar.gz` and checksums. The archive includes Netaro source, documentation, tests, build recipes and both executables under `netaro/build/release-bin/`.
+
+Use the full archive for a systemd installation. The installer copies `update.sh`, `engines.sh` and `uninstall.sh` from `netaro/scripts/` to `/opt/netaro/scripts/`. The CLI runs these files through Bash. The binary contains no embedded maintenance scripts.
+
+Download files and checksums from the same release. In the download directory, run the first command for the archive or the second for both standalone binaries.
+
+```bash
+sha256sum -c netaro.tar.gz.sha256
+sha256sum -c netaro-binaries.sha256
+```
+
+The `netaro/build/release-bin/` directory includes four engine archives per architecture, their checksums and image IDs. The [build script](../build/engines.sh) extracts the IDs from the archives. The agent embeds the IDs for its target architecture at build time.
+
+Netaro code uses the [MIT license](../LICENSE). Third-party components have their own licenses. When distributing images, match versions, sources and notices to the build recipes for [AmneziaWG](../build/awg.Dockerfile), [Xray](../tests/phase0/Dockerfile), [OpenVPN and strongSwan](../tests/pki.Dockerfile) and [sing-box](../tests/egress.Dockerfile).

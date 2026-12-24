@@ -8,6 +8,8 @@ function preferredLocale(): Locale {
   } catch {
     // Storage may be disabled. Continue with the browser's preferences.
   }
+  if (typeof document !== "undefined" && document.documentElement.lang === "ru")
+    return "ru"
   const browser = globalThis.navigator
   const preferences = browser?.languages?.length
     ? browser.languages

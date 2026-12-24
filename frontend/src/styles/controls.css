@@ -312,3 +312,80 @@
   outline: 1px solid var(--destructive);
   outline-offset: -1px;
 }
+
+/* Split editor keeps the action bar visible while both sections scroll together. */
+:root [data-slot="dialog-content"][data-split-editor] {
+  & [data-slot="dialog-header"] { padding: 1.25rem 3rem 1.25rem 1.5rem; border-bottom: 1px solid var(--border); }
+  & [data-slot="dialog-footer"] { border-top: 1px solid var(--border); padding: 1rem 1.5rem; }
+  & :is([data-slot="dialog-title"], [data-slot="button"], [data-slot="field-label"], legend) {
+    font: 600 .875rem/1.4 var(--font-sans);
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  & [data-slot="dialog-title"] { font-size: 1.3rem; }
+  & [data-slot="button"]:not([data-slot="dialog-close"]) { min-height: 2.5rem; }
+  & [data-editor-body] { padding: 0; }
+  & form > [data-slot="field-group"] { display: grid; gap: 0; }
+  & form > div > fieldset {
+    gap: 1rem;
+    padding: 1.25rem 1.5rem;
+    & > [data-slot="field-legend"] {
+      float: left;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: .5rem;
+      margin: 0;
+      padding: 0;
+      border: none;
+      color: var(--primary);
+      font-size: .75rem;
+      text-transform: uppercase;
+      letter-spacing: .09em;
+      & svg { width: 1.125rem; height: 1.125rem; }
+    }
+    & > [data-slot="field-group"] {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+      & > :not([data-field-type="number"]) { grid-column: 1 / -1; }
+    }
+  }
+  & [data-slot="input"] {
+    height: 2.5rem;
+    padding-inline: .75rem;
+    font: .875rem var(--font-mono);
+    border: 1px solid var(--input);
+    border-radius: .3rem;
+    &:focus { border-color: var(--ring); }
+    &[aria-invalid="true"] { border-color: var(--destructive); }
+  }
+  & [data-slot="field-description"] { font-size: .8125rem; }
+  & [data-field-type="switch"] {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: .2rem .875rem;
+    align-self: stretch;
+    & > label { grid-area: 1 / 2 / span 3; }
+    & [data-slot="field-label"] { width: 100%; }
+    & > p { grid-column: 1; padding: 0; margin: 0; }
+  }
+  & form > div > fieldset + fieldset {
+    gap: .25rem;
+    border-top: 1px solid var(--border);
+    & > [data-slot="field-group"] { gap: 0; align-content: start; }
+    & [data-field-type="switch"] { padding-block: 1rem; }
+    & [data-field-type="switch"] + [data-field-type="switch"] { border-top: 1px solid var(--border); }
+  }
+  @media (min-width: 48rem) {
+    max-width: min(57.5rem, 94vw);
+    & form > [data-slot="field-group"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    & form > div > fieldset + fieldset { border-top: none; border-inline-start: 1px solid var(--border); }
+  }
+  @media (max-width: 47.999rem) {
+    & form > div > fieldset, & [data-slot="dialog-footer"] { padding: 1rem; }
+    & [data-slot="dialog-header"] { padding: 1rem 3rem 1rem 1rem; }
+    & [data-slot="input"] { font-size: 1rem; }
+    & [data-slot="input"]::placeholder { font-size: .8125rem; }
+  }
+}

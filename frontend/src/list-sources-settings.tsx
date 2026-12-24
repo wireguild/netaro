@@ -105,129 +105,146 @@ export function ListSourcesSettings({
             label: str(r.name) || str(r.id),
           })),
         ]
-        const visible = entries.filter((row) =>
-          [
-            row.label,
-            row.url,
-            row.format,
-            ...names(row.urls),
-            ...names(row.lists),
-          ]
-            .join(" ")
-            .toLowerCase()
-            .includes(query.trim().toLowerCase())
-        )
         return (
-          <Card className="min-w-0 gap-0 py-0">
-            <div className="p-3 sm:p-4">
-              <SubscriptionToolbar
-                query={query}
-                onChange={setQuery}
-                placeholder={tr("Поиск по адресу или названию")}
-                create={subscriptionEditor(tools, exits)}
-              />
-            </div>
-            {!visible.length && (
-              <Blank
-                title={tr("Списки не найдены")}
-                description={tr("Измените запрос или очистите поиск.")}
-              />
-            )}
-            {sections.map((section) => {
-              const items = visible.filter((row) =>
-                section.formats.includes(str(row.format))
-              )
-              if (!items.length) return null
-              return (
-                <section key={section.title}>
-                  <h2 className="flex items-center gap-2 border-y bg-muted/50 px-4 py-2.5 text-sm font-semibold">
-                    <Link2
-                      aria-hidden="true"
-                      className="size-4 text-muted-foreground"
-                    />
-                    {section.title}
-                    <span className="text-xs font-normal text-muted-foreground tabular-nums">
-                      {items.length}
-                    </span>
-                  </h2>
-                  <ItemGroup className="gap-0">
-                    {items.map((row) => {
-                      const custom = row.format === "custom"
-                      const changed = !custom && row.url !== row.default
-                      return (
-                        <Item
-                          role="listitem"
-                          className="rounded-none not-last:border-b-border"
-                          key={str(row.key)}
-                        >
-                          <ItemContent className="min-w-0 basis-52 wrap-anywhere">
-                            <ItemTitle className="line-clamp-none max-w-full flex-wrap">
-                              <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                                <span>{str(row.label)}</span>
-                                {changed && (
-                                  <Badge variant="secondary">
-                                    {tr("Изменён")}
-                                  </Badge>
-                                )}
-                                {names(row.lists).length > 0 && (
-                                  <span className="text-xs font-normal text-muted-foreground">
-                                    {tr("Списки")} · {names(row.lists).length}
-                                  </span>
-                                )}
-                              </span>
-                            </ItemTitle>
-                            {(custom ? names(row.urls) : [str(row.url)]).map(
-                              (url, i) => (
-                                <ItemDescription
-                                  key={i}
-                                  className="line-clamp-none wrap-anywhere select-all"
-                                >
-                                  <code>{url}</code>
-                                </ItemDescription>
-                              )
-                            )}
-                          </ItemContent>
-                          <ItemActions className="ms-auto max-w-full flex-wrap justify-end">
-                            {changed && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => edit(row, true)}
-                              >
-                                <RotateCcw data-icon="inline-start" />
-                                {tr("Вернуть исходный адрес")}
-                              </Button>
-                            )}
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                custom
-                                  ? row.kind === "subscription"
-                                    ? subscriptionEditor(
-                                        tools,
-                                        exits,
-                                        undefined,
-                                        row
-                                      )()
-                                    : editList(row)
-                                  : edit(row)
-                              }
-                            >
-                              <Pencil data-icon="inline-start" />
-                              {tr("Изменить")}
-                            </Button>
-                          </ItemActions>
-                        </Item>
-                      )
-                    })}
-                  </ItemGroup>
-                </section>
-              )
-            })}
-          </Card>
+          <ListSourcesView
+            entries={entries}
+            query={query}
+            setQuery={setQuery}
+            create={subscriptionEditor(tools, exits)}
+            edit={edit}
+            editList={(row) =>
+              row.kind === "subscription"
+                ? subscriptionEditor(tools, exits, undefined, row)()
+                : editList(row)
+            }
+          />
         )
       }}
     </Resource>
+  )
+}
+
+export function ListSourcesView({
+  schedule,
+  entries,
+  query,
+  setQuery,
+  create,
+  edit,
+  editList,
+}: {
+  schedule?: React.ReactNode
+  entries: RecordData[]
+  query: string
+  setQuery: (v: string) => void
+  create: () => void
+  edit: (row: RecordData, reset?: boolean) => void
+  editList: (row: RecordData) => void
+}) {
+  const visible = entries.filter((row) =>
+    [row.label, row.url, row.format, ...names(row.urls), ...names(row.lists)]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.trim().toLowerCase())
+  )
+  return (
+    <Card className="min-w-0 gap-0 py-0">
+      <div className="p-3 sm:p-4">
+        <SubscriptionToolbar
+          schedule={schedule}
+          query={query}
+          onChange={setQuery}
+          placeholder={tr("Поиск по адресу или названию")}
+          create={create}
+        />
+      </div>
+      {!visible.length && (
+        <Blank
+          title={tr("Списки не найдены")}
+          description={tr("Измените запрос или очистите поиск.")}
+        />
+      )}
+      {sections.map((section) => {
+        const items = visible.filter((row) =>
+          section.formats.includes(str(row.format))
+        )
+        if (!items.length) return null
+        return (
+          <section key={section.title}>
+            <h2 className="flex items-center gap-2 border-y bg-muted/50 px-4 py-2.5 text-sm font-semibold">
+              <Link2
+                aria-hidden="true"
+                className="size-4 text-muted-foreground"
+              />
+              {section.title}
+              <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                {items.length}
+              </span>
+            </h2>
+            <ItemGroup className="gap-0">
+              {items.map((row) => {
+                const custom = row.format === "custom"
+                const changed = !custom && row.url !== row.default
+                return (
+                  <Item
+                    role="listitem"
+                    className="rounded-none not-last:border-b-border"
+                    key={str(row.key)}
+                  >
+                    <ItemContent className="min-w-0 basis-52 wrap-anywhere">
+                      <ItemTitle className="line-clamp-none max-w-full flex-wrap">
+                        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                          <span>{str(row.label)}</span>
+                          {changed && (
+                            <Badge variant="secondary">{tr("Изменён")}</Badge>
+                          )}
+                          {names(row.lists).length > 0 && (
+                            <span className="text-xs font-normal text-muted-foreground">
+                              {tr("Списки")} · {names(row.lists).length}
+                            </span>
+                          )}
+                        </span>
+                      </ItemTitle>
+                      {(custom ? names(row.urls) : [str(row.url)]).map(
+                        (url, i) => (
+                          <ItemDescription
+                            key={i}
+                            className="line-clamp-none wrap-anywhere select-all"
+                          >
+                            <code>{url}</code>
+                          </ItemDescription>
+                        )
+                      )}
+                    </ItemContent>
+                    <ItemActions className="ms-auto max-w-full flex-wrap justify-end">
+                      {changed && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => edit(row, true)}
+                        >
+                          <RotateCcw data-icon="inline-start" />
+                          {tr("Вернуть исходный адрес")}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => (custom ? editList(row) : edit(row))}
+                      >
+                        <Pencil data-icon="inline-start" />
+                        {custom
+                          ? tr("Изменить подписку")
+                          : tr("Изменить адрес")}
+                      </Button>
+                    </ItemActions>
+                  </Item>
+                )
+              })}
+            </ItemGroup>
+          </section>
+        )
+      })}
+    </Card>
   )
 }

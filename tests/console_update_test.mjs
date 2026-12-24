@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-const { releaseStep, sameVersion, stagedOrder } = await import(process.env.NETARO_TEST_ROOT
+const { newerStable, releaseStep, sameVersion, stagedOrder } = await import(process.env.NETARO_TEST_ROOT
   ? pathToFileURL(resolve(process.env.NETARO_TEST_ROOT, "frontend/src/update-version.ts"))
   : new URL("../frontend/src/update-version.ts", import.meta.url));
 
@@ -26,4 +26,11 @@ test("staged updates require an explicit pilot and preserve the confirmed plan",
   assert.deepEqual(stagedOrder(["north", "new", "east", "west"], "", plan), plan);
   assert.equal(stagedOrder(["west", "north"], "", plan), null);
   assert.equal(stagedOrder(ids, "", ["east", "east"]), null);
+});
+
+test("agent downloads exclude equal versions and downgrades", () => {
+  assert.equal(newerStable("v1.9", "1.10"), true);
+  assert.equal(newerStable("1.11", "v1.10"), false);
+  assert.equal(newerStable("1.2", "v1.2.0"), false);
+  assert.equal(newerStable("unknown", "main"), false);
 });

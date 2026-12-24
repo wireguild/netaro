@@ -1,0 +1,195 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/protection"
+	"github.com/wireguild/netaro/internal/syncwire"
+)
+
+type firewall struct {
+	state    protection.State
+	next     time.Time
+	snapshot int
+	last     string
+}
+
+func (n *Agent) policyState() (protection.State, error) {
+	var s protection.State
+
+	raw, found, err := n.HostState("local")
+	if err == nil && !found {
+		s.Current = protection.Default()
+		return s, nil
+	}
+
+	if err == nil {
+		err = json.Unmarshal(raw, &s)
+	}
+
+	return s, err
+}
+
+func (n *Agent) hostState() *protection.State {
+	f := &n.firewall
+	if time.Now().After(f.next) {
+		s, _, err := n.loopTarget()
+		if err == nil {
+			f.next = time.Now().Add(10 * time.Second)
+			f.state.Failed = n.configureFirewall(s.Snapshot, nil, runTool) != nil
+		}
+	}
+
+	if f.state.Current.SSHPort == 0 {
+		return nil
+	}
+
+	state := f.state
+	state.Cleared = nil
+
+	return &state
+}
+
+type firewallTool func(string, string, ...string) (string, error)
+
+func (n *Agent) configureFirewall(snapshot domain.Snapshot, raw []byte, run firewallTool) error {
+	f := &n.firewall
+	now := time.Now().Unix()
+
+	s, err := n.policyState()
+	if err != nil {
+		return err
+	}
+
+	previous := s
+	if raw != nil {
+		if err = s.Change(raw, now); err != nil {
+			return err
+		}
+	}
+
+	if s.Trial != nil && s.Deadline <= now {
+		s.Trial = nil
+		s.Deadline = 0
+	}
+
+	if s.Revision == 0 {
+		f.state = s
+		return nil
+	}
+
+	for ip, at := range s.Cleared {
+		if at < now-8*86400 {
+			delete(s.Cleared, ip)
+		}
+	}
+
+	s.Bans = nil
+
+	journalErr := updateBans(&s, now, run)
+	if journalErr != nil {
+		if raw != nil {
+			return journalErr
+		}
+
+		s.Bans = previous.Bans
+	}
+
+	script, err := s.Compile(snapshot, now)
+	if err != nil {
+		return err
+	}
+
+	if raw != nil || f.last != script || f.snapshot != snapshot.Revision || !firewallInstalled(script, run) {
+		if f.last == "" {
+			if err = n.recordFirewallOwner(protection.HostTable); err != nil {
+				return err
+			}
+		}
+
+		if _, err = run(script, "nft", "-f", "-"); err != nil {
+			return err
+		}
+
+		f.last = script
+		f.snapshot = snapshot.Revision
+	}
+
+	s.Failed = journalErr != nil
+	if s.Record(previous, raw, now) || raw != nil || previous.Trial != nil && s.Trial == nil {
+		body, _ := json.Marshal(s)
+		if err = n.SaveHostState("local", body); err != nil {
+			f.next = time.Time{}
+			f.last = ""
+
+			// A successful confirmation removes the kernel fallback timer.
+			// Restore the committed plan immediately if its replacement was
+			// not recorded, using only the remaining trial lifetime.
+			rollback, restoreErr := previous.Compile(snapshot, time.Now().Unix())
+			if restoreErr == nil {
+				_, restoreErr = run(rollback, "nft", "-f", "-")
+			}
+
+			return errors.Join(err, restoreErr)
+		}
+	}
+
+	f.state = s
+
+	return journalErr
+}
+
+// nft renders live counters and remaining timeouts differently from the
+// input script. Check chain structure and verdict counts without replacing
+// an intact table and resetting its counters and log limits.
+func firewallInstalled(script string, run firewallTool) bool {
+	table, err := run("", "nft", "list", "table", "inet", protection.HostTable)
+	if err != nil {
+		return false
+	}
+
+	for _, token := range []string{"chain saved {", "chain ingress {", "chain candidate {", "jump saved", "goto candidate", "counter ", " accept", " drop"} {
+		if strings.Count(table, token) != strings.Count(script, token) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func updateBans(s *protection.State, now int64, run firewallTool) error {
+	p := s.Current
+	if s.Trial != nil {
+		p = *s.Trial
+	}
+
+	if !p.Enabled || !p.AutoBan {
+		return nil
+	}
+
+	logs, err := run("", "journalctl", "--no-pager", "-o", "short-unix", "--since", fmt.Sprintf("@%d", now-int64(p.Lookback())), "-n", "10000", "_COMM=sshd", "_COMM=sshd-session")
+	if err != nil {
+		return err
+	}
+
+	s.Bans = protection.Failures(logs, p, now, s.Cleared)
+
+	return nil
+}
+
+func (n *Agent) firewallJob(j syncwire.Job, s domain.Snapshot) string {
+	if j.Generation != s.Revision || j.Target != s.ID || len(j.Input) == 0 {
+		return syncwire.JobStale
+	}
+
+	if n.configureFirewall(s, j.Input, runTool) != nil {
+		return syncwire.JobFailed
+	}
+
+	return syncwire.JobDone
+}

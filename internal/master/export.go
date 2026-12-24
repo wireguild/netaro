@@ -1,0 +1,176 @@
+package master
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strings"
+	"time"
+
+	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/syncwire"
+)
+
+type profileRequest struct {
+	syncwire.Ticket
+	Answer chan string
+}
+
+type exportSource struct {
+	kind     string
+	instance int
+	policy   int
+	enabled  bool
+}
+
+func (n *Master) ExportProfile(gateway, id string) (domain.Resource, exportSource, error) {
+	var v, server, policy domain.Resource
+
+	record, err := n.ExportableProfile(context.Background(), id, gateway, time.Now().Unix())
+	raw, serverRaw, policyRaw := record.Profile, record.Server, record.Policy
+
+	if err != nil || json.Unmarshal(raw, &v) != nil || json.Unmarshal(serverRaw, &server) != nil || json.Unmarshal(policyRaw, &policy) != nil || !v.CurrentProfile(time.Now().Unix()) {
+		return v, exportSource{}, domain.ErrInvalid
+	}
+
+	enabled := v.Enabled(map[string]domain.Resource{server.ID: server, policy.ID: policy})
+
+	return v, exportSource{server.Kind, server.Generation, policy.Generation, enabled}, nil
+}
+
+type share struct {
+	uid     string
+	gateway string
+	profile domain.Resource
+	until   time.Time
+}
+
+func (n *Master) Share(gateway string, v domain.Resource, until time.Time) string {
+	return n.issueShare("", gateway, v, until)
+}
+
+func (n *Master) issueShare(uid, gateway string, v domain.Resource, until time.Time) string {
+	token := rand.Text()
+
+	n.links.Range(func(k, x any) bool {
+		if current, ok := x.(share); !ok || !time.Now().Before(current.until) {
+			n.links.Delete(k)
+		}
+
+		return true
+	})
+	n.links.Store(string(domain.Digest([]byte(token))), share{uid, gateway, v, until})
+
+	return "/once/" + token
+}
+
+func (n *Master) once(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; form-action 'self'")
+
+	if r.Method == http.MethodGet {
+		fmt.Fprint(w, `<!doctype html><meta charset="utf-8"><form method="post"><button>Скачать один раз</button></form>`)
+		return
+	}
+
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "method", http.StatusMethodNotAllowed)
+
+		return
+	}
+
+	val, ok := n.links.LoadAndDelete(string(domain.Digest([]byte(strings.TrimPrefix(r.URL.Path, "/once/")))))
+	if !ok {
+		http.Error(w, "expired", http.StatusGone)
+		return
+	}
+
+	x, ok := val.(share)
+	if !ok {
+		http.Error(w, "invalid link", http.StatusGone)
+		return
+	}
+
+	r.PostForm = url.Values{"gateway": {x.gateway}, "id": {x.profile.ID}}
+	n.serveProfile(w, r, &x)
+}
+
+func (n *Master) Download(w http.ResponseWriter, r *http.Request) { n.serveProfile(w, r, nil) }
+
+func (n *Master) validShare(x *share, v domain.Resource) bool {
+	if x == nil {
+		return true
+	}
+
+	return time.Now().Before(x.until) && reflect.DeepEqual(v, x.profile) && (x.uid == "" || n.telegramOwner(x.uid) == v.Owner)
+}
+
+func (n *Master) serveProfile(w http.ResponseWriter, r *http.Request, x *share) {
+	id, g := r.PostFormValue("id"), r.PostFormValue("gateway")
+
+	v, source, e := n.ExportProfile(g, id)
+	if e != nil || !source.enabled || !n.validShare(x, v) {
+		http.Error(w, "unavailable", http.StatusForbidden)
+		return
+	}
+
+	format := r.PostFormValue("format")
+	descriptor, ok := domain.Protocols[source.kind].Format(format)
+
+	if !ok {
+		http.Error(w, "unknown format", 400)
+		return
+	}
+
+	req := &profileRequest{Format: format, Nonce: rand.Text(), ID: id, Generation: v.Generation, Answer: make(chan string, 1)}
+	if _, ok := n.requests.LoadOrStore(g, req); ok {
+		http.Error(w, "busy", http.StatusConflict)
+		return
+	}
+
+	defer n.requests.Delete(g)
+
+	select {
+	case <-r.Context().Done():
+		return
+	case <-time.After(12 * time.Second):
+		http.Error(w, "offline", http.StatusGatewayTimeout)
+	case file := <-req.Answer:
+		current, currentSource, e := n.ExportProfile(g, id)
+		if e != nil || currentSource != source || !reflect.DeepEqual(current, v) || file == "" || !n.validShare(x, current) {
+			http.Error(w, "unavailable", http.StatusForbidden)
+			return
+		}
+
+		writeProfile(descriptor, w, id, file)
+	}
+}
+
+func (n *Master) Pending(h syncwire.Hello) *syncwire.Ticket {
+	value, ok := n.requests.Load(h.ID)
+	if !ok {
+		return nil
+	}
+
+	req, ok := value.(*profileRequest)
+	if !ok {
+		return nil
+	}
+
+	if h.Transfer != nil && h.Transfer.Nonce == req.Nonce {
+		select {
+		case req.Answer <- h.Transfer.File:
+		default:
+		}
+
+		return nil
+	}
+
+	return &req.Ticket
+}

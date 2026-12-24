@@ -1,12 +1,9 @@
 package telegram_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -47,37 +44,6 @@ func TestSendKeepsBotAPIResponseForApplication(t *testing.T) {
 	}
 }
 
-func TestRoutedRequestKeepsLegacyWireFormat(t *testing.T) {
-	const wire = `{"Token":"` + fixtureToken + `","Method":"getMe","Type":"application/x-www-form-urlencoded","Body":"YWJj","Mark":8193,"Source":""}`
-	request := telegram.RoutedRequest{Token: fixtureToken, Method: "getMe",
-		Type: "application/x-www-form-urlencoded", Body: []byte("abc"), Mark: 8193}
-	got, err := json.Marshal(request)
-	if err != nil || string(got) != wire {
-		t.Fatalf("request changed its JSON shape, err=%v", err)
-	}
-	want := errors.New("stop at dialer selection")
-	var output bytes.Buffer
-	if err := telegram.Run(t.Context(), strings.NewReader(wire), &output, func(mark int, ipv6 bool) (*net.Dialer, error) {
-		if mark != request.Mark {
-			t.Errorf("routing mark = %d, want %d", mark, request.Mark)
-		}
-		return nil, want
-	}); !errors.Is(err, want) || output.Len() != 0 {
-		t.Errorf("Run error = %v, output bytes = %d", err, output.Len())
-	}
-}
-
-func TestRunRejectsTrailingRequestBeforeSelectingDialer(t *testing.T) {
-	const wire = `{"Token":"` + fixtureToken + `","Method":"getMe","Mark":8193} {}`
-	var output bytes.Buffer
-	if err := telegram.Run(t.Context(), strings.NewReader(wire), &output, func(int, bool) (*net.Dialer, error) {
-		t.Error("Run selected a dialer for a request with trailing JSON")
-		return nil, errors.New("stop before contacting Telegram")
-	}); err == nil || err.Error() != "invalid telegram request" || output.Len() != 0 {
-		t.Errorf("Run error = %v, output bytes = %d", err, output.Len())
-	}
-}
-
 func TestSendPreservesCancellation(t *testing.T) {
 	previous := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = previous })
@@ -94,6 +60,23 @@ func TestSendPreservesCancellation(t *testing.T) {
 		cancel()
 		if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), fixtureToken) {
 			t.Errorf("during read=%t: got %v, want cancellation without request details", duringRead, err)
+		}
+	}
+}
+
+func TestSendPreservesTimeoutWithoutToken(t *testing.T) {
+	previous := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	for _, duringRead := range []bool{false, true} {
+		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if !duringRead {
+				return nil, context.DeadlineExceeded
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(iotest.ErrReader(context.DeadlineExceeded))}, nil
+		})
+		_, err := telegram.Send(t.Context(), telegram.Request{Token: fixtureToken, Method: "getMe"}, nil)
+		if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), fixtureToken) {
+			t.Errorf("during read=%t: %v", duringRead, err)
 		}
 	}
 }

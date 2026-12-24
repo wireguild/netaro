@@ -1,7 +1,7 @@
 import { useIsMobile } from "./hooks/use-mobile"
 import { Picker, PickerOption } from "./components/ui/picker"
 import { tr } from "./locale"
-import { useState, type ReactNode } from "react"
+import { Suspense, useState, type ReactNode } from "react"
 import { ChevronDown, Copy } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -41,7 +41,7 @@ export function PageSections({
   sections,
   children,
 }: {
-  tools: PageTools
+  tools: Pick<PageTools, "id" | "go">
   page: string
   label: string
   sections: readonly (readonly [string, string])[]
@@ -103,7 +103,7 @@ export function PageSections({
         value={section}
         className="flex min-w-0 flex-col gap-4 text-sm focus-visible:outline-2 focus-visible:outline-ring"
       >
-        {children(section)}
+        <Suspense fallback={<Loading />}>{children(section)}</Suspense>
       </TabsContent>
     </Tabs>
   )
@@ -231,7 +231,7 @@ export function CopyButton({
   className,
 }: {
   value: string
-  label?: string
+  label?: ReactNode
   primary?: boolean
   className?: string
 }) {

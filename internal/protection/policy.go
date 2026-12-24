@@ -6,30 +6,20 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
-	"regexp"
 	"strings"
+
+	"github.com/wireguild/netaro/internal/domain"
 )
 
 const (
-	protocolTCP     = "tcp"
-	protocolUDP     = "udp"
-	protocolBoth    = "both"
-	familyIPv4      = "ip"
-	familyIPv6      = "ip6"
-	customProfile   = "custom"
-	adminProfile    = "admin"
-	internetProfile = "internet"
-	trustedSource   = "trusted"
-	maxPeerIDBytes  = 100
+	protocolTCP   = "tcp"
+	protocolUDP   = "udp"
+	protocolBoth  = "both"
+	familyIPv4    = "ip"
+	familyIPv6    = "ip6"
+	trustedSource = "trusted"
+	HostTable     = "netaro_host"
 )
-
-// HostTable and ClientTable identify the nftables tables owned by a protection plan.
-const (
-	HostTable   = "netaro_host"
-	ClientTable = "netaro_clients"
-)
-
-var iface = regexp.MustCompile("^[a-zA-Z0-9_.-]{1,15}$")
 
 // Rule describes one inbound firewall match and action.
 type Rule struct {
@@ -44,40 +34,23 @@ type Rule struct {
 
 // Policy holds host firewall, VPN isolation, and SSH login protection settings.
 type Policy struct {
-	DenyVPN              []string `json:",omitempty"`
-	DenyPanel            []string `json:",omitempty"`
-	Notify               map[string]bool
-	Access               map[string]Access
-	Profiles             map[string]string
-	Trusted              []string
-	Rules                []Rule
-	PanelPort            int
-	SSHPort, Threshold   int
-	Window, Duration     int
-	Escalate, LogDrops   bool
-	VPNOnly              bool
-	Enabled, DefaultDeny bool
-	Isolate, AutoBan     bool
-}
-
-// Network describes the interfaces, addresses, and ports used when compiling protection
-// rules.
-type Network struct {
-	Docker              []netip.Prefix
-	Gateway             []netip.Addr
-	Subnets             []netip.Prefix
-	Port, PID           int
-	Interface, Identity string
-	Peers               map[string][]netip.Addr
-	Local               []netip.Addr
-	DNS                 bool
-}
-
-// Table holds an nftables script and the namespace where it applies.
-type Table struct {
-	Name   string
-	PID    int
-	Script string
+	DenyVPN     []string `json:",omitempty"`
+	DenyPanel   []string `json:",omitempty"`
+	Notify      map[string]bool
+	Trusted     []string
+	Rules       []Rule
+	PanelPort   int
+	SSHPort     int
+	Threshold   int
+	Window      int
+	Duration    int
+	Escalate    bool
+	LogDrops    bool
+	VPNOnly     bool
+	Enabled     bool
+	DefaultDeny bool
+	Isolate     bool
+	AutoBan     bool
 }
 
 // Ban holds an SSH source address and its ban deadline.
@@ -110,7 +83,6 @@ func Default() Policy {
 		Duration:  3600,
 		Rules:     []Rule{},
 		Trusted:   []string{},
-		Profiles:  map[string]string{},
 	}
 }
 
@@ -124,12 +96,11 @@ func (p Policy) Validate() error {
 		minBanDurationSeconds = 60
 		maxRules              = 128
 		maxTrustedNetworks    = 128
-		maxPeerProfiles       = 2048
 	)
 
 	if p.SSHPort < 1 || p.SSHPort > math.MaxUint16 || p.Threshold < minBanThreshold || p.Threshold > maxBanThreshold ||
 		p.Window < minScanWindowSeconds || p.Window > maxScanWindowSeconds || p.Duration < minBanDurationSeconds || p.Duration > maxBanDurationSeconds ||
-		len(p.Rules) > maxRules || len(p.Trusted) > maxTrustedNetworks || len(p.Profiles) > maxPeerProfiles {
+		len(p.Rules) > maxRules || len(p.Trusted) > maxTrustedNetworks {
 		return errors.New("invalid policy limits")
 	}
 
@@ -143,61 +114,84 @@ func (p Policy) Validate() error {
 		return err
 	}
 
-	for id, v := range p.Profiles {
-		if id == "" || len(id) > maxPeerIDBytes {
-			return errors.New("invalid peer")
-		}
-
-		if v == adminProfile || v == internetProfile || v == customProfile {
-			continue
-		}
-
-		if _, err := prefix(v); err != nil {
-			return err
-		}
+	if p.PanelPort < 0 || p.PanelPort > 65535 || p.PanelPort == p.SSHPort || p.VPNOnly || p.Isolate {
+		return errors.New("invalid host controls")
 	}
 
-	return p.validateAccess()
+	return nil
 }
 
 // ShadowedRule reports the first active rule hidden for its entire lifetime.
 // Check new submissions only so existing policies remain loadable.
 func (p Policy) ShadowedRule(now int64) (int, bool) {
+	sources := make([][]netip.Prefix, len(p.Rules))
 	for i, r := range p.Rules {
 		if r.Until != 0 && r.Until <= now {
 			continue
 		}
 
-		tcp, udp := false, false
+		sources[i] = r.sourceNetworks(p.Trusted)
+		tcp, udp := domain.Coverage{}, domain.Coverage{}
 
-		for _, prev := range p.Rules[:i] {
-			if prev.Destination != "" && prev.Destination != r.Destination || prev.addressFamily() != "" && prev.addressFamily() != r.addressFamily() {
+		for j, prev := range p.Rules[:i] {
+			if prev.Port != r.Port || prev.Destination != "" && prev.Destination != r.Destination {
 				continue
 			}
 
-			if prev.Port != r.Port || (prev.Until != 0 && (r.Until == 0 || prev.Until < r.Until)) {
+			if prev.Until != 0 && (r.Until == 0 || prev.Until < r.Until) {
 				continue
 			}
 
-			if prev.Source != "" && prev.Source != r.Source {
-				a, errA := prefix(prev.Source)
-				b, errB := prefix(r.Source)
+			for _, network := range sources[j] {
+				if prev.Protocol != protocolUDP {
+					tcp.Add(network)
+				}
 
-				if errA != nil || errB != nil || a.Bits() > b.Bits() || !a.Contains(b.Addr()) {
-					continue
+				if prev.Protocol != protocolTCP {
+					udp.Add(network)
 				}
 			}
-
-			tcp = tcp || prev.Protocol != protocolUDP
-			udp = udp || prev.Protocol != protocolTCP
 		}
 
-		if (tcp || r.Protocol == protocolUDP) && (udp || r.Protocol == protocolTCP) {
+		if r.hidden(sources[i], tcp, udp) {
 			return i, true
 		}
 	}
 
 	return 0, false
+}
+
+// Mirror the family and trusted-list expansion in appendHostRule.
+func (r Rule) sourceNetworks(trusted []string) []netip.Prefix {
+	sources := []string{r.Source}
+	switch r.Source {
+	case "":
+		sources = []string{domain.DefaultIPv4, domain.DefaultIPv6}
+	case trustedSource:
+		sources = trusted
+	}
+
+	f := r.addressFamily()
+	networks := make([]netip.Prefix, 0, len(sources))
+
+	for _, source := range sources {
+		if network, err := prefix(source); err == nil && (f == "" || family(network.Addr()) == f) {
+			networks = append(networks, network)
+		}
+	}
+
+	return networks
+}
+
+// A rule is hidden only if no source extends coverage for either requested protocol.
+func (r Rule) hidden(networks []netip.Prefix, tcp, udp domain.Coverage) bool {
+	for _, network := range networks {
+		if r.Protocol != protocolUDP && tcp.Add(network) || r.Protocol != protocolTCP && udp.Add(network) {
+			return false
+		}
+	}
+
+	return len(networks) != 0
 }
 
 func (p Policy) validateRules() error {
@@ -242,9 +236,19 @@ func (p Policy) validateRules() error {
 	return nil
 }
 
-func (p Policy) trusted(ip netip.Addr) bool {
-	for _, s := range p.Trusted {
-		v, _ := prefix(s)
+type trustedNetworks []netip.Prefix
+
+func (p Policy) trustedNetworks() trustedNetworks {
+	networks := make(trustedNetworks, len(p.Trusted))
+	for i, s := range p.Trusted {
+		networks[i], _ = prefix(s)
+	}
+
+	return networks
+}
+
+func (networks trustedNetworks) contains(ip netip.Addr) bool {
+	for _, v := range networks {
 		if v.Contains(ip) {
 			return true
 		}
@@ -308,75 +312,40 @@ func validDestination(value string) bool {
 	return err == nil && ip.Zone() == "" && !ip.Is4In6() && ip.IsGlobalUnicast() && ip.String() == value
 }
 
-// Compile renders the host and VPN nftables tables for n at the given Unix time.
-func (a Plan) Compile(n Network, now int64) ([]Table, error) {
+// Compile emits only the host table. VPN peer isolation belongs to the router.
+func (a Plan) Compile(s domain.Snapshot, now int64) (string, error) {
 	if err := a.Current.Validate(); err != nil {
-		return nil, err
+		return "", err
 	}
 
-	if n.Port < 1 || n.Port > math.MaxUint16 || !iface.MatchString(n.Interface) || n.PID < 0 {
-		return nil, errors.New("invalid VPN network")
-	}
-
+	w := writer{now: now}
+	w.line("add table inet %s\ndelete table inet %s\ntable inet %s {", HostTable, HostTable, HostTable)
+	w.host(a.Current, s, a.Bans, "saved")
 	trial := a.Trial != nil && a.Deadline > now
+	lease := ""
+
 	if trial {
 		if err := a.Trial.Validate(); err != nil {
-			return nil, err
+			return "", err
 		}
+
+		w.host(*a.Trial, s, a.Bans, "candidate")
+		lease = w.timer(a.Deadline)
 	}
 
-	var tables []Table
+	w.line("chain ingress { type filter hook prerouting priority -190; policy accept;")
+	w.line("iifname \"lo\" return")
+	w.line("fib daddr type != local return")
+	w.line("ct state established,related return")
+	w.line("meta l4proto { icmp, ipv6-icmp } return")
 
-	for _, vpn := range []bool{false, true} {
-		name, pid := HostTable, 0
-		if vpn {
-			name, pid = ClientTable, n.PID
-		}
-
-		w := writer{now: now}
-		w.line("add table inet %s\ndelete table inet %s\ntable inet %s {", name, name, name)
-
-		chain := func(p Policy, label string) {
-			if vpn {
-				w.clients(p, n, label)
-			} else {
-				w.host(p, n, a.Bans, label)
-			}
-		}
-		chain(a.Current, "saved")
-
-		lease := ""
-
-		if trial {
-			chain(*a.Trial, "candidate")
-			lease = w.timer(a.Deadline)
-		}
-
-		w.line("chain ingress { type filter hook prerouting priority -190; policy accept;")
-
-		if vpn {
-			w.line("iifname != %q return", n.Interface)
-		} else {
-			w.line("iifname \"lo\" return")
-
-			if n.PID == 0 {
-				w.line("iifname %q return", n.Interface)
-			}
-
-			w.line("fib daddr type != local return")
-			w.line("ct state established,related return")
-			w.line("meta l4proto { icmp, ipv6-icmp } return")
-		}
-
-		if trial {
-			w.line("%sgoto candidate", lease)
-		}
-
-		w.line("jump saved\n}\n}")
-		tables = append(tables, Table{name, pid, w.String()})
+	if trial {
+		w.line("%sgoto candidate", lease)
 	}
 
-	return tables, nil
+	w.line("jump saved\n}\n}")
+
+	return w.String(), nil
 }
 
 func family(a netip.Addr) string {
@@ -407,31 +376,26 @@ func (w *writer) timer(until int64) string {
 	return "meta nfproto @" + name + " "
 }
 
-func (w *writer) host(p Policy, n Network, bans []Ban, name string) {
+func (w *writer) host(p Policy, n domain.Snapshot, bans []Ban, name string) {
 	var rules []string
 
 	if p.Enabled {
-		for _, ip := range p.DenyVPN {
-			rules = append(rules, fmt.Sprintf("%sudp dport %d counter drop", match(ip, "d"), n.Port))
-		}
-
 		for _, ip := range p.DenyPanel {
 			rules = append(rules, fmt.Sprintf("%stcp dport %d counter drop", match(ip, "d"), p.PanelPort))
 		}
 
-		rules = append(rules, fmt.Sprintf("udp dport %d accept", n.Port))
+		rules = append(rules, p.listeners(n)...)
 
-		if p.AutoBan {
+		if p.AutoBan && len(bans) > 0 {
+			trusted := p.trustedNetworks()
 			for _, b := range bans {
-				if b.Until <= w.now || !b.IP.IsValid() || b.IP.Zone() != "" || p.trusted(b.IP) {
+				if b.Until <= w.now || !b.IP.IsValid() || b.IP.Zone() != "" || trusted.contains(b.IP) {
 					continue
 				}
 
 				rules = append(rules, fmt.Sprintf("%s saddr %s tcp dport %d %scounter drop", family(b.IP), b.IP, p.SSHPort, w.timer(b.Until)))
 			}
 		}
-
-		rules = append(rules, p.managementRules(n)...)
 
 		for index, r := range p.Rules {
 			if r.Until != 0 && r.Until <= w.now {
@@ -537,4 +501,67 @@ func prefix(s string) (netip.Prefix, error) {
 	}
 
 	return p, nil
+}
+
+// VPNListener is an automatic host exception for a configured server.
+type VPNListener struct {
+	ID   string
+	Kind string
+	domain.Binding
+}
+
+// VPNListeners is shared by the console preview and both firewall chains.
+// Internal tunnel and control ports must never become public exceptions.
+func VPNListeners(items []domain.Resource) []VPNListener {
+	var result []VPNListener
+
+	for _, v := range items {
+		if !v.IsInstance() || v.Disabled {
+			continue
+		}
+
+		for _, b := range v.Link().Bindings() {
+			if b.Port == v.LocalPort {
+				continue
+			}
+
+			if b.Address != "*" {
+				addr, err := netip.ParseAddr(b.Address)
+				if err != nil || addr.Zone() != "" || addr.IsLoopback() {
+					continue
+				}
+
+				if addr.IsUnspecified() {
+					b.Address = "*"
+				}
+			}
+
+			result = append(result, VPNListener{ID: v.ID, Kind: v.Kind, Binding: b})
+		}
+	}
+
+	return result
+}
+
+func (p Policy) listeners(n domain.Snapshot) []string {
+	var rules []string
+
+	for _, binding := range VPNListeners(n.Items) {
+		dst := ""
+		if binding.Address != "*" {
+			dst = match(binding.Address, "d")
+		}
+
+		for _, ip := range p.DenyVPN {
+			if dst != "" && binding.Address != ip {
+				continue
+			}
+
+			rules = append(rules, fmt.Sprintf("%s%s dport %d counter drop", match(ip, "d"), binding.Transport, binding.Port))
+		}
+
+		rules = append(rules, fmt.Sprintf("%s%s dport %d accept", dst, binding.Transport, binding.Port))
+	}
+
+	return rules
 }

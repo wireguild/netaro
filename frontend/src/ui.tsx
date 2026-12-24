@@ -1,3 +1,4 @@
+import { useListValue } from "./list-memory"
 import { useIsMobile } from "./hooks/use-mobile"
 import { ValidatedForm } from "./validated-form"
 import { Hint } from "@/components/ui/hint"
@@ -16,7 +17,6 @@ import {
   type ReactNode,
 } from "react"
 import {
-  AlertCircle,
   CircleHelp,
   ArrowLeft,
   ArrowUp,
@@ -29,7 +29,7 @@ import {
   Search,
   X,
 } from "lucide-react"
-import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Loading, Notice } from "./feedback"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -106,6 +106,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { ApiError, message, str, type RecordData } from "./api"
 
+export { Loading, Notice }
+
 const states: Record<string, [string, StatusTone]> = {
   conflict: [tr("Конфликт конфигураций"), "bad"],
   online: [tr("В сети"), "good"],
@@ -117,6 +119,8 @@ const states: Record<string, [string, StatusTone]> = {
   offline: [tr("Не в сети"), "neutral"],
   disabled: [tr("Отключён"), "neutral"],
   stopped: [tr("Остановлен"), "neutral"],
+  revoking: [tr("Ожидает отзыва"), "queued"],
+  revoked: [tr("Доступ отозван"), "neutral"],
   connecting: [tr("Подключается"), "busy"],
   starting: [tr("Запускается"), "busy"],
   pending: [tr("В очереди"), "queued"],
@@ -146,11 +150,13 @@ export function Status({
 }
 
 export function Blank({
+  children,
   title = tr("Здесь пока пусто"),
   description,
 }: {
   title?: string
   description?: string
+  children?: React.ReactNode
 }) {
   return (
     <Empty>
@@ -161,52 +167,13 @@ export function Blank({
         <EmptyTitle>{title}</EmptyTitle>
         {description && <EmptyDescription>{description}</EmptyDescription>}
       </EmptyHeader>
+      {children}
     </Empty>
   )
 }
 
-export function Notice({
-  error,
-  retry,
-  retryLabel = tr("Повторить"),
-}: {
-  error: string
-  retry?: () => void
-  retryLabel?: string
-}) {
-  return (
-    <Alert data-notice="" className="min-w-0">
-      <AlertCircle aria-hidden="true" />
-      <AlertDescription className="min-w-0 gap-2 wrap-anywhere">
-        <p>{error}</p>
-        {retry && (
-          <Button
-            type="button"
-            className="w-fit"
-            variant="outline"
-            size="sm"
-            onClick={retry}
-          >
-            {retryLabel}
-          </Button>
-        )}
-      </AlertDescription>
-    </Alert>
-  )
-}
-
-export function Loading() {
-  return (
-    <div
-      className="flex items-center justify-center gap-2 p-5 text-muted-foreground"
-      role="status"
-    >
-      <Spinner aria-hidden="true" /> {tr("Загрузка данных")}
-    </div>
-  )
-}
-
 export function SearchBox({
+  filter,
   value,
   onChange,
   placeholder = tr("Поиск…"),
@@ -216,6 +183,7 @@ export function SearchBox({
   onChange: (value: string) => void
   placeholder?: string
   maxLength?: number
+  filter?: ReactNode
 }) {
   const input = useRef<HTMLInputElement>(null)
   return (
@@ -242,6 +210,7 @@ export function SearchBox({
       <InputGroupAddon>
         <Search />
       </InputGroupAddon>
+      {filter && <InputGroupAddon align="inline-end">{filter}</InputGroupAddon>}
       {value && (
         <InputGroupAddon align="inline-end">
           <InputGroupButton
@@ -316,6 +285,18 @@ export function Actions({
   label?: string
 }) {
   if (!items.length) return null
+  if (items.length === 1 && !items[0].danger)
+    return (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={items[0].disabled}
+        onClick={items[0].act}
+      >
+        {items[0].label}
+      </Button>
+    )
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -371,6 +352,7 @@ type TableProps = {
   columns: Column[]
   entries: RecordData[]
   endRow?: RecordData
+  actionName?: (row: RecordData) => string | undefined
   rowKey?: (row: RecordData) => string
   rowClassName?: (row: RecordData) => string | undefined
   actions?: (row: RecordData) => RowAction[]
@@ -382,11 +364,13 @@ type TableProps = {
   inlineEditor?: { id?: string; content: ReactNode }
   feedback?: ReactNode
   loading?: boolean
+  memoryKey?: string
   pageKey?: string
   onReorder?: (source: string, target: string) => Promise<void>
   reorderDisabled?: boolean
 }
 export function DataTable({
+  actionName,
   inspect,
   columns,
   entries,
@@ -403,6 +387,7 @@ export function DataTable({
   inlineEditor,
   loading,
   pageKey = "",
+  memoryKey,
   onReorder,
   reorderDisabled,
 }: TableProps) {
@@ -426,7 +411,9 @@ export function DataTable({
       setReordering(false)
     }
   }
-  const [page, setPage] = useState<{ key: string; cursor: RowCursor }>()
+  const [page, setPage] = useListValue<
+    { key: string; cursor: RowCursor } | undefined
+  >(memoryKey && memoryKey + "/cursor", undefined)
   const [detailKey, setDetailKey] = useState<string>()
   const detail =
     inspect && detailKey !== undefined
@@ -485,7 +472,14 @@ export function DataTable({
       row !== endRow && (
         <Actions
           items={actions(row)}
-          label={tr("Действия: {0}", str(row.name, str(row.id)))}
+          label={
+            actionName?.(row) || row.name || row.Name
+              ? tr(
+                  "Действия: {0}",
+                  String(actionName?.(row) || row.name || row.Name)
+                )
+              : tr("Действия")
+          }
         />
       )
     )
@@ -835,7 +829,23 @@ export function Pager({
   )
 }
 
+export function ParameterRole({ role }: { role: "server" | "client" }) {
+  return (
+    <span
+      className={cn(
+        "ms-auto shrink-0 rounded border px-1.5 py-0.5 font-sans text-[11px] leading-none font-medium",
+        role === "server"
+          ? "border-amber-500/40 text-amber-700 dark:text-amber-400"
+          : "text-muted-foreground"
+      )}
+    >
+      {role === "server" ? tr("сервер") : tr("клиент")}
+    </span>
+  )
+}
 export type FormField = {
+  parameterRole?: "server" | "client"
+  multipleFiles?: boolean
   key: string
   label: string
   section?: string
@@ -845,20 +855,30 @@ export type FormField = {
     | "password"
     | "textarea"
     | "select"
+    | "segments"
     | "multiple"
     | "checkbox"
     | "switch"
     | "json"
     | "date"
+    | "datetime-local"
     | "file"
-  options?: { value: string; label: string }[]
+  optionsWhen?: (values: RecordData) => FormField["options"]
+  options?: {
+    value: string
+    label: string
+    help?: string
+    disabledWhen?: (values: RecordData) => boolean
+  }[]
   help?: ReactNode
+  valueHint?: (value: string) => ReactNode
   visibleWhen?: (values: RecordData) => boolean
   disabled?: boolean | ((values: RecordData) => boolean)
   required?: boolean
   autoComplete?: "current-password" | "new-password"
   confirm?: string
   optional?: boolean
+  resourceName?: boolean
   placeholder?: string
   min?: number
   max?: number
@@ -870,8 +890,27 @@ export type FormField = {
 type DialogResult = { content: ReactNode; footerActions?: ReactNode }
 
 export type DialogSpec = {
+  summary?: (values: RecordData) => ReactNode
+  alternative?: (
+    values: RecordData
+  ) => { message: string; label: string; open: () => void } | undefined
   footerActions?: ReactNode
   wide?: boolean
+  splitSections?: Record<string, ReactNode>
+  sectionAction?: {
+    section: string
+    keys: string[]
+    render: (props: {
+      values: RecordData
+      update: (patch: RecordData) => void
+      busy: boolean
+    }) => ReactNode
+    change: (
+      values: RecordData,
+      key: string,
+      value: string | boolean
+    ) => RecordData
+  }
   stackedFields?: boolean
   title: string
   description?: string
@@ -928,6 +967,15 @@ export function EditorDialog({
   const { resolvedTheme } = useTheme()
   const [submitted, setSubmitted] = useState<DialogResult>()
   const [selections, setSelections] = useState<RecordData>(spec.values ?? {})
+  const alternative = spec.alternative?.(selections)
+  const action = spec.sectionAction
+  function changeField(key: string, value: string | boolean) {
+    setSelections((previous) =>
+      action
+        ? action.change(previous, key, value)
+        : { ...previous, [key]: value }
+    )
+  }
   const formId = useId()
   const editor = useRef<HTMLFormElement>(null)
   useEffect(() => {
@@ -1005,6 +1053,17 @@ export function EditorDialog({
         continue
       }
       const value = str(form.get(field.key))
+      if (field.resourceName) {
+        if (field.optional && !value.trim()) continue
+        const name = value.trim()
+        if (!name || Array.from(name).length > 64 || /\p{Cc}/u.test(name))
+          throw new FieldValueError(
+            field,
+            tr("Введите имя от 1 до 64 символов без управляющих знаков.")
+          )
+        result[field.key] = name
+        continue
+      }
       if (field.confirm) {
         if (!value || value !== form.get(field.confirm))
           throw new FieldValueError(
@@ -1018,7 +1077,10 @@ export function EditorDialog({
       if (field.optional && value === "" && field.type !== "multiple") continue
       if (field.type === "multiple")
         result[field.key] = form.getAll(field.key).map(String)
-      else if (field.type === "file") result[field.key] = form.get(field.key)
+      else if (field.type === "file")
+        result[field.key] = field.multipleFiles
+          ? form.getAll(field.key)
+          : form.get(field.key)
       else if (field.type === "checkbox" || field.type === "switch")
         result[field.key] = form.has(field.key)
       else if (field.type === "number")
@@ -1053,7 +1115,7 @@ export function EditorDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || discard || submitted) return
+    if (busy || discard || submitted || alternative) return
     const form = new FormData(event.currentTarget)
     setBusy(true)
     setError(undefined)
@@ -1130,12 +1192,18 @@ export function EditorDialog({
       <div
         data-editor-body=""
         className={
-          spec.content || spec.fields?.length
+          submitted || spec.content || spec.fields?.length
             ? "flex min-h-0 scroll-py-4 flex-col gap-4 overflow-y-auto overscroll-contain px-4 pb-4 wrap-anywhere max-md:grow md:min-h-20 [&>*]:shrink-0"
             : "hidden"
         }
       >
         {spec.content}
+        {spec.summary?.(selections)}
+        {alternative && (
+          <p role="status" className="text-sm">
+            {alternative.message}
+          </p>
+        )}
         {spec.submit && (
           <ValidatedForm
             ref={captureForm}
@@ -1146,6 +1214,13 @@ export function EditorDialog({
               lastField.current = event.target
             }}
             onChange={(event) => {
+              if (
+                spec.summary &&
+                event.target instanceof HTMLInputElement &&
+                event.target.type === "text" &&
+                event.target.name
+              )
+                changeField(event.target.name, event.target.value)
               if (
                 error?.field &&
                 event.target.getAttribute("name") === error.field
@@ -1159,10 +1234,15 @@ export function EditorDialog({
             >
               {[...sections].map(([section, fields]) => {
                 const renderedFields = fields.map((field) => {
+                  const options =
+                    field.optionsWhen?.(selections) ?? field.options
                   const hidden =
                     field.visibleWhen && !field.visibleWhen(selections)
                   const id = formId + "-" + field.key
-                  const initial = spec.values?.[field.key]
+                  const managed = action?.keys.includes(field.key)
+                  const initial = managed
+                    ? selections[field.key]
+                    : spec.values?.[field.key]
                   const fieldError =
                     error?.field === field.key ? error.text : undefined
                   const defaultValue =
@@ -1213,6 +1293,56 @@ export function EditorDialog({
                       {field.relatedAction.label}
                     </Button>
                   )
+                  if (field.type === "segments") {
+                    const help =
+                      field.options?.find(
+                        (option) => option.value === selections[field.key]
+                      )?.help ?? field.help
+                    return (
+                      <FieldSet
+                        key={field.key}
+                        hidden={hidden}
+                        disabled={attrs.disabled}
+                        className="min-w-0 gap-1"
+                        aria-describedby={help ? id + "-help" : undefined}
+                      >
+                        <FieldLegend variant="label">{field.label}</FieldLegend>
+                        <div className="flex gap-1">
+                          {field.options?.map((option, index) => (
+                            <label
+                              key={option.value}
+                              className="relative flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-md border text-sm font-semibold hover:bg-muted has-checked:border-primary/60 has-checked:bg-primary/10 has-checked:text-primary has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring has-disabled:cursor-not-allowed has-disabled:opacity-45 md:min-h-9"
+                            >
+                              <input
+                                className="sr-only"
+                                type="radio"
+                                disabled={option.disabledWhen?.(selections)}
+                                name={field.key}
+                                id={index === 0 ? id : undefined}
+                                value={option.value}
+                                required={field.required}
+                                defaultChecked={defaultValue === option.value}
+                                onChange={() =>
+                                  changeField(field.key, option.value)
+                                }
+                              />
+                              {option.label}
+                            </label>
+                          ))}
+                        </div>
+                        {help && (
+                          <FieldDescription id={id + "-help"}>
+                            {help}
+                          </FieldDescription>
+                        )}
+                        {fieldError && (
+                          <FieldError id={id + "-error"}>
+                            {fieldError}
+                          </FieldError>
+                        )}
+                      </FieldSet>
+                    )
+                  }
                   if (field.type === "multiple")
                     return (
                       <FieldSet
@@ -1258,6 +1388,23 @@ export function EditorDialog({
                                     name={field.key}
                                     value={option.value}
                                     disabled={attrs.disabled}
+                                    onCheckedChange={(checked) =>
+                                      setSelections((previous) => {
+                                        const current = previous[field.key]
+                                        const values = Array.isArray(current)
+                                          ? current.filter(
+                                              (v) => v !== option.value
+                                            )
+                                          : []
+                                        return {
+                                          ...previous,
+                                          [field.key]:
+                                            checked === true
+                                              ? [...values, option.value]
+                                              : values,
+                                        }
+                                      })
+                                    }
                                     defaultChecked={
                                       Array.isArray(initial) &&
                                       initial.includes(option.value)
@@ -1295,12 +1442,15 @@ export function EditorDialog({
                   return (
                     <Field
                       key={field.key}
+                      data-field-type={
+                        spec.splitSections ? field.type : undefined
+                      }
                       style={hidden ? { display: "none" } : undefined}
                       className={cn(
                         field.type === "switch"
                           ? field.help
                             ? "min-w-0 flex-wrap gap-y-1 [&>p]:w-full [&>p]:ps-10"
-                            : "min-h-8 w-auto! max-w-full self-end pb-0.5"
+                            : "min-h-8 max-w-full min-w-0 self-start pb-0.5"
                           : field.type === "checkbox"
                             ? "min-w-0 flex-wrap gap-y-1 [&>p]:w-full [&>p]:ps-6"
                             : ["textarea", "json", "file"].includes(
@@ -1340,15 +1490,13 @@ export function EditorDialog({
                         <Switch
                           id={id}
                           name={field.key}
-                          defaultChecked={initial === true}
+                          {...(managed
+                            ? { checked: initial === true }
+                            : { defaultChecked: initial === true })}
                           disabled={attrs.disabled}
-                          onChange={(event) => {
-                            const checked = event.currentTarget.checked
-                            setSelections((previous) => ({
-                              ...previous,
-                              [field.key]: checked,
-                            }))
-                          }}
+                          onChange={(event) =>
+                            changeField(field.key, event.currentTarget.checked)
+                          }
                           required={field.required}
                           aria-describedby={attrs["aria-describedby"]}
                           aria-invalid={attrs["aria-invalid"]}
@@ -1365,7 +1513,9 @@ export function EditorDialog({
                           className={
                             field.type === "checkbox" || field.type === "switch"
                               ? "min-h-6 min-w-0 flex-1 cursor-pointer wrap-anywhere"
-                              : undefined
+                              : field.parameterRole
+                                ? "w-full min-w-0 flex-wrap font-mono wrap-anywhere"
+                                : undefined
                           }
                           htmlFor={id}
                         >
@@ -1377,6 +1527,9 @@ export function EditorDialog({
                             >
                               *
                             </span>
+                          )}
+                          {field.parameterRole && (
+                            <ParameterRole role={field.parameterRole} />
                           )}
                         </FieldLabel>
                         {spec.collapsibleSections && relatedAction}
@@ -1391,23 +1544,20 @@ export function EditorDialog({
                           aria-describedby={attrs["aria-describedby"]}
                           aria-invalid={attrs["aria-invalid"]}
                           value={
-                            field.options?.find(
+                            options?.find(
                               (option) =>
                                 option.value ===
                                 String(selections[field.key] ?? "")
                             )?.value ??
-                            field.options?.[0]?.value ??
+                            options?.[0]?.value ??
                             ""
                           }
                           onValueChange={(value) => {
                             if (fieldError) setError(undefined)
-                            setSelections((previous) => ({
-                              ...previous,
-                              [field.key]: value,
-                            }))
+                            changeField(field.key, value)
                           }}
                         >
-                          {field.options?.map((option) => (
+                          {options?.map((option) => (
                             <PickerOption
                               value={option.value}
                               key={option.value}
@@ -1420,6 +1570,14 @@ export function EditorDialog({
                       {(field.type === "textarea" || field.type === "json") && (
                         <Textarea
                           {...attrs}
+                          {...(managed && {
+                            defaultValue: undefined,
+                            value: defaultValue,
+                            onChange: (
+                              event: React.ChangeEvent<HTMLTextAreaElement>
+                            ) =>
+                              changeField(field.key, event.currentTarget.value),
+                          })}
                           className={cn(
                             "max-h-64 resize-y",
                             field.type === "json" && "font-mono"
@@ -1430,6 +1588,7 @@ export function EditorDialog({
                       {field.type === "file" && (
                         <Input
                           type="file"
+                          multiple={field.multipleFiles}
                           id={id}
                           name={field.key}
                           accept={field.accept}
@@ -1440,11 +1599,23 @@ export function EditorDialog({
                         />
                       )}
                       {(!field.type ||
-                        ["text", "number", "password", "date"].includes(
-                          field.type
-                        )) && (
+                        [
+                          "text",
+                          "number",
+                          "password",
+                          "date",
+                          "datetime-local",
+                        ].includes(field.type)) && (
                         <Input
                           {...attrs}
+                          {...(managed && {
+                            defaultValue: undefined,
+                            value: defaultValue,
+                            onChange: (
+                              event: React.ChangeEvent<HTMLInputElement>
+                            ) =>
+                              changeField(field.key, event.currentTarget.value),
+                          })}
                           readOnly={Boolean(submitted)}
                           type={field.type ?? "text"}
                           autoComplete={
@@ -1455,6 +1626,11 @@ export function EditorDialog({
                           min={field.min}
                           max={field.max}
                         />
+                      )}
+                      {field.valueHint && (
+                        <FieldDescription>
+                          {field.valueHint(defaultValue)}
+                        </FieldDescription>
                       )}
                       {!spec.collapsibleSections && relatedAction}
                       {field.help && (
@@ -1500,7 +1676,24 @@ export function EditorDialog({
                 return section ? (
                   <FieldSet key={section} className="min-w-0 gap-2">
                     <FieldLegend className="w-full border-b pb-2">
+                      {spec.splitSections?.[section]}
                       {section}
+                      {action?.section === section &&
+                        action.render({
+                          values: selections,
+                          busy,
+                          update: (patch) => {
+                            setSelections((previous) => ({
+                              ...previous,
+                              ...patch,
+                            }))
+                            if (
+                              error?.field &&
+                              Object.hasOwn(patch, error.field)
+                            )
+                              setError(undefined)
+                          },
+                        })}
                     </FieldLegend>
                     <FieldGroup className={fieldLayout}>
                       {renderedFields}
@@ -1520,7 +1713,11 @@ export function EditorDialog({
           <Notice error={error.text} />
         </div>
       )}
-      <EditorFooter className="flex shrink-0 flex-wrap justify-end gap-2 px-4 pb-4 max-md:flex-row max-md:border-t max-md:py-2.5 [&>button]:h-auto [&>button]:wrap-anywhere [&>button]:whitespace-normal max-md:[&>button]:flex-[1_1_100px] md:[&>button]:min-h-8">
+      <EditorFooter
+        className={cn(
+          "flex shrink-0 flex-wrap justify-end gap-2 px-4 pb-4 max-md:flex-row max-md:border-t max-md:py-2.5 [&>button]:h-auto [&>button]:wrap-anywhere [&>button]:whitespace-normal max-md:[&>button]:flex-[1_1_100px] md:[&>button]:min-h-8"
+        )}
+      >
         <Button
           type="button"
           variant="outline"
@@ -1530,7 +1727,18 @@ export function EditorDialog({
           {spec.submit && !submitted ? tr("Отмена") : tr("Закрыть")}
         </Button>
         {submitted ? submitted.footerActions : spec.footerActions}
-        {spec.submit && !submitted && (
+        {alternative && (
+          <Button
+            type="button"
+            onClick={() => {
+              close()
+              alternative.open()
+            }}
+          >
+            {alternative.label}
+          </Button>
+        )}
+        {spec.submit && !submitted && !alternative && (
           <Button
             type="submit"
             form={formId}
@@ -1595,6 +1803,7 @@ export function EditorDialog({
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
         data-editor=""
+        data-split-editor={spec.splitSections ? "" : undefined}
         data-emergency={emergency || undefined}
         overlayContent={
           emergency ? (

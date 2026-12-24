@@ -1,78 +1,197 @@
 # Netaro
 
-Netaro manages AmneziaWG servers on Linux. The Go binary includes the web panel. [MIT license](LICENSE).
+**English** · [Русский](README.ru.md)
 
-## Features
+Manage Linux VPN and proxy gateways from one HTTPS console. Run **WireGuard, AmneziaWG, OpenVPN, IKEv2, VLESS Reality and Shadowsocks** side by side. Give each device a separate profile per server and revoke one profile without disconnecting the others.
 
-- Manage containerized AmneziaWG servers, VPN clients, profiles and `vpn://` links.
-- Route IPv4 and IPv6 traffic by address or domain. Use AmneziaWG, WireGuard, Cloudflare WARP and SOCKS5 exits with failover and load balancing.
-- Track traffic and set monthly quotas, expiration dates and rate limits.
-- Protect administrator sign-ins with TOTP or passkeys. Create backups, receive notifications and manage clients through Telegram.
+[Documentation](docs/README.md) · [Protocol requirements](docs/engines.md) · [Releases](https://github.com/wireguild/netaro/releases) · [MIT license](LICENSE)
 
-## Quick start
+The same executable runs in two roles. The **master** serves the console and API, stores the desired configuration and issues invitations. The **agent** runs on each gateway, applies routing rules, enforces quotas and reports usage. You can set limits per gateway or across gateways, configure DNS and outbound routes, and receive [Telegram alerts](docs/telegram-notifications.md).
 
-Use Debian 11+ or Ubuntu 22.04+ on amd64 or arm64 with Docker Engine, Docker Compose, systemd, nftables, iproute2, Python 3 and `/dev/net/tun`.
+## Try the console locally
 
-To install the latest release in `/opt/netaro`, run this on the first server with `curl`, `tar`, `jq` and `sha256sum` installed.
+With a [local build](#build-and-test), run the demo without installing a service or connecting a gateway.
 
 ```sh
-curl -fsSL https://github.com/wireguild/netaro/releases/latest/download/install.sh | sudo bash
+bin/netaro demo 18444
 ```
 
-If you already have the source tree, run this from its root instead.
+Open the printed login URL and use the temporary password shown in the terminal. The demo listens only on `127.0.0.1`, uses sample data and removes its temporary directory on normal shutdown.
+
+## Install on Linux
+
+Use a clean Linux host (amd64 or arm64) with systemd. The default installation runs the panel and VPN gateway on the same host.
+
+> **Start with a clean installation.** The installer refuses an occupied directory. Databases, configuration and backups from the previous cluster format are incompatible. Keep the old deployment intact on a separate host. Restrict the administration port to trusted administrators and gateways.
+
+### Verify the release
+
+Download `netaro.tar.gz` and `netaro.tar.gz.sha256` from the [same release](https://github.com/wireguild/netaro/releases). On each host, run the following in the download directory. Continue only if the checksum passes.
+
+```sh
+sha256sum -c netaro.tar.gz.sha256 && tar -xzf netaro.tar.gz && cd netaro
+```
+
+### Install on one host
 
 ```sh
 sudo bash install.sh
+sudo systemctl status netaro.service netaro-agent.service
 ```
 
-Press Enter to create a panel with a local gateway. The installer configures HTTPS on TCP port 443 and requests a Let's Encrypt certificate.
+The installer starts the panel, creates a one-time invitation and registers the local gateway automatically. On APT-based hosts it installs missing tools. On other distributions install iproute2, nftables, wireguard-tools and curl first. Use `install.sh standalone LISTEN_IP:PORT` to choose another listener.
 
-- **Public IP** — Press Enter at the HTTPS prompt to use the detected address, or type the public IPv4 or IPv6 address yourself. Keep TCP port 443 reachable for validation and renewal.
-- **Domain** — Enter a DNS name such as `panel.example.com` that points to the server. Keep TCP ports 80 and 443 reachable. Let's Encrypt uses port 80 for validation and renewal.
+Press Enter to install all engines. Non-interactive installs use the same default. WireGuard is always included. Select `awg` (AmneziaWG), `xray` (VLESS Reality and Shadowsocks), `pki` (OpenVPN and IKEv2) or `egress` (SOCKS5 and WARP). Use `--engines wireguard` for WireGuard alone.
 
-Choose an administrator password of at least 10 characters. **Move `data/cluster/recovery.key` to secure storage outside the installation.**
-
-Open the HTTPS URL printed by the installer once the certificate is ready. Select **Overview → Add** to create your first client.
-
-## Maintenance
-
-The GitHub installer saves the update source in `netaro.conf`. Choose **Gateway settings → Maintenance → Update channel** for each gateway. **Stable** (default) checks published GitHub releases only and uses the bundled Linux binary for the gateway architecture. **Unstable** checks the latest commit on `master` and builds that exact revision on the server. Switching channels does not install an update. Select **Check for updates** and confirm the version. Staged updates require Stable on each gateway.
-
-Automatic checks run every 24 hours by default. Choose a longer interval in whole hours in the same dialog. Manual checks restart the interval. For one minute after a check, all administrators on that gateway receive the cached result for the selected channel and a retry delay. Switching channels does not bypass this limit. The console links to available releases and lists differing gateway versions. For a mixed fleet, check any unreported versions first, select Stable on all gateways, then use staged updates and verify connectivity at each step.
-
-Saving a channel with an empty `AWGR_REPO` selects `wireguild/netaro`. A configured repository takes precedence. The panel stores its channel in gateway settings. For manual GitHub installs, set `AWGR_CHANNEL=stable` or `AWGR_CHANNEL=unstable` explicitly. Older panels without a channel selector can upgrade once using the latest GitHub installer with `--update`.
-
-From the installation directory, run `sudo bash install.sh` with `--info` to check status, `--restart` to restart services or `--update` to update them. Back up `netaro.conf` and `data/` before updating. The `--uninstall` option removes services and keeps the data.
+Add engines from the same release archive. The `engines` command preserves other engines and enrollment. Restarting the gateway may briefly interrupt connections. The panel stays online.
 
 ```sh
-docker compose -f build/compose.yml --project-directory . logs
+sudo bash install.sh --engines awg,xray
+sudo bash install.sh engines pki
+sudo bash install.sh engines all
 ```
 
-## Documentation
-
-- [Operations](docs/operations.md) covers HTTPS, gateway enrollment, AmneziaWG imports and recovery. See the [example configuration](netaro.conf.example) for settings.
-- [Routing](docs/routing.md) explains subscriptions, exits, DNS and IPv6.
-- [Server protection](docs/protection.md) covers firewall trials, SSH bans and emergency recovery.
-- [Storage](docs/storage.md) explains SQLite migrations and rollback.
-
-## Local demo and development
-
-See the [Go architecture guide](docs/architecture.md) to trace a gateway operation or a routing change.
-
-Install Go 1.27.5 or later and the [frontend prerequisites](frontend/README.md#development).
+To add the local gateway to an existing master on the same host, run the following with the master's reachable loopback address. This starts only the agent service and leaves the existing master data and configuration in place.
 
 ```sh
-make deps
+sudo bash install.sh local-agent 127.0.0.1:443
+```
+
+### Start a dedicated master
+
+For separate hosts, replace `10.0.0.10` with a master address reachable from the gateway and your workstation.
+
+```sh
+sudo bash install.sh master 10.0.0.10:443
+sudo systemctl status netaro.service
+```
+
+### Independent engine updates
+
+Select a group on the gateway engines page and confirm the operation. The same operations are available on the gateway host.
+
+```sh
+sudo netaro engines list
+sudo netaro engines check
+sudo netaro engines update xray
+sudo netaro engines update all
+sudo netaro engines rollback xray
+```
+
+Groups are `awg` (AmneziaWG Go), `xray` (VLESS and Shadowsocks), `pki` (OpenVPN and IKEv2), and `egress` (sing-box). Versions use image IDs. Omitting the group selects all installed groups. Rollback swaps the previous and current images. Kernel modules are managed separately.
+
+Once a day the gateway checks AmneziaWG Go and Tools tags, stable Xray and sing-box releases on GitHub, and Alpine packages for OpenVPN and strongSwan. The panel shows installed and upstream versions. Installation is explicit. The gateway builds images locally with Docker and needs access to upstream repositories, build support and disk space. The Netaro binary stays unchanged.
+
+Verification uses SHA-256 for Xray and sing-box, exact Git commits for AmneziaWG, and signed Alpine packages. The updater checks platform, executable startup and protocol support. Restarting the agent may briefly interrupt service. It attempts rollback if the service or previously running containers fail to recover. Netaro upgrades retain independently installed images.
+
+### Update a systemd host
+
+Open Netaro updates in the panel and select a channel. Unstable accepts a GitHub branch and defaults to `master`. The panel shares its setting with the master CLI. A separate agent stores its own choice. Changing the channel does not install an update.
+
+```sh
+sudo netaro update channel
+sudo netaro update channel stable
+sudo netaro update channel unstable refactoring
+sudo netaro update
+```
+
+Use `sudo netaro update stable` or `sudo netaro update unstable [branch]` for a one-time override. Stable (default) downloads the latest release over HTTPS with curl and checks SHA-256. Unstable requires Git, curl and Docker Buildx. It builds the panel and binary from a specific commit of the selected wireguild/netaro branch and retains verified engine images. Only choose trusted branches with a compatible updater.
+
+The command fetches the package once and runs its `scripts/apply-update.sh` under the same lock. New installation steps take effect during that run. Packages without this file are rejected before any components are replaced.
+
+For a trusted local archive, run `sudo netaro update ./netaro.tar.gz` with `netaro.tar.gz.sha256` alongside it. The updater replaces the scripts in `/opt/netaro/scripts/` together with the binary and attempts to restore them on failure.
+
+If the host lacks `/opt/netaro/scripts/update.sh`, verify the new release checksum and extract the archive as described above. From the extracted `netaro/` directory, run `sudo bash -p scripts/update.sh ../netaro.tar.gz`. This upgrades the existing installation and installs all three scripts. Use `sudo netaro update` for subsequent upgrades.
+
+The command updates the panel, local services and selected engines. It checks protocol availability before restarting, preserves settings and keeps unselected engines disabled. Expect a brief interruption. On startup failure it attempts to restore binaries, engine settings and image tags. Back up your data first because rollback does not restore databases.
+
+### Uninstall from a systemd host
+
+Run `sudo netaro uninstall` and type `DELETE`. For automation use `sudo netaro uninstall --yes`. This removes local Netaro services, gateway network resources, the master service account and all of `/opt/netaro`, including keys, settings and backups stored there. System packages and external backups are retained. Run `sudo bash install.sh` from the extracted release for a fresh installation.
+
+### Sign in
+
+The installer creates the `netaro` system user and refuses an existing account of that name. By default the master listens on all interfaces over HTTPS on port 443. To limit where it listens, pass an explicit address such as `127.0.0.1:8443`. The master accepts port 443 or ports from 1024 to 65535.
+
+If the server has a public IP and accepts inbound TCP connections on port 443, Netaro automatically obtains and renews a Let's Encrypt certificate. Open the `Panel URL` printed by the installer, including the random 10-character path, and enter the password shown once. If issuance is pending, wait for trusted HTTPS. Netaro retries automatically on failure.
+
+#### Sign in with the internal certificate
+
+On your workstation, map `netaro.internal` to the master's private IP. Copy the public certificate `/opt/netaro/master/master.pem` over a trusted channel. Set `PANEL_PATH` to the random 10-character path segment saved in `/opt/netaro/master/panel.path`.
+
+```sh
+curl --cacert master.pem "https://netaro.internal/${PANEL_PATH}/login"
+```
+
+Trust the verified certificate in a browser with WebCrypto Ed25519 and IndexedDB support. Open that login URL and enter the password shown once in the terminal at the end of installation. No username is required. Keep the master's private identity file on the host. For a publicly trusted certificate on your own domain, follow the [console certificate setup](docs/operations.md#console-certificate-issuance).
+
+### Enroll a separate gateway
+
+The single-host installation already enrolls its local gateway.
+
+Install iproute2, nftables and wireguard-tools on the gateway. The installer checks for `ip`, `nft` and `wg` regardless of the protocols you plan to use. Enable IP forwarding for the address families you use and kernel support for WireGuard if you run it. Check the [engine requirements](docs/engines.md) before enabling other protocols.
+
+On the master, create a single-use invitation when the gateway is ready.
+
+```sh
+umask 077
+sudo -u netaro /opt/netaro/netaro invite /opt/netaro/master > invitation
+```
+
+Transfer `invitation` securely to the gateway. From its extracted release directory, enroll within **10 minutes**.
+
+```sh
+sudo bash install.sh agent 10.0.0.10:443 < invitation
+sudo systemctl status netaro.service
+```
+
+The agent runs as root. The installer loads selected images from the release archive and configures the agent. On APT systems it installs missing dependencies, including Docker for container engines.
+
+If enrollment is interrupted after the identity is written, the installer keeps the identity and unit. If registration did not finish, rerun `netaro join` with that directory and the original invitation before enabling the unit. The local-agent installer retains its unused invitation in `/opt/netaro/gateway/invitation`. After a successful join remove that file and enable `netaro-agent.service` (or `netaro.service` on a dedicated agent).
+
+### Issue the first profile
+
+Check that the gateway reports its capabilities in the console. Configure a routing policy and start a server supported by the gateway. Under Clients, select Add client. Choose an existing user and device or create them together with the profile. Wait for the agent to confirm the change before downloading the profile. Share it only with the device owner.
+
+## Run the master with Docker Compose
+
+From the repository root, initialize the named volume once, then start the master. Run agents directly on Linux.
+
+```sh
+docker compose -f build/compose.yml --project-directory . build master
+docker compose -f build/compose.yml --project-directory . run --rm master init /data/master
+docker compose -f build/compose.yml --project-directory . up -d master
+```
+
+Compose publishes TCP/443. Set `NETARO_LISTEN` to change the binding, for example `127.0.0.1:443`. A master on a private Docker network uses its internal certificate. Read the login path from `/data/master/panel.path` inside the container.
+
+## Build and test
+
+Use the Go version in [go.mod](go.mod) and the Node.js and pnpm versions in [frontend/package.json](frontend/package.json).
+
+```sh
 make build
-./bin/netaro demo
+bin/netaro --help
 ```
 
-Open the [local panel](http://127.0.0.1:8080/) and sign in with `netaro-demo`. Add `--traffic` to simulate traffic. The demo removes its temporary data on shutdown.
+`make build` embeds the [React console](frontend/README.md) in the executable. To install a local Linux build on a clean host, run `sudo NETARO_BINARY="$PWD/bin/netaro" bash install.sh --engines wireguard`.
 
-Check the embedded version with `./bin/netaro version`. Set it explicitly with `make build VERSION=v1.2.3` or `make docker VERSION=v1.2.3`. Local Go builds otherwise use Go module metadata. CI uses the tag or the full commit SHA. Release archives carry the tag in `build/VERSION`.
+Run `make frontend` before using `go build ./cmd/netaro` or `go test ./...` directly. Go embeds the panel by default. To omit it, run `go build -tags nofrontend ./cmd/netaro`. Both `make test` and `make check` work without Node.js.
 
-Run `make check` for the main checks and `make lint` for Go linting. See the [test guide](tests/README.md) for integration tests and benchmarks, the [panel API](docs/panel-api.md) for requests and live updates, and the [AmneziaWG module](kernel/amneziawg) for patches and licensing.
+- `make check` runs Go vet, race tests, installer checks and Compose validation.
+- `make test-ui` builds and tests the console and checks profile downloads.
+- `make integration` requires an isolated host with [Docker images and QEMU fixtures](docs/operations.md#reproducing-tests). See the [test guide](tests/README.md) for browser and live checks.
 
-Pushing a new Git tag starts [Release](.github/workflows/release.yml). It publishes `install.sh`, `netaro.tar.gz` and `netaro.tar.gz.sha256` only after [Linux checks](.github/workflows/ci.yml) pass for the tagged commit.
+See [architecture](docs/architecture.md) for synchronization and failure handling, [operations](docs/operations.md) for backups and recovery, and [distribution](docs/distribution.md) for release contents.
 
-To recover an incomplete release, open **Actions → Release → Run workflow** on the default branch and enter the existing tag. The workflow reruns Linux checks for that tag, checks existing files byte for byte and uploads only missing files. If a file differs, publication stops before any upload.
+### Local engine builds
+
+For a full Linux build with Docker, Python 3 and SHA-256, use the target architecture below. The agent embeds the image allowlist at compile time.
+
+```sh
+arch=amd64
+bash build/engines.sh "$arch"
+GOOS=linux GOARCH="$arch" make build
+cp bin/netaro "build/release-bin/netaro-linux-$arch"
+sudo bash install.sh
+```

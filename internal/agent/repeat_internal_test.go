@@ -1,0 +1,354 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/master"
+	"github.com/wireguild/netaro/internal/nodestore"
+	"github.com/wireguild/netaro/internal/syncwire"
+	"github.com/wireguild/netaro/internal/testsession"
+)
+
+func TestRepeatGrantAndSnapshot(t *testing.T) {
+	m, aa := pair(t, 100)
+	a := aa[0]
+	now := time.Now()
+	srv := m.Server("")
+	ts := httptest.NewUnstartedServer(srv.Handler)
+	ts.TLS = srv.TLSConfig.Clone()
+	ts.StartTLS()
+	defer ts.Close()
+	c, e := a.client()
+	check(t, e)
+	defer c.CloseIdleConnections()
+	send := func() {
+		totals, e := a.outgoing(now)
+		check(t, e)
+		if len(totals) != 1 {
+			t.Fatal(totals)
+		}
+		r, e := a.reconcile(recorded{})
+		check(t, e)
+		ans, e := exchange(t.Context(), c, strings.TrimPrefix(ts.URL, "https://"), syncwire.Hello{ID: a.Link.ID, Epoch: 1, Version: syncwire.Contract, Report: r, Totals: totals})
+		check(t, e)
+		a.applyGrants(ans, true, now, now)
+		if ans.Snapshot != nil {
+			check(t, a.accept(ans.Snapshot))
+		}
+	}
+	send()
+	if len(a.leases) == 0 {
+		t.Fatal("precondition")
+	}
+	check(t, m.Change(master.Change{Gateway: a.Link.ID, Revision: 2, Action: "create", Resource: domain.Resource{Kind: "policy", ID: "unrelated", PolicyConfig: domain.PolicyConfig{Direct: true}}}))
+	a.nextReport = time.Time{}
+	send()
+	if len(a.leases) == 0 {
+		t.Error("grant lost when new snapshot coincides with report")
+	}
+}
+
+func TestRepeatColdRollback(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{})
+	now := time.Now()
+	_, e := a.charge(map[string]domain.Resource{"old": {ProfileConfig: domain.ProfileConfig{Owner: "a"}}}, map[string]reading{"old": {}}, now)
+	check(t, e)
+	check(t, a.DB.Close())
+	b, e := openAgent(a.Dir)
+	check(t, e)
+	defer b.DB.Close()
+	st, e := b.charge(map[string]domain.Resource{"new": {ProfileConfig: domain.ProfileConfig{Owner: "b", Expires: now.Unix() - 10}}}, map[string]reading{"new": {}}, now.Add(-time.Hour))
+	check(t, e)
+	if st["new"].Blocked == "" {
+		t.Error("new source allowed after cold clock rollback")
+	}
+}
+
+func TestRepeatIdleBackoff(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{})
+	v := domain.Resource{Kind: "shadowsocks", ID: "ss", Generation: 1}
+	h := &broken{recorded: recorded{}}
+	now := time.Now()
+	_, e := a.start(h, v, map[string]domain.Resource{"p": {Kind: "profile", ProfileConfig: domain.ProfileConfig{Instance: v.ID}}}, now)
+	check(t, e)
+	spy := &occupiedHost{recorded: recorded{}}
+	st, e := a.start(spy, v, nil, now.Add(time.Second))
+	check(t, e)
+	if spy.removed == 0 && len(spy.recorded) == 0 {
+		t.Error("idle stop skipped", st.Problem)
+	}
+}
+
+func TestRepeatCatchAll(t *testing.T) {
+	p := domain.PolicyConfig{Direct: true, Groups: map[string][]string{"pool": {"out"}}, Rules: []domain.Rule{{Destination: "0.0.0.0/0", Exit: "pool"}}}
+	idx := map[string]domain.Resource{"out": {Kind: "wg-exit", ID: "out"}}
+	down := map[string]bool{"out": true}
+	var b strings.Builder
+	p.WriteRules(&b, "match", "p", idx, down, false, nil)
+	if !strings.Contains(b.String(), "0.0.0.0/0 counter drop") || !p.Unavailable(idx, down) {
+		t.Error("available despite", b.String())
+	}
+}
+
+func TestRepeatInvalidReport(t *testing.T) {
+	m, aa := pair(t, 100)
+	a := aa[0]
+	srv := m.Server("")
+	ts := httptest.NewUnstartedServer(srv.Handler)
+	ts.TLS = srv.TLSConfig.Clone()
+	ts.StartTLS()
+	defer ts.Close()
+	c, e := a.client()
+	check(t, e)
+	defer c.CloseIdleConnections()
+	r, e := a.reconcile(recorded{})
+	check(t, e)
+	send := func() error {
+		_, err := exchange(t.Context(), c, strings.TrimPrefix(ts.URL, "https://"), syncwire.Hello{ID: a.Link.ID, Epoch: 1, Version: syncwire.Contract, Report: r, Capabilities: []syncwire.Capability{}})
+		return err
+	}
+	check(t, send())
+	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET seen=1 WHERE id=?", a.Link.ID)
+	check(t, e)
+	r.Status[0].Generation++
+	if send() == nil {
+		t.Fatal("precondition")
+	}
+	rows, e := m.OwnedProfiles("alice")
+	check(t, e)
+	for _, p := range rows {
+		if p.Profile == "p0" && p.Status == "running" {
+			t.Error("old report refreshed on validation error")
+		}
+	}
+}
+
+type repeatFence struct {
+	occupiedHost
+	holds int
+}
+
+func (h *repeatFence) fence(_ map[string]domain.Resource, p []domain.Resource) error {
+	for _, v := range p {
+		if v.ID == "wg" {
+			h.holds++
+		}
+	}
+	return nil
+}
+
+func TestRepeatFallbackFence(t *testing.T) {
+	s := example()
+	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	h := &repeatFence{recorded: recorded{}}
+	check(t, a.accept(domain.Pack(s)))
+	_, e := a.reconcile(h)
+	check(t, e)
+	s.Revision++
+	s.Items[0].Generation++
+	s.Items[0].Port++
+	check(t, a.accept(domain.Pack(s)))
+	r, e := a.reconcile(h)
+	check(t, e)
+	if r.Status[0].Applied != 1 {
+		t.Fatal("precondition")
+	}
+	h.holds = 0
+	for range 3 {
+		_, e = a.reconcile(h)
+		check(t, e)
+	}
+	if h.holds > 0 {
+		t.Error("unchanged fallback was fenced", h.holds, "times")
+	}
+}
+
+func TestRepeatAPI(t *testing.T) {
+	m, aa := pair(t, 100)
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/api", strings.NewReader(`{"Action":"global","Gateway":"`+aa[0].Link.ID+`","Revision":2,"Resource":{"ID":"alice"}}`))
+	testsession.Authenticate(t, m.ServeAdmin, m.Admin, r)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	m.ServeAdmin(w, r)
+	var limit int
+	check(t, m.DB.QueryRowContext(t.Context(), "SELECT global_limit FROM users WHERE id='alice'").Scan(&limit))
+	if limit == 0 {
+		t.Error("omitted global limit cleared via API", w.Code)
+	}
+}
+
+func TestRepeatOfflineRevoke(t *testing.T) {
+	m, aa := pair(t, 100)
+	check(t, m.Change(master.Change{Gateway: aa[0].Link.ID, Revision: 2, Action: "revoke", Resource: domain.Resource{ID: "p0"}}))
+	rows, e := m.OwnedProfiles("alice")
+	check(t, e)
+	for _, p := range rows {
+		if p.Profile == "p0" && strings.HasPrefix(p.Status, "отозван") {
+			t.Error(p.Status)
+		}
+	}
+}
+
+type repeatExit struct {
+	broken
+	cleanup int
+}
+
+func (h *repeatExit) remove(domain.Resource) error { h.cleanup++; return nil }
+
+func TestRepeatExit(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	v := domain.Resource{Kind: "socks5-exit", ID: "out", Generation: 1, Address: "10.88.0.1/24", Endpoint: "198.18.6.1:1234"}
+	check(t, a.accept(domain.Pack(domain.Snapshot{ID: "gw", Epoch: 1, Revision: 1, Items: []domain.Resource{v}})))
+	h := &repeatExit{recorded: recorded{}}
+	for range 3 {
+		_, err := a.reconcile(h)
+		check(t, err)
+	}
+	if h.cleanup > 1 {
+		t.Error(h.cleanup, "cleanups for", h.attempts, "launches")
+	}
+}
+
+func TestExplicitLimits(t *testing.T) {
+	for action, fields := range map[string]string{"global": `"Global":0`, "limit": `"Quota":0,"Expires":0`, "expire-device": `"Expires":0`, "expire-user": `"Expires":0`} {
+		for _, v := range []string{"", strings.Replace(fields, "0", "null", 1), fields} {
+			var c master.Change
+			err := json.Unmarshal([]byte(`{"Batch":[{"Action":"`+action+`","Resource":{`+v+`}}]}`), &c)
+			if (err == nil) != (v == fields) {
+				t.Errorf("%s %q: %v", action, v, err)
+			}
+		}
+	}
+}
+
+func TestConfirmedStop(t *testing.T) {
+	v := domain.Resource{Kind: "profile", ID: "p", Generation: 2, Disabled: true}
+	g := master.View{States: map[string]domain.Status{"p": {Generation: 2, Applied: 2, State: "stopped"}}}
+	if g.DisabledState(v) != "отозван" {
+		t.Fatal(g.DisabledState(v))
+	}
+	v.Kind = "wireguard"
+	if g.DisabledState(v) != "остановлен" {
+		t.Fatal(g.DisabledState(v))
+	}
+	g.Stale = true
+	if g.DisabledState(v) == "остановлен" {
+		t.Fatal("stale confirmation")
+	}
+}
+
+func TestRepeatHandshake(t *testing.T) {
+	w := newGateway(hostRuntime{})
+	calls := 0
+	now := time.Unix(100, 0)
+	w.linkCommand = func(string, ...string) (string, error) {
+		calls++
+		time.Sleep(1010 * time.Millisecond)
+		return "key 101", nil
+	}
+	w.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		if calls != 1 {
+			t.Fatal("handshake checks before DNS", calls)
+		}
+		return []netip.Addr{netip.MustParseAddr("198.18.11.3")}, nil
+	}
+	idx := map[string]domain.Resource{"x": {Kind: "wg-exit", ID: "x", ExitConfig: domain.ExitConfig{PublicKey: "key"}}}
+	for i := range 2 {
+		id := fmt.Sprint("p", i)
+		idx[id] = domain.Resource{ID: id, Kind: "policy", Groups: map[string][]string{"pool": {"x"}}, Domains: map[string][]string{"test.example": nil}}
+	}
+	_, down := w.prepare(idx, nil, now)
+	if calls != 1 || len(down) != 0 {
+		t.Fatal(calls, down)
+	}
+}
+
+func TestShadowedDirect(t *testing.T) {
+	p := domain.PolicyConfig{Direct: true, Rules: []domain.Rule{{Destination: "0.0.0.0/1", Exit: "out"}, {Destination: "128.0.0.0/1", Exit: "deny"}, {Destination: "0.0.0.0/0", Exit: "direct"}}}
+	if !p.Unavailable(nil, nil) {
+		t.Fatal("unreachable direct route")
+	}
+	p.Rules = p.Rules[:1]
+	if p.Unavailable(nil, nil) {
+		t.Fatal("partial coverage")
+	}
+}
+
+func TestRepeatReplies(t *testing.T) {
+	if os.Getenv("NETARO_ISOLATED") != "yes" {
+		t.Skip("requires disposable network namespace")
+	}
+	idx := example().ByID()
+	var rules strings.Builder
+	policy := idx["allow"]
+	policy.Rules = []domain.Rule{{Destination: "198.18.11.2/32", Exit: "deny"}}
+	idx["allow"] = policy
+	replyRules(&rules, idx, nil, &rules, nil)
+	if !strings.Contains(rules.String(), "ip daddr 10.77.0.2 ip saddr 198.18.11.2/32 counter drop") {
+		t.Fatal(rules.String())
+	}
+	idx["wg"] = domain.Resource{ID: "wg", Kind: "shadowsocks"}
+	_, err := runTool("", "ip", "addr", "add", "198.18.11.2/32", "dev", "lo")
+	check(t, err)
+	defer runTool("", "ip", "addr", "del", "198.18.11.2/32", "dev", "lo")
+	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(198, 18, 11, 2)})
+	check(t, err)
+	defer peer.Close()
+	endpoint, ok := peer.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		t.Fatal("UDP address")
+	}
+	client, err := net.DialUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}, endpoint)
+	check(t, err)
+	defer client.Close()
+	install := func(deny bool) {
+		p := policy
+		if !deny {
+			p.Rules = nil
+		}
+		idx["allow"] = p
+		rules.Reset()
+		fmt.Fprintf(&rules, "add table inet proof\ndelete table inet proof\ntable inet proof {\nchain tag { type filter hook output priority -150; udp dport %d ct mark set %d\n}\n", endpoint.Port, idx["client"].Mark())
+		writeDestinationSets(&rules, idx)
+		replyRules(&rules, idx, nil, &rules, nil)
+		rules.WriteString("}\n")
+		_, err := runTool(rules.String(), "nft", "-f", "-")
+		check(t, err)
+	}
+	install(false)
+	defer runTool("", "nft", "delete", "table", "inet", "proof")
+	_, err = client.Write([]byte("start"))
+	check(t, err)
+	buf := make([]byte, 16)
+	check(t, peer.SetReadDeadline(time.Now().Add(time.Second)))
+	_, addr, err := peer.ReadFromUDP(buf)
+	check(t, err)
+	for i, deny := range []bool{false, true, false} {
+		if i > 0 {
+			install(deny)
+		}
+		_, err = peer.WriteToUDP([]byte{byte(i)}, addr)
+		check(t, err)
+		check(t, client.SetReadDeadline(time.Now().Add(300*time.Millisecond)))
+		n, err := client.Read(buf)
+		if deny {
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatal("reply after deny", n, err)
+			}
+		} else if err != nil || n != 1 || buf[0] != byte(i) {
+			t.Fatal("missing reply", i, n, err)
+		}
+	}
+}

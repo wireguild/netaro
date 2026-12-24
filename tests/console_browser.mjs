@@ -1,14 +1,13 @@
+import {protocolEditors} from "./console_protocols.mjs"
+import {walk, checkAccessChanges, resourceLifecycle} from "./console_walk.mjs"
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
-
-const address = new URL(process.env.NETARO_CONSOLE_URL || "http://127.0.0.1:15173/");
-const debuggerURL = new URL(process.env.NETARO_CHROME_URL || "http://127.0.0.1:19279/");
-const password = process.env.NETARO_PANEL_PASSWORD || "netaro-demo";
-const cluster = process.env.NETARO_CONSOLE_CLUSTER === "1";
-const prefix = "UI " + randomUUID().slice(0, 7);
-for (const url of [address, debuggerURL]) {
-  assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname), "Use only an isolated loopback Netaro instance.");
-}
+import {createHmac,randomUUID} from "node:crypto"
+import {readFileSync,writeFileSync} from "node:fs"
+const panelBase = process.env.NETARO_TEST_PATH ? "/"+process.env.NETARO_TEST_PATH : ""
+const address = new URL("https://netaro.internal:"+Number(process.env.NETARO_TEST_PORT)+panelBase+"/")
+const debuggerURL = new URL("http://127.0.0.1:"+Number(process.env.NETARO_TEST_BROWSER)+"/")
+const password=readFileSync(process.env.NETARO_TEST_PASSWORD,"utf8").trim()
+const prefix="ui_"+randomUUID().slice(0,8)
 
 const tab = await fetch(new URL("/json/new?about:blank", debuggerURL), { method: "PUT" }).then(response => response.json());
 const socket = new WebSocket(tab.webSocketDebuggerUrl);
@@ -17,6 +16,10 @@ await new Promise((resolve, reject) => {
   socket.addEventListener("error", reject, { once: true });
 });
 const commands = new Map();
+socket.addEventListener("close", () => {
+  for (const command of commands.values()) command.reject(new Error("Chrome disconnected"));
+  commands.clear();
+});
 const responses = [];
 const errors = [];
 let sequence = 0;
@@ -31,7 +34,7 @@ socket.addEventListener("message", ({ data }) => {
   if (method === "Network.responseReceived") {
     const response = params.response;
     const url = new URL(response.url);
-    if (url.origin === address.origin) responses.push({ path: url.pathname, status: response.status });
+    if (url.origin === address.origin) responses.push({ path: url.pathname.startsWith(panelBase+"/") ? url.pathname.slice(panelBase.length) : url.pathname, status: response.status });
   }
   if (method === "Runtime.exceptionThrown") errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
   if (method === "Audits.issueAdded" && params.issue.code === "ContentSecurityPolicyIssue") errors.push(params.issue.code);
@@ -42,6 +45,31 @@ function send(method, params = {}) {
     commands.set(++sequence, { resolve, reject });
     socket.send(JSON.stringify({ id: sequence, method, params }));
   });
+}
+async function checkAccessBadges(totp) {
+ await wait(enabled=>{
+   const badges=[...document.querySelectorAll('main [data-slot="badge"]')]
+   return [[enabled?"Включена":"Выключена",enabled],["Включены",true]].every(([label,on])=>{
+     const badge=badges.find(node=>node.textContent.trim()===label)
+     return badge?.dataset.variant===(on?"secondary":"outline") &&
+       badge.classList.contains("text-success")===on &&
+       !!badge.querySelector('svg[data-icon="inline-start"]')
+   })
+ },totp)
+}
+async function checkDownload(selector,path){
+ const start=responses.length
+ await send("Browser.setDownloadBehavior",{behavior:"deny"})
+ try{
+   await click(selector)
+   for(let i=0;i<100;i++){
+     if(responses.slice(start).some(r=>r.path===path&&r.status===200)) return
+     await new Promise(resolve=>setTimeout(resolve,100))
+   }
+   throw new Error("Missing signed download "+path)
+ }finally{
+   await send("Browser.setDownloadBehavior",{behavior:"default"})
+ }
 }
 async function evaluate(fn, ...args) {
   const result = await send("Runtime.evaluate", {
@@ -93,7 +121,7 @@ const accountItem = label => wait(value => {
   target.click();
   return true;
 }, label);
-const accountMenu = '[aria-label="Администратор, меню"]';
+
 const fill = (selector, value) => wait((query, text) => {
   const field = document.querySelector(query);
   if (!field) return false;
@@ -113,103 +141,6 @@ const fill = (selector, value) => wait((query, text) => {
   field.dispatchEvent(new Event("input", { bubbles: true }));
   return true;
 }, selector, value);
-async function section(route, label) {
-  await click(`nav a[href="#/${route}"]`);
-  await heading(label);
-}
-async function checkTabLabels() {
-  await shown('main [role="tab"]');
-  const clipped = await evaluate(() => [...document.querySelectorAll('main [role="tab"]')]
-    .filter(tab => {
-      const label = document.createRange();
-      label.selectNodeContents(tab);
-      const rect = tab.getBoundingClientRect();
-      return rect.left < 0 || rect.right > innerWidth || tab.scrollWidth > tab.clientWidth ||
-        label.getClientRects().length > 1;
-    })
-    .map(tab => tab.textContent.trim()));
-  assert.deepEqual(clipped, [], "Tab labels should fit on one line inside the viewport");
-}
-const apiSeen = (path, status = 200) =>
-  assert.ok(responses.some(response => response.path.endsWith("/api/v1/" + path) && response.status === status),
-    `Expected API response ${status} for ${path}`);
-
-async function expectResourcePolling(...paths) {
-  const reads = path => responses.filter(response => response.path.endsWith("/api/v1/" + path) && response.status === 200).length;
-  const previous = paths.map(reads);
-  const due = Date.now() + 8_000;
-  let pending = paths;
-  while (pending.length && Date.now() < due) {
-    await new Promise(resolve => setTimeout(resolve, 125));
-    pending = paths.filter((path, index) => reads(path) <= previous[index]);
-  }
-  assert.deepEqual(pending, [], "The console refreshes visible data without manual refresh");
-}
-
-async function checkDrawerDraft() {
-  await button("Добавить клиента");
-  const field = '[data-slot="drawer-content"] input[name="name"]';
-  await fill(field, prefix);
-  // Vaul ignores gestures during the opening animation.
-  await new Promise(resolve => setTimeout(resolve, 650));
-  const top = await evaluate(() => document.querySelector('[data-slot="drawer-content"]').getBoundingClientRect().top);
-  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
-  try {
-    const touch = (type, offset) => send("Input.dispatchTouchEvent", {
-      type, touchPoints: type === "touchEnd" ? [] : [{ x: 190, y: top + 26 + offset }],
-    });
-    await touch("touchStart", 0);
-    for (let step = 1; step <= 10; step++) await touch("touchMove", step * (844 - top) * 0.06);
-    await touch("touchEnd", 0);
-    await button("Продолжить редактирование", '[role="alertdialog"][data-state="open"]');
-    await wait((selector, original, draft) => {
-      const input = document.querySelector(selector);
-      const drawer = input?.closest('[data-slot="drawer-content"]');
-      return document.activeElement === input && input.value === draft &&
-        Math.abs(drawer.getBoundingClientRect().top - original) < 2;
-    }, field, top, prefix);
-    await button("Отмена", '[role="dialog"]');
-    await wait(() => !document.querySelector('[role="dialog"]'));
-  } finally {
-    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
-  }
-}
-
-async function expectClientCursorRecovery() {
-  await evaluate(() => {
-    const session = window.netaroSession;
-    const request = session.request;
-    const fixture = { expired: false, recovered: false, restore: () => { session.request = request; } };
-    window.netaroCursorFixture = fixture;
-    session.request = async (path, ...args) => {
-      const url = new URL(path, location.origin);
-      if (!url.pathname.endsWith("/api/v1/clients") || (args[0]?.method ?? "GET") !== "GET") {
-        return request(path, ...args);
-      }
-      const cursor = url.searchParams.get("cursor");
-      if (cursor === "expired-test-cursor") {
-        fixture.expired = true;
-        return Response.json({ code: "err.cursor_expired" }, { status: 409 });
-      }
-      const recovery = fixture.expired && cursor === "";
-      const response = await request(path, ...args);
-      if (recovery && response.ok) fixture.recovered = true;
-      if (fixture.expired || !response.ok) return response;
-      return Response.json({ ...await response.json(), nextCursor: "expired-test-cursor" });
-    };
-  });
-  try {
-    await click('button[aria-label="Обновить данные"]');
-    await button("Далее", "main");
-    await wait(() => window.netaroCursorFixture.recovered);
-  } finally {
-    await evaluate(() => {
-      window.netaroCursorFixture.restore();
-      delete window.netaroCursorFixture;
-    });
-  }
-}
-
 function totp(secret, offset = 0) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const bits = secret.replace(/\s/g, "").split("").map(character => alphabet.indexOf(character)
@@ -217,1037 +148,824 @@ function totp(secret, offset = 0) {
   const key = Buffer.from(bits.match(/.{8}/g).map(value => parseInt(value, 2)));
   const counter = Buffer.alloc(8);
   counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + offset));
-  const digest = createHmac("sha1", key).update(counter).digest();
+  const digest = createHmac("sha256", key).update(counter).digest();
   return String((digest.readUInt32BE(digest.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
 
+async function openTab(route) {
+ await evaluate(path=>{location.hash="/"+path},route)
+ await wait(path=>location.hash==="#/"+path,route)
+}
+async function section(route, label) {
+  await click(`nav a[href="#/${route}"]`);
+  await heading(label);
+}
 try {
-  await Promise.all(["Page.enable", "Runtime.enable", "Network.enable", "Audits.enable"].map(method => send(method)));
-  if (cluster) await send("Security.setIgnoreCertificateErrors", { ignore: true });
-  // A background headless tab does not receive DOM focus events by default.
-  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 980, deviceScaleFactor: 1, mobile: false });
-  await send("Page.addScriptToEvaluateOnNewDocument", { source: "if (!localStorage.getItem('awgr.lang')) localStorage.setItem('awgr.lang', 'ru')" });
-  await send("Page.navigate", { url: address.href });
-  const start = await wait(() => document.querySelector("h1")?.textContent);
-  if (start === "Вход в Netaro") {
-    assert.equal(await evaluate(() => !!document.querySelector("#code")), false);
-    await button("Войти");
-    await textIn('[data-slot="field-error"]', "Заполните это поле.");
-    assert.equal(await evaluate(() => document.activeElement?.id), "password");
-    // Exercise the intermediate challenge with a synthetic response, then
-    // reload the isolated test page for the real password-only sign-in.
-    await evaluate(() => {
-      const session = window.netaroSession;
-      const request = session.request;
-      session.request = (path, init, login) => login
-        ? Promise.resolve(Response.json({ ok: false, need_code: true }))
-        : request(path, init, login);
-    });
-    await fill("#password", "fixture");
-    await button("Войти");
-    await wait(() => document.activeElement?.id === "code" && document.activeElement.required);
-    await fill("#code", "12");
-    await button("Войти");
-    await textIn('[data-slot="field-error"]', "Введите шестизначный код.");
-    assert.equal(await evaluate(() => document.querySelector("#code").validity.valid), false);
-    await send("Page.reload");
-    await wait(() => document.querySelector("#password") && !document.querySelector("#code"));
-    await fill("#password", password);
-    await button("Войти");
-  }
-  await heading("Обзор сети");
-  await shown("[data-map-inspector]");
-  await evaluate(() => document.querySelector('header [aria-label="Обновить данные"]').focus());
-  await textIn('[role="tooltip"]', "Обновить данные");
-  await evaluate(() => document.activeElement.blur());
-  await wait(() => !document.querySelector('[role="tooltip"]'));
-  const demo = await evaluate(async () => {
-    const meta = document.querySelector('meta[name="netaro-base"]').content;
-    const response = await window.netaroSession.request(meta + "/api/v1/map");
-    const { routers } = await response.json();
-    const gateway = meta || (document.querySelector('meta[name="netaro-workspace"]').content === "cluster" ? "/nodes/" + routers[0].id : "");
-    const system = await window.netaroSession.request(gateway + "/api/v1/views/system");
-    return system.ok && (await system.json()).demo === true;
-  });
-  assert.equal(demo, true, "Mutating scenarios require a DRY_RUN VPN gateway.");
-  await textIn("header", "Деморежим");
+ await send("Runtime.enable")
+ await send("Network.enable")
+ await send("Audits.enable")
 
-  if (process.env.NETARO_MAP_BENCHMARK) {
-    assert.ok(!cluster, "The synthetic map needs a standalone demo");
-    const { benchmarkMap } = await import("./console_map_benchmark.mjs");
-    await benchmarkMap({ send, evaluate, wait, click }, Number(process.env.NETARO_MAP_BENCHMARK));
-    assert.deepEqual(errors, []);
-    // Discard the fixture before exercising the real API.
-    await send("Page.reload");
-    await heading("Обзор сети");
-    await shown("[data-map-inspector]");
-  }
+ const size=async width=>send("Emulation.setDeviceMetricsOverride",{width,height:width<600?850:940,deviceScaleFactor:1,mobile:width<600})
+ // Count the actual first render, including modulepreload and dynamic imports.
+ // The Russian console uses the built-in strings without a translation catalog.
+ const checkScripts=async (page,budget)=>{
+   const bytes=await evaluate(()=>performance.getEntriesByType("resource")
+     .filter(entry=>new URL(entry.name).pathname.endsWith(".js"))
+     .reduce((sum,entry)=>sum+entry.decodedBodySize,0))
+   assert.ok(bytes>0 && bytes<=budget,`${page} loaded ${bytes} JS bytes, budget ${budget}`)
+   console.log(page,"JS bytes",bytes)
+ }
+ await size(1440)
+ await send("Page.navigate",{url:address.href})
+ await heading("Вход в Netaro")
+ await checkScripts("login",500_000)
+ assert.equal(await evaluate(()=>document.querySelectorAll('input[name="username"],input[name="login"]').length),0)
+ await fill('input[name="password"]',password)
+ await button("Войти")
+ if(process.env.NETARO_EMPTY_MASTER==="yes"){
+ await textIn("main","Скачать приглашение")
+ assert.equal(await evaluate(async()=> (await fetch(new URL("console/state",location.href))).status),401)
+ assert.equal(await evaluate(async()=> (await window.netaroSession.request("/console/state")).status),200)
+ assert.equal(await evaluate(async()=> (await window.netaroSession.request("/forms")).status),404)
+ console.log("Session proof and removal of fallback forms PASS")
+ await section("cluster","Настройки кластера")
+ await button("HTTPS","main")
+ await textIn("main","SHA-256")
+ await button("Основное","main")
+ await button("Изменить адрес","main")
+ await fill('[role="dialog"] input[name="address"]',"https://vpn.example.org")
+ await button("Подтвердить",'[role="dialog"]')
+ await textIn("main","https://vpn.example.org")
+ await button("Обслуживание","main")
+ await textIn("main","Копирование и восстановление")
+ await textIn("main","Обновления Netaro")
+ await button("Настроить обновления","main")
+ await fill('[role="dialog"] input[name="update_hours"]',"12")
 
-  // Programmatic clicks bypass invisible elements overlapping the icon rail.
-  const sidebarToggle = 'header button[aria-label="Переключить боковую панель"]';
-  const expanded = '[data-slot="sidebar"][data-state="expanded"]';
-  const initiallyExpanded = await evaluate(selector => !!document.querySelector(selector), expanded);
-  if (initiallyExpanded) await click(sidebarToggle);
-  await shown('[data-slot="sidebar"][data-state="collapsed"]');
-  await shown('nav [data-sidebar="separator"]');
-  const blockedLinks = await evaluate(async () => {
-    const nav = document.querySelector('nav[aria-label="Разделы панели"]');
-    await Promise.all(nav.closest('[data-slot="sidebar"]').getAnimations({ subtree: true })
-      .filter(animation => animation instanceof CSSTransition).map(animation => animation.finished.catch(() => {})));
-    const links = Array.from(nav.querySelectorAll("a"));
-    if (!links.length) throw new Error("Missing sidebar links");
-    return links.filter(link => {
-      const { x, y, width, height } = link.getBoundingClientRect();
-      return !link.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-    }).map(link => link.getAttribute("aria-label"));
-  });
-  assert.deepEqual(blockedLinks, [], "Every collapsed navigation icon should be clickable");
-  if (initiallyExpanded) await click(sidebarToggle);
+ await button("Сохранить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await wait(async()=> (await (await window.netaroSession.request("/console/lists?providers")).json()).Network.Hours===12)
+ if(process.env.NETARO_TEST_BUNDLE==="yes"){
+ await button("Копирование и восстановление","main")
+ await button("Скачать копию мастера","main")
+ await textIn('[role="dialog"]',"Скачать комплект")
+ await evaluate(()=>document.querySelector('[role="dialog"] input[name="cluster"]').click())
+ await send("Browser.setDownloadBehavior",{behavior:"deny"})
+ await button("Скачать копию",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ assert(responses.some(r=>r.path==="/console/backup"&&r.status===200))
+ await send("Browser.setDownloadBehavior",{behavior:"default"})
+ }
+ await section("cluster","Настройки кластера")
+ await button("API и интеграции","main")
+ await textIn("main","Создать ключ API")
+ assert.equal(await evaluate(()=>document.querySelector("main").textContent.includes("Настроить Telegram")),false)
+ await openTab("settings/backup")
+ await textIn("main","Расписание копий")
+ await textIn("main","Отправка копии в Telegram")
+ await button("Настроить Telegram","main")
+ await wait(()=>location.hash==="#/settings/notifications")
+ await textIn("main","Тестовое сообщение")
+ assert.equal(await evaluate(()=>document.querySelector("main").innerText.includes("Расписание копий")),false)
+ const confirmTelegram=async(label="Сохранить")=>{
+  await button(label,'[role="dialog"]')
+  await wait(()=>!document.querySelector('[role="dialog"]'))
+ }
+ await button("Настроить Telegram","main")
+ await shown('[role="dialog"] [name="notify"]')
+ assert.equal(await evaluate(()=>document.querySelector('[role="dialog"]').innerText.includes("Категории уведомлений")),false)
+ await click('[role="dialog"] [name="notify"]')
+ await wait(()=>document.querySelector('[role="dialog"]').innerText.includes("раз в 15 минут"))
+ await click('[role="dialog"] [name="notify"]')
+ await fill('[role="dialog"] input[name="token"]',"123456:synthetic_fixture_token_123456")
+ await fill('[role="dialog"] input[name="chat_id"]',"-1001234567890")
+ await confirmTelegram()
+ await textIn("main","-1001234567890")
+ await button("Тестовое сообщение","main")
+ await wait(()=>document.querySelector('[role="dialog"] input[name="token"]')?.value==="" && document.querySelector('[role="dialog"] input[name="chat"]')?.value==="-1001234567890")
+ await button("Отмена",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await button("Настроить Telegram","main")
+ await wait(()=>document.querySelector('[role="dialog"] input[name="token"]')?.value==="" && document.querySelector('[role="dialog"] input[name="chat_id"]')?.value==="-1001234567890")
+ await fill('[role="dialog"] input[name="backup_pw"]',"acceptance-only-secret")
+ await fill('[role="dialog"] input[name="repeat_pw"]',"acceptance-only-secret")
+ await fill('[role="dialog"] input[name="chat_id"]',"987654321")
+ await confirmTelegram()
+ await textIn("main","987654321")
+ await wait(async()=> (await (await window.netaroSession.request("/console/integrations")).json()).HasBackupPassword===true)
+ await button("Отключить Telegram","main")
+ await confirmTelegram("Отключить Telegram")
+ await openTab("settings/backup")
+ await textIn("main","Укажите ID чата в настройках Telegram.")
+ await openTab("cluster/security")
+ await textIn("main","Сохранить правила входа")
+ await openTab("account/sessions")
+ await button("Выйти","main")
+ await heading("Вход в Netaro")
+ assert.deepEqual(errors,[])
+ console.log("Settings before gateway enrollment PASS")
+ }else{
+ await heading("Обзор сети")
+ await checkScripts("overview",900_000)
+ await click('[aria-keyshortcuts="Control+k Meta+k"]')
+ await shown('[cmdk-input]')
+ await textIn('[cmdk-list]',"Выдать профиль")
+ await click('[cmdk-item][data-value="Шлюзы"]')
+ await heading("Шлюзы")
+ await section("overview","Обзор сети")
+ await shown('[data-map-node="router"]')
+ const capture=async name=>{
+   await evaluate(async()=>{await document.fonts.ready})
+   await new Promise(resolve=>setTimeout(resolve,450))
+   if(process.env.NETARO_SCREENSHOTS)writeFileSync(process.env.NETARO_SCREENSHOTS+"/"+name+".png",Buffer.from((await send("Page.captureScreenshot")).data,"base64"))
+   assert.ok(await evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"horizontal overflow "+name)
+ }
+ await shown('[data-map-inspector]')
+ await shown('[aria-label="Сводка по шлюзам"]')
+ await button("Добавить","main")
+ await accountItem("Пригласить шлюз")
+ await shown('[role="dialog"]')
+ assert.equal(await evaluate(()=>!!document.querySelector('[role="dialog"] input[name="password"]')),false)
+ await button("Отмена",'[role="dialog"]')
+ await capture("overview")
+ await size(390)
+ await capture("mobile")
+ await size(1440)
+ await section("nodes","Шлюзы")
+ await textIn("main","Пригласить шлюз")
+ await capture("nodes")
+ await click('button[aria-label="Администратор, меню"]')
+ await accountItem("Настройки")
+ await heading("Настройки пользователя")
+ await textIn("main","Настройки интерфейса")
+ if(process.env.NETARO_DISPOSABLE==="yes"){
+ for (const theme of ["dark","amber","modern","mono","light","system"]){
+ await fill('main [role="combobox"][aria-label="Тема"]',theme)
+ await wait(value=>localStorage.getItem("netaro-console-theme")===value&&(value==="system"||document.documentElement.dataset.theme===value),theme)
+ }
+ for (const cycle of ["h12","h23","auto"]){
+ const start=await evaluate(()=>performance.timeOrigin)
+ await fill('main [role="combobox"][aria-label="Формат времени"]',cycle)
+ await wait((start,cycle)=>performance.timeOrigin!==start&&document.querySelector("main h1")&&localStorage.getItem("netaro-clock")===(cycle==="auto"?null:cycle),start,cycle)
+ }
+ for(const [label,language] of [["Язык интерфейса","en"],["Interface language","zh"],["界面语言","ru"]]){
+ await fill('main [role="combobox"][aria-label="'+label+'"]',language)
+ await wait(lang=>document.documentElement.lang===lang&&!!document.querySelector("main h1"),language)
+ }
+ console.log("Language, theme and clock preferences PASS")
+ }
+ await button("Безопасность","main")
+ await textIn("main","Добавить ключ")
+ await textIn("main","Выключить WebAuthn")
+ await checkAccessBadges(false)
+ await button("Сессии","main")
+ await textIn("main","Выйти")
+ if(process.env.NETARO_SCREENSHOTS){
+ await section("cluster","Настройки кластера")
+ await button("Безопасность","main")
+ await textIn("main","Сохранить правила входа")
+ await capture("security")
+ await button("HTTPS","main")
+ await textIn("main","SHA-256")
+ await capture("tls")
+ await size(390)
+ await capture("settings-mobile")
+ await size(1440)
+ }
+ if(process.env.NETARO_DISPOSABLE==="yes")await protocolEditors({openTab, wait, evaluate, button, click, accountItem, textIn, shown, size})
+ await section("settings","Настройки шлюза")
+ if(process.env.NETARO_DISPOSABLE==="yes"){
+ const nameInput='main input[name="gateway-name"]'
+ const currentName=()=>evaluate(()=>document.querySelector("main [data-details] dd span")?.textContent)
+ await button("Переименовать","main")
+ await shown(nameInput)
+ const original=await evaluate(s=>document.querySelector(s).value,nameInput)
+ await fill(nameInput,"Отменённое имя")
+ await button("Отмена","main")
+ await wait(s=>!document.querySelector(s),nameInput)
+ assert.equal(await currentName(),original)
+ await size(390)
+ await button("Переименовать","main")
+ await fill(nameInput,"я".repeat(65))
+ await textIn("main","Имя шлюза не может быть длиннее")
+ assert.equal(await evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+ const newName="Москва "+prefix
+ await fill(nameInput,"  "+newName+"  ")
+ await button("Сохранить","main")
+ await textIn("main [data-details] dd",newName)
+ assert.equal(await currentName(),newName)
+ await size(1440)
+ await section("nodes","Шлюзы")
+ await textIn("main table",newName)
+ await section("settings","Настройки шлюза")
+ await button("Переименовать","main")
+ await fill(nameInput,"")
+ await button("Сбросить имя","main")
+ await wait(name=>document.querySelector("main [data-details] dd span")?.textContent===name,original)
+ console.log("Gateway name cancellation, validation, mobile save, nodes and reset PASS")
+ }
+ await button("Резервные копии","main")
+ await textIn("main","Создать копию шлюза")
+ await section("users","Пользователи")
+ if(process.env.NETARO_DISPOSABLE==="yes"){
+ await openTab("settings/list-sources")
+ await wait(()=>{const b=[...document.querySelectorAll("main button")].find(b=>b.textContent.includes("Обновление подписок ·"));if(!b)return false;b.click();return true})
+ await shown('[role="dialog"] input[name="hours"]')
+ await button("Отмена",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await openTab("settings/diagnostics")
+ await textIn("main","Обслуживание агента")
+ assert.equal(await evaluate(()=>{
+   const [service,agent]=document.querySelectorAll('#main [data-slot="card"]')
+   return service?.textContent.includes("Применить правила") && !service.textContent.includes("При остановке агента") && agent?.textContent.includes("При остановке агента")
+ }),true)
+ await openTab("server/engine")
+ await fill('[data-host-history] [role="combobox"]',"6h")
+ await textIn('[data-host-history] [role="combobox"]',"6 часов")
+ await click('[data-host-history] [data-metric="memory"]')
+ await shown('[data-host-history] [data-metric="memory"][aria-pressed="false"]')
+ await shown('[data-host-history] [data-metric="cpu"][aria-pressed="true"]')
+ await textIn("[data-engine-catalog] h3","AmneziaWG")
+ await textIn("[data-engine-catalog]","Серверы AmneziaWG")
+ await textIn("[data-awg-kernel] h4","Модуль ядра")
+ await textIn("[data-engine-catalog]","AmneziaWG Go")
+ assert.equal(await evaluate(()=>[...document.querySelectorAll('[data-engine-catalog] [role="group"] button')].filter(b=>b.textContent.includes("AmneziaWG")).length),1)
+ await click('[data-engine-catalog] [role="group"] button[aria-pressed="false"]')
+ await wait(()=>!document.querySelector("[data-awg-kernel]"))
+ await click('[data-engine-catalog] [role="group"] button:first-child')
+ await shown("[data-awg-kernel]")
+ await section("profiles","Профили")
+ await textIn("main","Нет профилей")
+ assert.deepEqual(await evaluate(()=>[...document.querySelectorAll('nav a[href="#/profiles"],nav a[href="#/clients"]')].map(a=>a.textContent.trim())),["Профили"])
+ assert.ok(await evaluate(()=>{
+   const empty=document.querySelector('#main [data-slot="empty"]')
+   return empty?.querySelector("button") && empty.clientWidth >= document.querySelector("#main").clientWidth*0.85 && !document.querySelector("#main input")
+ }))
+ await button("Добавить сервер","main")
+ await heading("VPN-сервер")
+ await section("users","Пользователи")
+ assert.equal(await evaluate(()=>!!document.querySelector('[role="dialog"]')),false)
+ await button("Добавить пользователя")
+ for (const invalid of ["   ","я".repeat(65)]) {
+ await fill('[role="dialog"] input[name="name"]',invalid)
+ await button("Добавить",'[role="dialog"]')
+ await textIn('[role="dialog"]',"Введите имя от 1 до 64 символов")
+ }
+ await fill('input[name="name"]',"Иван "+prefix)
+ await button("Добавить",'[role="dialog"]')
+ await textIn("main",prefix)
+ await button("Добавить устройство")
+ await fill('input[name="name"]',prefix+"_phone")
+ await button("Применить",'[role="dialog"]')
+ await textIn("main",prefix+"_phone")
+ await section("server","VPN-сервер")
+ await textIn("main","Добавьте первый VPN-сервер")
+ assert.equal(await evaluate(()=>document.querySelector("main").innerText.includes("Настроить адреса")),false)
+ await send("Network.setBlockedURLs",{urls:["*/console/state"]})
+ try{
+  await textIn("main [data-notice]","Нет связи с мастером")
+  assert.equal(await evaluate(()=>document.querySelectorAll("main [data-notice]").length),1)
+ }finally{
+  await send("Network.setBlockedURLs",{urls:[]})
+ }
+ await button("Повторить","main")
+ await wait(()=>!document.querySelector("main [data-notice]"))
+ await button("DNS","main")
+ await click('main input[aria-label="DNS через Netaro"]:not(:disabled)')
+ await shown('[role="dialog"] input[name="dns"]')
+ await textIn('[role="dialog"]',"После сохранения трафик по умолчанию пойдёт напрямую.")
+ assert.equal(await evaluate(()=>document.querySelectorAll('[role="dialog"] input[name="id"]').length),0)
+ await button("Отмена",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await section("routing","Маршрутизация")
+ const defaultExit='main [role="combobox"][aria-label="Выход по умолчанию"]'
+ await textIn(defaultExit,"Напрямую")
+ await textIn("main","Выберите выход по умолчанию или добавьте правило маршрутизации.")
+ await click(defaultExit)
+ await shown('[role="option"][data-value="deny"]')
+ assert.equal(await evaluate(()=>!!document.querySelector('[role="option"][data-value="balance"]')),false)
+ await fill(defaultExit,"deny")
+ await textIn('[role="dialog"]',"Блокировать")
+ assert.equal(await evaluate(()=>!!document.querySelector('[role="dialog"] input[name="name"]')),false)
+ await button("Отмена",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await button("Добавить правило","main")
+ assert.equal(await evaluate(()=>!!document.querySelector('[role="dialog"]')),false)
+ await shown('[data-rule-editor] input[name="ruleName"]')
+ await shown('[data-rule-editor] input[name="dns"]')
+ await button("Лимиты","[data-rule-editor]")
+ await textIn('[data-rule-editor]',"Лимит трафика, ГБ в месяц")
+ await textIn('[data-rule-editor]',"Правило включено")
+ await button("Отмена",'[data-rule-editor]')
+ await wait(()=>!document.querySelector('[data-rule-editor]'))
+ const strictSwitch=()=>evaluate(()=>[...document.querySelectorAll("main label")].find(el=>el.textContent.includes("Строгая маршрутизация")).click())
+ await strictSwitch()
+ await textIn('[role="dialog"]',"После сохранения трафик по умолчанию пойдёт напрямую.")
+ assert.equal(await evaluate(()=>!!document.querySelector('[role="dialog"] input[name="rules"]')),false)
+ await button("Отмена",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ console.log("Empty routing, DNS, engine and maintenance views PASS")
+ await strictSwitch()
+ await textIn('[role="dialog"]',"Строгая маршрутизация")
+ await button("Включить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await shown("main details:has(input[name=ratekb]) summary")
+ const strictState=on=>wait(value=>[...document.querySelectorAll("main label")].some(el=>el.textContent.includes("Строгая маршрутизация")&&el.querySelector("input:not(:disabled)")?.checked===value),on)
+ await strictState(true)
+ await section("server","VPN-сервер")
+ await button("DNS","main")
+ await button("Расширенные настройки DNS","main")
+ await fill('[role="dialog"] input[name="dns"]',"8.8.8.8")
+ await click('[role="dialog"] input[name="fallback"]')
+ await fill('[role="dialog"] input[name="dnsfallback"]',"1.1.1.1")
+ for (const key of ["dnsredirect","dnshistory","clientdns"]) await click('[role="dialog"] input[name="'+key+'"]')
+ await click('input[name="transport"][value="dot"]')
+ await fill('input[name="dnstlsname"]',"dns.google")
+ await fill('input[name="dnsttl"]',"25")
+ await fill('input[name="dnstimeout"]',"800")
+ await button("Применить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await textIn("main","8.8.8.8, 1.1.1.1")
+ await textIn("main","История DNS")
+ await button("Расширенные настройки DNS","main")
+ await shown('[role="dialog"] input[name="dnsfallback"]')
+ assert.equal(await evaluate(()=>document.querySelector('input[name="dnsfallback"]').value),"1.1.1.1")
+ assert.equal(await evaluate(()=>["dnsredirect","dnshistory","clientdns"].every(key=>document.querySelector('[role="dialog"] input[name="'+key+'"]').checked)),true)
+ assert.equal(await evaluate(()=>document.querySelector('input[name="dnstlsname"]').value),"dns.google")
+ await shown('input[name="transport"][value="dot"]:checked')
+ await button("Популярные DNS",'[role="dialog"]')
+ await click('[role="menuitem"][data-dns="1.1.1.1"]')
+ await wait(()=>document.querySelector('input[name="dnstlsname"]').value==="one.one.one.one")
+ await click('input[name="transport"][value="doh"]')
+ await wait(()=>document.querySelector('input[name="dnsfallbacktlsname"]').value==="cloudflare-dns.com")
+ await button("Отменить",'[role="dialog"]')
+ await wait(()=>["dns","dnsfallback","dnstlsname","dnsttl","dnstimeout"].map(key=>document.querySelector('input[name="'+key+'"]').value).join(",")==="8.8.8.8,1.1.1.1,dns.google,25,800")
+ await click('input[name="transport"][value="udp"]')
+ await wait(()=>document.querySelector('input[name="dnstlsname"]').disabled)
+ await click('input[name="transport"][value="doh"]')
+ await shown('input[name="dnsfallbacktlsname"]')
+ await fill('input[name="dns"]',"8.8.4.4")
+ await button("Применить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await textIn("main","8.8.4.4, 1.1.1.1")
+ await section("routing","Маршрутизация")
+ await strictState(true)
+ await textIn(defaultExit,"Напрямую")
+ await click("main details:has(input[name=ratekb]) summary")
+ await fill('main input[name="ratekb"]',"1024")
+ await button("Сохранить","main details")
+ await wait(async()=> (await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>i.Kind==="policy"&&i.RateKB===1024&&i.DNS==="8.8.4.4"&&i.DNSHTTPS&&i.Strict))
+ for (const [mode,label] of [["deny","Блокировать"],["direct","Напрямую"]]) {
+   await fill(defaultExit,mode)
+   await textIn('[role="dialog"]',"Выход по умолчанию")
+   await button("Применить",'[role="dialog"]')
+   await wait(()=>!document.querySelector('[role="dialog"]'))
+   await textIn(defaultExit,label)
+   await wait(async direct=>(await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>i.Kind==="policy"&&i.Direct===direct&&i.Strict&&i.DNSHTTPS&&!i.Rules?.length),mode==="direct")
+ }
+ await button("Добавить правило","main")
+ await button("Указать адрес вручную",'[data-rule-editor]')
+ await fill('[data-rule-editor] input[name="destination"]',"9.9.9.9/32")
+ await button("Сохранить",'[data-rule-editor]')
+ await wait(()=>!document.querySelector('[data-rule-editor]'))
+ await button("9.9.9.9/32","main")
+ await fill('[data-rule-editor] input[name="destination"]',"9.9.9.8/32")
+ await fill('[data-rule-editor] [role="combobox"][name="exit"]',"direct")
+ await button("Сохранить",'[data-rule-editor]')
+ await wait(()=>!document.querySelector('[data-rule-editor]'))
+ await textIn("[data-route-row]","9.9.9.8/32")
+ await button("Добавить правило","main")
+ await button("Указать адрес вручную",'[data-rule-editor]')
+ await fill('[data-rule-editor] input[name="destination"]',"9.9.9.7/32")
+ await fill('[data-rule-editor] [role="combobox"][name="exit"]',"deny")
+ await button("Сохранить",'[data-rule-editor]')
+ await wait(()=>document.querySelectorAll("[data-route-row]").length===2)
+ await evaluate(()=>document.querySelector("[data-route-row] button[draggable=true]").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true,cancelable:true})))
+ await textIn("[data-route-row]","9.9.9.7/32")
+ await wait(async()=> (await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>i.Kind==="policy"&&i.Rules?.[0]?.Destination==="9.9.9.7/32"&&i.Rules[0].Exit==="deny"&&i.Rules[1]?.Destination==="9.9.9.8/32"&&i.Direct))
+ await click('[data-route-row] button[aria-label="Удалить правило 1"]')
+ await button("Удалить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]')&&document.querySelectorAll("[data-route-row]").length===1)
+ await textIn("[data-route-row]","9.9.9.8/32")
+ await click('[data-route-row] button[aria-label="Удалить правило 1"]')
+ await button("Удалить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await wait(async()=> (await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>i.Kind==="policy"&&i.Direct&&i.Strict&&i.DNSHTTPS&&!i.Rules?.length))
+ console.log("Single routing rule creation, edit and removal PASS")
+ await button("Списки","main")
+ await button("Каталог","main")
+ await textIn("main","YouTube")
+ for(const name of ["YouTube","Discord","Заблокированные ресурсы"]){
+ await evaluate(name=>[...document.querySelectorAll('main [role="listitem"]')].find(el=>el.textContent.includes(name)).querySelector("button").click(),name)
+ await shown('[role="dialog"] textarea[name="source"]')
+ const input='[role="dialog"] input[name="name"]'
+ assert.equal(await evaluate(s=>document.querySelector(s).value,input),name)
+ const source=await evaluate(()=>document.querySelector('textarea[name="source"]').value)
+ if(name==="YouTube")assert.match(source,/geosite\.dat#geosite:youtube$/)
+ if(name==="Заблокированные ресурсы")assert.equal(source.split("\n").length,2)
+ await fill(input,prefix+"_custom")
+ assert.equal(await evaluate(s=>document.querySelector(s).value,input),prefix+"_custom")
+ await button("Отмена",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ }
+ await evaluate(()=>[...document.querySelectorAll('main button[aria-pressed]')].find(el=>el.textContent.trim()==="Списки").click())
+ await button("Добавить список","main")
+ await shown('[role="dialog"] input[name="name"]')
+ assert.equal(await evaluate(()=>document.querySelector('[role="dialog"] input[name="name"]').value),"")
+ await fill('[role="dialog"] input[name="name"]',prefix+"_list")
+ await fill('[role="dialog"] textarea[name="entries"]',"8.8.8.8")
+ await button("Сохранить",'[role="dialog"]')
+ await textIn("main",prefix+"_list")
+ await button("Изменить список","main")
+ await fill('[role="dialog"] textarea[name="entries"]',"8.8.4.4")
+ await button("Сохранить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await button("История версий","main")
+ await click('[role="dialog"] summary')
+ await textIn('[role="dialog"]',"8.8.8.8/32")
+ await button("Восстановить",'[role="dialog"]')
+ await button("Восстановить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await button("Правила","main")
+ await button("Добавить правило","main")
+ assert.equal(await evaluate(()=>!!document.querySelector('[role="dialog"]')),false)
+ await fill('[data-rule-editor] input[name="ruleName"]',prefix+"_named")
+ const listID=await evaluate(async name=>(await (await window.netaroSession.request("/console/lists?summary")).json()).find(l=>l.Name===name).ID,prefix+"_list")
+ await fill('[data-rule-editor] [aria-label="Добавить список"]',listID)
+ await textIn('[data-rule-editor]',prefix+"_list")
+ await button("Лимиты","[data-rule-editor]")
+ await fill('[data-rule-editor] input[name="monthly"]',"2.5")
+ await fill('[data-rule-editor] input[name="download"]',"5")
+ await fill('[data-rule-editor] input[name="upload"]',"3")
+ await fill('[data-rule-editor] [role="combobox"][name="quotaAction"]',"deny")
+ await button("Сохранить",'[data-rule-editor]')
+ await wait(()=>!document.querySelector('[data-rule-editor]'))
+ await button(prefix+"_named","main")
+ await textIn('[data-rule-editor]',prefix+"_list")
+ assert.equal(await evaluate(()=>document.querySelector('input[name="monthly"]').value),"2.5")
+ await wait(async id=> (await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>i.Kind==="policy"&&Object.values(i.RuleSets??{}).some(s=>s.MonthlyBytes===2500000000&&s.Block&&s.Upload===375000&&s.Download===625000&&s.Lists?.[0]?.ID===id&&s.Lists[0].Updated>0&&!s.Targets.length)),listID)
+ await button("Отмена","[data-rule-editor]")
+ for(const on of [false,true]){
+   await strictSwitch()
+   await strictState(on)
+   assert.equal(await evaluate(()=>!!document.querySelector('[role="dialog"]')),false)
+   await wait(async value=>(await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>i.Kind==="policy"&&!!i.Strict===value&&i.RateKB===1024&&i.DNSHTTPS&&Object.values(i.RuleSets??{}).some(s=>s.MonthlyBytes===2500000000&&s.Block)),on)
+ }
+ console.log("Strict routing preserves rule sets, DNS and client limits without opening the legacy editor PASS")
+ const toggleRule='[data-route-row] input[role="switch"]'
+ for(const enabled of [false,true]){
+   await click(toggleRule)
+   await wait(on=>document.querySelector('[data-route-row] input[role="switch"]')?.checked===on,enabled)
+   await wait(async (on,id)=>(await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>i.Kind==="policy"&&Object.values(i.RuleSets??{}).some(s=>!!s.Disabled!==on&&s.MonthlyBytes===2500000000&&s.Block&&s.Upload===375000&&s.Download===625000&&s.Lists?.[0]?.ID===id&&s.Lists[0].Updated>0&&!s.Targets.length)),enabled,listID)
+ }
+ await click('[data-route-row] button[aria-label="Удалить правило 1"]')
+ await button("Удалить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ console.log("List-backed named rule and shared limits PASS")
+ await button("Списки","main")
+ await button("Каталог","main")
+ await button("Готовые сценарии","main")
+ await button("По сервисам","main")
+ await wait(id=>{const el=[...document.querySelectorAll('[role="dialog"] label')].find(l=>l.textContent.trim()===id);if(!el)return false;el.click();return true},prefix+"_list")
+ await button("Проверить",'[role="dialog"]')
+ await textIn('[role="dialog"] pre',prefix+"_list → ")
+ await button("Закрыть",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await evaluate(()=>[...document.querySelectorAll('main button[aria-pressed]')].find(el=>el.textContent.trim()==="Списки").click())
+ await button("Добавить правила","main")
+ await textIn('[role="dialog"]',"8.8.8.8/32")
+ await button("Применить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await button("Правила","main")
+ await textIn("[data-route-row]",prefix+"_list")
+ await button("Проверка маршрута","main")
+ await fill("#trace-address","8.8.8.8")
+ await button("Проверить маршрут","main")
+ await textIn('form:has(#trace-address) [role="status"] li',"8.8.8.8/32")
+ }
+ for(const [key,label] of [["profiles","Профили"],["traffic","Трафик"],["events","Журнал"],["settings","Настройки шлюза"],["server","VPN-сервер"]]) await section(key,label)
+ if(process.env.NETARO_TEST_WG==="yes"&&process.env.NETARO_DISPOSABLE==="yes"){
+ await button("Добавить сервер")
+ await accountItem("WireGuard")
+ await fill('input[name="name"]',prefix+"_wg")
+ await fill('input[name="address"]',"10.77.0.1/24")
+ await fill('input[name="endpoint"]',"198.18.5.2")
+ assert.equal(await evaluate(()=>document.querySelector('input[name="port"]').value),"51820")
+ await fill('input[name="port"]',"51111")
+ await button("Применить",'[role="dialog"]')
+ await textIn("main",prefix+"_wg")
+ await button("Защита сервера","main")
+ await textIn("main","Применить с автооткатом")
+ await textIn("main","Параметры защиты")
+ await textIn('[data-vpn-port="51111"]',"51111/UDP")
+ await textIn('[data-vpn-port="51111"]',prefix+"_wg")
+ await textIn('[data-vpn-port="51111"]',"Неактивно")
+ await button("Базовая","main")
+ await textIn('[data-vpn-port="51111"]',"Разрешить")
+ await textIn("main","Предпросмотр. Защита включится после применения настроек.")
+ await button("Добавить правило","main")
+ await fill('[data-protection-rule] input[id^="protection-port-"]',"51111")
+ await fill('[data-protection-rule] [id^="protection-protocol-"][role="combobox"]',"udp")
+ await textIn("[data-protection-rule]","автоматическое правило сработает раньше")
+ await button("Отмена","main")
+ await textIn('[data-vpn-port="51111"]',"Неактивно")
+ await click('main input[aria-label="Принимать вход только из указанных сетей VPN"]:not(:disabled)')
+ await shown('[role="dialog"] input[name="vpn"]')
+ await button("Отмена",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await textIn("main","Доверенные IP и CIDR через запятую")
+ await openTab("cluster/templates")
+ await textIn("main","Управлять списками сетей")
+ assert.equal(await evaluate(()=>document.querySelector("main").innerText.includes("Добавить список")),false)
+ await button("Применить шаблон","main")
+ await click('[role="dialog"] button[role="checkbox"]')
+ await button("Применить",'[role="dialog"]')
+ await textIn('[role="dialog"]',"Мастер принял изменение")
+ await button("Закрыть",'[role="dialog"]')
+ await textIn("main","8.8.8.8/32")
+ await section("profiles","Профили")
+ await textIn("#main [data-slot=empty]","Выдать профиль")
+ await button("Выдать профиль","main")
+ await textIn('[role="dialog"]',"Имя профиля")
+ const existingAccount=await evaluate(async prefix=>{
+ const [g]=await (await window.netaroSession.request("/console/state")).json()
+ return g.Accounts.find(a=>a.Name.includes(prefix)&&a.Device)
+ },prefix)
+ await fill('[role="dialog"] [role="combobox"][name="owner"]',existingAccount.User)
+ await fill('[role="dialog"] [role="combobox"][name="device"]',existingAccount.Device)
+ await fill('input[name="name"]',prefix+"_client")
+ await fill('input[name="address"]',"10.77.0.2")
+ await textIn('[role="dialog"]',prefix+"_phone")
+ await textIn('[role="dialog"]',prefix+"_client")
+ await button("Выдать профиль",'[role="dialog"]')
+ await textIn("main",prefix+"_client")
+ const ids=await evaluate(async prefix=>{
+ const [g]=await (await window.netaroSession.request("/console/state")).json()
+ const account=g.Accounts.find(a=>a.Name.includes(prefix)&&a.Device)
+ const policy=g.Items.find(i=>i.Kind==="policy")
+ if (!policy.DNSHTTPS||policy.DNSTLS||policy.DNSTLSName!=="dns.google")throw Error("DNS transport did not persist")
+ return [g.ID,account.User,account.Device,policy.ID,...g.Items.filter(i=>g.Names[i.ID]?.startsWith(prefix)).map(i=>i.ID)]
+ },prefix)
+ assert.ok(ids.length>=6)
+ for(const id of ids)assert.match(id,/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
+ console.log("UUIDv7, named resources, DoT and DoH settings PASS")
+ await shown('form[action="/export"] button[value="file"]')
+ await checkDownload('form[action="/export"] button[value="file"]','/export')
+ await shown('form[action="/export"] button[value="qr"]')
+ await wait(()=>location.hash.startsWith("#/profiles/"))
+ await textIn("main","Средняя скорость")
+ await click('form[action="/export"] button[value="qr"]')
+ await shown('[role="dialog"] img[alt="QR"]')
+ await click('[role="dialog"] button[aria-label="Увеличить QR-код"]')
+ await shown('[role="dialog"] button[aria-label="Уменьшить QR-код"]')
+ await button("Закрыть",'[role="dialog"]')
+ await button("Профили","main")
+ await wait(()=>location.hash==="#/profiles")
+ await shown("main input[placeholder]")
+ assert.equal(await evaluate(()=>document.querySelector("main input[placeholder]").value),"")
+ await openTab("users/missing-record")
+ await textIn("main","Запись не найдена")
+ assert.equal(await evaluate(()=>document.querySelector("main").innerText.includes("Отключить пользователя")),false)
+ await button("Назад","main")
+ await textIn("main",prefix+"_phone")
+ await fill("main input[placeholder]",prefix+"_phone")
+ await wait(name=>{
+   const link=[...document.querySelectorAll("main [data-access-key]")].find(b=>b.textContent===name)
+   if(!link)return false
+   link.focus()
+   link.click()
+   return true
+ },prefix+"_client")
+ await heading("Профили")
+ await textIn("main","Средняя скорость")
+ await evaluate(()=>history.back())
+ await heading("Пользователи")
+ await wait(name=>document.querySelector("main input[placeholder]")?.value===name+"_phone"&&document.activeElement?.textContent===name+"_client",prefix)
+ await fill("main input[placeholder]","")
+ console.log("Missing record, list query and focus restoration PASS")
+ await section("traffic","Трафик")
+ await textIn("main","Средняя скорость")
+ await textIn("main","Ресурсы шлюза")
+ const period=async value=>{
+ await evaluate(()=>performance.clearResourceTimings())
+ const picker='.traffic-range-select [role="combobox"]'
+ if(await evaluate(s=>!!document.querySelector(s)?.getClientRects().length,picker))await fill(picker,value)
+ else await button(value,"main")
+ await wait(v=>performance.getEntriesByType("resource").some(r=>r.name.includes("/console/metrics?")&&new URL(r.name).searchParams.get("range")===v),value)
+ }
+ await period("3mo")
+ await textIn("main","Ресурсы шлюза")
+ await period("7d")
+ await click('[data-host-history] button[data-metric="latency"]')
+ for(const key of ["cpu","memory","latency"]){
+ await shown(`[data-host-history] [data-metric="${key}"][aria-pressed="true"]`)
+ }
+ await click('[data-host-history] button[data-metric="cpu"]')
+ await shown('[data-host-history] [data-metric="cpu"][aria-pressed="false"]')
+ await shown('[data-host-history] [data-metric="latency"][aria-pressed="true"]')
+ await shown('[data-host-history] svg.recharts-surface')
+ await section("events","Журнал")
+ await textIn("main",prefix+"_client")
+ await section("settings","Настройки шлюза")
+ await button("Обслуживание","main")
+ await button("Проверить сеть","main")
+ assert.equal(await evaluate(()=>!!document.querySelector('[role="dialog"] input[name="password"]')),false)
 
-  const readTheme = () => evaluate(() => {
-    const root = document.documentElement;
-    const style = getComputedStyle(root);
-    return {
-      dark: root.classList.contains("dark"),
-      background: style.getPropertyValue("--background").trim(),
-      primary: style.getPropertyValue("--primary").trim(),
-      radius: style.getPropertyValue("--radius").trim(),
-      font: getComputedStyle(document.body).fontFamily,
-      heading: getComputedStyle(document.querySelector("main h1")).fontFamily,
-    };
-  });
-  await click('button[aria-keyshortcuts~="Control+k"]');
-  await fill('[data-slot="command-input"]', "Списки маршрутизации");
-  await textIn('[data-slot="command-item"][data-selected="true"]', "Списки маршрутизации");
-  await click('[data-slot="command-item"][data-selected="true"]');
-  await heading("Маршрутизация");
-  await wait(() => location.hash === "#/routing/lists");
-  await section("overview", "Обзор сети");
-
-  const routingSections = 'nav button[aria-label="Разделы: Маршрутизация"]';
-  await click(routingSections);
-  await shown('nav a[href="#/routing/lists"]');
-  await click('nav a[href="#/routing/lists"]');
-  await wait(() => location.hash === "#/routing/lists");
-  await shown('nav a[href="#/routing/lists"][aria-current="page"]');
-  await click(routingSections);
-  await section("overview", "Обзор сети");
-
-  await shown("[data-map-inspector]");
-  assert.equal(await evaluate(() => !!document.querySelector("#map-mode, [data-spatial-host], main [data-slot=chart]")), false, "Overview shows the connection map without a mode switch or chart");
-
-  await section("nodes", "Шлюзы");
-  await shown("table");
-  if (cluster) {
-    await section("users", "Пользователи");
-    await button("Добавить пользователя");
-    await fill('[role="dialog"] input[name="name"]', prefix + " user");
-    await button("Добавить", '[role="dialog"]');
-    await textIn("main", prefix + " user");
-    const dialog = '[role="dialog"]';
-    const owner = await wait(() => location.hash.match(/^#\/users\/([^/]+)$/)?.[1]);
-    const readUsers = () => evaluate(async () => {
-      const response = await window.netaroSession.request("/api/v1/cluster/users");
-      if (!response.ok) throw new Error("Cannot read users: " + response.status);
-      return (await response.json()).items;
-    });
-    const beforeDevice = await readUsers();
-    assert.equal(beforeDevice.find(user => user.id === owner)?.name, prefix + " user");
-    await button("Добавить устройство", "main");
-    await textIn(dialog, "Владелец: " + prefix + " user");
-    await textIn(dialog + " label", "Название устройства");
-    await button("Отмена", dialog);
-    assert.deepEqual(await readUsers(), beforeDevice, "Cancel leaves users and devices unchanged");
-    await button("Добавить устройство", "main");
-    await fill(dialog + ' input[name="name"]', "Browser");
-    await button("Добавить устройство", dialog);
-    await textIn(dialog, "Выдать VPN-профиль");
-    await button("Отмена", dialog);
-    await textIn("table", "Browser");
-    await click("main tbody tr td:nth-child(2)");
-    await textIn(dialog, "У этого устройства пока нет VPN-профилей.");
-    await button("Закрыть", dialog);
-    apiSeen("cluster/users", 201);
-    apiSeen("cluster/users/" + owner + "/devices");
-    assert.deepEqual(await readUsers(), beforeDevice.map(user => user.id === owner
-      ? { ...user, deviceCount: user.deviceCount + 1 } : user),
-      "Adding a device must only update its owner's device count");
-    const deviceMenu = async label => {
-      await click('main tbody tr button[aria-label^="Действия"]');
-      await accountItem(label);
-    };
-    await button("Выдать профиль", "main table");
-    await click('[role="dialog"] [role="combobox"][name="node"]');
-    const gateway = await wait(() => {
-      const option = document.querySelector('[role="option"][data-value]:not([data-value=""])');
-      return option && { id: option.dataset.value, name: option.textContent };
-    });
-    await fill(dialog + ' [role="combobox"][name="node"]', gateway.id);
-    await button("Сохранить", dialog);
-    await textIn(dialog, "Выпуск VPN-профиля");
-    await button("Выпустить ссылку", dialog);
-    await textIn(dialog, "Выпустить ссылку на профили?");
-    await textIn(dialog, "Устройство: Browser");
-    await textIn(dialog, "24 часов");
-    await textIn(dialog, "без входа");
-    await button("Выпустить ссылку", dialog);
-    await textIn(dialog, "Ссылка на профили");
-    await shown(dialog + " input[readonly]");
-    await textIn(dialog, "Копировать ссылку");
-    await shown(dialog + " time[datetime]");
-    const bundleReady = await evaluate(async node => {
-      const url = document.querySelector('[role="dialog"] input[readonly]').value;
-      const link = document.querySelector('[role="dialog"] a[target="_blank"]');
-      if (link?.href !== url || new URL(url).origin !== location.origin) return false;
-      const response = await fetch(url);
-      if (!response.ok) return false;
-      const bundle = new DOMParser().parseFromString(await response.text(), "text/html");
-      return [...bundle.querySelectorAll("a[href]")].some(link => link.getAttribute("href").endsWith("/" + node));
-    }, gateway.id);
-    assert.equal(bundleReady, true, "The issued bundle already contains the gateway profile");
-    await button("Закрыть", dialog);
-    await textIn("table", gateway.name);
-    await deviceMenu("Отозвать · " + gateway.name);
-    await button("Отмена", '[role="dialog"]');
-    await deviceMenu("Отозвать · " + gateway.name);
-    await button("Отозвать", '[role="dialog"]');
-    await wait(async node => {
-      const user = location.hash.split("/").at(-1);
-      const response = await window.netaroSession.request("/api/v1/cluster/users/" + user);
-      if (!response.ok) return false;
-      const { devices } = await response.json();
-      const device = devices.find(item => item.name === "Browser");
-      return device?.profiles.some(profile => profile.node === node && profile.status === "revoked" && profile.revoked === true);
-    }, gateway.id);
-    await textIn("main", "Устройств: 1 · VPN-профилей: 0");
-    assert.equal((await readUsers()).find(user => user.id === owner).profileCount, 0);
-  }
-
-  await section("exits", "Выходы");
-  await button("Добавить выход");
-  await fill('[role="dialog"] input[name="name"]', prefix + " exit");
-  await fill('[role="dialog"] [role="combobox"][name="kind"]', "warp");
-  await wait(() => {
-    const form = document.querySelector('[role="dialog"] form');
-    return form?.querySelector('button[name="warp_tos"], [id$="-warp_tos"]')?.getClientRects().length &&
-      form.querySelector('textarea[name="config"]').disabled &&
-      form.querySelector('input[name="config_file"]').disabled;
-  });
-  assert.equal(await evaluate(() => document.querySelector('[role="dialog"] form').checkValidity()), false);
-  await click('[role="dialog"] button[id$="-warp_tos"]');
-  await evaluate(() => {
-    const session = window.netaroSession;
-    const fixture = window.netaroWarpFixture = { original: session.request };
-    session.request = (path, init, ...args) => {
-      if (init?.method !== "POST" || !path.endsWith("/api/v1/exits"))
-        return fixture.original.call(session, path, init, ...args);
-      fixture.body = JSON.parse(init.body);
-      return Promise.resolve(Response.json({ code: "err.warp_registration" }, { status: 502 }));
-    };
-  });
-  try {
-    await button("Добавить выход", '[role="dialog"]');
-    const payload = await wait(() => window.netaroWarpFixture.body);
-    assert.equal(payload.kind, "warp");
-    assert.equal(payload.warp_tos, true);
-    assert.equal("config" in payload, false);
-    await shown('[role="dialog"] [role="alert"]');
-  } finally {
-    await evaluate(() => {
-      window.netaroSession.request = window.netaroWarpFixture.original;
-      delete window.netaroWarpFixture;
-    });
-  }
-  await fill('[role="dialog"] [role="combobox"][name="kind"]', "socks5");
-  await fill('[role="dialog"] textarea[name="config"]', "socks5://127.0.0.1:9");
-  await button("Добавить выход", '[role="dialog"]');
-  await textIn("table", prefix + " exit");
-
-  const gatewayRead = async path => evaluate(async endpoint => {
-    const meta = document.querySelector('meta[name="netaro-base"]').content;
-    const session = window.netaroSession;
-    const { routers } = await session.request(meta + "/api/v1/map").then(response => response.json());
-    const base = document.querySelector('meta[name="netaro-workspace"]').content === "cluster" ? "/nodes/" + routers[0].id : meta;
-    const response = await session.request(base + "/api/v1/" + endpoint);
-    if (!response.ok) throw new Error("Cannot read " + endpoint + ": " + response.status);
-    return response.json();
-  }, path);
-  const testExit = (await gatewayRead("exits")).items.find(row => row.name === prefix + " exit");
-  assert.ok(testExit, "The client journey starts with a configured exit");
-  await wait(name => {
-    const row = [...document.querySelectorAll("main tbody tr")].find(entry => entry.textContent.includes(name));
-    const action = row?.querySelector("td:nth-child(2)");
-    if (!action) return false;
-    action.click();
-    return true;
-  }, testExit.name);
-  await button("Проверить доступность");
-  await textIn('[role="dialog"]', "Проверка выполнена в деморежиме.");
-  await textIn('[role="dialog"]', testExit.name);
-  await button("Открыть операцию в журнале", '[role="dialog"]');
-  await textIn("main", "Проверка выхода");
-  await textIn("main", "Успешно");
-
-
-  await section("clients", "Клиенты");
-  if ((await gatewayRead("clients")).total === 0) {
-    await textIn("main", "На шлюзе пока нет клиентов");
-    await button("Добавить клиента");
-    await fill('[role="dialog"] input[name="name"]', prefix + " baseline");
-    await button("Создать клиента", '[role="dialog"]');
-    await textIn("main [data-slot=card-title]", prefix + " baseline");
-    await button("Все клиенты");
-  }
-  const longClientName = prefix + " " + "Ж".repeat(60 - prefix.length - 1);
-  await shown("main table");
-  await expectResourcePolling("clients");
-  await expectClientCursorRecovery();
-  await button("Добавить клиента");
-  await fill('[role="dialog"] input[name="name"]', prefix + " cancelled");
-  const countBeforeCancel = (await gatewayRead("clients")).total;
-  await button("Закрыть", '[role="dialog"]');
-  await button("Продолжить редактирование", '[role="alertdialog"][data-state="open"]');
-  await wait(() => document.activeElement?.name === "name");
-  assert.equal(await evaluate(() => document.activeElement.value), prefix + " cancelled");
-  assert.equal((await gatewayRead("clients")).total, countBeforeCancel, "Continuing a draft must not submit it");
-  await button("Отмена", '[role="dialog"]');
-  await wait(() => !document.querySelector('[role="dialog"]'));
-  assert.equal(await evaluate(name => document.querySelector("main table")?.textContent.includes(name), prefix + " cancelled"), false);
-  await button("Добавить клиента");
-  await fill('[role="dialog"] input[name="name"]', longClientName);
-  await fill('[role="dialog"] input[name="host"]', "unconfigured.invalid");
-  await button("Создать клиента", '[role="dialog"]');
-  await shown('[role="dialog"] input[name="host"][aria-invalid="true"]');
-  await shown('[role="dialog"] [data-slot="field-error"]');
-  await fill('[role="dialog"] input[name="host"]', "");
-  await button("Создать клиента", '[role="dialog"]');
-  await textIn("main [data-slot=card-title]", longClientName);
-  if (process.env.NETARO_CONSOLE_TEST_MOBILE === "1") {
-    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-    await wait(() => {
-      const title = document.querySelector("main [data-slot=card-title]");
-      return document.documentElement.scrollWidth <= 390 && title.scrollWidth <= title.clientWidth + 1;
-    });
-    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 980, deviceScaleFactor: 1, mobile: false });
-  }
-  const clientId = await evaluate(() => location.hash.split("/").at(-1));
-  await expectResourcePolling("clients", `clients/${clientId}`);
-  await expectClientCursorRecovery();
-  await fill('main input[aria-label="Имя или VPN-адрес"]', longClientName);
-  await shown('main a[href="#/clients/' + clientId + '"][aria-current="page"]');
-  await textIn("main [data-slot=card-title]", longClientName);
-  await fill('main input[aria-label="Имя или VPN-адрес"]', "");
-  await button("Выдать профиль");
-  await shown('[role="dialog"] [data-access-qr] img');
-  await textIn('[role="dialog"]', "Копировать ссылку vpn://");
-  await textIn('[role="dialog"]', "Копировать конфигурацию");
-  const qrWidth = () => evaluate(() => document.querySelector('[data-access-qr] img').offsetWidth);
-  const initialWidth = await qrWidth();
-  await button("Увеличить QR-код", '[role="dialog"]');
-  await textIn('[role="dialog"]', "Уменьшить QR-код");
-  assert.ok(await qrWidth() > initialWidth, "Profile QR expands");
-  await button("Уменьшить QR-код", '[role="dialog"]');
-  await textIn('[role="dialog"]', "Увеличить QR-код");
-  assert.equal(await qrWidth(), initialWidth);
-  await button("Закрыть", '[role="dialog"]');
-  await button("Маскировка");
-  await fill('[role="dialog"] [role="combobox"][name="preset"]', "server");
-  await button("Сохранить", '[role="dialog"]');
-  const clientConfiguration = () => gatewayRead(`clients/${clientId}/configuration`);
-  await button("История клиента", "main");
-  await textIn("main", "В журнале пока нет записей по этому клиенту.");
-  if (!cluster) {
-    const clientDialog = '[role="dialog"]';
-    for (const [action, enabled] of [["disable", false], ["enable", true]]) {
-      await section("clients", "Клиенты");
-      await fill('main input[placeholder="Имя или VPN-адрес"]', longClientName);
-      await textIn("main table", longClientName);
-      await wait(name => {
-        const row = [...document.querySelectorAll("main table tbody tr")].find(row => row.textContent.includes(name));
-        const selection = row?.querySelector('[role="checkbox"]');
-        if (!selection || selection.disabled) return false;
-        if (selection.getAttribute("aria-checked") === "false") selection.click();
-        return true;
-      }, longClientName);
-      await button("Изменить доступ (1)", "main");
-      await fill(clientDialog + ' [role="combobox"][name="access"]', action);
-      await button("Предпросмотр", clientDialog);
-      await textIn(clientDialog, "Проверьте изменения перед сохранением");
-      await textIn(clientDialog, longClientName);
-      await button("Применить", clientDialog);
-      await textIn(clientDialog, "Настройки сохранены.");
-      assert.equal((await clientConfiguration()).enabled, enabled, "Bulk access updates the selected peer");
-      await button("Закрыть", clientDialog);
-    }
-    await evaluate(id => { location.hash = "#/clients/" + id; }, clientId);
-    await textIn("main [data-slot=card-title]", longClientName);
-    await button("История клиента", "main");
-    await textIn("main", "Включён → Отключён");
-  }
-
-  const expiry = Date.parse("2090-05-10T23:59:59Z") / 1000;
-  await send("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
-  await button("Настроить");
-  await fill('[role="dialog"] input[name="expires"]', "2090-05-10");
-  await fill('[role="dialog"] input[name="quota_gb"]', "10.5");
-  await click('[role="dialog"] input[role="switch"][name="enabled"]:checked');
-  await button("Сохранить", '[role="dialog"]');
-  await wait(() => !document.querySelector('[role="dialog"]'));
-  assert.equal((await clientConfiguration()).enabled, false);
-  assert.equal((await clientConfiguration()).limits.expires, expiry);
-  await send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Yekaterinburg" });
-  await button("Настроить");
-  await shown('[role="dialog"] input[role="switch"][name="enabled"]:not(:checked)');
-  const displayedExpiry = await evaluate(() => document.querySelector('[role="dialog"] input[name="expires"]').value);
-  await fill('[role="dialog"] input[name="name"]', prefix + " device");
-  await click('[role="dialog"] input[role="switch"][name="enabled"]');
-  await button("Сохранить", '[role="dialog"]');
-  await textIn("main", prefix + " device");
-  assert.equal((await clientConfiguration()).enabled, true);
-  assert.equal((await clientConfiguration()).limits.expires, expiry, "Saving unrelated client changes preserves the exact expiry timestamp");
-  assert.equal(displayedExpiry, "2090-05-11", "The expiry field shows the date in the browser's timezone");
-  await button("Настроить");
-  await fill('[role="dialog"] input[name="expires"]', "");
-  await button("Сохранить", '[role="dialog"]');
-  await wait(() => !document.querySelector('[role="dialog"]'));
-  assert.equal((await clientConfiguration()).limits.expires ?? 0, 0, "Clearing the date removes the expiry");
-  await send("Emulation.setTimezoneOverride", { timezoneId: "" });
-  apiSeen(`clients/${clientId}/profile`);
-  if ((await gatewayRead(`clients/${clientId}`)).share_url) {
-    await button("Заменить ссылку");
-    await textIn('[role="dialog"]', "перестанет работать");
-    await button("Заменить ссылку", '[role="dialog"]');
-    await textIn('[role="dialog"]', "Ссылка на VPN-профиль");
-    await shown('[role="dialog"] code');
-    await button("Закрыть", '[role="dialog"]');
-    await button("Отозвать ссылку");
-    await button("Отозвать", '[role="dialog"]');
-    await wait(() => !document.querySelector('[role="dialog"]'));
-    assert.ok(!(await gatewayRead(`clients/${clientId}`)).share_url);
-  }
-  await button("Выпустить ссылку");
-  await button("Выпустить ссылку", '[role="dialog"]');
-  await textIn('[role="dialog"]', "Ссылка на VPN-профиль");
-  await shown('[role="dialog"] code');
-  if (cluster) {
-    const saved = (await gatewayRead(`clients/${clientId}`)).share_url;
-    assert.ok(await evaluate(async saved => {
-      const url = document.querySelector('[role="dialog"] code').textContent.trim();
-      if (url !== saved || new URL(url).origin !== location.origin) return false;
-      const response = await fetch(url, { credentials: "omit" });
-      return response.ok && !response.redirected && response.headers.get("content-type")?.includes("text/html");
-    }, saved), "Issued and saved client links open anonymously on the browser origin");
-  }
-  await button("Закрыть", '[role="dialog"]');
-  await button("Отозвать ссылку");
-  await button("Отмена", '[role="dialog"]');
-  await button("Отозвать ссылку");
-  await button("Отозвать", '[role="dialog"]');
-  await wait(() => ![...document.querySelectorAll("main button")].some(button => button.textContent.trim() === "Отозвать ссылку"));
-
-
-  await button("Назначить выход");
-  await fill('[role="dialog"] [role="combobox"][name="outbound"]', testExit.id);
-  await button("Отмена", '[role="dialog"]');
-  assert.equal((await clientConfiguration()).policy.outbound, "inherit");
-
-  await button("Назначить выход");
-  await fill('[role="dialog"] [role="combobox"][name="outbound"]', testExit.id);
-  await button("Сохранить", '[role="dialog"]');
-  await textIn("main", testExit.name);
-  const configuration = await clientConfiguration();
-  assert.equal(configuration.policy.outbound, testExit.id);
-  assert.equal(configuration.limits.quota, 10.5 * 1024 ** 3);
-
-  await button("Проверить маршрут");
-  await shown('[role="dialog"] input[placeholder="example.net"]');
-  assert.equal(await evaluate(() => document.querySelector('[role="dialog"] [role="combobox"][id$="-client"]') !== null), false);
-  await fill('[role="dialog"] input[placeholder="example.net"]', "invalid");
-  await button("Проверить", '[role="dialog"]');
-  await shown('[role="dialog"] input[aria-invalid="true"]');
-  await fill('[role="dialog"] input[placeholder="example.net"]', "203.0.113.42");
-  await button("Проверить", '[role="dialog"]');
-  await wait(name => {
-    const result = [...document.querySelectorAll('[role="dialog"] dt')].find(label => label.textContent === "Выход по действующей политике");
-    return result?.nextElementSibling?.textContent === name;
-  }, testExit.name);
-  assert.equal(await evaluate(() => location.hash), "#/clients/" + clientId, "The client journey stays in the client record");
-  await button("Закрыть", '[role="dialog"]');
-
-  await section("routing", "Маршрутизация");
-  const [third, fourth] = randomUUID().split("-").at(-1).match(/../g).map(value => parseInt(value, 16));
-  const destination = `198.19.${third}.${fourth}`;
-  const ruleName = prefix + " rule";
-  const listName = prefix + " route destinations";
-  const routeExitName = prefix + " route exit";
-  const ruleForm = 'main section[aria-label="Добавить правило"]';
-  const ruleDialog = '[role="dialog"]';
-
-  await button("Добавить правило");
-  await fill(ruleForm + ' input[name="comment"]', ruleName);
-  await button("Создать выход", ruleForm);
-  await fill(ruleDialog + ' input[name="name"]', routeExitName);
-  await fill(ruleDialog + ' [role="combobox"][name="kind"]', "socks5");
-  await fill(ruleDialog + ' textarea[name="config"]', "socks5://127.0.0.1:19082");
-  await button("Добавить выход", ruleDialog);
-  await wait(() => !document.querySelector('[role="dialog"]'));
-  await shown(ruleForm + ' input[name="comment"]');
-  const newExit = (await gatewayRead("exits")).items.find(row => row.name === routeExitName);
-  assert.ok(newExit);
-  assert.equal(await evaluate(() => document.querySelector('main section[aria-label="Добавить правило"] [role="combobox"][name="outbound"]').value), newExit.id);
-
-  await button("Создать список", ruleForm);
-  await button("Создать вручную", ruleDialog);
-  await fill(ruleDialog + ' input[name="name"]', listName + " cancelled");
-  await fill(ruleDialog + ' textarea[name="source"]', destination + "/32");
-  await button("Отмена", ruleDialog);
-  await wait(() => !document.querySelector('[role="dialog"]'));
-  await shown(ruleForm + ' input[name="comment"]');
-  assert.ok(!(await gatewayRead("routing/lists")).items.some(row => row.name === listName + " cancelled"));
-  assert.deepEqual(await evaluate(() => {
-    const form = document.querySelector('main section[aria-label="Добавить правило"] form');
-    const data = new FormData(form);
-    return [data.get("comment"), data.get("outbound")];
-  }), [ruleName, newExit.id]);
-
-  await button("Создать список", ruleForm);
-  await button("Создать вручную", ruleDialog);
-  await fill(ruleDialog + ' input[name="name"]', listName);
-  await fill(ruleDialog + ' textarea[name="source"]', destination + "/32");
-  await button("Сохранить", ruleDialog);
-  await textIn(ruleForm, listName);
-  const newList = (await gatewayRead("routing/lists")).items.find(row => row.name === listName);
-  assert.ok(newList);
-  assert.deepEqual(await evaluate(() => new FormData(document.querySelector('main section[aria-label="Добавить правило"] form')).getAll("lists")), [newList.id]);
-  await button("Сохранить", ruleForm);
-  await textIn("table", ruleName);
-  const appliedRule = (await gatewayRead("routing/policy/configuration")).policy.rules.find(row => row.comment === ruleName);
-  assert.equal(appliedRule.outbound, newExit.id);
-  assert.deepEqual(appliedRule.lists, [newList.id]);
-  assert.equal(await evaluate(() => location.hash), "#/routing");
-
-  await button("Проверить маршрут", "main");
-  await fill(ruleDialog + ' input[placeholder="example.net"]', destination);
-  await button("Проверить", ruleDialog);
-  await wait((expectedExit, expectedRule) => {
-    const fields = [...document.querySelectorAll('[role="dialog"] dt')];
-    const value = label => fields.find(field => field.textContent === label)?.nextElementSibling?.textContent;
-    return value("Выход по действующей политике") === expectedExit && value("Сработало правило") === expectedRule;
-  }, newExit.name, ruleName);
-  await textIn(ruleDialog, listName);
-  await button("Закрыть", ruleDialog);
-  assert.equal(await evaluate(() => location.hash), "#/routing", "Routing setup and verification stay on Rules");
-
-  await wait(name => {
-    const row = [...document.querySelectorAll("main tbody tr")].find(entry => entry.textContent.includes(name));
-    const actions = row?.querySelector('button[aria-label^="Действия"]');
-    if (!actions) return false;
-    actions.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
-    return true;
-  }, ruleName);
-  await accountItem("Проверить маршрут");
-  await textIn(ruleDialog, ruleName);
-  await fill(ruleDialog + ' input[placeholder="example.net"]', "203.0.113.240");
-  await button("Проверить", ruleDialog);
-  await textIn(ruleDialog, "выбранное правило не сработало");
-  await button("Закрыть", ruleDialog);
-
-  await button("Правила страны");
-  const presets = (await gatewayRead("views/routing")).country_presets;
-  const escapeEditor = async () => {
-    for (const type of ["keyDown", "keyUp"]) {
-      await send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-    }
-  };
-
-  await click('[role="dialog"] [role="combobox"][name="countryCode"]');
-  const offered = await wait(() => {
-    const items = [...document.querySelectorAll('[role="option"][data-value]')];
-    return items.length && items.map(item => item.dataset.value).sort();
-  });
-  await escapeEditor();
-  await wait(() => !document.querySelector('[role="listbox"]'));
-  assert.deepEqual(offered, Object.keys(presets).sort(), "The preset picker lists only presets configured by the gateway");
-  await button("Отмена", '[role="dialog"]');
-
-  await button("Списки");
-  await textIn("table", listName);
-  await expectResourcePolling("routing/lists");
-  await button(listName, "table");
-  await textIn(ruleDialog, destination);
-  await button("Закрыть", ruleDialog);
-  await button("Правила клиентов");
-  await button(prefix + " device");
-  await fill('[role="dialog"] [role="combobox"][name="rules_mode"]', "custom");
-  await button("Сохранить", '[role="dialog"]');
-  await button(prefix + " device");
-  await button("Добавить правило клиента", '[role="dialog"]');
-  await fill('[role="dialog"] input[name="comment"]', prefix + " own rule");
-  await button("Сохранить", '[role="dialog"]');
-  await button("Адреса");
-  await shown("table");
-  await button("Проверка маршрута");
-  await fill('input[placeholder="example.net"]', "192.0.2.1");
-  await button("Проверить");
-  await textIn("main", "Выход по действующей политике");
-
-  const benchmarkChart = process.env.NETARO_CHART_BENCHMARK === "1";
-  const chartMetrics = async () => {
-    const { metrics } = await send("Performance.getMetrics");
-    return Object.fromEntries(metrics.map(({ name, value }) => [name, value]));
-  };
-  let chartStart;
-  if (benchmarkChart) {
-    assert.ok(!cluster, "The synthetic history needs a standalone demo");
-    await send("Performance.enable");
-    await evaluate(() => {
-      const session = window.netaroSession;
-      const request = session.request;
-      const points = Array.from({ length: 450 }, (_, i) => ({
-        at_ms: 1740000000000 + 2000 * i, rxBps: i % 50, txBps: i % 70, latency_ms: i % 13,
-      }));
-      session.request = async (path, ...args) => {
-        if (!new URL(path, location.origin).pathname.endsWith("/exits/direct/history")) {
-          return request.call(session, path, ...args);
-        }
-        session.request = request;
-        return Response.json({ step_ms: 2000, points });
-      };
-    });
-    chartStart = await chartMetrics();
-  }
-  await section("traffic", "Трафик");
-  await shown('[role="combobox"][aria-label="Период трафика"]');
-  if (benchmarkChart || process.env.NETARO_CONSOLE_TEST_CHART === "1") {
-    await shown('[data-slot="chart"] .recharts-area-area');
-    if (benchmarkChart) {
-      await wait(() => document.querySelectorAll("main .recharts-area-curve").length === 3);
-      await evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
-      const end = await chartMetrics();
-      console.log({ chartPoints: 450, layouts: end.LayoutCount - chartStart.LayoutCount,
-        scriptMs: 1000 * (end.ScriptDuration - chartStart.ScriptDuration) });
-      assert.equal(await evaluate(() => document.querySelectorAll(".recharts-cartesian-grid-vertical line").length), 0);
-    }
-    const expectSeries = async (keys, axes) => {
-      await wait((count, axisCount) =>
-        document.querySelectorAll("main .recharts-area-area").length === count &&
-        document.querySelectorAll("main .recharts-yAxis").length === axisCount, keys.length, axes);
-      assert.deepEqual(await evaluate(() => Array.from(
-        document.querySelectorAll('main [data-series][aria-pressed="true"]'), node => node.dataset.series)), keys);
-    };
-    await expectSeries(["rx", "tx", "latency"], 2);
-    const strokes = await evaluate(() => {
-      const stroke = node => {
-        const { stroke, strokeDasharray } = getComputedStyle(node);
-        return [stroke, strokeDasharray];
-      };
-      return Array.from(document.querySelectorAll("main [data-series]"), button => [
-        stroke(button.querySelector(".series-mark path")),
-        stroke(document.querySelector(`.plot-${button.dataset.series} .recharts-area-curve`)),
-      ]);
-    });
-    for (const [legend, line] of strokes) assert.deepEqual(legend, line);
-    const patternCount = await evaluate(() => document.documentElement.matches(".modern,.amber") ? 1 : 3);
-    assert.equal(new Set(strokes.map(([, line]) => line[1])).size, patternCount);
-    await click('main [data-series="latency"]');
-    await expectSeries(["rx", "tx"], 1);
-    await click('main [data-series="rx"]');
-    await expectSeries(["tx"], 1);
-    await click('main [data-series="latency"]');
-    await click('main [data-series="tx"]');
-    await expectSeries(["latency"], 1);
-    await click('main [data-series="latency"]');
-    await expectSeries(["latency"], 1);
-    await click('main [data-series="rx"]');
-    await click('main [data-series="tx"]');
-    await expectSeries(["rx", "tx", "latency"], 2);
-  }
-  if (process.env.NETARO_CONSOLE_TEST_CHART === "1") {
-    const picker = '[role="combobox"][aria-label="Период трафика"]';
-    for (const range of ["15m", "3mo"]) {
-      await fill(picker, range);
-      await wait((selector, value) => document.querySelector(selector)?.value === value &&
-        !!document.querySelector('main [aria-busy="false"] [data-slot="chart"] .recharts-area-curve'), picker, range);
-    }
-  }
-  await fill('[role="combobox"][aria-label="Период трафика"]', "1h");
-  await section("events", "Журнал");
-  await shown("table");
-  await button("Операции");
-  await shown("table");
-  await click('main tbody tr td:first-child button');
-  await button("Технические детали");
-  await shown("main [data-json-result]");
-  await button("← Все операции");
-
-
-  await section("server", "VPN-сервер");
-  await button("Защита сервера");
-  await click('main [data-notifications] [data-slot="accordion-trigger"]');
-  const events = 'main [data-notifications]';
-  const selection = () => evaluate(() =>
-    [...document.querySelectorAll('main [data-notifications] [role="group"] label:not(:first-child) [role="checkbox"]')]
-      .map(box => box.ariaChecked === "true"));
-  const initialSelection = await selection();
-  assert.equal(initialSelection.length, 28);
-  if (!initialSelection.every(Boolean)) await button("Выбрать все", events);
-  assert.ok((await selection()).every(Boolean));
-  await button("Снять выбор", events);
-  assert.ok(!(await selection()).some(Boolean));
-  await click(events + ' [role="group"] label:first-child [role="checkbox"]');
-  const grouped = await selection();
-  assert.ok(grouped.some(Boolean) && !grouped.every(Boolean));
-  if (grouped.every((v, i) => v === initialSelection[i])) await button("Снять выбор", events);
-  await textIn("main", "Сохранить уведомления");
-  assert.ok(!await evaluate(() => document.querySelector("main").textContent.includes("Применить на 120 секунд")));
-  await send("Page.reload");
-  await shown("main [data-notifications]");
-  await button(cluster ? "Выбор и сохранение шаблона" : "Локальные шаблоны", "main");
-  await shown("#template-name");
-  if (cluster) {
-    await button("Управление шаблонами");
-    await heading("Настройки кластера");
-    await button("Проверить все шлюзы");
-    await textIn("main", "Нет свежей копии Telegram");
-  } else {
-    await section("settings", "Настройки");
-  }
-  await button("Безопасность", "main");
-  await textIn("main", "Правила входа в панель и API");
-  await button("Сохранить правила входа");
-  await shown("#netaro-approval-password");
-  await fill("#netaro-approval-password", password);
-  await button("Подтвердить", '[role="dialog"]:has(#netaro-approval-password)');
-  await textIn("body", "Готово");
-  apiSeen("system/security/reconfirm");
-  if (!cluster) await section("server", "VPN-сервер");
-  await button("Журнал безопасности", "main");
-  await textIn("main", "Журнал безопасности");
-  await textIn("main", "Изменены правила входа");
-  if (cluster) {
-    await section("server", "VPN-сервер");
-    await button("Журнал безопасности", "main");
-  }
-  const journals = ["server/protection/events"];
-  if (cluster) journals.push("system/security/events");
-  for (const path of journals) {
-    const due = Date.now() + 16_000;
-    while (!responses.some(r => r.path.endsWith("/api/v1/" + path) && r.status === 200) && Date.now() < due) {
-      await new Promise(resolve => setTimeout(resolve, 125));
-    }
-    apiSeen(path);
-  }
-
-  await button("DNS");
-  await button("Расширенные настройки DNS");
-  await shown('[role="dialog"] input[name="client_dns"]');
-  const dns = await evaluate(async () => {
-    const meta = document.querySelector('meta[name="netaro-base"]').content;
-    const session = window.netaroSession;
-    const { routers } = await session.request(meta + "/api/v1/map").then(response => response.json());
-    const base = document.querySelector('meta[name="netaro-workspace"]').content === "cluster" ? "/nodes/" + routers[0].id : meta;
-    const { client_dns } = await session.request(base + "/api/v1/server/configuration").then(response => response.json());
-    return { stored: client_dns.join(", "), field: document.querySelector('[role="dialog"] input[name="client_dns"]').value };
-  });
-  assert.equal(dns.field, dns.stored, "DNS values are individually editable");
-  await fill('[role="dialog"] input[name="client_dns"]', "not-an-address");
-  await button("Сохранить", '[role="dialog"]');
-  await shown('[role="dialog"] input[name="client_dns"][aria-invalid="true"]');
-  await button("Отмена", '[role="dialog"]');
-  await button("Интерфейс");
-  await textIn("main", "Входящие и исходящие адреса");
-  for (const label of ["Порт UDP", "MTU клиента", "Keepalive", "Основной IPv4", "Основной IPv6"]) {
-    await textIn("main", label);
-  }
-  await button("Сгенерировать параметры");
-  await shown('[role="dialog"] input[name="Jc"]');
-  await button("Отмена", '[role="dialog"]');
-
-  await section("settings", cluster ? "Настройки шлюза" : "Настройки");
-  await checkTabLabels();
-  await button("Изменить");
-  await shown('[role="dialog"] input[name="panel_name"]');
-  await escapeEditor();
-  await wait(() => !document.querySelector('[role="dialog"]'));
-  await button("Изменить");
-  await fill('[role="dialog"] input[name="panel_name"]', prefix);
-  await escapeEditor();
-  await button("Продолжить редактирование", '[role="alertdialog"][data-state="open"]');
-  await wait(() => document.activeElement?.name === "panel_name");
-  assert.equal(await evaluate(() => document.querySelector('[role="dialog"] input[name="panel_name"]').value), prefix);
-  await escapeEditor();
-  await button("Закрыть без сохранения", '[role="alertdialog"][data-state="open"]');
-  await button("Обслуживание");
-  await button("Диагностика");
-  await shown('[role="dialog"] [data-slot="accordion-trigger"]');
-  await button("Закрыть", '[role="dialog"]');
-  if (cluster) {
-    await section("cluster", "Настройки кластера");
-    await button("API и интеграции");
-    await textIn("main", "GET /api/v1/monitoring/nodes");
-    await button("Основное");
-    const field = '[role="dialog"] input[name="url"]';
-    await button("Изменить адрес");
-    const previous = await evaluate(selector => document.querySelector(selector).value, field);
-    await fill(field, "http://example.test/invalid");
-    await button("Сохранить", '[role="dialog"]');
-    await shown(field + '[aria-invalid="true"]');
-    const custom = "https://[2001:db8::1]:9443";
-    await fill(field, custom);
-    await button("Сохранить", '[role="dialog"]');
-    await textIn("main", custom);
-    await button("Изменить адрес");
-    await shown(field);
-    assert.equal(await evaluate(selector => document.querySelector(selector).value, field), custom);
-    await fill(field, previous);
-    await button("Сохранить", '[role="dialog"]');
-    await wait(value => !document.querySelector("main").textContent.includes(value) && !document.querySelector('[role="dialog"]'), custom);
-  }
-  await button("HTTPS");
-  if (!cluster) {
-    await button("Сертификат HTTPS");
-    await fill('[role="dialog"] input[name="domain"]', prefix.toLowerCase().replace(/ /g, "-") + ".invalid");
-    await button("Сохранить", '[role="dialog"]');
-    await textIn('[role="dialog"]', "Сохранить настройки HTTPS?");
-    await button("Отмена", '[role="dialog"]');
-  }
-  const tls = (await gatewayRead("views/system")).panel.tls;
-  if (tls.acme_enabled === false) {
-    await textIn("main", tls.source === "custom"
-      ? "Для выпуска выберите Let’s Encrypt в настройках сертификата."
-      : "Автоматический выпуск сертификата выключен.");
-    assert.equal(await evaluate(() => [...document.querySelectorAll("main button")]
-      .some(b => b.textContent.trim() === "Настроить HTTP-проверку")), false);
-    // Demo mode disables issuance. Still exercise the read-only status endpoint.
-    await gatewayRead("system/tls/web");
-  } else {
-    await button("Настроить HTTP-проверку");
-    await textIn('[role="dialog"]', "Веб-сервер");
-    await button("Закрыть", '[role="dialog"]');
-  }
-  if (cluster) await section("settings", "Настройки шлюза");
-  await button("Резервные копии");
-  await button("Скачать копию");
-  await shown('[role="dialog"] input[name="password"]');
-  await button("Отмена", '[role="dialog"]');
-  await button("Восстановить из файла");
-  await shown('[role="dialog"] input[type="file"]');
-  await button("Отмена", '[role="dialog"]');
-  await click('main button[aria-label="Обновить данные"]');
-
-  if (process.env.NETARO_CONSOLE_TEST_BACKUP === "1") {
-    const restored = await evaluate(async () => {
-      const session = window.netaroSession;
-      const base = document.querySelector('meta[name="netaro-base"]').content;
-      const endpoint = base + "/api/v1/";
-      async function post(name, data) {
-        const response = await session.request(endpoint + name, {
-          method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-          body: JSON.stringify(data),
-        });
-        if (!response.ok) throw new Error(name + ": " + response.status);
-        return response;
-      }
-      const password = crypto.randomUUID();
-      const encrypted = await post("system/backup/exports", { password }).then(response => response.json());
-      const { backup } = await post("system/backup/decryptions", { data: encrypted.data, password }).then(response => response.json());
-      if (backup.format !== "netaro-backup") return false;
-      const preview = await post("system/backup/previews", { backup, server: false }).then(response => response.json());
-      if (typeof preview.rulesBefore !== "number" || typeof preview.rulesAfter !== "number") return false;
-      const receipt = await post("system/restores", { backup, server: false });
-      const location = receipt.headers.get("Location");
-      for (let attempt = 0; location && attempt < 30; attempt++) {
-        const response = await session.request(location);
-        if (!response.ok) return false;
-        const { state } = await response.json();
-        if (state === "succeeded") return true;
-        if (state === "failed" || state === "unknown") return false;
-        await new Promise(resolve => setTimeout(resolve, 300));
-      }
-      return receipt.status === 200;
-    });
-    assert.equal(restored, true, "Encrypted backup round-trip in DRY_RUN");
-  }
-
-  if (process.env.NETARO_CONSOLE_TEST_MOBILE === "1") {
-    const width = 390;
-    await send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: true });
-    await wait(() => !document.querySelector('[data-slot="sidebar"][data-state="expanded"]'));
-    const mobileSidebar = '[data-slot="sidebar"][data-mobile="true"]';
-    for (const [page, title] of [["clients", "Клиенты"], ["routing", "Маршрутизация"], ["traffic", "Трафик"], ["settings", cluster ? "Настройки шлюза" : "Настройки"]]) {
-      await click('header button[aria-label="Переключить боковую панель"]');
-      await click(mobileSidebar + ` nav a[href="#/${page}"]`);
-      await heading(title);
-      await wait(selector => !document.querySelector(selector), mobileSidebar);
-      if (page === "clients") {
-        await shown('main table tbody tr button[aria-label^="Действия"]');
-        await checkDrawerDraft();
-        await button("Фильтры");
-        await shown('[role="menuitemradio"]');
-        await click('[role="menuitemradio"][aria-checked="true"]');
-        assert.equal(await evaluate(() => {
-          const table = document.querySelector("main table");
-          return table.scrollWidth <= table.parentElement.clientWidth;
-        }), true, "Client identity, state and actions fit on mobile");
-      }
-      if (page === "routing" || page === "settings") await checkTabLabels();
-      await wait(max => document.documentElement.scrollWidth <= max && innerWidth === max, width);
-    }
-    await button("Telegram");
-    await button("Настроить Telegram");
-    await shown('[role="dialog"] [data-slot="dialog-footer"] button[type="submit"]');
-    await wait(() => {
-      const footer = document.querySelector('[role="dialog"] [data-slot="dialog-footer"]');
-      const rect = footer?.getBoundingClientRect();
-      return rect?.top > 0 && rect.bottom <= innerHeight;
-    });
-    await button("Отмена", '[role="dialog"]');
-    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 980, deviceScaleFactor: 1, mobile: false });
-  }
-
-  await click(accountMenu);
-  await shown('[role="menuitem"]');
-  assert.deepEqual(await evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].map(e => e.textContent.trim())), ["Настройки", "Выйти"]);
-  await accountItem("Настройки");
-  await heading("Настройки пользователя");
-  const themePicker = 'main [role="combobox"][aria-label="Тема"]';
-  const previousTheme = await wait(query => document.querySelector(query)?.value, themePicker);
-  const checkHeader = async () => {
-    assert.equal(await evaluate(() => document.querySelectorAll(
-      'header [aria-label="Тема"], header button[title="Светлая тема"], header button[title="Тёмная тема"]'
-    ).length), 0);
-  };
-  await fill(themePicker, "light");
-  await wait(() => document.documentElement.dataset.theme === "light");
-  const initialTheme = await readTheme();
-  await checkHeader();
-  await fill(themePicker, "dark");
-  await wait(() => document.documentElement.dataset.theme === "dark");
-  const fadingLabels = await evaluate(() => document.getAnimations()
-    .filter(animation => animation instanceof CSSTransition && animation.transitionProperty === "color")
-    .map(animation => animation.effect?.target?.tagName));
-  assert.deepEqual(fadingLabels, [], "Theme changes must not fade labels across opposite backgrounds");
-  const lightness = color => {
-    const match = /^oklch\(([\d.]+)(%?) 0 0\)$/.exec(color);
-    assert.ok(match, `Expected a neutral OKLCH color, received ${color}`);
-    return Number(match[1]) / (match[2] ? 100 : 1);
-  };
-  for (const style of [initialTheme, await readTheme()]) {
-    assert.equal(lightness(style.background), style.dark ? 0.145 : 1, "Preset background");
-    assert.equal(lightness(style.primary), style.dark ? 0.922 : 0.205, "Preset primary");
-    assert.match(style.radius, /^0?\.45rem$/, "Preset corner radius");
-    assert.match(style.font, /Inter Variable/);
-    assert.match(style.heading, /JetBrains Mono Variable/);
-  }
-  for (const [theme, color] of [["amber", "rgb(240, 135, 36)"], ["modern", "rgb(213, 180, 101)"], ["mono", "rgb(233, 233, 233)"]]) {
-    await fill(themePicker, theme);
-    await wait(name => document.documentElement.dataset.theme === name, theme);
-    assert.equal(await evaluate(() => getComputedStyle(document.documentElement).colorScheme), "dark");
-    assert.equal(await evaluate(() => {
-      const probe = document.createElement("span");
-      probe.style.color = "var(--primary)";
-      document.body.append(probe);
-      const value = getComputedStyle(probe).color;
-      probe.remove();
-      return value;
-    }), color);
-    assert.match(await evaluate(() => getComputedStyle(document.querySelector("#page-title")).fontFamily),
-      theme === "amber" ? /League Gothic/ : /Geist Variable/);
-    await checkHeader();
-  }
-  await send("Page.reload");
-  await wait(query => document.querySelector(query)?.value === "mono" && document.documentElement.dataset.theme === "mono", themePicker);
-  await fill(themePicker, "amber");
-  await wait(() => document.documentElement.dataset.theme === "amber");
-  await section("overview", "Обзор сети");
-  await shown(".telemetry time");
-  await checkHeader();
-  assert.match(await evaluate(() => document.querySelector(".telemetry time").ariaLabel), /^\d{2}:\d{2}:\d{2} UTC$/);
-  for (const width of [390, 1440]) {
-    await send("Emulation.setDeviceMetricsOverride", { width, height: 980, deviceScaleFactor: 1, mobile: width === 390 });
-    await wait(w => innerWidth === w && document.body.scrollWidth <= w, width);
-    await wait(() => {
-      const hub = document.querySelector('[data-synapse] [data-map-node="router"]');
-      return hub && hub.firstElementChild.clientWidth >= 44 &&
-        hub.querySelector("strong").clientWidth >= 40 &&
-        hub.querySelector("small").clientWidth >= 40;
-    });
-  }
-  await click(accountMenu);
-  await accountItem("Настройки");
-  await heading("Настройки пользователя");
-  await fill(themePicker, previousTheme);
-  await wait(name => name === "system"
-    ? document.documentElement.matches(".light, .dark")
-    : document.documentElement.dataset.theme === name, previousTheme);
-  for (const [language, title] of [["en", "User settings"], ["zh", "用户设置"], ["ru", "Настройки пользователя"]]) {
-    await fill('main [role="combobox"]', language);
-    await heading(title);
-    await wait(code => document.documentElement.lang === code && document.querySelector('main [role="combobox"]')?.value === code, language);
-    if (language === "en") {
-      await section("settings", cluster ? "Gateway settings" : "Settings");
-      await checkTabLabels();
-      await click('[aria-label="Administrator menu"]');
-      await accountItem("Settings");
-      await heading(title);
-    }
-  }
-  await button("Сессии");
-  await shown('main [role="listitem"]');
-  await button("Данные браузера");
-  await textIn("main", "Mozilla/");
-  await button("Безопасность");
-  await button("Изменить пароль");
-  const passwordForm = '[role="dialog"]';
-  const attempts = () => responses.filter(r => r.path.endsWith("/system/security/password")).length;
-  const before = attempts();
-  for (const [name, value] of [["current","example-current"],["new","example-new"],["confirmPassword","different-value"]])
-    await fill(passwordForm + ` input[name="${name}"]`, value);
-  await button("Сохранить", passwordForm);
-  await textIn(passwordForm, "Пароли не совпадают");
-  await wait(() => document.activeElement?.name === "confirmPassword" && document.activeElement.getAttribute("aria-invalid") === "true");
-  assert.equal(attempts(), before);
-  await click(passwordForm + ' [data-slot="dialog-close"]');
-  await button("Закрыть без сохранения", '[role="alertdialog"][data-state="open"]');
-  if (process.env.NETARO_CONSOLE_TEST_TOTP === "1") {
-    await button("Подключить TOTP");
-    const secret = await wait(() => document.querySelector('[role="dialog"] pre')?.textContent.trim());
-    await fill('[role="dialog"] input[name="password"]', password);
-    await fill('[role="dialog"] input[name="code"]', totp(secret));
-    await button("Сохранить", '[role="dialog"]');
-    await button("Отключить TOTP");
-    await fill('[role="dialog"] input[name="code"]', totp(secret, 1));
-    await button("Сохранить", '[role="dialog"]');
-  }
-
-  if (process.env.NETARO_CONSOLE_TEST_PASSKEY === "1") {
-    await send("WebAuthn.enable");
-    await send("WebAuthn.addVirtualAuthenticator", { options: {
-      protocol: "ctap2", transport: "usb", hasResidentKey: true,
-      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
-    } });
-    await button("Добавить ключ");
-    await fill('[role="dialog"] input[name="name"]', prefix + " passkey");
-    await fill('[role="dialog"] input[name="password"]', password);
-    await button("Зарегистрировать", '[role="dialog"]');
-    await textIn("main", prefix + " passkey");
-    await click(accountMenu);
-    await accountItem("Выйти");
-    await heading("Вход в Netaro");
-    await button("Войти с ключом доступа");
-    await heading("Настройки пользователя");
-    await button("Выключить WebAuthn");
-    await button("Выключить", '[role="dialog"]');
-    await heading("Вход в Netaro");
-  }
-
-
-  for (const endpoint of ["map", "clients", "views/routing", "routing/lists", "exits", "exits/direct/history", "events", "operations",
-    "views/server", "views/system", "system/diagnostics", "system/tls/web", "sessions", "passkeys", "system/security/status"]) apiSeen(endpoint);
-  assert.deepEqual(errors, [], "Browser runtime and CSP errors");
-  console.log(`Netaro console: all available sections checked through ${cluster ? "master and gateway" : "the standalone gateway"}.`);
+ await shown('[data-diagnostic="ruleset"]')
+ await click('[data-diagnostic="ruleset"]')
+ await textIn('[role="dialog"]',"chain secure_dns")
+ console.log("Agent installed secure DNS redirects PASS")
+ await button("Закрыть",'[role="dialog"]')
+ // Bulk assignment is only available with more than one policy.
+ const stamp = Date.now().toString(16).padStart(12,"0")
+ const secondaryID = stamp.slice(0,8)+"-"+stamp.slice(8)+"-7"+randomUUID().slice(15)
+ const extraPolicy = async action => {
+   const status = await evaluate(async (action,id)=>{
+     const [g]=await (await window.netaroSession.request("/console/state")).json()
+     const Resource=action==="create"?{ID:id,Kind:"policy",Direct:true}:{ID:id}
+     return (await window.netaroSession.request("/api",{
+       method:"POST", headers:{"Content-Type":"application/json"},
+       body:JSON.stringify({Gateway:g.ID,Revision:g.Revision,Action:action,Resource})
+     })).status
+   },action,secondaryID)
+   assert.equal(status,204)
+ }
+ await openTab("routing")
+ const policyPicker = 'main [role="combobox"][aria-label="Политика"]'
+ await extraPolicy("create")
+ await shown(policyPicker)
+ await walk({size, openTab, wait, evaluate, button, fill, accountItem, textIn, send, prefix})
+ await openTab("routing")
+ await shown(policyPicker)
+ await extraPolicy("delete")
+ await wait(selector=>!document.querySelector(selector),policyPicker)
+ await section("cluster","Настройки кластера")
+ await button("HTTPS","main")
+ await textIn("main","SHA-256")
+ assert.equal(await evaluate(()=>!!document.querySelector('a[download][href="/console/certificate"]')),false)
+ await button("API и интеграции","main")
+ await textIn("main","Создать ключ API")
+ await button("Обслуживание","main")
+ await textIn("main","Проверить версию Netaro")
+ if(process.env.NETARO_LIVE_RELEASE==="yes"){
+ await button("Проверить версию Netaro","main")
+ await wait(()=>!!document.querySelector('main a[href^="https://github.com/wireguild/netaro/releases/tag/"]'))
+ assert.ok(responses.some(r=>r.path==="/console/maintenance"&&r.status===204))
+ console.log("Public GitHub release through the console PASS")
+ }
+ if(process.env.NETARO_TEST_BUNDLE==="yes"){
+ const result=await evaluate(async ()=>{
+ for(let retry=0;retry<23;retry++){
+ const response=await window.netaroSession.request("/console/backup",{method:"POST",body:new URLSearchParams({delivery:"cluster"})})
+ if(response.status===409){await new Promise(resolve=>setTimeout(resolve,2000));continue}
+ if(!response.ok||response.headers.get("content-type")!=="application/zip")return "download "+response.status
+ const data=new FormData()
+ data.append("bundle",await response.blob(),"netaro.zip")
+ const recovered=await window.netaroSession.request("/console/recover",{method:"POST",body:data})
+ if(!recovered.ok)return "restore "+recovered.status
+ const {Report}=await recovered.json()
+ return Report.endsWith("complete=true\n")&&Report.includes(" applied=")?"complete":"missing gateway"
+ }
+ return "no current gateway backup"
+ })
+ assert.equal(result,"complete")
+ console.log("Cluster ZIP download and recovery PASS")
+ }
+ await button("Журнал безопасности","main")
+ await textIn("main","admin.login")
+ await button("Шаблоны защиты","main")
+ await button("Создать шаблон","main")
+ await button("Сохранить шаблон","main")
+ await fill('[role="dialog"] input[name="name"]',prefix+"_host")
+ await button("Сохранить шаблон",'[role="dialog"]')
+ await textIn("main",prefix+"_host")
+ await button("Безопасность","main")
+ await textIn("main","Сохранить правила входа")
+ assert.equal(await evaluate(()=>document.querySelector("main").textContent.includes("Активные сессии")),false)
+ await section("overview","Обзор сети")
+ await shown('[data-map-node="client"]')
+ }
+ if(process.env.NETARO_SCREENSHOTS){
+ await button("Добавить сервер")
+ await accountItem("AmneziaWG 3.1")
+ await shown('[role="dialog"]')
+ await capture("server")
+ assert.equal(await evaluate(async()=> (await window.netaroSession.request("/console/security",{method:"POST",body:new URLSearchParams({action:"logout"})})).status),204)
+ }
+ if(process.env.NETARO_DISPOSABLE==="yes"){
+ // The isolated lab has no public DNS. Exercise dynamic routes after the
+ // WireGuard transfer, since unresolved rules must fence active profiles.
+ await section("routing","Маршрутизация")
+ await button("Списки","main")
+ await button("Добавить список","main")
+ await fill('[role="dialog"] input[name="name"]',prefix+"_patterns")
+ await fill('[role="dialog"] textarea[name="entries"]',"domain:example.org\nkeyword:docs")
+ await button("Сохранить",'[role="dialog"]')
+ await textIn("main",prefix+"_patterns")
+ await evaluate(id=>[...document.querySelectorAll("main strong")].find(el=>el.textContent===id).parentElement.parentElement.querySelector("button:last-child").click(),prefix+"_patterns")
+ await textIn('[role="dialog"]',"Динамические шаблоны DNS")
+ await button("Проверить",'[role="dialog"]')
+ await textIn('[role="dialog"]',"domain:example.org")
+ await button("Добавить правила",'[role="dialog"]')
+ await textIn('[role="dialog"]',"keyword:docs")
+ await button("Применить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await button("Правила","main")
+ await textIn("[data-route-row]",prefix+"_patterns")
+ console.log("Published dynamic templates PASS")
+ await button("Списки","main")
+ await textIn("main",prefix+"_patterns")
+ await evaluate(id=>[...document.querySelectorAll("main strong")].find(el=>el.textContent===id).parentElement.parentElement.querySelector("button:last-child").click(),prefix+"_patterns")
+ await click('[role="dialog"] input[name="dynamic"]')
+ await fill('[role="dialog"] textarea[name="names"]',"www.example.org\ndocs.example.net")
+ await button("Проверить",'[role="dialog"]')
+ await textIn('[role="dialog"]',"docs.example.net")
+ await button("Добавить правила",'[role="dialog"]')
+ await textIn('[role="dialog"]',"www.example.org")
+ await button("Применить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await button("Правила","main")
+ await textIn("[data-route-row]",prefix+"_patterns")
+ await wait(async name=>(await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>Object.values(i.RuleSets??{}).some(s=>s.Lists?.some(l=>l.Name===name&&l.Static&&l.Names.includes("docs.example.net")))),prefix+"_patterns")
+ if(process.env.NETARO_TEST_WG==="yes"&&process.env.NETARO_DISPOSABLE==="yes"){
+ await section("server","VPN-сервер")
+ await textIn("main","198.18.5.2:51111")
+ await button("Остановить","main")
+ await button("Остановить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await button("Настроить адреса","main")
+ await shown('[role="dialog"] input[name="endpoint"]')
+ assert.equal(await evaluate(()=>document.querySelector('[role="dialog"] input[name="endpoint"]').value),"198.18.5.2")
+ await button("Отмена",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ console.log("Server stop and listener editor PASS")
+ await checkAccessChanges({wait, button, accountItem, section, textIn, prefix})
+ await resourceLifecycle({wait, button, accountItem, openTab, textIn, fill, prefix, evaluate})
+ }
+ await send("WebAuthn.enable")
+ const {authenticatorId}=await send("WebAuthn.addVirtualAuthenticator",{options:{
+   protocol:"ctap2",transport:"usb",hasResidentKey:true,hasUserVerification:true,
+   isUserVerified:true,automaticPresenceSimulation:true,
+ }})
+ await click('button[aria-label="Администратор, меню"]')
+ await accountItem("Настройки")
+ await heading("Настройки пользователя")
+ await button("Безопасность","main")
+ await button("Добавить ключ","main")
+ await fill('[role="dialog"] input[name="name"]',prefix+"_key")
+ await button("Зарегистрировать",'[role="dialog"]')
+ await textIn("main",prefix+"_key")
+ await openTab("account/sessions")
+ await button("Выйти","main")
+ await heading("Вход в Netaro")
+ await button("Войти с ключом доступа")
+ await heading("Обзор сети")
+ const {credentials}=await send("WebAuthn.getCredentials",{authenticatorId})
+ assert.ok(credentials.length===1 && credentials[0].signCount>0)
+ console.log("Chrome WebAuthn registration and sign-in PASS")
+ await openTab("account/access")
+ await button("Изменить пароль")
+ const dialog='[role="dialog"]'
+ const next=await wait(()=>document.querySelector('[role="dialog"] input[readonly]')?.value)
+ await fill(dialog+' input[name="password"]',password)
+ await fill(dialog+' input[name="confirm"]',next)
+ await button("Сменить пароль",dialog)
+ await heading("Вход в Netaro")
+ await fill('input[name="password"]',next)
+ await button("Войти")
+ await heading("Обзор сети")
+ await openTab("account/access")
+ await button("Подключить TOTP")
+ const seed=await wait(()=>document.querySelector('[role="dialog"] code')?.textContent)
+ const phase=Date.now()%30000
+ if(phase<1500||phase>26000)await new Promise(resolve=>setTimeout(resolve,phase<1500?1600:32000-phase))
+ await fill(dialog+' input[name="code"]',totp(seed,-1))
+ await button("Включить TOTP",dialog)
+ await heading("Вход в Netaro")
+ await fill('input[name="password"]',next)
+ await button("Войти")
+ await fill('input[name="code"]',totp(seed))
+ await button("Войти")
+ await heading("Обзор сети")
+ await openTab("account/access")
+ await textIn("main","Отключить TOTP")
+ await checkAccessBadges(true)
+ console.log("TOTP and passkey status badges PASS")
+ await openTab("account/sessions")
+ await button("Выйти","main")
+ await heading("Вход в Netaro")
+ assert.equal(await evaluate(async()=> (await window.netaroSession.request("/console/state")).status),401)
+ }
+ assert.deepEqual(errors,[])
+ console.log("Console navigation, responsive layout and forms PASS")
+ }
 } finally {
-  socket.close();
-  await fetch(new URL("/json/close/" + tab.id, debuggerURL)).catch(() => undefined);
+ if(errors.length)console.error(errors)
+ // Chrome can close the target socket before acknowledging Page.close.
+ if (socket.readyState === WebSocket.OPEN) {
+   await send("Page.close").catch(error => {
+     if (socket.readyState !== WebSocket.CLOSED) throw error;
+   });
+ }
+ socket.close()
 }

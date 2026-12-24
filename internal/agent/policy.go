@@ -1,0 +1,406 @@
+package agent
+
+import (
+	"context"
+	"maps"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wireguild/netaro/internal/domain"
+)
+
+type answer struct {
+	ips   []string
+	until time.Time
+}
+
+func resolvePlain(ctx context.Context, address, name string, config domain.PolicyConfig) ([]netip.Addr, error) {
+	// A temporary failure for either family leaves domain rules incomplete.
+	resolver := net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		if config.DNSTCP {
+			network = "tcp"
+		}
+
+		return (&net.Dialer{}).DialContext(ctx, network, address)
+	}}
+
+	return resolver.LookupNetIP(ctx, "ip", strings.TrimSuffix(name, ".")+".")
+}
+
+func (w *router) prepare(index map[string]domain.Resource, failed map[string]bool, now time.Time) (map[string]domain.Resource, map[string]bool) {
+	ready := maps.Clone(index)
+	down := map[string]bool{}
+	maps.Copy(down, failed)
+
+	if w.answers == nil {
+		w.answers = map[string]answer{}
+	}
+
+	for k, a := range w.answers {
+		if !now.Before(a.until) {
+			delete(w.answers, k)
+		}
+	}
+
+	for id, p := range ready {
+		if p.Kind == domain.KindPolicy && !p.Disabled {
+			p.Domains = p.ActiveDomains()
+			ready[id] = p
+		}
+	}
+
+	w.checkGroupedExits(ready, down, now)
+	w.history = slices.DeleteFunc(w.history, func(o domain.DNSObservation) bool {
+		p := ready[o.Policy]
+		if o.Client != "" {
+			v := index[o.Profile]
+			return !p.DNSHistory || !v.Enabled(index) || v.Policy != p.ID || o.At < now.Unix()-86400 || o.Client != v.Address && o.Client != v.Address6
+		}
+
+		ips, exists := p.Domains[o.Name]
+
+		return !p.DNSHistory || p.Disabled || !exists || len(ips) != 0 || o.At < now.Unix()-86400
+	})
+	w.refreshDomains(ready, now)
+
+	for id, p := range ready {
+		if p.Kind != domain.KindPolicy || p.Disabled {
+			continue
+		}
+
+		for name, ips := range p.Domains {
+			if len(ips) > 0 || domain.IsPattern(name) {
+				continue
+			}
+
+			a := w.answers[p.DNSKey(name)]
+
+			if len(a.ips) == 0 {
+				down[id] = true
+				p.Disabled = true
+				p.Rules = nil
+
+				break
+			}
+
+			p.Domains[name] = a.ips
+		}
+
+		p.ApplyLearned(w.learned, now.Unix())
+
+		if !p.DomainsReady() {
+			down[id] = true
+			p.Disabled = true
+			p.Rules = nil
+		}
+
+		ready[id] = p
+	}
+
+	return ready, down
+}
+
+type exitCheck struct {
+	generation int
+	next       time.Time
+	failures   int
+	ready      bool
+}
+
+func (w *router) exitReady(v domain.Resource, now time.Time) bool {
+	if w.checks == nil {
+		w.checks = map[string]exitCheck{}
+	}
+
+	c := w.checks[v.ID]
+	if c.generation != v.Generation {
+		c = exitCheck{generation: v.Generation}
+	}
+
+	if now.Before(c.next) {
+		return c.ready
+	}
+
+	c.next = now.Add(time.Duration(v.CheckSeconds) * time.Second)
+	started := time.Now()
+	raw, err := w.linkCommand(v.ID, "show", iface(v.ID), "latest-handshakes")
+
+	now = now.Add(time.Since(started))
+
+	fields := strings.Fields(raw)
+	if err != nil || len(fields) != 2 || fields[0] != v.PublicKey {
+		c.ready = false
+	} else {
+		stamp, e := strconv.ParseInt(fields[1], 10, 64)
+		switch {
+		case e != nil || stamp > now.Unix():
+			c.ready = false
+		case stamp > 0 && now.Unix()-stamp <= 180:
+			c.failures = 0
+			c.ready = true
+		default:
+			c.failures++
+			c.ready = c.ready && c.failures < max(1, v.FailureThreshold)
+		}
+	}
+
+	w.checks[v.ID] = c
+
+	return c.ready
+}
+
+func (w *router) checkGroupedExits(index map[string]domain.Resource, down map[string]bool, now time.Time) {
+	started := time.Now()
+	checked := map[string]bool{}
+
+	defer func() {
+		for id := range w.checks {
+			if !checked[id] {
+				delete(w.checks, id)
+			}
+		}
+	}()
+
+	for _, p := range index {
+		if p.Kind != domain.KindPolicy || p.Disabled || len(p.Groups) == 0 {
+			continue
+		}
+
+		check := func(x string) {
+			v := index[x]
+			if checked[x] || v.Disabled || v.Kind != domain.ExitWG && v.Kind != domain.ExitAWG {
+				return
+			}
+
+			checked[x] = true
+			if !w.exitReady(v, now.Add(time.Since(started))) {
+				down[x] = true
+			}
+		}
+
+		// Keep monitoring configured pools unless all their references
+		// are explicitly disabled. A shared active rule still needs probes.
+		inactive := map[string]bool{}
+		for _, rule := range p.Rules {
+			if _, seen := inactive[rule.Exit]; !seen || inactive[rule.Exit] {
+				inactive[rule.Exit] = p.RuleSets[rule.Destination].Disabled
+			}
+		}
+
+		for group, ids := range p.Groups {
+			if inactive[group] {
+				continue
+			}
+
+			for _, x := range ids {
+				check(x)
+			}
+
+			check(p.BalanceFallbacks[group])
+		}
+	}
+}
+
+func dnsAnswer(addrs []netip.Addr, err error, now time.Time) answer {
+	a := answer{until: now.Add(5 * time.Second)}
+	if err != nil {
+		return a
+	}
+
+	for _, ip := range addrs {
+		if domain.ValidIP(ip) && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+			a.ips = append(a.ips, ip.String())
+		}
+	}
+
+	if len(a.ips) > 0 {
+		a.until = now.Add(time.Minute)
+	}
+
+	return a
+}
+
+// Bound the whole refresh, so independent leases do not wait for a timeout
+// per name. Only the reconciliation goroutine updates the shared cache.
+func (w *router) refreshDomains(index map[string]domain.Resource, now time.Time) {
+	pending := w.pendingQueries(index)
+	w.runQueries(pending, now)
+}
+
+func (w *router) pendingQueries(index map[string]domain.Resource) map[string]*dnsQuery {
+	pending := map[string]*dnsQuery{}
+
+	for _, p := range index {
+		if p.Kind != domain.KindPolicy || p.Disabled {
+			continue
+		}
+
+		for name, ips := range p.Domains {
+			if domain.IsPattern(name) {
+				continue
+			}
+
+			key := p.DNSKey(name)
+			if _, cached := w.answers[key]; !cached && len(ips) == 0 {
+				if pending[key] == nil {
+					pending[key] = &dnsQuery{config: p.PolicyConfig, name: name}
+				}
+
+				if p.DNSHistory {
+					pending[key].policies = append(pending[key].policies, p.ID)
+				}
+			}
+		}
+	}
+
+	return pending
+}
+
+func (w *router) runQueries(pending map[string]*dnsQuery, now time.Time) {
+	if len(pending) == 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	jobs := make(chan string, len(pending))
+	for key := range pending {
+		jobs <- key
+	}
+
+	close(jobs)
+
+	var workers sync.WaitGroup
+	for range min(len(pending), 16) {
+		workers.Go(func() {
+			for key := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+
+				w.lookupDomain(ctx, pending[key], now)
+			}
+		})
+	}
+
+	workers.Wait()
+
+	for key, a := range pending {
+		if !a.until.IsZero() {
+			w.answers[key] = a.answer
+			for _, policy := range a.policies {
+				w.history = append(w.history, domain.DNSObservation{Policy: policy, Name: a.name, Resolver: a.resolver, Addresses: slices.Clone(a.ips[:min(16, len(a.ips))]), At: now.Unix()})
+				if len(w.history) > maxDNSHistory {
+					w.history = w.history[1:]
+				}
+			}
+		}
+	}
+}
+
+// Export only lookups referenced by this revision, never the entire resolver cache.
+func (w *router) routeAnswers(index map[string]domain.Resource) map[string]domain.DNSAnswer {
+	out := map[string]domain.DNSAnswer{}
+	maps.Copy(out, w.learned)
+
+	now := time.Now()
+
+	for _, p := range index {
+		if p.Kind != domain.KindPolicy || p.Disabled {
+			continue
+		}
+
+		for name, ips := range p.Domains {
+			if len(ips) != 0 {
+				continue
+			}
+
+			key := p.DNSKey(name)
+
+			a := w.answers[key]
+			if len(a.ips) > 0 && now.Before(a.until) {
+				out[key] = domain.DNSAnswer{Addresses: a.ips, Until: a.until.Unix()}
+			}
+		}
+	}
+
+	return out
+}
+
+type dnsQuery struct {
+	diagnostic bool
+	err        error
+	policies   []string
+	resolver   string
+	config     domain.PolicyConfig
+	name       string
+	answer
+}
+
+func (w *hostRuntime) lookupDomain(ctx context.Context, q *dnsQuery, now time.Time) {
+	budget := q.config.DNSTimeout
+	if budget == 0 {
+		budget = 1000
+	}
+
+	expires := time.Now().Add(time.Duration(budget) * time.Millisecond)
+
+	for i, server := range []string{q.config.DNS, q.config.DNSFallback} {
+		if i > 0 && server == "" || ctx.Err() != nil {
+			break
+		}
+
+		deadline := expires
+		if server == q.config.DNS && q.config.DNSFallback != "" {
+			deadline = deadline.Add(-time.Duration(budget) * time.Millisecond / 2)
+		}
+
+		child, stop := context.WithDeadline(ctx, deadline)
+		q.resolver = server
+
+		var (
+			addrs []netip.Addr
+			err   error
+		)
+
+		ttl := q.config.DNSLifetime()
+
+		switch {
+		case w.lookup != nil:
+			addrs, err = w.lookup(child, server, q.name)
+		case server == "" && q.diagnostic:
+			addrs, err = (&net.Resolver{PreferGo: true, StrictErrors: true}).LookupNetIP(child, "ip", q.name+".")
+		case q.config.EncryptedDNS():
+			e := endpoint(server, q.config, &net.Dialer{})
+			addrs, ttl, err = e.lookupAddresses(child, q.name, ttl, q.diagnostic)
+		default:
+			addrs, err = resolvePlain(child, net.JoinHostPort(server, "53"), q.name, q.config)
+		}
+
+		stop()
+
+		if q.diagnostic {
+			q.err = err
+			if err == nil {
+				for _, ip := range addrs {
+					if domain.ValidIP(ip) {
+						q.ips = append(q.ips, ip.String())
+					}
+				}
+			}
+		} else {
+			q.answer = dnsAnswer(addrs, err, now)
+		}
+
+		if len(q.ips) > 0 {
+			q.until = now.Add(time.Duration(ttl) * time.Second)
+			break
+		}
+	}
+}

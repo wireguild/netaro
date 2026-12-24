@@ -19,8 +19,8 @@ const names: Partial<Record<keyof Policy, string>> = {
   AutoBan: tr("Автоблокировка SSH"),
   Escalate: tr("Увеличивать срок повторных блокировок SSH"),
   Threshold: tr("Порог ошибок SSH"),
-  Window: tr("Интервал, с"),
-  Duration: tr("Срок блокировки, с"),
+  Window: tr("Интервал, s"),
+  Duration: tr("Срок блокировки, s"),
   PanelPort: tr("Внешний порт панели"),
   SSHPort: tr("Порт SSH"),
   Trusted: tr("Доверенные IP и CIDR через запятую"),
@@ -44,7 +44,9 @@ function format(p: Policy, key: keyof Policy) {
             "→",
             r.Destination || tr("Любой IP-адрес"),
             r.Until
-              ? new Date(r.Until * 1000).toLocaleString(locale)
+              ? new Date(r.Until * 1000).toLocaleString(locale, {
+                  timeZone: "UTC",
+                })
               : tr("Без срока"),
           ]
             .filter(Boolean)

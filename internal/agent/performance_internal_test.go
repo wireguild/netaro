@@ -1,0 +1,150 @@
+package agent
+
+import (
+	"fmt"
+	"net/netip"
+	"path/filepath"
+	"strconv"
+
+	"testing"
+	"time"
+
+	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
+)
+
+func BenchmarkAgentCycle(b *testing.B) {
+	for _, count := range []int{8, 512, 2048} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			dir := filepath.Join(b.TempDir(), "agent")
+			if err := nodestore.Init(dir, nodestore.RoleAgent, nodestore.Invitation{ID: "gw", Epoch: 1}); err != nil {
+				b.Fatal(err)
+			}
+			n, err := openAgent(dir)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer n.Close()
+			s := example()
+			s.Items[0].Address = "10.77.0.1/16"
+			template := s.Items[2]
+			s.Items = s.Items[:2]
+			for i := range count {
+				p := template
+				p.ID, p.Device, p.Owner = domain.NewID(), domain.NewID(), domain.NewID()
+				p.Global = 1 << 30
+				p.Address = fmt.Sprintf("10.77.%d.%d", i/250, i%250+2)
+				s.Items = append(s.Items, p)
+			}
+			env := domain.Pack(s)
+			if err := n.accept(env); err != nil {
+				b.Fatal(err)
+			}
+			b.Run("Reconcile", func(b *testing.B) {
+				host := recorded{}
+				if _, err := n.reconcile(host); err != nil {
+					b.Fatal(err)
+				}
+				for b.Loop() {
+					report, err := n.reconcile(host)
+					if err != nil || report.Applied != s.Revision || len(report.Status) != count+2 || len(host) != count+2 || host[template.Instance].Address != "10.77.0.1/16" {
+						b.Fatal("bad reconciliation", err)
+					}
+				}
+			})
+			b.Run("Target", func(b *testing.B) {
+				for b.Loop() {
+					got, _, err := n.Target()
+					if err != nil || len(got.Items) != len(s.Items) || got.Items[count+1].Owner != s.Items[count+1].Owner {
+						b.Fatal("bad target", err)
+					}
+				}
+			})
+			b.Run("Validate", func(b *testing.B) {
+				for b.Loop() {
+					if err := s.Validate(); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run("Totals", func(b *testing.B) {
+				now := time.Now().UTC()
+				initial, err := n.PendingTotals(now)
+				if err != nil || len(initial) != count {
+					b.Fatal("bad initial totals", err)
+				}
+				seq := initial[count-1].Seq
+				for b.Loop() {
+					totals, err := n.PendingTotals(now)
+					seq++
+					if err != nil || len(totals) != count || totals[count-1].Seq != seq || totals[0].Owner == "" || totals[0].Month != now.Format("2006-01") {
+						b.Fatal("bad totals", err)
+					}
+				}
+			})
+			b.Run("Acknowledge", func(b *testing.B) {
+				batch, err := n.PendingTotals(time.Now().UTC())
+				if err != nil || len(batch) != count {
+					b.Fatal("bad batch", err)
+				}
+				for b.Loop() {
+					if err := n.AcknowledgeTotals(batch); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run("Charge", func(b *testing.B) {
+				index := s.ByID()
+				samples := make(map[string]reading, count)
+				for _, p := range s.Items[2:] {
+					samples[p.ID] = reading{}
+				}
+				id := s.Items[2].ID
+				var rx int64
+				if err := n.DB.QueryRowContext(b.Context(), "SELECT coalesce(max(rx),0) FROM samples").Scan(&rx); err != nil {
+					b.Fatal(err)
+				}
+				for b.Loop() {
+					rx += 1024
+					for key := range samples {
+						samples[key] = reading{rx: rx}
+					}
+					st, err := n.charge(index, samples, time.Now())
+					if err != nil || len(st) != count || st[id].RX != uint64(rx) {
+						b.Fatal("bad charge", err)
+					}
+				}
+			})
+		})
+	}
+}
+
+func inspectionFixture() [2]map[netip.Addr]clientPolicy {
+	var sets [2]map[netip.Addr]clientPolicy
+	domains := map[string][]string{}
+	for j := range 128 {
+		domains[fmt.Sprintf("site%d.example", j)] = []string{fmt.Sprintf("192.0.2.%d", j+1)}
+	}
+	for k := range sets {
+		sets[k] = make(map[netip.Addr]clientPolicy, 2048)
+		index := inspectionDomains(domains)
+		for j := range 2048 {
+			ip := netip.AddrFrom4([4]byte{10, 77, byte(j >> 8), byte(j)})
+			sets[k][ip] = clientPolicy{id: ip.String(), policy: "shared", strict: true, domains: index}
+		}
+	}
+	return sets
+}
+
+func BenchmarkInspectionRefresh(b *testing.B) {
+	sets := inspectionFixture()
+	w := router{hostRuntime: &hostRuntime{}}
+	w.inspection.stop = func() {}
+	w.inspection.clients = sets[0]
+
+	for b.Loop() {
+		if err := w.installInspection(sets[1]); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

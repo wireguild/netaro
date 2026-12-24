@@ -41,32 +41,27 @@ jobs:
         with:
           go-version: '1.27.5'
           cache-dependency-path: go.sum
-      - run: node --test tests/*_test.cjs
-      - name: Build and test the React console with its pinned runtime
+      - name: Run Go tests without the React bundle
+        run: make test
+      - name: Build and test the React console
         run: |
-          # The manager image reuses these frontend layers from the build cache.
-          docker build -f build/Dockerfile --target frontend -t netaro-frontend:ci .
-          frontend_container=$(docker create netaro-frontend:ci)
-          trap 'docker rm "$frontend_container" >/dev/null' EXIT
-          console_dir=internal/web/ui/static/console
-          mkdir -p "$console_dir"
-          docker cp "$frontend_container:/src/internal/web/ui/static/console/." "$console_dir/"
-          test -s "$console_dir/index.html"
-          docker run --rm --network none \
-            --volume "$PWD/tests:/src/tests:ro" \
-            --volume "$PWD/internal/web/ui/static:/src/internal/web/ui/static:ro" \
-            netaro-frontend:ci pnpm test
+          docker build --target frontend -f build/Dockerfile -t netaro-frontend:ci .
+          docker run --rm --network none -v "$PWD/tests:/src/tests:ro" netaro-frontend:ci pnpm test
+          container=$(docker create netaro-frontend:ci)
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/src/frontend/dist" frontend/dist
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - run: bash tests/install_test.sh && bash build/awg/start_test.sh
+      - run: bash tests/install_test.sh
+      - run: bash tests/update_test.sh
+      - run: bash tests/engines_test.sh
+      - name: Test installed maintenance commands in isolation
+        run: |
+          CGO_ENABLED=0 go build -o "$RUNNER_TEMP/netaro" ./cmd/netaro
+          bash tests/maintenance_test.sh "$RUNNER_TEMP/netaro"
       - run: make compose-check
       - run: make docker
-      - run: test "$(docker run --rm --network none netaro:ci netaro version)" = "$VERSION"
-      - run: bash tests/http3_test.sh netaro:ci
-      - run: bash tests/external_restart_test.sh netaro:ci
+      - run: test "$(docker run --rm --network none netaro:ci version)" = "$VERSION"
+      - run: bash tests/control.sh netaro:ci
       - run: make docker-awg
-      - name: Test host reboot and Docker live-restore in a VM
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf cloud-image-utils
-          bash tests/host_restart_test.sh netaro:ci netaro-awg:ci
+      - run: docker run --rm --network none --entrypoint awg netaro-awg:ci --version

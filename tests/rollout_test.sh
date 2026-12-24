@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Run the actual systemd hooks in an isolated installation, without a daemon.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+sed -n "/<<'PROMOTE'$/,/^PROMOTE$/p" install.sh | sed '1d;$d;s/i<90/i<1/;s/sleep 1/sleep 0/' >"$work/promote"
+cd "$work"
+mkdir stage
+chmod +x promote
+cat >netaro <<'BIN'
+#!/bin/sh
+if [ "$1" = agent-schema ]; then echo 2; else echo v1.0; fi
+BIN
+chmod +x netaro
+plan=00000000-0000-7000-8000-000000000001
+prepare(){
+  sed "s/v1.0/v1.1/;s/echo 2/echo $1/" netaro > stage/pull
+  digest=$(sha256sum stage/pull)
+  echo "$plan ${digest%% *} v1.1" >stage/request
+}
+prepare 3
+./promote agent
+[[ -e stage/incompatible && $(./netaro version) == v1.0 ]]
+prepare 2
+echo changed >>stage/pull
+./promote agent
+[[ ! -e stage/trial && $(./netaro version) == v1.0 ]]
+echo old >stage/installed
+prepare 2
+./promote agent
+[[ -e stage/trial && $(./netaro version) == v1.1 ]]
+if ./promote verify; then exit 1; fi
+./promote agent
+[[ -e stage/rollback && $(./netaro version) == v1.0 && $(cat stage/installed) == old ]]
+prepare 2
+./promote agent
+mv stage/trial stage/healthy
+./promote verify
+./promote agent
+[[ $(./netaro version) == v1.1 && $(cat stage/installed) == "${digest%% *}" ]]

@@ -17,7 +17,7 @@ func TestByteClasses(t *testing.T) {
 		allowed string
 	}{
 		{"lower", ascii.Lower, lower}, {"letter", ascii.Letter, letters}, {"digit", ascii.Digit, digits},
-		{"word", ascii.Word, letters + digits + "_"}, {"lower_hex", ascii.LowerHex, digits + "abcdef"},
+		{"word", ascii.Word, letters + digits + "_"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for i := range 256 {

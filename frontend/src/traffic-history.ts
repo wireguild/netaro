@@ -3,6 +3,8 @@ export type TrafficPoint = {
   rx?: number
   tx?: number
   latency?: number
+  cpu?: number
+  memory?: number
 }
 
 export type TrafficKey = Exclude<keyof TrafficPoint, "time">
@@ -19,25 +21,11 @@ export function showsTrafficDot(
   )
 }
 
-export function historyHours(end: number) {
-  let boundary = localHour(end)
-  return Array.from({ length: 24 }, () => {
-    boundary = localHour(boundary - 1)
-    return boundary
-  })
-}
+const hour = 3_600_000
 
-function localHour(at: number) {
-  for (;;) {
-    const local = new Date(at)
-    const remainder =
-      (local.getMinutes() * 60 + local.getSeconds()) * 1000 +
-      local.getMilliseconds()
-    if (!remainder) return at
-    // A non-hour DST shift can make the nominal start disappear.
-    // Check the resulting wall-clock time again after stepping back.
-    at -= remainder
-  }
+export function historyHours(end: number) {
+  const boundary = Math.floor(end / hour) * hour
+  return Array.from({ length: 24 }, (_, i) => boundary - (i + 1) * hour)
 }
 
 export function withHistoryGaps(
@@ -57,4 +45,59 @@ export function withHistoryGaps(
     series.push(point)
   }
   return series
+}
+
+export function historyHourEnd(anchor: number, start: number) {
+  return historyHours(anchor).includes(start) ? start + hour : undefined
+}
+
+// Same minute buckets as chartWindow and SampledHostMetrics on the master.
+export const hostWindows = {
+  "15m": { minutes: 15, step: 1, divisions: 5 },
+  "1h": { minutes: 60, step: 1, divisions: 6 },
+  "6h": { minutes: 360, step: 1, divisions: 6 },
+  "24h": { minutes: 1440, step: 5, divisions: 6 },
+  "7d": { minutes: 10080, step: 30, divisions: 7 },
+  "30d": { minutes: 43200, step: 120, divisions: 6 },
+  "3mo": { minutes: 129600, step: 360, divisions: 6 },
+}
+export type HostPeriod = keyof typeof hostWindows
+export type HostReading = {
+  At: number
+  CPU: number | null
+  Used: number
+  Total: number
+  Uptime: number
+  SyncMicros: number
+}
+
+export function hostHistory(
+  data: HostReading[],
+  period: HostPeriod,
+  seen: number
+) {
+  const { minutes, step, divisions } = hostWindows[period]
+  const end = Math.max(data.at(-1)?.At ?? 0, seen) * 1000
+  const start = Math.floor(end / 60000) * 60000 - minutes * 60000
+  const ticks = Array.from(
+    { length: divisions + 1 },
+    (_, i) => start + i * (minutes / divisions) * 60000
+  )
+  const points: TrafficPoint[] = []
+  let previous: number | undefined
+  for (const sample of data) {
+    const time = sample.At * 1000
+    const bucket = Math.floor(sample.At / (60 * step))
+    if (previous !== undefined && bucket > previous + 1) {
+      points.push({ time: (previous + 1) * step * 60000 })
+    }
+    points.push({
+      time,
+      cpu: sample.CPU ?? undefined,
+      memory: sample.Total ? (100 * sample.Used) / sample.Total : undefined,
+      latency: sample.SyncMicros ? sample.SyncMicros / 1000 : undefined,
+    })
+    previous = bucket
+  }
+  return { points, ticks, domain: [start, end] as [number, number] }
 }

@@ -1,0 +1,66 @@
+import { featureError } from "./master"
+import { listError } from "./list-error"
+import { useState, useEffect } from "react"
+import { panelRequest } from "./browser-session"
+import { tr } from "./locale"
+
+const failed = () => tr("Не удалось выполнить операцию")
+
+export function useMonitor<T>(url: string, revision = 0) {
+  const [state, set] = useState<{
+    url: string
+    revision: number
+    data?: T
+    error?: string
+  }>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = controller.signal
+    let timer: number
+    async function poll() {
+      try {
+        const response = await panelRequest(url, { signal, cache: "no-store" })
+        if (!response.ok) throw Error(failed())
+        const data: T = await response.json()
+        if (!signal.aborted) set({ url, revision, data })
+      } catch {
+        if (!signal.aborted) set({ url, revision, error: failed() })
+      }
+      if (!signal.aborted) timer = window.setTimeout(poll, 10000)
+    }
+    void poll()
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [url, revision])
+  return state?.url === url && state.revision === revision
+    ? state
+    : { data: undefined, error: undefined }
+}
+export async function post(
+  path: string,
+  fields: Record<string, string>,
+  signal?: AbortSignal
+) {
+  const res = await panelRequest("/console/" + path, {
+    method: "POST",
+    body: new URLSearchParams(fields),
+    signal,
+    redirect: "error",
+  })
+  if (res.status === 409 && path === "backup" && fields.delivery)
+    throw Error(
+      tr(
+        "Нет полного комплекта копий. Проверьте ревизии и NETARO_SHARE_BACKUP на шлюзах."
+      )
+    )
+  if (
+    !res.ok &&
+    path === "lists" &&
+    ["save", "restore", "remove"].includes(fields.action)
+  )
+    throw Error(await listError(res))
+  if (!res.ok) throw Error(featureError(res) || failed())
+  return res
+}

@@ -1,3 +1,4 @@
+import { uuidV7 } from "./api"
 import { versionNumber } from "./update-version"
 import { parseBackupJSON } from "./backup-json"
 import { tr } from "./locale"
@@ -14,7 +15,6 @@ import {
 import { History } from "lucide-react"
 import {
   ApiError,
-  ApprovalCancelled,
   clusterMode,
   dateTime,
   download,
@@ -108,7 +108,7 @@ function checkBackupRequest(payload: unknown) {
   if (new Blob([JSON.stringify(payload)]).size > backupRequestLimit) {
     throw new Error(
       tr(
-        "Копия слишком большая для отправки на шлюз. Запрос должен занимать не более 64 МиБ."
+        "Копия слишком большая для отправки на шлюз. Запрос должен занимать не более 64 MiB."
       )
     )
   }
@@ -128,7 +128,7 @@ function importBackup(
           key: "file",
           label: tr("Файл резервной копии"),
           help: tr(
-            "Выберите файл Netaro .json или .enc. Для зашифрованной копии ограничение файла составляет около 48 МиБ."
+            "Выберите файл Netaro .json или .enc. Для зашифрованной копии ограничение файла составляет около 48 MiB."
           ),
           type: "file",
           required: true,
@@ -952,9 +952,8 @@ function useMaintenanceCommand(
         result = { operationId: reason.operationId, state: "running" }
       } else {
         if (
-          reason instanceof ApprovalCancelled ||
-          (reason instanceof ApiError &&
-            [400, 405, 412, 422].includes(reason.status))
+          reason instanceof ApiError &&
+          [400, 405, 412, 422].includes(reason.status)
         )
           remember()
         throw reason
@@ -1004,7 +1003,7 @@ function useMaintenanceCommand(
           throw new Error(tr("Не удалось подтвердить подключение к панели."))
         attempt = {
           scope,
-          key: crypto.randomUUID(),
+          key: uuidV7(),
           created: Date.now(),
           previousStarted,
           payloadHash,

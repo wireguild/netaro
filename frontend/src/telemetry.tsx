@@ -41,19 +41,19 @@ export function Telemetry({
       ? object(object(router.runtime).clients)
       : {}
   const metrics = [
-    { label: tr("Клиенты"), value: clients, code: "VPN", jp: "端末" },
+    { label: tr("Профили"), value: clients, code: "VPN", jp: "端末" },
     { label: tr("Выходы"), value: exits, code: "OUT", jp: "出口" },
     ...(router
       ? [
           {
             label: tr("Приём"),
-            value: bytes(rates.rxBps, tr("/с")),
+            value: bytes(rates.rxBps, tr("/s")),
             code: "RX",
             jp: "受信",
           },
           {
             label: tr("Передача"),
-            value: bytes(rates.txBps, tr("/с")),
+            value: bytes(rates.txBps, tr("/s")),
             code: "TX",
             jp: "送信",
           },

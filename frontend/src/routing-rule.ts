@@ -1,0 +1,130 @@
+import { tr } from "./locale"
+import { uuidV7, type RecordData } from "./api"
+import type { Item } from "./master"
+import { ruleSets, type List } from "./routing-default"
+export function reference({
+  ID,
+  Name,
+  Updated,
+  Count,
+  Filter,
+  Static,
+  Names,
+}: List) {
+  return { ID, Name: Name || ID, Updated, Count, Filter, Static, Names }
+}
+export function readRule(form: FormData): RecordData {
+  return {
+    ...Object.fromEntries(form),
+    members: form.getAll("members"),
+    enabled: form.has("enabled"),
+    lists: JSON.parse(String(form.get("lists"))),
+  }
+}
+
+export async function saveTargets(
+  policy: Item | undefined,
+  index: number | undefined,
+  v: RecordData,
+  signal: AbortSignal
+) {
+  if (v.refreshing) throw Error(tr("Дождитесь обновления списка."))
+  const rules = (policy?.Rules ?? []) as { Destination: string }[]
+  const previous = index === undefined ? undefined : rules[index]?.Destination
+  const sets = { ...ruleSets(policy) }
+  const old = previous ? sets[previous] : undefined
+  if (previous) delete sets[previous]
+  const domains = { ...(policy?.Domains as Record<string, string[]>) }
+  const managed = new Set(
+    Object.values(ruleSets(policy)).flatMap((s) => s.ManagedDomains ?? [])
+  )
+  // Older standalone rules have no ManagedDomains metadata. Transfer
+  // ownership on edit so removing the last reference also stops DNS lookups.
+  if (
+    previous &&
+    !old &&
+    Object.hasOwn(domains, previous) &&
+    !domains[previous]?.length
+  )
+    managed.add(previous)
+  for (const name of managed) if (!domains[name]?.length) delete domains[name]
+  function syncDomains() {
+    for (const s of Object.values(sets)) {
+      if (s.Disabled) continue
+      for (const name of s.ManagedDomains ?? []) domains[name] ??= []
+      if (previous && managed.has(previous) && s.Targets.includes(previous))
+        domains[previous] ??= []
+    }
+    for (const [i, r] of rules.entries())
+      if (i !== index && managed.has(r.Destination))
+        domains[r.Destination] ??= []
+  }
+  if (v.remove) {
+    syncDomains()
+    return { sets, domains }
+  }
+  if (v.toggle && old && previous) {
+    sets[previous] = { ...old, Disabled: !v.enabled }
+    syncDomains()
+    return { Destination: previous, sets, domains }
+  }
+  const ManagedDomains: string[] = []
+  let Manual = String(v.destination ?? "").trim()
+  if (/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(Manual)) Manual += "/32"
+  else if (/^[a-f0-9:]+$/i.test(Manual) && Manual.includes(":"))
+    Manual += "/128"
+  const Lists = v.lists as List[]
+  const Name = String(v.ruleName ?? "").trim()
+  const targets = new Set<string>()
+  if (Manual) targets.add(Manual)
+  signal.throwIfAborted()
+  if (!targets.size && !Lists.length)
+    throw Error(tr("Выберите список или укажите адрес вручную."))
+  for (const d of targets) {
+    if ((d === "0.0.0.0/0" || d === "::/0") && d !== previous)
+      throw Error(
+        tr("Для маршрута по умолчанию выберите выход в строке «По умолчанию».")
+      )
+    if (!d.includes("/") || d.startsWith("regexp:")) {
+      if (!Object.hasOwn(domains, d)) {
+        if (!policy?.DNS && !v.dns) throw Error(tr("Укажите DNS для клиентов."))
+        ManagedDomains.push(d)
+      }
+    }
+  }
+  const MonthlyBytes = Math.round(Number(v.monthly ?? 0) * 1e9),
+    Download = Math.round(Number(v.download ?? 0) * 125000),
+    Upload = Math.round(Number(v.upload ?? 0) * 125000)
+  if (
+    !old &&
+    !Name &&
+    !Lists.length &&
+    !ManagedDomains.length &&
+    !MonthlyBytes &&
+    !Download &&
+    !Upload &&
+    v.enabled
+  ) {
+    syncDomains()
+    return { Destination: Manual, sets, domains }
+  }
+  if (Manual === "0.0.0.0/0" || Manual === "::/0")
+    throw Error(
+      tr("Для маршрута по умолчанию выберите выход в строке «По умолчанию».")
+    )
+  const Destination = old && previous ? previous : "@" + uuidV7()
+  sets[Destination] = {
+    Name,
+    Manual,
+    Lists,
+    Targets: Lists.length ? [] : [...targets],
+    ManagedDomains,
+    MonthlyBytes,
+    Download,
+    Upload,
+    Block: v.quotaAction === "deny",
+    Disabled: !v.enabled,
+  }
+  syncDomains()
+  return { Destination, sets, domains }
+}

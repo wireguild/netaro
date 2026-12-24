@@ -129,7 +129,7 @@ function initialTheme() {
 function bytes(value: number) {
   const units =
     LANG === "ru"
-      ? ["Б", "КБ", "МБ", "ГБ", "ТБ"]
+      ? ["B", "KiB", "MiB", "GiB", "TiB"]
       : ["B", "KB", "MB", "GB", "TB"]
   const power = Math.min(
     units.length - 1,
@@ -368,6 +368,7 @@ function Access({ data }: { data: Profile }) {
           <dd className="font-medium">
             {limits?.expires
               ? new Date(limits.expires * 1000).toLocaleDateString(LANG, {
+                  timeZone: "UTC",
                   day: "numeric",
                   month: "long",
                   year: "numeric",

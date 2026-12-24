@@ -1,7 +1,6 @@
 package protection
 
 import (
-	"maps"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -27,11 +26,9 @@ func (p Policy) Lookback() int {
 
 // Failures derives active SSH bans from recent failed logins and manual releases.
 func Failures(log string, p Policy, now int64, cleared map[string]int64) []Ban {
-	cleared = maps.Clone(cleared)
-	if cleared == nil {
-		cleared = map[string]int64{}
-	}
+	cutoffs := map[netip.Addr]int64{}
 
+	trusted := p.trustedNetworks()
 	strikes := map[netip.Addr]int{}
 	hits := map[netip.Addr][]int64{}
 
@@ -63,7 +60,16 @@ func Failures(log string, p Policy, now int64, cleared map[string]int64) []Ban {
 		ip, err := netip.ParseAddr(match[1])
 
 		ip = ip.Unmap()
-		if err != nil || ip.IsLoopback() || ip.IsUnspecified() || p.trusted(ip) || ts <= cleared[ip.String()] {
+		if err != nil || ip.IsLoopback() || ip.IsUnspecified() || trusted.contains(ip) {
+			continue
+		}
+
+		cutoff, banned := cutoffs[ip]
+		if !banned && len(cleared) > 0 {
+			cutoff = cleared[ip.String()]
+		}
+
+		if ts <= cutoff {
 			continue
 		}
 
@@ -90,7 +96,8 @@ func Failures(log string, p Policy, now int64, cleared map[string]int64) []Ban {
 			}
 
 			list = nil
-			cleared[ip.String()] = until
+			// The cutoff is inclusive, but the ban expires at until.
+			cutoffs[ip] = until - 1
 		}
 
 		hits[ip] = list

@@ -1,0 +1,185 @@
+package agent
+
+import (
+	"encoding/json"
+	"maps"
+	"time"
+
+	"github.com/wireguild/netaro/internal/domain"
+)
+
+// Build the source list only when applying the routing configuration.
+// Polling costs one read per engine, independent of the number of policies.
+type meterSources struct {
+	generation uint32
+	timed      map[string]bool
+	index      map[string]domain.Resource
+	tunnels    map[string]string
+	proxies    map[string]map[string]string
+	last       map[string]reading
+}
+
+func newMeterSources(index map[string]domain.Resource) meterSources {
+	s := meterSources{timed: map[string]bool{}, index: index, tunnels: map[string]string{}, proxies: map[string]map[string]string{}}
+	for id, p := range index {
+		if p.Kind != domain.KindProfile {
+			continue
+		}
+
+		if p.Quota > 0 || p.Global > 0 || p.Expires > 0 {
+			s.timed[id] = true
+		}
+
+		server := index[p.Instance]
+		if !server.IsProxy() {
+			s.tunnels[id] = iface(id)
+			continue
+		}
+
+		if server.Disabled || p.Disabled {
+			continue
+		}
+
+		if s.proxies[p.Instance] == nil {
+			s.proxies[p.Instance] = map[string]string{}
+		}
+
+		s.proxies[p.Instance][id] = p.Email()
+	}
+
+	return s
+}
+
+func (w *router) readSources(s meterSources, current map[string]int64, gap bool) map[string]reading {
+	values := make(map[string]reading, len(s.tunnels))
+	for id, name := range s.tunnels {
+		rx, a := current[name+"rx"]
+		tx, b := current[name+"tx"]
+		values[id] = reading{rx: rx, tx: tx, gap: gap, missing: !a || !b || rx < 0 || tx < 0}
+	}
+
+	for instance, profiles := range s.proxies {
+		stats, err := w.readProxy(s.index[instance])
+		for id, email := range profiles {
+			r, present := stats[email]
+			r.missing = err != nil || !present
+			values[id] = r
+		}
+	}
+
+	return values
+}
+
+func (w *router) decodeCounters(raw string) (map[string]int64, bool, error) {
+	var data struct {
+		Nftables []struct {
+			Counter *struct {
+				Name  string
+				Bytes *int64
+			}
+			Chain *struct {
+				Name string
+				Hook string
+			}
+			Rule *struct{ Chain string }
+		}
+	}
+	if e := json.Unmarshal([]byte(raw), &data); e != nil {
+		return nil, false, e
+	}
+
+	current := map[string]int64{}
+
+	hasMeasure, rules := false, 0
+
+	for _, obj := range data.Nftables {
+		if obj.Chain != nil && obj.Chain.Name == "measure" && obj.Chain.Hook == "forward" {
+			hasMeasure = true
+		}
+
+		if obj.Rule != nil && obj.Rule.Chain == "measure" {
+			rules++
+		}
+
+		if c := obj.Counter; c != nil {
+			if _, duplicate := current[c.Name]; duplicate || c.Bytes == nil {
+				current[c.Name] = -1
+			} else {
+				current[c.Name] = *c.Bytes
+			}
+		}
+	}
+
+	// Compare with the last successful install, not the incoming profile set.
+	// Surviving named counters still contain billable traffic before the gap.
+	gap := w.measureRules > 0 && (!hasMeasure || rules != w.measureRules)
+	if gap {
+		w.rulesHash = ""
+	}
+
+	return current, gap, nil
+}
+
+// Poll against the same committed baseline as a full pass. Do not refresh
+// permissions or change host state here. A changed access decision, reset,
+// missing measurement or failure requires immediate enforcement by reconcile.
+func (w *router) pollUsage(now time.Time) (map[string]domain.Status, bool) {
+	s := &w.sources
+	if s.last == nil {
+		return nil, false
+	}
+
+	table := iface(w.n.Link.ID) + "acct"
+
+	current := namedCounters(table, s.generation)
+	if current == nil {
+		raw, err := w.local("", "nft", "-j", "list", "table", "inet", table)
+		if err != nil {
+			return nil, false
+		}
+
+		var gap bool
+
+		current, gap, err = w.decodeCounters(raw)
+		if err != nil || gap {
+			return nil, false
+		}
+	}
+
+	values := w.readSources(*s, current, false)
+	if maps.Equal(values, s.last) {
+		return nil, true
+	}
+
+	// Keep timed profiles in the transaction: one device can exhaust the
+	// shared allowance of an otherwise idle sibling.
+	changed := make(map[string]reading)
+
+	for id, r := range values {
+		old := s.last[id]
+		if r.missing || r.rx < old.rx || r.tx < old.tx || r.started != old.started {
+			return nil, false
+		}
+
+		if r != old || s.timed[id] {
+			changed[id] = r
+		}
+	}
+
+	usage, err := w.n.charge(s.index, changed, now)
+	if err != nil {
+		return nil, false
+	}
+
+	for id, st := range usage {
+		if st.Blocked != w.usage[id].Blocked || st.Missing {
+			return nil, false
+		}
+	}
+
+	s.last = values
+	w.accountingDigest = nil
+	maps.Copy(w.usage, usage)
+
+	return usage, true
+}

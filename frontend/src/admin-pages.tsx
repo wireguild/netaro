@@ -32,7 +32,6 @@ import {
   Tablet,
   Settings,
   Clock,
-  ExternalLink,
   Bell,
   DatabaseBackup,
   Fingerprint,
@@ -44,7 +43,6 @@ import {
   Server,
   Settings2,
   Shield,
-  Users,
 } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -86,10 +84,8 @@ import {
   request,
   rows,
   segment,
-  nodeBasePath,
   sessionBase,
   str,
-  translate,
   type RecordData,
 } from "./api"
 import {
@@ -134,7 +130,6 @@ import {
   routingListSchedule,
 } from "./routing-tools"
 import {
-  clientProfile,
   configureExit,
   outboundLabel,
   RouteTrace,
@@ -157,7 +152,7 @@ import {
   type FormField,
 } from "./ui"
 
-function SectionCard({
+export function SectionCard({
   stickyActions,
   icon: Icon,
   title,
@@ -202,7 +197,7 @@ function SectionCard({
   )
 }
 
-function Preferences() {
+export function Preferences() {
   const { theme, setTheme } = useTheme()
   return (
     <SectionCard
@@ -232,10 +227,7 @@ function Preferences() {
           </Picker>
         </SettingRow>
         <ItemSeparator />
-        <SettingRow
-          title={tr("Формат времени")}
-          description={Intl.DateTimeFormat().resolvedOptions().timeZone}
-        >
+        <SettingRow title={tr("Формат времени")} description="UTC">
           <Picker
             aria-label={tr("Формат времени")}
             value={hourCycle ?? "auto"}
@@ -261,7 +253,7 @@ function Preferences() {
   )
 }
 
-function SettingRow({
+export function SettingRow({
   title,
   description,
   children,
@@ -569,7 +561,7 @@ export function RoutingPage(tools: PageTools) {
                                   optional: true,
                                   type: "text",
                                   help: tr(
-                                    "Проверка использует общую политику шлюза. Домен проверяется без DNS."
+                                    "Проверка использует правила шлюза. Домен проверяется без DNS."
                                   ),
                                 },
                               ],
@@ -701,7 +693,7 @@ export function RoutingPage(tools: PageTools) {
                     emptyHint={
                       search
                         ? tr("Измените запрос или очистите поиск.")
-                        : tr("Добавьте устройство в разделе «Клиенты».")
+                        : tr("Выдайте профиль в разделе «Профили».")
                     }
                     columns={[
                       {
@@ -1050,7 +1042,7 @@ export function RoutingPage(tools: PageTools) {
                 <>
                   <SectionCard
                     icon={Network}
-                    title={tr("Политика шлюза")}
+                    title={tr("Правила шлюза")}
                     description={tr("Правила проверяются сверху вниз.")}
                   >
                     <div className="grid gap-4 sm:grid-cols-2">
@@ -1433,11 +1425,11 @@ export function RoutingPage(tools: PageTools) {
   )
 }
 
-function RoutingSections({
+export function RoutingSections({
   tools,
   children: renderSection,
 }: {
-  tools: PageTools
+  tools: Pick<PageTools, "id" | "go">
   children: (tab: string) => React.ReactNode
 }) {
   const listTabs = routingSections.filter(([id]) =>
@@ -1610,14 +1602,17 @@ function serverEditor(
         },
         { key: "public_host", label: tr("Публичный хост") },
         { key: "client_host", label: tr("Адрес для клиентских профилей") },
-        { key: "client_keepalive", label: tr("Интервал keepalive, с") },
+        { key: "client_keepalive", label: tr("Интервал keepalive, s") },
         {
           key: "allow_docker_clients",
-          label: tr("Разрешить доступ к контейнерам"),
+          label: tr("Разрешить прямой доступ к контейнерам Docker"),
+          help: tr(
+            "Если выключено, через прямой маршрут доступны только опубликованные порты, разрешённые файрволом. Если включено, доступ к внутренним адресам контейнеров также зависит от сетевой политики Docker."
+          ),
           type: "switch",
         },
-        { key: "link_rx_mbps", label: tr("Канал приёма, Мбит/с") },
-        { key: "link_tx_mbps", label: tr("Канал передачи, Мбит/с") },
+        { key: "link_rx_mbps", label: tr("Канал приёма, Mbps") },
+        { key: "link_tx_mbps", label: tr("Канал передачи, Mbps") },
         {
           key: "client_mtu",
           label: tr("MTU клиента"),
@@ -1921,6 +1916,7 @@ const dnsMilliseconds = new Intl.NumberFormat(locale, {
   maximumFractionDigits: 2,
 })
 const dnsTime = new Intl.DateTimeFormat(locale, {
+  timeZone: "UTC",
   day: "numeric",
   month: "short",
   hourCycle,
@@ -1932,7 +1928,7 @@ const dnsTime = new Intl.DateTimeFormat(locale, {
 function dnsDuration(value: unknown) {
   const ms = (num(value) ?? 0) / 1000
   return tr(
-    "{0} мс",
+    "{0} ms",
     ms > 0 && ms < 0.01 ? "<0.01" : dnsMilliseconds.format(ms)
   )
 }
@@ -2232,7 +2228,7 @@ function ExitHealthSettings({
   const defaultInterval = num(defaults.exit_check_interval) || 60
   const defaultThreshold = num(defaults.exit_failure_threshold)
   const title = tr("Проверка доступности выходов")
-  const intervalLabel = tr("Интервал проверок, с")
+  const intervalLabel = tr("Интервал проверок, s")
   const thresholdLabel = tr("Ошибок подряд до переключения")
   const thresholdFallback = defaultThreshold
     ? String(defaultThreshold)
@@ -2428,7 +2424,7 @@ function ServerInterface({
                     /^(off|0)$/i.test(keepalive)
                       ? tr("Выключено")
                       : keepalive
-                        ? tr("{0} с", keepalive)
+                        ? tr("{0} s", keepalive)
                         : "—",
                   ],
                 ]}
@@ -2663,10 +2659,10 @@ export function ServerPage(tools: PageTools) {
                             [
                               {
                                 key: "up",
-                                label: tr("Передача, Мбит/с"),
+                                label: tr("Передача, Mbps"),
                                 help: tr("Пустое поле снимает ограничение."),
                               },
-                              { key: "down", label: tr("Приём, Мбит/с") },
+                              { key: "down", label: tr("Приём, Mbps") },
                             ],
                             shaping,
                             undefined,
@@ -2692,13 +2688,13 @@ export function ServerPage(tools: PageTools) {
                           [
                             tr("Ограничение приёма"),
                             num(shaping.down)
-                              ? tr("{0} Мбит/с", shaping.down)
+                              ? tr("{0} Mbps", shaping.down)
                               : tr("Без ограничения"),
                           ],
                           [
                             tr("Ограничение передачи"),
                             num(shaping.up)
-                              ? tr("{0} Мбит/с", shaping.up)
+                              ? tr("{0} Mbps", shaping.up)
                               : tr("Без ограничения"),
                           ],
                         ]}
@@ -2715,705 +2711,6 @@ export function ServerPage(tools: PageTools) {
       }}
     </Resource>
   )
-}
-
-function profileState(profile: RecordData) {
-  if (profile.status === "revoked") return tr("Шлюз подтвердил отзыв")
-  if (profile.status === "revocation_failed") return tr("Отзыв не подтверждён")
-  if (profile.status === "replacing") return tr("Ожидает перевыпуска")
-  if (profile.revoked === true) return tr("Отзыв запрошен")
-  if (profile.status === "failed") return tr("Не удалось выпустить")
-  if (profile.ready === false) return tr("Создаётся")
-  return ""
-}
-
-function DeviceProfileStatus({
-  tools,
-  profile,
-  prefix,
-  device,
-}: {
-  tools: PageTools
-  profile: RecordData
-  prefix: string
-  device: RecordData
-}) {
-  const id = str(profile.clientId)
-  const replaceClientId = id || str(profile.replaceClientId)
-  const base = nodeBasePath(profile.node)
-  const name = str(profile.name ?? profile.node)
-  const client = useResource(
-    id ? "clients/" + segment(id) : null,
-    base,
-    tools.revision,
-    8_000
-  )
-  const label = profileState(profile) || tr("Готов")
-  return (
-    <div className="space-y-2 border-b pb-3 last:border-0">
-      <Details
-        entries={[
-          [tr("Шлюз"), name],
-          [tr("Состояние"), label],
-          ...(id
-            ? [
-                [
-                  tr("Последнее рукопожатие"),
-                  dateTime(object(client.data?.live).handshake),
-                ] as [string, string],
-              ]
-            : []),
-          ...(num(client.data?.observedAt) &&
-          client.data?.nodeStale !== true &&
-          !client.error
-            ? [
-                [tr("Снимок шлюза"), dateTime(client.data?.observedAt)] as [
-                  string,
-                  string,
-                ],
-              ]
-            : []),
-          ...(client.data?.nodeStale === true || client.error
-            ? [
-                [tr("Данные шлюза"), tr("Живые данные недоступны")] as [
-                  string,
-                  string,
-                ],
-              ]
-            : []),
-        ]}
-      />
-      {replaceClientId && (
-        <div className="flex flex-wrap gap-2">
-          {id && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={clientProfile(
-                { ...tools, base, gatewayName: name },
-                { id, name: device.name }
-              )}
-            >
-              {tr("Конфигурация и QR")}
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              tools.show({
-                title: tr("Перевыпустить VPN-профиль?"),
-                description: tr(
-                  "Шлюз сначала отзовёт прежний ключ, затем выдаст новый профиль."
-                ),
-                action: tr("Перевыпустить"),
-                danger: true,
-                submit: async () => {
-                  await write(
-                    tools,
-                    prefix + "/profile-grants",
-                    "POST",
-                    {
-                      device: device.id,
-                      node: profile.node,
-                      replaceClientId,
-                    },
-                    undefined,
-                    tr("Перевыпуск запрошен")
-                  )
-                },
-              })
-            }
-          >
-            {tr("Перевыпустить")}
-          </Button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function DeviceProfiles({
-  tools,
-  prefix,
-  device,
-}: {
-  tools: PageTools
-  prefix: string
-  device: RecordData
-}) {
-  const resource = useResource(prefix, tools.base, tools.revision, 3000)
-  const current = rows(resource.data?.devices).find(
-    (row) => row.id === device.id
-  )
-  const profiles = rows((current ?? device).profiles)
-  return (
-    <>
-      {resource.error && <Notice error={resource.error} />}
-      {profiles.length ? (
-        <div className="space-y-3">
-          {profiles.map((profile) => (
-            <DeviceProfileStatus
-              key={str(profile.node)}
-              tools={tools}
-              profile={profile}
-              prefix={prefix}
-              device={current ?? device}
-            />
-          ))}
-        </div>
-      ) : (
-        <p>{tr("У этого устройства пока нет VPN-профилей.")}</p>
-      )}
-    </>
-  )
-}
-
-function shareDeviceProfiles(
-  tools: PageTools,
-  path: string,
-  device: RecordData
-) {
-  return () =>
-    tools.show({
-      title: tr("Выпустить ссылку на профили?"),
-      description: tr("Устройство: {0}", str(device.name)),
-      content: (
-        <div className="flex flex-col gap-3 text-sm">
-          <p>
-            {tr(
-              "Ссылка откроет страницу с готовыми VPN-профилями этого устройства по шлюзам."
-            )}
-          </p>
-          <p className="text-muted-foreground">
-            {tr(
-              "В течение 24 часов любой, у кого есть ссылка, сможет скачать файлы без входа. Истечение срока ссылки не отзывает скачанные профили."
-            )}
-          </p>
-        </div>
-      ),
-      action: tr("Выпустить ссылку"),
-      submit: async () => {
-        const result = await write(
-          tools,
-          path + "/profile-links",
-          "POST",
-          { device: device.id },
-          undefined,
-          tr("Ссылка выпущена")
-        )
-        const url = str(result.url)
-        tools.show({
-          title: tr("Ссылка на профили"),
-          description: tr("Устройство: {0}", str(device.name)),
-          content: (
-            <div className="flex min-w-0 flex-col gap-3 text-sm">
-              <div className="flex items-center gap-2">
-                <Clock
-                  className="size-4 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                {tr("Действует до")}{" "}
-                <time
-                  className="font-medium tabular-nums"
-                  dateTime={str(result.expiresAt)}
-                >
-                  {dateTime(result.expiresAt)}
-                </time>
-              </div>
-              <Input
-                readOnly
-                value={url}
-                aria-label={tr("Ссылка на профили")}
-                className="font-mono text-xs md:text-xs"
-                onFocus={(event) => event.currentTarget.select()}
-              />
-              <p className="text-muted-foreground">
-                {tr(
-                  "Любой, у кого есть ссылка, может скачать профили без входа. Отправьте её только владельцу устройства."
-                )}
-              </p>
-            </div>
-          ),
-          footerActions: (
-            <>
-              <Button asChild variant="outline">
-                <a href={url} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink data-icon="inline-start" />
-                  {tr("Открыть")}
-                </a>
-              </Button>
-              <CopyButton primary value={url} label={tr("Копировать ссылку")} />
-            </>
-          ),
-        })
-      },
-    })
-}
-
-function ProfileGrantResult({
-  base,
-  operation,
-  share,
-  retry,
-}: {
-  base: string
-  operation: string
-  share: () => void
-  retry: () => void
-}) {
-  const result = useResource("operations/" + segment(operation), base, 0, 2_000)
-  return (
-    <Resource source={result}>
-      {(data) => (
-        <>
-          <Details
-            entries={[
-              [tr("Состояние"), <Status operation value={data.state} />],
-            ]}
-          />
-          {data.state === "succeeded" ? (
-            <Button className="self-start" onClick={share}>
-              {tr("Выпустить ссылку")}
-            </Button>
-          ) : data.state === "failed" || data.state === "unknown" ? (
-            <>
-              <Notice
-                error={
-                  data.code
-                    ? translate(str(data.code), object(data.params))
-                    : tr("Выпуск профиля не подтверждён.")
-                }
-              />
-              <Button className="self-start" variant="outline" onClick={retry}>
-                {tr("Повторить выпуск")}
-              </Button>
-            </>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {tr(
-                "Шлюз готовит профиль. Ссылка станет доступна после выпуска."
-              )}
-            </p>
-          )}
-        </>
-      )}
-    </Resource>
-  )
-}
-
-function grantDeviceProfile(
-  tools: PageTools,
-  path: string,
-  device: RecordData,
-  selected?: string
-) {
-  return () => {
-    const gateways = tools.routers.map((node) => ({
-      value: str(node.id),
-      label: str(node.name, str(node.id)),
-    }))
-    tools.show({
-      title: tr("Выдать VPN-профиль"),
-      description: str(device.name),
-      values: {
-        node: selected ?? (gateways.length === 1 ? gateways[0].value : ""),
-      },
-      fields: [
-        {
-          key: "node",
-          label: tr("Шлюз"),
-          required: true,
-          type: "select",
-          options: [{ value: "", label: tr("Выберите шлюз") }, ...gateways],
-        },
-      ],
-      submit: async (values) => {
-        const result = await write(
-          tools,
-          path + "/profile-grants",
-          "POST",
-          { ...values, device: device.id },
-          undefined,
-          tr("Выпуск профиля запрошен")
-        )
-        const operation = str(result.operationId)
-        const node = str(values.node)
-        if (operation) {
-          tools.show({
-            title: tr("Выпуск VPN-профиля"),
-            description: [
-              str(device.name),
-              gateways.find((item) => item.value === node)?.label,
-            ]
-              .filter(Boolean)
-              .join(" · "),
-            content: (
-              <ProfileGrantResult
-                base={nodeBasePath(node)}
-                operation={operation}
-                share={shareDeviceProfiles(tools, path, device)}
-                retry={grantDeviceProfile(tools, path, device, node)}
-              />
-            ),
-          })
-        }
-      },
-    })
-  }
-}
-
-function userProfileCount(row: RecordData) {
-  return (
-    num(row.profileCount) ??
-    rows(row.devices).reduce(
-      (count, device) =>
-        count +
-        rows(device.profiles).filter((profile) => profile.revoked !== true)
-          .length,
-      0
-    )
-  )
-}
-
-export function UsersPage(tools: PageTools) {
-  const [query, setQuery] = useState("")
-  const root = { ...tools, base: sessionBase }
-  const users = useResource(
-    "cluster/users" + (tools.id ? "/" + segment(tools.id) : ""),
-    sessionBase,
-    tools.revision,
-    tools.id ? 8_000 : 0
-  )
-  return (
-    <Resource source={users} retry={tools.refresh}>
-      {(data) => {
-        if (!tools.id)
-          return (
-            <DataTable
-              results={{
-                total: rows(data.items).length,
-                filtered: !!query.trim(),
-              }}
-              entries={rows(data.items).filter((row) =>
-                str(row.name).toLowerCase().includes(query.trim().toLowerCase())
-              )}
-              pageKey={query}
-              toolbar={
-                <SearchBox
-                  value={query}
-                  onChange={setQuery}
-                  placeholder={tr("Поиск пользователя")}
-                />
-              }
-              emptyHint={
-                query.trim()
-                  ? tr("Измените запрос или очистите поиск.")
-                  : tr(
-                      "Добавьте пользователя, затем укажите его устройства и выдайте им VPN-профили."
-                    )
-              }
-              empty={
-                query.trim()
-                  ? tr("Пользователи не найдены")
-                  : tr("Пользователи ещё не добавлены")
-              }
-              columns={[
-                {
-                  label: tr("Пользователь"),
-                  render: (row) => (
-                    <Button
-                      data-row-primary=""
-                      variant="ghost"
-                      size="sm"
-                      className="h-auto justify-start px-0 text-start whitespace-normal"
-                      onClick={() => tools.go("users", str(row.id))}
-                    >
-                      <span className="flex min-w-0 flex-col gap-0.5">
-                        <TableText value={str(row.name)} />
-                        <span className="text-xs text-muted-foreground sm:hidden">
-                          {tr("Устройств:")}{" "}
-                          {num(row.deviceCount) ?? rows(row.devices).length}{" "}
-                          {tr("· профилей:")} {userProfileCount(row)}
-                        </span>
-                      </span>
-                    </Button>
-                  ),
-                },
-                {
-                  label: tr("Устройства"),
-                  className: "hidden sm:table-cell",
-                  render: (row) =>
-                    num(row.deviceCount) ?? rows(row.devices).length,
-                },
-                {
-                  label: tr("VPN-профили"),
-                  className: "hidden sm:table-cell",
-                  render: userProfileCount,
-                },
-              ]}
-            />
-          )
-        const prefix = "cluster/users/" + segment(tools.id)
-        return (
-          <>
-            <Button
-              className="self-start"
-              variant="ghost"
-              onClick={() => tools.go("users")}
-            >
-              {tr("← Все пользователи")}
-            </Button>
-            <SectionCard
-              icon={Users}
-              title={str(data.name)}
-              description={tr(
-                "Устройств: {0} · VPN-профилей: {1}",
-                rows(data.devices).length,
-                userProfileCount(data)
-              )}
-              action={
-                <Button
-                  onClick={() =>
-                    tools.show({
-                      title: tr("Добавить устройство"),
-                      description: tr("Владелец: {0}", str(data.name)),
-                      fields: [
-                        { ...nameField, label: tr("Название устройства") },
-                      ],
-                      action: tr("Добавить устройство"),
-                      submit: async (values) => {
-                        const created = await write(
-                          root,
-                          prefix + "/devices",
-                          "POST",
-                          values,
-                          undefined,
-                          tr("Устройство добавлено")
-                        )
-                        if (created.id && tools.routers.length) {
-                          grantDeviceProfile(root, prefix, {
-                            id: created.id,
-                            name: values.name,
-                          })()
-                        }
-                      },
-                    })
-                  }
-                >
-                  <Plus data-icon="inline-start" /> {tr("Добавить устройство")}
-                </Button>
-              }
-            />
-            {!tools.routers.length && tools.ready && (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm text-muted-foreground">
-                  {tr("Для выдачи профиля подключите шлюз.")}
-                </span>
-                <Button variant="outline" onClick={() => tools.go("nodes")}>
-                  {tr("Открыть шлюзы")}
-                </Button>
-              </div>
-            )}
-            <DataTable
-              entries={rows(data.devices)}
-              empty={tr("Нет зарегистрированных устройств")}
-              emptyHint={tr(
-                "Добавьте устройство, чтобы назначить ему профиль шлюза."
-              )}
-              columns={[
-                {
-                  label: tr("Устройство"),
-                  render: (device) => (
-                    <div className="flex min-w-0 flex-col items-start gap-1">
-                      <Button
-                        type="button"
-                        variant="link"
-                        data-row-primary=""
-                        className="h-auto p-0 text-start whitespace-normal"
-                        onClick={() =>
-                          tools.show({
-                            title: str(device.name),
-                            description: tr("VPN-профили"),
-                            content: (
-                              <DeviceProfiles
-                                tools={root}
-                                prefix={prefix}
-                                device={device}
-                              />
-                            ),
-                          })
-                        }
-                      >
-                        <TableText value={str(device.name)} />
-                      </Button>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={!tools.routers.length}
-                          onClick={grantDeviceProfile(root, prefix, device)}
-                        >
-                          {tr("Выдать профиль")}
-                        </Button>
-                        {rows(device.profiles).some(
-                          (profile) => profile.revoked !== true
-                        ) && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={shareDeviceProfiles(root, prefix, device)}
-                          >
-                            {tr("Выпустить ссылку")}
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  ),
-                },
-                {
-                  label: tr("VPN-профили"),
-                  render: (row) => (
-                    <div className="flex flex-wrap gap-1">
-                      {rows(row.profiles).length
-                        ? rows(row.profiles).map((profile) => (
-                            <Badge
-                              key={str(profile.node)}
-                              variant="outline"
-                              className="h-auto min-w-0 wrap-anywhere whitespace-normal"
-                            >
-                              {str(profile.name ?? profile.node)}
-                              {profileState(profile) &&
-                                " · " + profileState(profile)}
-                            </Badge>
-                          ))
-                        : "—"}
-                    </div>
-                  ),
-                },
-              ]}
-              actions={(device) => [
-                ...rows(device.profiles)
-                  .filter(
-                    (profile) =>
-                      profile.revoked !== true ||
-                      profile.status === "revocation_failed"
-                  )
-                  .map((profile) => ({
-                    label:
-                      tr("Отозвать · ") + str(profile.name ?? profile.node),
-                    danger: true,
-                    act: () =>
-                      tools.show({
-                        title: tr("Отозвать VPN-профиль?"),
-                        description: tr(
-                          "Устройство «{0}» · шлюз «{1}».",
-                          str(device.name),
-                          str(profile.name ?? profile.node)
-                        ),
-                        danger: true,
-                        action: tr("Отозвать"),
-                        submit: async () => {
-                          await write(
-                            root,
-                            prefix + "/profile-revocations",
-                            "POST",
-                            { device: device.id, node: profile.node },
-                            undefined,
-                            tr("Отзыв профиля запрошен")
-                          )
-                        },
-                      }),
-                  })),
-              ]}
-            />
-            {rows(data.devices).some((device) =>
-              rows(device.profiles).some((profile) => profile.revoked !== true)
-            ) && (
-              <Button
-                variant="destructive"
-                className="self-start"
-                onClick={() =>
-                  tools.show({
-                    title: tr("Отозвать все VPN-профили пользователя?"),
-                    description: tr(
-                      "Пользователь «{0}» потеряет доступ со всех устройств.",
-                      str(data.name)
-                    ),
-                    danger: true,
-                    action: tr("Отозвать"),
-                    submit: async () => {
-                      await write(
-                        root,
-                        prefix + "/profile-revocations",
-                        "POST",
-                        {},
-                        undefined,
-                        tr("Отзыв профилей запрошен")
-                      )
-                    },
-                  })
-                }
-              >
-                {tr("Отозвать все профили")}
-              </Button>
-            )}
-            <Button
-              className="self-start"
-              variant="destructive"
-              onClick={() =>
-                tools.show({
-                  title: tr("Удалить пользователя?"),
-                  description: tr(
-                    "Пользователь «{0}» исчезнет из панели. Ссылки на устройства перестанут работать сразу. Шлюзы отзовут VPN-профили при следующей синхронизации. Данные и история трафика сохранятся.",
-                    str(data.name)
-                  ),
-                  danger: true,
-                  action: tr("Удалить"),
-                  submit: async () => {
-                    await write(
-                      root,
-                      prefix,
-                      "DELETE",
-                      undefined,
-                      undefined,
-                      tr("Пользователь удалён. Отзыв доступа запрошен.")
-                    )
-                    tools.go("users")
-                  },
-                })
-              }
-            >
-              {tr("Удалить пользователя")}
-            </Button>
-          </>
-        )
-      }}
-    </Resource>
-  )
-}
-
-export function createUser(tools: PageTools) {
-  return () =>
-    tools.show({
-      title: tr("Добавить пользователя"),
-      description: tr(
-        "После создания пользователя можно добавить его устройства и выдать им VPN-профили."
-      ),
-      fields: [{ ...nameField, label: tr("Имя") }],
-      action: tr("Добавить"),
-      submit: async (values) => {
-        const result = await write(
-          { ...tools, base: sessionBase },
-          "cluster/users",
-          "POST",
-          values,
-          undefined,
-          tr("Пользователь добавлен")
-        )
-        tools.go("users", str(result.id))
-      },
-    })
 }
 
 function MonitoringTokens({ tools }: { tools: PageTools }) {
@@ -3579,13 +2876,6 @@ export function UserSettingsPage(tools: PageTools) {
         nameField,
         ...(passkeys.data?.mode === "off"
           ? [
-              {
-                key: "password",
-                label: tr("Текущий пароль"),
-                autoComplete: "current-password" as const,
-                type: "password" as const,
-                required: true,
-              },
               ...(security.data?.totp === true
                 ? [{ key: "code", label: tr("Код TOTP"), required: true }]
                 : []),
@@ -3689,109 +2979,43 @@ export function UserSettingsPage(tools: PageTools) {
           >
             <Resource source={sessions} retry={tools.refresh}>
               {(data) => (
-                <ItemGroup>
-                  {!rows(data.items).length && (
-                    <Blank title={tr("Нет активных сессий")} />
+                <SessionRows
+                  items={rows(data.items)}
+                  action={(row) => (
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        tools.show({
+                          title: row.current
+                            ? tr("Выйти из панели в этом браузере?")
+                            : tr("Завершить сессию?"),
+                          description: tr(
+                            "{0} · вход {1}",
+                            str(row.ip) || tr("Браузер"),
+                            dateTime(row.issuedAt ?? row.createdAt)
+                          ),
+                          danger: true,
+                          action: tr("Завершить"),
+                          submit: async () => {
+                            await write(
+                              root,
+                              row.current
+                                ? "session"
+                                : "sessions/" + segment(row.id),
+                              "DELETE",
+                              undefined,
+                              undefined,
+                              tr("Сессия завершена")
+                            )
+                            if (row.current) window.location.reload()
+                          },
+                        })
+                      }
+                    >
+                      {row.current ? tr("Выйти") : tr("Завершить сессию")}
+                    </Button>
                   )}
-                  {rows(data.items).map((row) => {
-                    const agent = str(row.userAgent)
-                    const { browser, os, kind } = sessionDevice(agent)
-                    const Icon =
-                      kind === "phone"
-                        ? Smartphone
-                        : kind === "tablet"
-                          ? Tablet
-                          : kind === "desktop"
-                            ? Monitor
-                            : Globe2
-                    const device =
-                      kind === "phone"
-                        ? tr("Телефон")
-                        : kind === "tablet"
-                          ? tr("Планшет")
-                          : kind === "desktop"
-                            ? tr("Компьютер")
-                            : ""
-                    return (
-                      <Item key={str(row.id)} role="listitem" variant="outline">
-                        <ItemMedia variant="icon">
-                          <Icon />
-                        </ItemMedia>
-                        <ItemContent className="min-w-0 basis-48">
-                          <ItemTitle className="flex-wrap text-sm">
-                            {[browser || tr("Браузер неизвестен"), os]
-                              .filter(Boolean)
-                              .join(" · ")}
-                            {row.current === true && (
-                              <StatusBadge tone="good">
-                                {tr("Текущая")}
-                              </StatusBadge>
-                            )}
-                          </ItemTitle>
-                          {device && (
-                            <ItemDescription>{device}</ItemDescription>
-                          )}
-                        </ItemContent>
-                        <div className="min-w-0 flex-auto basis-80">
-                          <FactGrid
-                            entries={[
-                              [
-                                tr("IP-адрес"),
-                                <code>{str(row.ip) || "—"}</code>,
-                              ],
-                              [
-                                tr("Вход"),
-                                dateTime(row.issuedAt ?? row.createdAt),
-                              ],
-                              [tr("Истекает"), dateTime(row.expiresAt)],
-                            ]}
-                          />
-                        </div>
-                        <ItemActions>
-                          <Button
-                            variant="outline"
-                            onClick={() =>
-                              tools.show({
-                                title: row.current
-                                  ? tr("Выйти из панели в этом браузере?")
-                                  : tr("Завершить сессию?"),
-                                description: tr(
-                                  "{0} · вход {1}",
-                                  str(row.ip) || tr("Браузер"),
-                                  dateTime(row.issuedAt ?? row.createdAt)
-                                ),
-                                danger: true,
-                                action: tr("Завершить"),
-                                submit: async () => {
-                                  await write(
-                                    root,
-                                    row.current
-                                      ? "session"
-                                      : "sessions/" + segment(row.id),
-                                    "DELETE",
-                                    undefined,
-                                    undefined,
-                                    tr("Сессия завершена")
-                                  )
-                                  if (row.current) window.location.reload()
-                                },
-                              })
-                            }
-                          >
-                            {row.current ? tr("Выйти") : tr("Завершить сессию")}
-                          </Button>
-                        </ItemActions>
-                        {agent && (
-                          <div className="w-full min-w-0">
-                            <Disclosure label={tr("Данные браузера")}>
-                              <TechnicalOutput>{agent}</TechnicalOutput>
-                            </Disclosure>
-                          </div>
-                        )}
-                      </Item>
-                    )
-                  })}
-                </ItemGroup>
+                />
               )}
             </Resource>
           </SectionCard>
@@ -3881,6 +3105,13 @@ export function UserSettingsPage(tools: PageTools) {
                                 label: tr("Код из приложения"),
                                 required: true,
                               },
+                              {
+                                key: "password",
+                                label: tr("Текущий пароль"),
+                                autoComplete: "current-password",
+                                type: "password",
+                                required: true,
+                              },
                             ]
                           )}
                         >
@@ -3913,13 +3144,6 @@ export function UserSettingsPage(tools: PageTools) {
                                 {
                                   key: "code",
                                   label: tr("Код из приложения"),
-                                  required: true,
-                                },
-                                {
-                                  key: "password",
-                                  label: tr("Текущий пароль"),
-                                  autoComplete: "current-password",
-                                  type: "password",
                                   required: true,
                                 },
                               ],
@@ -4166,17 +3390,21 @@ function CertificateSettings({
   )
 }
 
-function PanelSecurity({ tools }: { tools: PageTools }) {
+export function PanelSecurity({
+  tools,
+}: {
+  tools: Pick<PageTools, "show" | "refresh">
+}) {
   return (
     <SectionCard
       icon={Shield}
       title={tr("Правила входа в панель и API")}
       description={tr(
-        "Считаются ошибки пароля и кода при входе и подтверждении действий в панели. IP-адрес или подсеть временно блокируется при достижении лимита ошибок."
+        "Учитываются ошибки входа и проверки учётных данных в панели. IP-адрес или подсеть временно блокируется при достижении лимита ошибок."
       )}
     >
       <h3 className="font-medium">{tr("Вход в панель")}</h3>
-      <AccessPanel revision={tools.revision} />
+      <AccessPanel show={tools.show} refresh={tools.refresh} />
     </SectionCard>
   )
 }
@@ -4482,7 +3710,7 @@ export function SettingsPage(tools: PageTools) {
                                 )) +
                             " · " +
                             tr(
-                              "Проверка каждые {0} ч",
+                              "Проверка каждые {0} h",
                               String(version.interval_hours ?? 24)
                             )
                           }
@@ -4522,7 +3750,7 @@ export function SettingsPage(tools: PageTools) {
                                   type: "number",
                                   min: 24,
                                   max: 2562047,
-                                  label: tr("Интервал автопроверки, ч"),
+                                  label: tr("Интервал автопроверки, h"),
                                   help: tr(
                                     "Минимум 24 часа. Ручная проверка — раз в минуту на шлюз."
                                   ),
@@ -4600,7 +3828,7 @@ export function SettingsPage(tools: PageTools) {
                           },
                           {
                             key: "exit_history_raw_hours",
-                            label: tr("Хранение подробной истории, ч"),
+                            label: tr("Хранение подробной истории, h"),
                             type: "number",
                             min: 1,
                             max: 720,
@@ -4632,7 +3860,7 @@ export function SettingsPage(tools: PageTools) {
                         preferences.exit_history_enabled === false
                           ? tr("Не собирается")
                           : num(preferences.exit_history_raw_hours)
-                            ? tr("{0} ч", preferences.exit_history_raw_hours)
+                            ? tr("{0} h", preferences.exit_history_raw_hours)
                             : "—",
                       ],
                       [
@@ -4684,5 +3912,74 @@ export function NoGateway({ go }: { go: () => void }) {
         </Button>
       </CardContent>
     </Card>
+  )
+}
+
+export function SessionRows({
+  items,
+  action,
+}: {
+  items: RecordData[]
+  action: (row: RecordData) => ReactNode
+}) {
+  return (
+    <ItemGroup>
+      {!items.length && <Blank title={tr("Нет активных сессий")} />}
+      {items.map((row) => {
+        const agent = str(row.userAgent)
+        const { browser, os, kind } = sessionDevice(agent)
+        const Icon =
+          kind === "phone"
+            ? Smartphone
+            : kind === "tablet"
+              ? Tablet
+              : kind === "desktop"
+                ? Monitor
+                : Globe2
+        const device =
+          kind === "phone"
+            ? tr("Телефон")
+            : kind === "tablet"
+              ? tr("Планшет")
+              : kind === "desktop"
+                ? tr("Компьютер")
+                : ""
+        return (
+          <Item key={str(row.id)} role="listitem" variant="outline">
+            <ItemMedia variant="icon">
+              <Icon />
+            </ItemMedia>
+            <ItemContent className="min-w-0 basis-48">
+              <ItemTitle className="flex-wrap text-sm">
+                {[browser || tr("Браузер неизвестен"), os]
+                  .filter(Boolean)
+                  .join(" · ")}
+                {row.current === true && (
+                  <StatusBadge tone="good">{tr("Текущая")}</StatusBadge>
+                )}
+              </ItemTitle>
+              {device && <ItemDescription>{device}</ItemDescription>}
+            </ItemContent>
+            <div className="min-w-0 flex-auto basis-80">
+              <FactGrid
+                entries={[
+                  [tr("IP-адрес"), <code>{str(row.ip) || "—"}</code>],
+                  [tr("Вход"), dateTime(row.issuedAt ?? row.createdAt)],
+                  [tr("Истекает"), dateTime(row.expiresAt)],
+                ]}
+              />
+            </div>
+            <ItemActions>{action(row)}</ItemActions>
+            {agent && (
+              <div className="w-full min-w-0">
+                <Disclosure label={tr("Данные браузера")}>
+                  <TechnicalOutput>{agent}</TechnicalOutput>
+                </Disclosure>
+              </div>
+            )}
+          </Item>
+        )
+      })}
+    </ItemGroup>
   )
 }
