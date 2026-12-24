@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-func acquire(ctx context.Context, path string, wait bool) (*os.File, error) {
+// TryAcquire returns ErrBusy immediately when the lock is held.
+func TryAcquire(ctx context.Context, path string) (*os.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -22,13 +22,6 @@ func acquire(ctx context.Context, path string, wait bool) (*os.File, error) {
 		return nil, fmt.Errorf("open lock file %s: %w", path, err)
 	}
 	// All processes lock the same inode. The kernel releases it when the descriptor closes.
-	var tick *time.Ticker
-
-	if wait {
-		tick = time.NewTicker(20 * time.Millisecond)
-		defer tick.Stop()
-	}
-
 	for {
 		err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 		switch {
@@ -41,17 +34,7 @@ func acquire(ctx context.Context, path string, wait bool) (*os.File, error) {
 				continue
 			}
 		case errors.Is(err, unix.EAGAIN), errors.Is(err, unix.EWOULDBLOCK):
-			if !wait {
-				err = ErrBusy
-				break
-			}
-
-			select {
-			case <-ctx.Done():
-				err = ctx.Err()
-			case <-tick.C:
-				continue
-			}
+			err = ErrBusy
 		default:
 			err = fmt.Errorf("acquire lock file %s: %w", path, err)
 		}

@@ -1,10 +1,10 @@
 .idea/
 .vscode/
 .codegraph/
-.pnpm-store/
 .DS_Store
 /cache/
 /bin/
+/build/release-bin/
 /deslop
 /deslop.exe
 /deslop-v[0-9]*/
@@ -21,10 +21,7 @@
 /.env.bak
 /.env.stage-*
 /data/
-/build/awg/data/
-/netaro.conf
-/netaro.conf.bak
-/netaro.conf.stage-*
-/internal/web/ui/static/console/
 .aiforopenide/
 !.aiforopenide/config.json
+
+/.pnpm-store/

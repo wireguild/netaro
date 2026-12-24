@@ -1,3 +1,4 @@
+import { utcMillis } from "./utc.ts"
 import { tr, locale, serverText, hourCycle } from "./locale.ts"
 export type RecordData = Record<string, unknown>
 export type RequestOptions = {
@@ -17,7 +18,7 @@ declare global {
   interface Window {
     netaroTranslate?: (key: string, values?: RecordData) => string
     netaroSession?: {
-      Unavailable?: typeof Error
+      Unavailable?: new (message?: string) => Error
       checkSession: () => Promise<boolean>
       operationScope: () => Promise<string>
       request: (
@@ -52,7 +53,6 @@ export const segment = (id: unknown) => encodeURIComponent(str(id))
 const nodePathPrefix = sessionBase + "/nodes/"
 export const nodeBasePath = (id: unknown) => nodePathPrefix + segment(id)
 export const isNodeBase = (base: string) => base.startsWith(nodePathPrefix)
-export const keyFor = (row: RecordData) => str(row.id, str(row.name))
 
 export class ApiError extends Error {
   status: number
@@ -183,8 +183,6 @@ function waitForPoll(signal?: AbortSignal) {
   })
 }
 
-export class ApprovalCancelled extends Error {}
-
 export async function request(
   path: string,
   base = panelBase,
@@ -214,7 +212,7 @@ export async function request(
   } else if (write && !options.login && (nodeCommand || backgroundCommand)) {
     const scope = await transport.operationScope()
     if (scope) headers.set("Netaro-Operation-Scope", scope)
-    headers.set("Idempotency-Key", crypto.randomUUID())
+    headers.set("Idempotency-Key", uuidV7())
   }
   const init: RequestInit = {
     method: options.method ?? "GET",
@@ -247,29 +245,6 @@ export async function request(
           : result.detail,
       code: result.code === "auth" ? "" : result.code,
     })
-  }
-  if (
-    response.status === 428 &&
-    write &&
-    path !== "system/security/reconfirm"
-  ) {
-    const challenge = object(
-      await response
-        .clone()
-        .json()
-        .catch(() => null)
-    )
-    if (challenge.code === "security.reconfirm") {
-      const { approvalPassword } = await import("./approval-dialog")
-      const Password = await approvalPassword(path)
-      if (Password === undefined)
-        throw new ApprovalCancelled(tr("Действие отменено"))
-      await request("system/security/reconfirm", sessionBase, {
-        method: "POST",
-        data: { Password, Scope: challenge.scope },
-      })
-      response = await transport.request(targetPath, init)
-    }
   }
   let result = await parse(response, options.parseJSON)
   const location = response.headers.get("Location")
@@ -357,8 +332,8 @@ const scaledPrecision = new Intl.NumberFormat(locale, {
 export function bytes(value: unknown, suffix = "") {
   const amount = num(value)
   if (amount === undefined) return "—"
-  if (amount === 0) return tr("0 Б") + suffix
-  const units = [tr("Б"), tr("КБ"), tr("МБ"), tr("ГБ"), tr("ТБ"), tr("ПБ")]
+  if (amount === 0) return tr("0 B") + suffix
+  const units = [tr("B"), tr("KiB"), tr("MiB"), tr("GiB"), tr("TiB"), tr("PiB")]
   const unit = Math.min(
     units.length - 1,
     Math.max(0, Math.floor(Math.log(Math.abs(amount)) / Math.log(1024)))
@@ -377,11 +352,12 @@ export function dateTime(value: unknown) {
   const seconds = num(value)
   const date =
     seconds === undefined
-      ? new Date(str(value))
+      ? new Date(utcMillis(str(value)))
       : new Date(seconds < 1e12 ? seconds * 1000 : seconds)
   return Number.isNaN(date.getTime()) || date.getTime() <= 0
     ? "—"
     : new Intl.DateTimeFormat(locale, {
+        timeZone: "UTC",
         day: "numeric",
         month: "short",
         hourCycle,
@@ -397,4 +373,24 @@ export function download(name: string, content: BlobPart, type = "text/plain") {
   link.href = url
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+// RFC 9562 §5.7. Request and draft IDs never serve as credentials.
+export function uuidV7() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  let time = Date.now()
+  for (let i = 5; i >= 0; i--) {
+    bytes[i] = time % 256
+    time = Math.floor(time / 256)
+  }
+  bytes[6] = (bytes[6]! & 15) | 112
+  bytes[8] = (bytes[8]! & 63) | 128
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-")
 }

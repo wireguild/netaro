@@ -1,4 +1,47 @@
 export const networkMessages = {
+  "В группе и на резервном маршруте нет выхода с IPv6.": [
+    "Neither the group nor its fallback has an IPv6 exit.",
+    "此组及备用路由均没有可用的 IPv6 出口。",
+  ],
+  "У выхода «{0}» нет IPv6-адреса.": [
+    "Exit “{0}” has no IPv6 address.",
+    "出口“{0}”没有 IPv6 地址。",
+  ],
+  "Выход «{0}» отключён.": ["Exit “{0}” is disabled.", "出口“{0}”已停用。"],
+  "Выход «{0}» недоступен.": [
+    "Exit “{0}” is unavailable.",
+    "出口“{0}”不可用。",
+  ],
+  "Для этого адреса нет доступного выхода в группе или резервного маршрута.": [
+    "No group member or fallback route is available for this address.",
+    "此地址没有可用的组内出口或备用路由。",
+  ],
+  "Трафик запрещён правилом.": [
+    "The matched rule blocks this traffic.",
+    "匹配的规则禁止此流量。",
+  ],
+  "Шлюз запрещает доступ к этой подсети.": [
+    "The gateway blocks access to this subnet.",
+    "网关禁止访问此子网。",
+  ],
+  "Нет подходящего правила. Трафик запрещён по умолчанию.": [
+    "No rule matched. Traffic is blocked by default.",
+    "没有匹配的规则，默认阻止流量。",
+  ],
+  "У этого выхода нет IPv6-адреса. Для маршрута по умолчанию IPv6 будет заблокирован.":
+    [
+      "This exit has no IPv6 address. The default route will block IPv6 traffic.",
+      "此出口没有 IPv6 地址。默认路由将阻止 IPv6 流量。",
+    ],
+  "Загрузите профиль провайдера с адресами IPv4 и IPv6 в поле Address. Новый профиль заменит текущий для всех клиентов этого выхода. Правила сохранятся.":
+    [
+      "Upload a provider profile with both IPv4 and IPv6 in the Address field. This replaces the profile for all clients using this exit and preserves their rules.",
+      "请上传 Address 字段包含 IPv4 和 IPv6 地址的服务商配置。此出口的所有客户端都将使用新配置，规则将保留。",
+    ],
+  "В профиле нет IPv6-адреса. Запросите у провайдера профиль с IPv4 и IPv6.": [
+    "The profile has no IPv6 address. Ask your provider for a profile with both IPv4 and IPv6.",
+    "配置中没有 IPv6 地址。请向服务商索取包含 IPv4 和 IPv6 的配置。",
+  ],
   "Принимаю условия использования Cloudflare WARP": [
     "I accept the Cloudflare WARP terms of service",
     "我接受 Cloudflare WARP 服务条款",
@@ -9,7 +52,7 @@ export const networkMessages = {
       "保存时，网关将在 Cloudflare 注册设备并创建 WireGuard 出口。",
     ],
   "Условия использования": ["Terms of service", "服务条款"],
-  "Снимок шлюза": ["Gateway snapshot", "网关数据时间"],
+
   "Подробности результата доступны в технических данных.": [
     "See the technical details for the result.",
     "请查看技术详情以了解结果。",
@@ -19,17 +62,13 @@ export const networkMessages = {
     "此检查在演示模式下运行。",
   ],
   "Правила шлюза": ["Gateway rules", "网关规则"],
-  "Шлюз подтвердил отзыв": ["Gateway confirmed revocation", "网关已确认撤销"],
-  "У этого устройства пока нет VPN-профилей.": [
-    "This device has no VPN profiles yet.",
-    "此设备尚无 VPN 配置。",
-  ],
-  "Копия слишком большая для отправки на шлюз. Запрос должен занимать не более 64 МиБ.":
+
+  "Копия слишком большая для отправки на шлюз. Запрос должен занимать не более 64 MiB.":
     [
       "The backup is too large to upload. The request must fit within 64 MiB.",
       "备份过大，无法上传。请求不得超过 64 MiB。",
     ],
-  "Выберите файл Netaro .json или .enc. Для зашифрованной копии ограничение файла составляет около 48 МиБ.":
+  "Выберите файл Netaro .json или .enc. Для зашифрованной копии ограничение файла составляет около 48 MiB.":
     [
       "Choose a Netaro .json or .enc file. Encrypted files are limited to about 48 MiB.",
       "请选择 Netaro .json 或 .enc 文件。加密文件上限约为 48 MiB。",
@@ -52,75 +91,9 @@ export const networkMessages = {
       "The gateway checked the backup format and compatibility. Review the record counts before and after the restore.",
       "网关已检查备份格式和兼容性。请查看恢复前后的记录数。",
     ],
-  "Срок доступа истекает в течение трёх дней.": [
-    "Access expires within three days.",
-    "访问权限将在三天内到期。",
-  ],
-  "Использовано не менее 90% квоты.": [
-    "At least 90% of the quota has been used.",
-    "配额已使用至少 90%。",
-  ],
-  "Доступ отключён по истечении срока.": [
-    "Access was disabled when it expired.",
-    "访问权限到期后已停用。",
-  ],
-  "Доступ отключён после исчерпания квоты.": [
-    "Access was disabled after the quota was used up.",
-    "配额用尽后访问已停用。",
-  ],
-  "Начался новый период квоты. Доступ снова включён.": [
-    "The quota period reset and access was re-enabled.",
-    "配额周期已重置，访问权限已重新启用。",
-  ],
-  "Получено {0} · передано {1}": [
-    "Received {0} · sent {1}",
-    "接收 {0} · 发送 {1}",
-  ],
-  "В журнале пока нет записей по этому клиенту.": [
-    "There are no journal entries for this client yet.",
-    "此客户端尚无日志记录。",
-  ],
-  "Изменить доступ выбранных клиентов": [
-    "Change access for selected clients",
-    "修改所选客户端的访问权限",
-  ],
-  "Выбрано клиентов на шлюзе «{0}» — {1}.": [
-    "Gateway “{0}” · {1} selected clients.",
-    "网关“{0}” · 已选 {1} 个客户端。",
-  ],
-  "Продлить доступ на (дней)": [
-    "Extend access by (days)",
-    "延长访问权限（天）",
-  ],
-  "Если срок уже истёк, дни отсчитываются с текущего момента.": [
-    "For expired access, the extra days start today.",
-    "如果访问已到期，将从当前时间开始计算新增天数。",
-  ],
-  "Увеличить квоту на (ГиБ)": ["Increase quota by (GiB)", "增加配额（GiB）"],
-  "Оставить как есть": ["Keep current access", "保留当前访问权限"],
+
   "Доступ до {0}": ["Access until {0}", "访问有效期至 {0}"],
-  "Квота {0}": ["Quota {0}", "配额 {0}"],
-  "Доступ бессрочный": ["Access has no expiry", "访问权限永不过期"],
-  "Квота без ограничений": ["Quota is unlimited", "流量配额不限"],
-  "Запрошенные параметры уже выставлены.": [
-    "The requested settings are already in place.",
-    "所请求的设置已生效。",
-  ],
-  "Проверьте изменения перед сохранением": [
-    "Review changes before saving",
-    "保存前检查更改",
-  ],
-  "Срок изменится только у клиентов с датой окончания доступа, квота — у клиентов с заданным лимитом.":
-    [
-      "Expiry changes apply to clients with an expiry date. Quota changes apply to clients with a traffic limit.",
-      "到期时间更改仅适用于已设置到期日期的客户端。配额更改仅适用于已设置流量限额的客户端。",
-    ],
-  "Настройки сохранены. {0}": ["Settings saved. {0}", "设置已保存。{0}"],
-  "Настройки изменились после предпросмотра. Проверьте текущий доступ клиента.":
-    [
-      "Settings changed after the preview. Check the client’s current access.",
-      "设置在预览后已更改。请检查客户端当前的访问权限。",
-    ],
+
   "Изменены настройки доступа клиента.": [
     "Client access settings changed.",
     "客户端访问设置已更改。",
@@ -143,26 +116,22 @@ export const networkMessages = {
     "The master is waiting for the gateway to respond.",
     "主节点正在等待网关响应。",
   ],
-  "Выход по действующей политике": [
-    "Exit selected by the active policy",
-    "当前策略选中的出口",
-  ],
   "Выход ответил · {0}": ["Exit responded · {0}", "出口已响应 · {0}"],
   "Выход не прошёл проверку · {0}": [
     "Exit check failed · {0}",
     "出口检查失败 · {0}",
   ],
   "Задержка при проверке выхода": ["Exit check latency", "出口检查延迟"],
-  "{0} мс · {1}": ["{0} ms · {1}", "{0} 毫秒 · {1}"],
+  "{0} ms · {1}": ["{0} ms · {1}", "{0} ms · {1}"],
   "Настройки различаются": ["Settings differ", "设置不同"],
   Политика: ["Policy", "策略"],
   Изменено: ["Changed", "已更改"],
-  "Отзыв не подтверждён": ["Revocation unconfirmed", "撤销尚未确认"],
+
   "Что изменится при обновлении": ["Preview update changes", "预览更新变化"],
   "Предпросмотр обновления списка": ["Preview list update", "预览列表更新"],
-  "Проверка использует общую политику шлюза. Домен проверяется без DNS.": [
-    "Uses the gateway policy. Domain matching skips DNS resolution.",
-    "使用网关策略。域名匹配不执行 DNS 解析。",
+  "Проверка использует правила шлюза. Домен проверяется без DNS.": [
+    "Uses gateway rules. Domain matching skips DNS resolution.",
+    "使用网关规则。域名匹配不执行 DNS 解析。",
   ],
   "Изменения списка маршрутизации": ["Routing list changes", "路由列表变化"],
   Добавлено: ["Added", "新增"],
@@ -170,48 +139,24 @@ export const networkMessages = {
   "Где используется": ["Used by", "使用位置"],
   "Маршрут до и после": ["Route before and after", "更新前后的路由"],
   "Нет замера": ["No measurement", "暂无测量"],
-  "Ожидает перевыпуска": ["Replacement pending", "等待重新签发"],
-  "Не удалось выпустить": ["Issuance failed", "签发失败"],
-  "Данные шлюза": ["Gateway data", "网关数据"],
-  "Живые данные недоступны": ["Live data unavailable", "实时数据不可用"],
-  "Конфигурация и QR": ["Configuration and QR", "配置与二维码"],
-  "Перевыпустить VPN-профиль?": [
-    "Replace the VPN profile?",
-    "重新签发 VPN 配置？",
-  ],
-  "Шлюз сначала отзовёт прежний ключ, затем выдаст новый профиль.": [
-    "The gateway revokes the existing key before issuing a new profile.",
-    "网关将先撤销原密钥，再签发新配置。",
-  ],
-  Перевыпустить: ["Replace", "重新签发"],
-  "Перевыпуск запрошен": ["Replacement requested", "已请求重新签发"],
+
   "Проверить на шлюзе": ["Validate on gateway", "在网关上验证"],
   "Проверка резервной копии": ["Backup validation", "备份验证"],
   "VPN-клиенты": ["VPN clients", "VPN 客户端"],
   Доступ: ["Access", "访问"],
-  Квота: ["Quota", "配额"],
+
   "Без лимита": ["Unlimited", "不限"],
   Период: ["Period", "周期"],
-  "Нет сохранённых месяцев.": [
-    "No monthly records are available.",
-    "暂无月度记录。",
-  ],
+
   Мастер: ["Master", "主节点"],
   Панель: ["Panel", "控制面板"],
   Предпросмотр: ["Preview", "预览"],
   Включить: ["Enable", "启用"],
-  Отключить: ["Disable", "禁用"],
-  "Укажите изменение доступа, срока или квоты.": [
-    "Choose an access, expiry, or quota change.",
-    "请选择访问权限、到期时间或配额的更改。",
-  ],
-  "Конфигурация недоступна": ["Configuration unavailable", "配置不可用"],
+
   "Без изменений": ["No changes", "无变化"],
-  "Результат изменений доступа": ["Access change results", "访问权限变更结果"],
-  "История клиента": ["Client history", "客户端历史"],
-  "Изменить доступ ({0})": ["Change access ({0})", "修改访问权限（{0}）"],
+
   "Снять выбор": ["Clear selection", "取消选择"],
-  Выбор: ["Selection", "选择"],
+
   "Выбрать {0}": ["Select {0}", "选择 {0}"],
   "Только чтение статуса и месячного трафика всех шлюзов.": [
     "Read-only access to status and monthly traffic for all gateways.",
@@ -267,131 +212,47 @@ export const networkMessages = {
     "已记录样本的平均值",
   ],
   "Пик · {0}": ["Peak · {0}", "峰值 · {0}"],
-  "VPN-профиль будет создан на шлюзе «{0}».": [
-    "A VPN profile will be created on gateway “{0}”.",
-    "将在网关“{0}”上创建 VPN 配置。",
-  ],
-  "Адрес подключения": ["Connection address", "连接地址"],
-  "Из настроек шлюза": ["From gateway settings", "使用网关设置"],
-  "Используйте адрес, настроенный на шлюзе, или оставьте поле пустым.": [
-    "Use the address set on the gateway or leave this field blank.",
-    "使用网关上设置的地址或留空。",
-  ],
-  "Создать клиента": ["Create client", "创建客户端"],
-  "Клиент создан": ["Client created", "客户端已创建"],
-  "Настройки клиента": ["Client settings", "客户端设置"],
-  Заметка: ["Note", "备注"],
-  "Срок и лимиты": ["Expiry and limits", "有效期与限制"],
-  "Квота, ГиБ": ["Quota, GiB", "流量配额（GiB）"],
-  "Период квоты": ["Quota period", "配额周期"],
-  "Хранятся данные за текущий и два предыдущих месяца по UTC.": [
-    "Data covers the current and previous two months in UTC.",
-    "保留当前月份及前两个月的数据（UTC）。",
-  ],
+
+  "Настройки профиля": ["Profile settings", "配置设置"],
+
   "За 3 месяца": ["Last 3 months", "近三个月"],
   "За всё время": ["All time", "累计"],
-  "Профиль подключения": ["Connection profile", "连接配置"],
-  "Проверьте публичный адрес шлюза перед импортом профиля.": [
-    "Check the public gateway address before importing the profile.",
-    "导入配置前，请检查网关的公网地址。",
-  ],
-  "Скачать .conf": ["Download .conf", "下载 .conf"],
-  "Копировать ссылку vpn://": ["Copy vpn:// link", "复制 vpn:// 链接"],
+
   "Увеличить QR-код": ["Enlarge QR code", "放大二维码"],
   "Уменьшить QR-код": ["Reduce QR code", "缩小二维码"],
-  "Импорт в приложение": ["Import into an app", "导入应用"],
+
   "Отсканируйте QR-код в VPN-приложении.": [
     "Scan the QR code in your VPN app.",
     "使用 VPN 应用扫描二维码。",
   ],
-  "Конфигурация VPN": ["VPN configuration", "VPN 配置"],
-  "Профиль содержит закрытый ключ. Передавайте его только владельцу устройства.":
-    [
-      "This profile contains a private key. Share it only with the device owner.",
-      "此配置包含私钥。请仅与设备所有者分享。",
-    ],
-  "Копировать конфигурацию": ["Copy configuration", "复制配置"],
-  "статистике и лимитам": ["statistics and limits", "统计信息和限制"],
-  "VPN-профилю, статистике и лимитам": [
-    "VPN profile, statistics and limits",
-    "VPN 配置、统计信息和限制",
-  ],
-  "Заменить ссылку": ["Replace link", "更换链接"],
-  "Отозвать ссылку?": ["Revoke link?", "撤销链接？"],
-  "Новая ссылка даст доступ к {0} клиента «{1}». Ранее выданная ссылка перестанет работать.":
-    [
-      "The new link gives access to the {0} for client “{1}”. The previous link will stop working.",
-      "新链接可用于查看客户端“{1}”的{0}。原链接将失效。",
-    ],
-  "Получатели потеряют доступ к {0} клиента «{1}» по текущей ссылке.": [
-    "Recipients will lose access to the {0} for client “{1}” via this link.",
-    "接收者将无法再通过此链接查看客户端“{1}”的{0}。",
-  ],
-  "Ссылка отозвана": ["Link revoked", "链接已撤销"],
-  "Ссылка на статистику клиента": ["Client statistics link", "客户端统计链接"],
+
   "Ссылка на VPN-профиль": ["VPN profile link", "VPN 配置链接"],
   Получено: ["Received", "接收"],
   Передано: ["Sent", "发送"],
   "Сбросить фильтры": ["Reset filters", "重置筛选"],
   "Без срока": ["No expiry", "永不过期"],
   Все: ["All", "全部"],
-  Отключённые: ["Disabled", "已停用"],
-  "Удалить клиента": ["Delete client", "删除客户端"],
-  "Удалить клиента?": ["Delete client?", "删除客户端？"],
-  "Доступ до": ["Access expires", "访问到期时间"],
-  "Последнее рукопожатие": ["Last handshake", "上次握手"],
-  "Маршрут и трафик": ["Route and traffic", "路由与流量"],
-  "Назначенный выход": ["Assigned exit", "指定出口"],
+
   "Текущий выход": ["Current exit", "当前出口"],
-  "Назначить выход": ["Assign exit", "指定出口"],
-  "Правила клиента": ["Client rules", "客户端规则"],
-  "Ссылка на профиль": ["Profile link", "配置链接"],
-  "Ссылка на статистику": ["Statistics link", "统计链接"],
-  "Конфигурация недоступна. По ссылке видны состояние подключения, трафик и лимиты.":
-    [
-      "The configuration is unavailable. The link shows connection status, traffic and limits.",
-      "配置不可用。通过链接可查看连接状态、流量和限制。",
-    ],
-  "Ссылка активна. Передавайте её только владельцу устройства.": [
-    "This link is active. Share it only with the device owner.",
-    "链接已生效。请仅与设备所有者分享。",
-  ],
-  "Можно выпустить ссылку для импорта в VPN-клиент.": [
-    "Create a link to import the profile into a VPN client.",
-    "创建链接，以便将配置导入 VPN 客户端。",
-  ],
-  "Показать ссылку": ["Show link", "显示链接"],
-  "Копировать ссылку": ["Copy link", "复制链接"],
-  "Отозвать ссылку": ["Revoke link", "撤销链接"],
-  "Клиенты шлюза": ["Gateway clients", "网关客户端"],
+
+  "Профили шлюза": ["Gateway profiles", "网关配置"],
   "Имя или VPN-адрес": ["Name or VPN address", "名称或 VPN 地址"],
-  "Срок или квота": ["Expiry or quota", "有效期或配额"],
+
   "Измените запрос или сбросьте фильтры.": [
     "Change your search or reset the filters.",
     "请修改搜索条件或重置筛选。",
   ],
-  "Нажмите «Добавить клиента», чтобы создать первый VPN-профиль.": [
-    "Select “Add client” to create your first VPN profile.",
-    "选择“添加客户端”来创建首个 VPN 配置。",
-  ],
-  "Клиенты по заданным условиям не найдены": [
-    "No clients match these filters",
-    "没有符合筛选条件的客户端",
-  ],
+
   Фильтры: ["Filters", "筛选"],
-  "Все клиенты шлюза": ["All gateway clients", "网关上的所有客户端"],
+
   "Все состояния": ["All statuses", "所有状态"],
-  "До 3 дней или осталось ≤ 10% квоты": [
-    "3 days or less left, or ≤ 10% of quota remaining",
-    "剩余时间不超过 3 天或剩余配额不超过 10%",
-  ],
-  "Сортировка клиентов": ["Sort clients", "客户端排序"],
+
   "По IP": ["By IP", "按 IP"],
   "По имени": ["By name", "按名称"],
   "По трафику": ["By traffic", "按流量"],
-  "По активности": ["By activity", "按活动时间"],
+
   Демотрафик: ["Demo traffic", "演示流量"],
-  "Без имени": ["Unnamed", "未命名"],
+
   "Трафик за месяц": ["Monthly traffic", "本月流量"],
   Профиль: ["Profile", "配置"],
   Блокировать: ["Block", "阻止"],
@@ -420,7 +281,7 @@ export const networkMessages = {
   "Резервный выход": ["Fallback exit", "备用出口"],
   "Исходящий адрес": ["Outbound address", "出站地址"],
   "По настройкам шлюза": ["Use gateway settings", "使用网关设置"],
-  "Квота за месяц, ГиБ": ["Monthly quota, GiB", "每月配额（GiB）"],
+  "Квота за месяц, GiB": ["Monthly quota, GiB", "每月配额（GiB）"],
   "Квоты и скорость": ["Quotas and speed", "配额与速率"],
   "Действие при исчерпании квоты": ["When the quota runs out", "配额耗尽时"],
   Уведомить: ["Notify", "通知"],
@@ -524,10 +385,7 @@ export const networkMessages = {
   "Ошибка операции": ["Operation failed", "操作失败"],
   "Ожидает применения": ["Pending changes", "待应用"],
   "{0} в сети из {1}": ["{0} of {1} online", "{0} 个在线，共 {1} 个"],
-  "{0} · Клиенты шлюза {1}": [
-    "{0} · Clients on gateway {1}",
-    "{0} · 网关 {1} 的客户端",
-  ],
+
   "Открыть сервер": ["Open server", "打开服务器"],
   "Диагностика шлюза": ["Gateway diagnostics", "网关诊断"],
   "Сверить конфигурацию": ["Reconcile configuration", "核对配置"],
@@ -549,7 +407,7 @@ export const networkMessages = {
       "此网关上没有该出口。请选择其他出口以查看流量。",
     ],
   "Применение маршрутизации": ["Apply routing", "应用路由"],
-  "Создание клиента": ["Create client", "创建客户端"],
+  "Выдача профиля": ["Issue profile", "签发配置文件"],
   "Отзыв VPN-профиля": ["Revoke VPN profile", "撤销 VPN 配置"],
   "Создание выхода": ["Create exit", "创建出口"],
   "Настройки выхода": ["Exit settings", "出口设置"],
@@ -591,7 +449,7 @@ export const networkMessages = {
   "← Все события": ["← All events", "← 所有事件"],
   "История инцидента": ["Incident history", "事件历史"],
   События: ["Events", "事件"],
-  "По политике шлюза": ["Use gateway policy", "使用网关策略"],
+  "По правилам шлюза": ["Use gateway rules", "使用网关规则"],
   "Туннель №{0}": ["Tunnel #{0}", "隧道 #{0}"],
   "Правило «{0}». Введите IP или домен из списка назначений.": [
     "Rule “{0}”. Enter an IP address or domain from the destination list.",
@@ -623,11 +481,10 @@ export const networkMessages = {
       "The selected rule did not match this destination. See the test result below.",
       "所选规则未匹配该目标。请查看下方的测试结果。",
     ],
-  "Сохранённое назначение ещё не действует. Показан маршрут по текущей политике шлюза.":
-    [
-      "The saved assignment is not active yet. Showing the route under the current gateway policy.",
-      "已保存的分配尚未生效。当前显示网关现行策略下的路由。",
-    ],
+  "Сохранённое назначение ещё не действует. Показан текущий маршрут шлюза.": [
+    "The saved assignment is not active yet. Showing the current gateway route.",
+    "已保存的分配尚未生效。当前显示网关路由。",
+  ],
   "По правилам": ["By rule", "按规则"],
   "Сработало правило": ["Matched rule", "匹配的规则"],
   "Списки правила": ["Rule lists", "规则列表"],
@@ -764,11 +621,7 @@ export const networkMessages = {
     "Obfuscation settings for the interface and client profiles.",
     "接口和客户端配置的混淆参数。",
   ],
-  "Правила для конкретных адресов и доменов могут выбрать другой выход.": [
-    "Rules for specific addresses and domains may select another exit.",
-    "特定地址和域名的规则可能会选择其他出口。",
-  ],
-  "Выход по умолчанию сохранён": ["Default exit saved", "默认出口已保存"],
+
   "Правило было удалено. Обновите список.": [
     "The rule was deleted. Refresh the list.",
     "规则已删除。请刷新列表。",
@@ -836,9 +689,9 @@ export const networkMessages = {
   "Список пуст": ["This list is empty", "列表为空"],
   "Автообновление списков": ["Automatic list updates", "自动更新列表"],
   "Интервал, часов": ["Interval, hours", "间隔（小时）"],
-  "Допустимый интервал от 1 до 720 часов.": [
-    "Choose an interval between 1 and 720 hours.",
-    "请设置 1 至 720 小时的间隔。",
+  "Укажите интервал в часах.": [
+    "Enter the interval in hours.",
+    "请设置间隔小时数。",
   ],
   "Применить правила страны": ["Apply country rules", "应用国家或地区规则"],
   "Netaro добавит или обновит списки и правила и включит резервный DNS по выбранному пресету.":
@@ -851,19 +704,8 @@ export const networkMessages = {
   "Назначение исходящего адреса": ["Outbound address usage", "出站地址用途"],
   "Прямые маршруты": ["Direct routes", "直连路由"],
   "Подключения выходов": ["Exit connections", "出口连接"],
-  "Маскировка клиента": ["Client obfuscation", "客户端混淆"],
-  "После изменения заново импортируйте профиль подключения.": [
-    "Import the connection profile again after making changes.",
-    "更改后请重新导入连接配置。",
-  ],
+
   Шаблон: ["Preset", "预设"],
-  "Как на сервере": ["Use server settings", "使用服务器设置"],
-  "Свои параметры": ["Custom settings", "自定义设置"],
-  "Поля I1–I5 используются только в режиме «Свои параметры».": [
-    "Fields I1–I5 are only used with custom settings.",
-    "仅在“自定义设置”模式下使用 I1 至 I5 字段。",
-  ],
-  "Квота за месяц": ["Monthly quota", "每月配额"],
-  "Квота за всё время": ["Lifetime quota", "累计配额"],
+
   "Напрямую через {0}": ["Direct via {0}", "通过 {0} 直连"],
 } satisfies Record<string, [string, string]>

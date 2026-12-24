@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { historyHours, showsTrafficDot, withHistoryGaps } from "../frontend/src/traffic-history.ts";
+import { hostHistory, historyHourEnd, historyHours, showsTrafficDot, withHistoryGaps } from "../frontend/src/traffic-history.ts";
 
-test("the detail menu starts each window on a local hour", () => {
+test("the detail menu starts each window on a UTC hour", () => {
   const previous = process.env.TZ;
   process.env.TZ = "Asia/Kathmandu";
   try {
     const hours = historyHours(new Date("2026-12-10T12:20:00+05:45").getTime());
     assert.equal(hours.length, 24);
-    assert.equal(hours[0], new Date("2026-12-10T11:00:00+05:45").getTime());
-    assert.equal(hours.at(-1), new Date("2026-12-09T12:00:00+05:45").getTime());
+    assert.equal(hours[0], new Date("2026-12-10T05:00:00Z").getTime());
+    assert.equal(hours.at(-1), new Date("2026-12-09T06:00:00Z").getTime());
   } finally {
     if (previous === undefined) delete process.env.TZ;
     else process.env.TZ = previous;
@@ -34,15 +34,15 @@ test("without an interval the chart keeps the available samples", () => {
   assert.deepEqual(withHistoryGaps(points), points);
 });
 
-test("the detail menu skips the missing local hour at a half-hour DST change", () => {
+test("the detail menu keeps UTC hours at a half-hour DST change", () => {
   const previous = process.env.TZ;
   process.env.TZ = "Australia/Lord_Howe";
   try {
     const hours = historyHours(new Date("2026-10-04T04:20:00+11:00").getTime());
     assert.deepEqual(hours.slice(0, 3), [
-      new Date("2026-10-04T03:00:00+11:00").getTime(),
-      new Date("2026-10-04T01:00:00+10:30").getTime(),
-      new Date("2026-10-04T00:00:00+10:30").getTime(),
+      new Date("2026-10-03T16:00:00Z").getTime(),
+      new Date("2026-10-03T15:00:00Z").getTime(),
+      new Date("2026-10-03T14:00:00Z").getTime(),
     ]);
   } finally {
     if (previous === undefined) delete process.env.TZ;
@@ -59,4 +59,49 @@ test("isolated measured points, including zero, remain visible after a gap", () 
   ];
   assert.deepEqual(points.map((_, i) => showsTrafficDot(points, i, "rx")), [true, false, true, false]);
   assert.deepEqual(points.map((_, i) => showsTrafficDot(points, i, "tx")), [false, false, false, false]);
+});
+
+test("selected hours cover every sample across half-hour DST shifts", (t) => {
+  const previous = process.env.TZ;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  });
+  process.env.TZ = "Australia/Lord_Howe";
+  for (const [anchor, sample] of [
+    ["2026-10-04T04:20:00+11:00", "2026-10-04T02:45:00+11:00"],
+    ["2026-10-04T03:20:00+11:00", "2026-10-04T02:45:00+11:00"],
+    ["2026-04-05T03:20:00+10:30", "2026-04-05T01:45:00+10:30"],
+  ]) {
+    const end = Date.parse(anchor);
+    const time = Date.parse(sample);
+    const windows = historyHours(end).filter(start => start <= time && time < historyHourEnd(end, start));
+    assert.equal(windows.length, 1, sample);
+  }
+});
+
+test("a stale detail selection expires when the next hour completes", () => {
+  const opened = Date.UTC(2026, 11, 10, 12, 45);
+  const next = Date.UTC(2026, 11, 10, 13, 0);
+  const oldest = historyHours(opened).at(-1);
+  assert.equal(historyHourEnd(opened, oldest), historyHours(opened).at(-2));
+  assert.equal(historyHourEnd(next, oldest), undefined);
+  assert.equal(historyHourEnd(next, historyHours(next)[0]), next);
+});
+
+test("host metrics break at a missing UTC bucket even when samples are only 61 seconds apart", () => {
+  const sample = At => ({ At, CPU: 0, Used: 1, Total: 4, SyncMicros: 10700 });
+  const { points } = hostHistory([sample(119), sample(180)], "1h", 180);
+  assert.deepEqual(points[0], { time: 119000, cpu: 0, memory: 25, latency: 10.7 });
+  assert.deepEqual(points[1], { time: 120000 });
+  assert.equal(points[2].time, 180000);
+  const sparse = hostHistory([sample(300), sample(899), sample(1200)], "24h", 1200);
+  assert.deepEqual(sparse.points.map(p => p.time), [300000, 899000, 900000, 1200000]);
+});
+
+test("one host sample keeps the whole period and missing values stay unknown", () => {
+  const { points, ticks, domain } = hostHistory([{ At: 1200, CPU: null, Used: 0, Total: 0, SyncMicros: 0 }], "15m", 1260);
+  assert.deepEqual(domain, [360000, 1260000]);
+  assert.deepEqual(ticks, [360000, 540000, 720000, 900000, 1080000, 1260000]);
+  assert.deepEqual(points, [{ time: 1200000, cpu: undefined, memory: undefined, latency: undefined }]);
 });

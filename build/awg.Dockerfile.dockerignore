@@ -1,6 +1,1 @@
 **
-!build/
-build/**
-!build/awg/
-build/awg/**
-!build/awg/start.sh

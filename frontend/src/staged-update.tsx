@@ -1,3 +1,4 @@
+import { uuidV7 } from "./api"
 import { ArrowUpToLine, RefreshCw } from "lucide-react"
 import { StatusBadge } from "@/components/status-badge"
 import { useResource } from "./hooks"
@@ -304,7 +305,7 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
           const scope = await window.netaroSession?.operationScope()
           if (!scope)
             throw new Error(tr("Не удалось подтвердить подключение к панели."))
-          const step: Step = { node, key: crypto.randomUUID(), scope }
+          const step: Step = { node, key: uuidV7(), scope }
           const next = { ...current, steps: [...current.steps, step] }
           save(next)
           const receipt = await request(updates, nodeBasePath(node), {

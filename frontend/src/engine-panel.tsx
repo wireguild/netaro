@@ -1,3 +1,4 @@
+import { utcMillis } from "./utc.ts"
 import { Hint } from "@/components/ui/hint"
 import { useEffect, useRef, useState } from "react"
 import { Cpu, ChevronDown, Download } from "lucide-react"
@@ -36,7 +37,6 @@ import {
 } from "@/components/ui/collapsible"
 import {
   ApiError,
-  ApprovalCancelled,
   dateTime,
   message,
   num,
@@ -144,7 +144,7 @@ export function EnginePanel({
       }
       tools.refresh()
     } catch (reason) {
-      if (!(reason instanceof ApprovalCancelled)) setError(message(reason))
+      setError(message(reason))
     } finally {
       setSending(undefined)
     }
@@ -426,7 +426,7 @@ function Elapsed({ started }: { started: unknown }) {
     return () => window.clearInterval(timer)
   }, [])
   const start =
-    typeof started === "number" ? started * 1000 : Date.parse(str(started))
+    typeof started === "number" ? started * 1000 : utcMillis(str(started))
   if (!Number.isFinite(start) || start > now) return dateTime(started)
   const seconds = Math.floor((now - start) / 1000)
   return (

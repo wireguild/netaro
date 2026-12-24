@@ -1,0 +1,263 @@
+package master
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
+	"github.com/wireguild/netaro/internal/syncwire"
+)
+
+const (
+	apiPath  = "/api"
+	jsonType = "application/json"
+)
+
+func (n *Master) ServeAdmin(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
+
+	var limit int64 = 16384
+	if r.URL.Path == templatesPath || r.URL.Path == maintenancePath || r.URL.Path == changePath || r.URL.Path == apiPath {
+		limit = 4 << 20
+	}
+
+	if r.URL.Path == httpsPath || r.URL.Path == passkeyPath {
+		limit = 128 << 10
+	}
+
+	if r.URL.Path == restorePath {
+		limit = 256 << 20
+	}
+
+	// ParseForm otherwise imposes its own 10 MiB cap. List bodies are parsed
+	// only after authentication in lists and protect.
+	if r.URL.Path == listPath || r.URL.Path == protectionPath {
+		limit = math.MaxInt64
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if !n.authorize(w, r) {
+		return
+	}
+
+	if r.URL.Path == restorePath {
+		n.restore(w, r)
+		return
+	}
+
+	if r.URL.Path == maintenancePath {
+		n.maintenance(w, r)
+		return
+	}
+
+	if r.URL.Path == httpsPath {
+		n.httpsSettings(w, r)
+		return
+	}
+
+	if r.URL.Path == templatesPath {
+		n.templates(w, r)
+		return
+	}
+
+	if r.URL.Path == protectionPath {
+		n.protect(w, r)
+		return
+	}
+
+	if r.URL.Path == listPath {
+		n.lists(w, r)
+		return
+	}
+
+	if r.URL.Path == integrationPath {
+		n.integrations(w, r)
+		return
+	}
+
+	if n.serveConsole(w, r) {
+		return
+	}
+
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api":
+		v, e := n.loadViews(r.Context(), viewOptions{})
+		if e != nil {
+			http.Error(w, "unavailable", 500)
+			return
+		}
+
+		w.Header().Set("Content-Type", jsonType)
+		_ = json.NewEncoder(w).Encode(v)
+	case "POST /change", "POST /api":
+		n.submitChange(w, r)
+	case "POST /console/share", "POST /console/invite", "POST /console/cancel", "POST /console/name", "POST /console/backup":
+		n.consoleAction(w, r)
+	case "POST /export":
+		n.Download(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+var errAccessChanged = errors.New("access snapshot changed")
+
+func (c *Change) readForm(r *http.Request) error {
+	f := r.PostForm.Get
+	c.Action = f("action")
+	c.RequestID = f("request")
+	c.Owner = f("owner")
+
+	c.Gateway = f("gateway")
+	if raw := f("accessRevisions"); raw != "" {
+		if json.Unmarshal([]byte(raw), &c.accessRevisions) != nil || c.accessRevisions == nil {
+			return domain.ErrInvalid
+		}
+	}
+
+	revision, err := strconv.Atoi(f("revision"))
+	if err != nil || revision < 0 {
+		return errors.New("обновите страницу для получения текущей ревизии")
+	}
+
+	c.Revision = revision
+	if err := c.ReadListenerForm(f); err != nil {
+		return errors.New("проверьте порты и JSON Fallbacks. Для автоподбора оставьте внешний порт пустым")
+	}
+
+	if (c.Action == domain.UserField || c.Action == deviceAction || c.Action == domain.ActionCreate) && c.Resource.ID == "" {
+		name := strings.TrimSpace(f("name"))
+		if name == "" && c.Action == domain.ActionCreate && c.Resource.Kind == domain.KindPolicy {
+			name = defaultPolicyName
+		}
+
+		if !validName(name) {
+			return domain.ErrInvalid
+		}
+
+		c.displayName = name
+		c.Resource.ID = domain.NewID()
+		c.createdID = c.Resource.ID
+	}
+
+	quota, qe := strconv.ParseInt(f("quota"), 10, 64)
+
+	expires, ee := strconv.ParseInt(f("expires"), 10, 64)
+	if qe != nil && f("quota") != "" || ee != nil && f("expires") != "" || !c.numbersPresent(qe == nil, qe == nil, ee == nil) {
+		return errors.New("заполните числовые поля операции. Для локального лимита нужны байты и срок. Для сброса укажите 0")
+	}
+
+	c.Resource.Quota = quota
+	if c.Action == syncwire.ActionGlobal {
+		c.Resource.Global = c.Resource.Quota
+	}
+
+	c.Resource.Expires = expires
+
+	return c.PanelOptions(f)
+}
+
+func (n *Master) submitChange(w http.ResponseWriter, r *http.Request) {
+	var c Change
+
+	if r.URL.Path == apiPath {
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+
+		if err != nil || media != jsonType || domain.DecodeMessage(r.Body, &c) != nil {
+			http.Error(w, "invalid JSON", 400)
+			return
+		}
+	} else {
+		if err := r.ParseForm(); err != nil {
+			message := "Не удалось прочитать форму. Проверьте формат данных."
+			if limit, ok := errors.AsType[*http.MaxBytesError](err); ok {
+				message = "Размер запроса превышает " + strconv.FormatInt(limit.Limit>>20, 10) + " MiB."
+			}
+
+			http.Error(w, message, http.StatusBadRequest)
+
+			return
+		}
+
+		if err := c.readForm(r); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+
+	if scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " "); strings.EqualFold(scheme, "Bearer") {
+		if !c.operatorAction() {
+			http.Error(w, "denied", http.StatusForbidden)
+			return
+		}
+
+		c.operatorDigest = domain.Digest([]byte(token))
+	}
+
+	c.ensurePolicyID()
+
+	if !c.validNewIDs() {
+		http.Error(w, "UUIDv7 required", http.StatusBadRequest)
+		return
+	}
+
+	if e := n.Change(c); e != nil {
+		n.writeChangeError(w, r, c, e)
+
+		return
+	}
+
+	if r.URL.Path == apiPath || r.Header.Get("Accept") == jsonType {
+		if c.createdID != "" {
+			w.Header().Set("Netaro-Created", c.createdID)
+		}
+
+		w.WriteHeader(204)
+	} else {
+		http.Redirect(w, r, n.panelBase+"/", http.StatusSeeOther)
+	}
+}
+
+func (n *Master) writeChangeError(w http.ResponseWriter, r *http.Request, c Change, e error) {
+	if detail, ok := errors.AsType[*listError](e); ok {
+		if r.URL.Path == apiPath {
+			w.Header().Set("Content-Type", jsonType)
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(detail)
+		} else {
+			http.Error(w, "Проверьте версию списка и DNS в политике.", http.StatusConflict)
+		}
+
+		return
+	}
+
+	if writeFeatureError(w, r, e) {
+		return
+	}
+
+	message := n.changeError(r, c)
+	if r.URL.Path != apiPath {
+		switch {
+		case errors.Is(e, errAccessChanged):
+			w.Header().Set("Netaro-Conflict", "access")
+		case errors.Is(e, nodestore.ErrProfileExists):
+			w.Header().Set("Netaro-Conflict", "profile")
+		case errors.Is(e, nodestore.ErrUserNameTaken):
+			w.Header().Set("Netaro-Conflict", "user")
+		case errors.Is(e, errNoClientIPv4):
+			message = "В подсети сервера нет свободных IPv4-адресов. Выберите другой сервер или освободите адрес."
+		case errors.Is(e, errInvalidClientIPv4):
+			message = "IPv4-адрес занят или недоступен. Укажите свободный адрес из подсети сервера или оставьте поле пустым."
+		}
+	}
+
+	http.Error(w, message, http.StatusConflict)
+}

@@ -1,3 +1,5 @@
+import type { VPNListener } from "./master"
+import { uuidV7 } from "./api"
 import { useIsMobile } from "./hooks/use-mobile"
 import { RollbackCountdown } from "./rollback-countdown"
 import {
@@ -114,7 +116,7 @@ type DraftRule = Rule & { draftID: string }
 type DraftPolicy = Omit<Policy, "Rules"> & { Rules: DraftRule[] }
 
 function draftRule(rule: Rule): DraftRule {
-  return { ...rule, draftID: crypto.randomUUID() }
+  return { ...rule, draftID: uuidV7() }
 }
 
 function draftPolicy(policy: Policy): DraftPolicy {
@@ -254,6 +256,18 @@ function RuleValue({
 }
 
 type TemplateActions = {
+  hostDraft?: boolean
+  host?: {
+    name: string
+    listeners: (VPNListener & { name: string; protocol: string })[]
+    pending: boolean
+    failed: boolean
+    log: () => void
+    bans: number
+    ssh: number
+    toggleVPN: (enabled: boolean) => void
+    access?: { VPNOnly: boolean; Allowed?: string[]; VPN?: string[] }
+  }
   section: string
   goSection: (section: string) => void
   save: (policy: Policy) => Promise<void>
@@ -266,7 +280,7 @@ export function TemplatePolicyEditor({
   policy,
   actions,
 }: {
-  tools: PageTools
+  tools?: PageTools
   policy: Policy
   actions: TemplateActions
 }) {
@@ -280,7 +294,7 @@ function Editor({
   reload,
   template,
 }: {
-  tools: PageTools
+  tools?: PageTools
   data: RecordData
 } & (
   | { reload: () => void; template?: never }
@@ -436,7 +450,7 @@ function Editor({
       Rules: rules.map((r, i) => (i === index ? { ...r, ...patch } : r)),
     })
   async function send(Action: string, IP = "") {
-    if (template) return
+    if (template || !tools) return
     working(true)
     let success = false
     try {
@@ -532,14 +546,14 @@ function Editor({
     ],
     [
       "Window",
-      tr("Интервал, с"),
+      tr("Интервал, s"),
       tr(
         "За сколько последних секунд учитываются ошибки входа в SSH с одного IP."
       ),
     ],
     [
       "Duration",
-      tr("Срок блокировки, с"),
+      tr("Срок блокировки, s"),
       tr(
         "На сколько секунд блокируется IP после достижения порога ошибок SSH."
       ),
@@ -550,33 +564,73 @@ function Editor({
       readonly ["Enabled" | "Isolate" | "LogDrops" | "Escalate", string, string]
     >
   ) {
-    return options.map(([key, label, help]) => (
-      <div key={key} className="flex min-w-0 items-center gap-1">
-        <Switch
-          label={label}
-          checked={!!p[key]}
-          onChange={(event) => change({ [key]: event.currentTarget.checked })}
-        />
-        <SettingHint label={label} text={help} />
-      </div>
-    ))
+    return options
+      .filter(
+        ([key]) =>
+          (!template?.host && !template?.hostDraft) || key !== "Isolate"
+      )
+      .map(([key, label, help]) => (
+        <div key={key} className="flex min-w-0 items-center gap-1">
+          <Switch
+            label={label}
+            checked={!!p[key]}
+            onChange={(event) => change({ [key]: event.currentTarget.checked })}
+          />
+          <SettingHint label={label} text={help} />
+        </div>
+      ))
   }
   const banSeconds = Math.max(0, Math.trunc(p.Duration))
   const banDuration =
     [
-      banSeconds >= 3600 && tr("{0} ч", Math.floor(banSeconds / 3600)),
+      banSeconds >= 3600 && tr("{0} h", Math.floor(banSeconds / 3600)),
       banSeconds % 3600 >= 60 &&
-        tr("{0} мин", Math.floor((banSeconds % 3600) / 60)),
-      banSeconds % 60 !== 0 && tr("{0} с", banSeconds % 60),
+        tr("{0} min", Math.floor((banSeconds % 3600) / 60)),
+      banSeconds % 60 !== 0 && tr("{0} s", banSeconds % 60),
     ]
       .filter(Boolean)
-      .join(" ") || tr("{0} с", 0)
+      .join(" ") || tr("{0} s", 0)
   const bans = rows(data.bans)
   const vpnPort = num(data.port)
-  const backupMissing = Number(data.backupLast || 0) < now - 604800
+  const host = template?.host
+  const listeners = host?.listeners ?? []
+  const levels = (
+    <ButtonGroup
+      aria-label={tr("Уровни защиты")}
+      orientation={mobile ? "vertical" : "horizontal"}
+      className="max-md:w-full"
+    >
+      {[tr("Базовая"), tr("Рекомендуемая"), tr("Строгая")].map((label, i) => (
+        <Button
+          key={label}
+          variant="outline"
+          onClick={() =>
+            change({
+              Enabled: true,
+              DefaultDeny: i > 0,
+              AutoBan: true,
+              Isolate: !template?.host && !template?.hostDraft,
+              Rules:
+                i === 0
+                  ? []
+                  : [p.SSHPort, p.PanelPort]
+                      .filter(Boolean)
+                      .map((port) =>
+                        draftRule(rule(port, i === 2 ? "trusted" : ""))
+                      ),
+            })
+          }
+        >
+          {label}
+        </Button>
+      ))}
+    </ButtonGroup>
+  )
+  const backupMissing =
+    !template?.host && Number(data.backupLast || 0) < now - 604800
   return (
     <div className="grid min-w-0 gap-4">
-      {!template && (
+      {((!template && tools) || template?.host) && (
         <Card className="min-w-0">
           <CardHeader>
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -590,19 +644,41 @@ function Editor({
                     <h2>{tr("Защита сервера")}</h2>
                   </CardTitle>
                   <CardDescription className="wrap-anywhere">
-                    {tools.gatewayName}
+                    {host?.name ?? tools?.gatewayName}
+                    {host && (
+                      <span className="tabular-nums">
+                        {" "}
+                        · {tr("Правил VPN: {0}", listeners.length)} · SSH{" "}
+                        {host.ssh}/TCP · {tr("Блокировки SSH")} ({host.bans})
+                      </span>
+                    )}
                   </CardDescription>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <StatusBadge tone={current.Enabled ? "good" : "neutral"}>
-                  {current.Enabled
-                    ? tr("Защита включена")
-                    : tr("Защита выключена")}
+                <StatusBadge
+                  tone={
+                    host?.failed || host?.pending
+                      ? "warn"
+                      : current.Enabled
+                        ? "good"
+                        : "neutral"
+                  }
+                >
+                  {host?.failed
+                    ? tr("Ошибка применения")
+                    : host?.pending
+                      ? tr("Шлюз применяет изменения.")
+                      : current.Enabled
+                        ? tr("Защита включена")
+                        : tr("Защита выключена")}
                 </StatusBadge>
                 <Button
                   variant="outline"
-                  onClick={() => tools.go("server", "security-log")}
+                  onClick={
+                    template?.host?.log ??
+                    (() => tools?.go("server", "security-log"))
+                  }
                 >
                   <ListChecks data-icon="inline-start" />
                   {tr("Журнал безопасности")}
@@ -610,61 +686,65 @@ function Editor({
               </div>
             </div>
           </CardHeader>
-          <CardContent className="grid gap-3">
-            <dl className="grid min-w-0 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-2">
-              <div className="grid content-start gap-1 bg-card p-3">
-                <dt className="text-muted-foreground">AmneziaWG</dt>
-                <dd className="font-medium tabular-nums">
-                  {vpnPort !== undefined ? `${vpnPort}/UDP` : "—"}
-                </dd>
-                {vpnPort !== undefined && (
-                  <dd className="text-muted-foreground">
-                    {p.Enabled && p.DenyVPN?.length
-                      ? tr("С ограничениями по IP")
-                      : tr("Разрешён автоматически")}
+          {!host && (
+            <CardContent className="grid gap-3">
+              <dl className="grid min-w-0 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-2">
+                <div className="grid content-start gap-1 bg-card p-3">
+                  <dt className="text-muted-foreground">AmneziaWG</dt>
+                  <dd className="font-medium tabular-nums">
+                    {vpnPort !== undefined ? `${vpnPort}/UDP` : "—"}
                   </dd>
-                )}
-              </div>
-              <div className="grid content-start gap-1 bg-card p-3">
-                <dt className="text-muted-foreground">
-                  {tr("Блокировки SSH")}
-                </dt>
-                <dd className="font-medium tabular-nums">{bans.length}</dd>
-                {data.demo !== true && (
-                  <dd className="wrap-anywhere text-muted-foreground">
-                    {ssh.port
-                      ? tr(
-                          "SSH · порт {0} · пароль {1} · ключи {2} · root {3}",
-                          ssh.port,
-                          ssh.passwordauthentication,
-                          ssh.pubkeyauthentication,
-                          ssh.permitrootlogin
-                        )
-                      : tr("Настройки SSH недоступны")}
-                  </dd>
-                )}
-              </div>
-            </dl>
-            {(data.demo === true || data.update === true || backupMissing) && (
-              <div className="flex flex-wrap items-center gap-2">
-                {data.demo === true && (
-                  <StatusBadge tone="info">
-                    {tr("Демо без изменения сети")}
-                  </StatusBadge>
-                )}
-                {data.update === true && (
-                  <StatusBadge tone="info">
-                    {tr("Доступно обновление Netaro")}
-                  </StatusBadge>
-                )}
-                {backupMissing && (
-                  <StatusBadge tone="warn">
-                    {tr("Нет свежей копии Telegram")}
-                  </StatusBadge>
-                )}
-              </div>
-            )}
-          </CardContent>
+                  {vpnPort !== undefined && (
+                    <dd className="text-muted-foreground">
+                      {p.Enabled && p.DenyVPN?.length
+                        ? tr("С ограничениями по IP")
+                        : tr("Разрешён автоматически")}
+                    </dd>
+                  )}
+                </div>
+                <div className="grid content-start gap-1 bg-card p-3">
+                  <dt className="text-muted-foreground">
+                    {tr("Блокировки SSH")}
+                  </dt>
+                  <dd className="font-medium tabular-nums">{bans.length}</dd>
+                  {data.demo !== true && (
+                    <dd className="wrap-anywhere text-muted-foreground">
+                      {ssh.port
+                        ? tr(
+                            "SSH · порт {0} · пароль {1} · ключи {2} · root {3}",
+                            ssh.port,
+                            ssh.passwordauthentication,
+                            ssh.pubkeyauthentication,
+                            ssh.permitrootlogin
+                          )
+                        : tr("Настройки SSH недоступны")}
+                    </dd>
+                  )}
+                </div>
+              </dl>
+              {(data.demo === true ||
+                data.update === true ||
+                backupMissing) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {data.demo === true && (
+                    <StatusBadge tone="info">
+                      {tr("Демо без изменения сети")}
+                    </StatusBadge>
+                  )}
+                  {data.update === true && (
+                    <StatusBadge tone="info">
+                      {tr("Доступно обновление Netaro")}
+                    </StatusBadge>
+                  )}
+                  {backupMissing && (
+                    <StatusBadge tone="warn">
+                      {tr("Нет свежей копии Telegram")}
+                    </StatusBadge>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          )}
         </Card>
       )}
       {p.VPNOnly && (
@@ -679,6 +759,7 @@ function Editor({
                   "Для доступа через VPN нужен администратор VPN. Проверьте новое подключение к SSH или панели через туннель."
                 )}{" "}
             {!template &&
+              tools &&
               !hasAdmin &&
               tr("Назначьте права SSH и панели одному клиенту.")}
           </AlertDescription>
@@ -754,7 +835,9 @@ function Editor({
       >
         <Card
           className={
-            template && template.section !== "rules" ? "hidden" : "min-w-0"
+            template && !template.host && template.section !== "rules"
+              ? "hidden"
+              : "min-w-0"
           }
         >
           <CardHeader>
@@ -794,41 +877,24 @@ function Editor({
                   ),
                 ],
               ])}
-              <ButtonGroup
-                aria-label={tr("Уровни защиты")}
-                orientation={mobile ? "vertical" : "horizontal"}
-                className="max-md:w-full"
-              >
-                {[tr("Базовая"), tr("Рекомендуемая"), tr("Строгая")].map(
-                  (label, i) => (
-                    <Button
-                      key={label}
-                      variant="outline"
-                      onClick={() =>
-                        change({
-                          Enabled: true,
-                          DefaultDeny: i > 0,
-                          AutoBan: true,
-                          Isolate: true,
-                          Rules:
-                            i === 0
-                              ? []
-                              : [p.SSHPort, p.PanelPort]
-                                  .filter(Boolean)
-                                  .map((port) =>
-                                    draftRule(
-                                      rule(port, i === 2 ? "trusted" : "")
-                                    )
-                                  ),
-                        })
-                      }
-                    >
-                      {label}
-                    </Button>
-                  )
-                )}
-              </ButtonGroup>
+              {mobile && host ? (
+                <details className="w-full">
+                  <summary className="cursor-pointer py-1 text-sm font-medium">
+                    {tr("Уровни защиты")}
+                  </summary>
+                  {levels}
+                </details>
+              ) : (
+                levels
+              )}
             </div>
+            {host && p.Enabled && !current.Enabled && (
+              <p role="status" className="text-warning">
+                {tr(
+                  "Предпросмотр. Защита включится после применения настроек."
+                )}
+              </p>
+            )}
             {!p.Enabled && (
               <p className="text-muted-foreground">
                 {tr(
@@ -837,6 +903,7 @@ function Editor({
               </p>
             )}
             {!template &&
+              tools &&
               p.Enabled &&
               ((p.DenyVPN?.length ?? 0) > 0 ||
                 (p.DenyPanel?.length ?? 0) > 0) && (
@@ -852,7 +919,7 @@ function Editor({
                   <Button
                     variant="link"
                     className="justify-self-start"
-                    onClick={() => tools.go("routing", "addresses")}
+                    onClick={() => tools?.go("routing", "addresses")}
                   >
                     {tr("Доступ по IP")}
                   </Button>
@@ -906,6 +973,79 @@ function Editor({
                       </div>
                     </TableCell>
                   </TableRow>
+                  {host && (
+                    <TableRow className="bg-muted/10">
+                      <TableCell colSpan={6} className="whitespace-normal">
+                        <p className="text-xs leading-relaxed text-muted-foreground">
+                          {tr(
+                            "Netaro разрешает порты VPN до пользовательских правил. При запуске сервера или смене порта список обновляется автоматически. При остановке или удалении сервера разрешение снимается."
+                          )}
+                        </p>
+                        {!listeners.length && (
+                          <p className="mt-1">
+                            {tr(
+                              "Нет включённых VPN-серверов с внешними портами."
+                            )}
+                          </p>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {listeners.map((l) => {
+                    const excluded =
+                      p.DenyVPN?.filter(
+                        (ip) => l.Address === "*" || l.Address === ip
+                      ) ?? []
+                    return (
+                      <TableRow
+                        key={[l.ID, l.Transport, l.Port, l.Address].join("/")}
+                        data-vpn-port={l.Port}
+                        className="max-lg:relative"
+                      >
+                        <TableCell className="max-lg:absolute max-lg:top-4 max-lg:right-3">
+                          <LockKeyhole
+                            className="size-4 text-muted-foreground"
+                            aria-label={tr("Автоматически")}
+                          />
+                        </TableCell>
+                        <TableCell className="max-lg:pe-6!">
+                          <div className="font-medium wrap-anywhere whitespace-normal">
+                            {l.name}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="text-muted-foreground">
+                              {l.protocol}
+                            </span>
+                            <code className="rounded bg-muted px-1.5 py-0.5">
+                              {l.Port}/{l.Transport.toUpperCase()}
+                            </code>
+                          </div>
+                        </TableCell>
+                        <RuleValue label={tr("Источник → IP назначения")}>
+                          <span className="wrap-anywhere whitespace-normal">
+                            {tr("Любой IP-адрес")} →{" "}
+                            {l.Address === "*" ? tr("Все адреса") : l.Address}
+                          </span>
+                          {!!excluded.length && (
+                            <span className="block text-xs wrap-anywhere whitespace-normal text-warning">
+                              {tr("VPN закрыт на {0}", excluded.join(", "))}
+                            </span>
+                          )}
+                        </RuleValue>
+                        <RuleValue label={tr("Действие")}>
+                          {!p.Enabled
+                            ? tr("Неактивно")
+                            : excluded.length && l.Address !== "*"
+                              ? tr("Блокировать")
+                              : tr("Разрешить")}
+                        </RuleValue>
+                        <RuleValue label={tr("Срок")}>
+                          {tr("Пока сервер включён")}
+                        </RuleValue>
+                        <TableCell />
+                      </TableRow>
+                    )
+                  })}
                   {vpnPort !== undefined && (
                     <TableRow className="max-lg:relative">
                       <TableCell className="max-lg:absolute max-lg:top-4 max-lg:right-3">
@@ -980,7 +1120,7 @@ function Editor({
                             change({ AutoBan: event.currentTarget.checked })
                           }
                         />
-                        {!template && (
+                        {!template && tools && (
                           <Hint text={tr("Журнал блокировок SSH")}>
                             <Button asChild variant="ghost" size="icon-sm">
                               <a
@@ -995,56 +1135,118 @@ function Editor({
                       </div>
                     </TableCell>
                   </TableRow>
-                  <TableRow className="max-lg:relative">
-                    <TableCell className="max-lg:absolute max-lg:top-4 max-lg:right-3">
-                      <LockKeyhole
-                        className="size-4 text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                    </TableCell>
-                    <TableCell className="max-lg:pe-6!">
-                      <div className="flex items-center gap-1">
-                        <span className="font-medium">
-                          {tr("SSH и панель")}
-                        </span>
-                        <SettingHint
-                          label={tr(
-                            "Управление SSH и панелью только через VPN"
-                          )}
-                          text={tr(
-                            "Закрывает внешний доступ к SSH и панели. Для управления через VPN нужен клиент с правами на SSH и панель."
-                          )}
+                  {template?.host && (
+                    <TableRow className="max-lg:relative">
+                      <TableCell className="max-lg:absolute max-lg:top-4 max-lg:right-3">
+                        <LockKeyhole
+                          className="size-4 text-muted-foreground"
+                          aria-hidden="true"
                         />
-                      </div>
-                    </TableCell>
-                    <RuleValue label={tr("Источник")}>—</RuleValue>
-                    <RuleValue label={tr("Действие")}>
-                      {tr("Только через VPN")}
-                    </RuleValue>
-                    <RuleValue label={tr("Срок")}>{tr("Без срока")}</RuleValue>
-                    <TableCell>
-                      <div className="flex items-center justify-end lg:pe-8">
-                        <Switch
-                          aria-label={tr(
-                            "Управление SSH и панелью только через VPN"
-                          )}
-                          checked={p.VPNOnly}
-                          onChange={(event) => {
-                            const checked = event.currentTarget.checked
-                            change(
-                              checked
-                                ? {
-                                    VPNOnly: true,
-                                    Enabled: true,
-                                    Isolate: true,
-                                  }
-                                : { VPNOnly: false }
-                            )
-                          }}
+                      </TableCell>
+                      <TableCell className="max-lg:pe-6!">
+                        <div className="flex items-center gap-1">
+                          <span className="font-medium">
+                            {tr("Вход в панель")}
+                          </span>
+                          <SettingHint
+                            label={tr("Вход в панель")}
+                            text={tr(
+                              "Ограничение действует на вход в панель всего кластера. Правила SSH задаются отдельно на шлюзе."
+                            )}
+                          />
+                        </div>
+                      </TableCell>
+                      <RuleValue label={tr("Источник")}>
+                        {(template.host.access?.VPNOnly
+                          ? template.host.access.VPN
+                          : template.host.access?.Allowed
+                        )?.join(", ") || "—"}
+                      </RuleValue>
+                      <RuleValue label={tr("Действие")}>
+                        {!template.host.access
+                          ? tr("Нет данных")
+                          : template.host.access.VPNOnly
+                            ? tr("Только через VPN")
+                            : template.host.access.Allowed?.length
+                              ? tr("Доступ по IP")
+                              : tr("Разрешить")}
+                      </RuleValue>
+                      <RuleValue label={tr("Срок")}>
+                        {tr("Без срока")}
+                      </RuleValue>
+                      <TableCell>
+                        <div className="flex items-center justify-end">
+                          <Switch
+                            aria-label={tr(
+                              "Принимать вход только из указанных сетей VPN"
+                            )}
+                            disabled={!template.host.access}
+                            checked={!!template.host.access?.VPNOnly}
+                            onChange={(event) =>
+                              template.host?.toggleVPN(
+                                event.currentTarget.checked
+                              )
+                            }
+                          />
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {!template?.host && !template?.hostDraft && (
+                    <TableRow className="max-lg:relative">
+                      <TableCell className="max-lg:absolute max-lg:top-4 max-lg:right-3">
+                        <LockKeyhole
+                          className="size-4 text-muted-foreground"
+                          aria-hidden="true"
                         />
-                      </div>
-                    </TableCell>
-                  </TableRow>
+                      </TableCell>
+                      <TableCell className="max-lg:pe-6!">
+                        <div className="flex items-center gap-1">
+                          <span className="font-medium">
+                            {tr("SSH и панель")}
+                          </span>
+                          <SettingHint
+                            label={tr(
+                              "Управление SSH и панелью только через VPN"
+                            )}
+                            text={tr(
+                              "Закрывает внешний доступ к SSH и панели. Для управления через VPN нужен клиент с правами на SSH и панель."
+                            )}
+                          />
+                        </div>
+                      </TableCell>
+                      <RuleValue label={tr("Источник")}>—</RuleValue>
+                      <RuleValue label={tr("Действие")}>
+                        {tr("Только через VPN")}
+                      </RuleValue>
+                      <RuleValue label={tr("Срок")}>
+                        {tr("Без срока")}
+                      </RuleValue>
+                      <TableCell>
+                        <div className="flex items-center justify-end lg:pe-8">
+                          <Switch
+                            aria-label={tr(
+                              "Управление SSH и панелью только через VPN"
+                            )}
+                            checked={p.VPNOnly}
+                            onChange={(event) => {
+                              const checked = event.currentTarget.checked
+                              change(
+                                checked
+                                  ? {
+                                      VPNOnly: true,
+                                      Enabled: true,
+                                      Isolate:
+                                        !template?.host && !template?.hostDraft,
+                                    }
+                                  : { VPNOnly: false }
+                              )
+                            }}
+                          />
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )}
                 </tbody>
                 <TableBody>
                   <TableRow className="bg-muted/25">
@@ -1103,6 +1305,14 @@ function Editor({
                     </TableRow>
                   )}
                   {rules.map((r, i) => {
+                    const overlapsVPN = listeners.some(
+                      (l) =>
+                        l.Port === r.Port &&
+                        (r.Protocol === "both" || r.Protocol === l.Transport) &&
+                        (!r.Destination ||
+                          l.Address === "*" ||
+                          l.Address === r.Destination)
+                    )
                     const packets =
                       JSON.stringify(draft.Rules[i]) ===
                       JSON.stringify(activeRules[i])
@@ -1272,6 +1482,16 @@ function Editor({
                               />
                             </Field>
                           </div>
+                          {overlapsVPN && (
+                            <p
+                              role="status"
+                              className="mt-1 max-w-56 text-xs whitespace-normal text-warning"
+                            >
+                              {tr(
+                                "Для совпадающего VPN-трафика автоматическое правило сработает раньше."
+                              )}
+                            </p>
+                          )}
                         </TableCell>
                         <TableCell>
                           <Field>
@@ -1365,7 +1585,8 @@ function Editor({
                               {r.Until > 0 && (
                                 <PickerOption value="saved">
                                   {new Date(r.Until * 1000).toLocaleString(
-                                    locale
+                                    locale,
+                                    { timeZone: "UTC" }
                                   )}
                                 </PickerOption>
                               )}
@@ -1538,7 +1759,9 @@ function Editor({
         </Card>
         <Card
           className={
-            template && template.section !== "settings" ? "hidden" : "min-w-0"
+            template && !template.host && template.section !== "settings"
+              ? "hidden"
+              : "min-w-0"
           }
         >
           <CardHeader>
@@ -1633,7 +1856,7 @@ function Editor({
             </FieldSet>
           </CardContent>
         </Card>
-        {!template && p.Isolate && (
+        {!template && tools && p.Isolate && (
           <Card className="min-w-0">
             <CardHeader>
               <CardTitle>
@@ -1747,7 +1970,7 @@ function Editor({
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <h2>
-                {!template && clusterMode && tools.routers.length > 1
+                {!template && tools && clusterMode && tools.routers.length > 1
                   ? tr("Уведомления и синхронизация")
                   : tr("Уведомления")}
               </h2>
@@ -1773,7 +1996,7 @@ function Editor({
                   />
                 </AccordionContent>
               </AccordionItem>
-              {!template && tools.routers.length > 1 && (
+              {!template && tools && tools.routers.length > 1 && (
                 <AccordionItem value="targets">
                   <AccordionTrigger>
                     {tr("Также применить на других шлюзах")}
@@ -1815,6 +2038,7 @@ function Editor({
           </CardContent>
         </Card>
         {!template &&
+          tools &&
           !trial &&
           (rulesChanged || notificationsChanged || targets.length > 0) && (
             <Card className="min-w-0">
@@ -1865,7 +2089,9 @@ function Editor({
                   className="flex flex-wrap items-center gap-2 wrap-anywhere"
                 >
                   {str(b.IP)} ·{" "}
-                  {new Date(Number(b.Until) * 1000).toLocaleString(locale)}
+                  {new Date(Number(b.Until) * 1000).toLocaleString(locale, {
+                    timeZone: "UTC",
+                  })}
                   <Button
                     variant="outline"
                     onClick={() => send("unban", str(b.IP))}
@@ -1906,11 +2132,13 @@ function Editor({
             }
             onClick={() => void template.save(draft)}
           >
-            {tr("Сохранить шаблон")}
+            {template.host
+              ? tr("Применить с автооткатом")
+              : tr("Сохранить шаблон")}
           </Button>
         </div>
       )}
-      {!template && !trial && (
+      {!template && tools && !trial && (
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">

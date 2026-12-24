@@ -1,0 +1,381 @@
+package master
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wireguild/netaro/internal/domain"
+)
+
+func testAlertBot(t *testing.T, events string) (*Master, botSettings) {
+	t.Helper()
+	n := testPanel(t)
+	submitBot(t, n, url.Values{"action": {"configure-bot"}, "token": {"123456:" + strings.Repeat("x", 32)}, "chat_id": {"42"}, "notify": {"yes"}, "events": {events}}, 200)
+	return n, n.botConfig(t.Context())
+}
+
+func TestBotAlertsLifecycle(t *testing.T) {
+	n, b := testAlertBot(t, `["system","login","tls","update"]`)
+	ctx := t.Context()
+	var watch botWatch
+	now := time.Now().UTC().Truncate(time.Second)
+	poll := func(want string) {
+		t.Helper()
+		var texts []string
+		n.notifyBatch(ctx, b, &watch, map[string]string{}, now, func(_ context.Context, _ botSettings, id, text string) error {
+			if id != "42" {
+				t.Fatal(id)
+			}
+			texts = append(texts, text)
+			return nil
+		})
+		if want == "" && len(texts) != 0 || want != "" && (len(texts) != 1 || !strings.Contains(texts[0], want)) {
+			t.Fatalf("expected %q, got %v", want, texts)
+		}
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := n.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll("")
+	n.recordBackup(ctx, "unknown")
+	n.recordBackup(ctx, "sent")
+	poll("не подтверждена")
+	poll("")
+	n.recordBackup(ctx, "unknown")
+	poll("💾")
+	n.recordBackup(ctx, "failed")
+	watch = botWatch{}
+	poll("")
+	n.recordBackup(ctx, "sent")
+	poll("🟢 Доставка")
+	poll("")
+	exec("INSERT INTO activity(at,gateway,action,target) VALUES(?,'','admin.api-block','private')", now.Unix())
+	poll("блокировка доступа к API")
+	exec("INSERT INTO activity(at,gateway,action,target) VALUES(?,'','admin.login-block','private')", now.Unix())
+	poll("")
+	exec("INSERT INTO web_auto VALUES(1,'example.org','dns','failed',1)")
+	poll("Автовыпуск не удался")
+	poll("")
+	exec("INSERT INTO release_step VALUES(1,'step','gw','hash',?)", now.Unix()-151)
+	poll("обновление не подтверждено")
+	poll("")
+	exec("DELETE FROM release_step")
+	// The confirmation can commit between the activity and status queries.
+	n.systemAlerts(ctx, b, &watch, now)
+	exec("INSERT INTO activity(at,gateway,action,target) VALUES(?,'gw','release.confirmed','1.2.0 → 1.3.0')", now.Unix())
+	poll("🟢 #gw · обновление подтверждено · 1.2.0 → 1.3.0")
+	poll("")
+}
+
+func TestBotAlertsServerAndCertificate(t *testing.T) {
+	var b botSettings
+	w := botWatch{Incidents: map[string]incident{}, Urgent: notices{}, Summary: notices{}}
+	now := time.Unix(1000, 0)
+	for _, key := range []string{"server/a", "exit/b"} {
+		check := func(sec int, failed bool, want string) {
+			t.Helper()
+			value := "running"
+			if failed {
+				value = "port occupied"
+			}
+			w.serviceAlert(b, key, "Москва", value, failed, now.Add(time.Duration(sec)*time.Second))
+			if text := w.Urgent[key].Text; want == "" && text != "" || want != "" && !strings.Contains(text, want) {
+				t.Fatalf("%s at %d: %s", key, sec, text)
+			}
+			clear(w.Urgent)
+		}
+		check(0, true, "")
+		check(20, false, "")
+		check(21, true, "")
+		check(50, true, "")
+		check(51, true, "🔴 Москва — порт занят")
+		check(52, true, "")
+		check(111, false, "снова работает. Перерыв — 1 мин 30 с")
+		check(112, false, "")
+	}
+	w.certificateAlert(b, now, now.Add(72*time.Hour).Unix(), "valid")
+	if !strings.Contains(w.Urgent["certificate"].Text, "истекает") {
+		t.Fatal(w.Urgent)
+	}
+	clear(w.Urgent)
+	w.certificateAlert(b, now, now.Add(time.Hour).Unix(), "failed")
+	if len(w.Urgent) != 0 {
+		t.Fatal(w.Urgent)
+	}
+	w.certificateAlert(b, now, now.Add(90*24*time.Hour).Unix(), "valid")
+	if !strings.Contains(w.Urgent["certificate"].Text, "🟢 Сертификат") {
+		t.Fatal(w.Urgent)
+	}
+}
+
+func TestBotLimitsAndMonthlyReport(t *testing.T) {
+	n, b := testAlertBot(t, `["monthly"]`)
+	ctx := t.Context()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	_, err := n.DB.ExecContext(ctx, `INSERT INTO users(id,global_limit) VALUES('alice',107374182400),('bob',0);
+ INSERT INTO telegram_users VALUES('43','alice'),('44','bob'),('45','alice');
+ INSERT INTO totals VALUES('alice','gw','2026-01',1,96636764160,0,0,96636764160)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var watch botWatch
+	last := map[string]string{}
+	sent := map[string][]string{}
+	poll := func() {
+		n.notifyBatch(ctx, b, &watch, last, now, func(_ context.Context, _ botSettings, id, text string) error {
+			sent[id] = append(sent[id], text)
+			return nil
+		})
+	}
+	poll()
+	watch = botWatch{}
+	poll()
+	now = now.Add(15 * time.Minute)
+	poll()
+	if len(sent) != 2 || len(sent["45"]) != 1 || len(sent["43"]) != 1 || !strings.Contains(sent["43"][0], "90.00 из 100.00 ГиБ") || !strings.Contains(sent["43"][0], "2026-02-01") {
+		t.Fatal(sent)
+	}
+	submitBot(t, n, url.Values{"action": {"configure-bot"}, "chat_id": {"42"}, "events": {`["monthly","login"]`}, "notify": {"yes"}}, 200)
+	b = n.botConfig(ctx)
+	poll()
+	if len(sent["45"]) != 1 || len(sent["43"]) != 1 {
+		t.Fatal("repeated quota reminders", sent)
+	}
+	watch.Stats = monthlyStats{Denied: 12, Outages: 2, Longest: 91}
+	now = now.AddDate(0, 1, 0)
+	poll()
+	if len(sent["42"]) != 1 {
+		t.Fatal(sent)
+	}
+	for _, part := range []string{"📅", "2026-01", "90.00 ГиБ", "Клиентов с трафиком — 1", "Обрывов связи — 2", "1 мин 31 с", "входа — 12"} {
+		if !strings.Contains(sent["42"][0], part) {
+			t.Fatal(sent)
+		}
+	}
+}
+
+func TestBotAlertsRecipientChange(t *testing.T) {
+	n, b := testAlertBot(t, `["login"]`)
+	var watch botWatch
+	ctx := t.Context()
+	now := time.Now()
+	poll := func() {
+		n.notifyBatch(ctx, b, &watch, map[string]string{}, now, func(_ context.Context, _ botSettings, id, text string) error {
+			if id != "42" {
+				t.Fatalf("old notification forwarded to %s: %s", id, text)
+			}
+			return context.DeadlineExceeded
+		})
+	}
+	poll()
+	if _, err := n.DB.ExecContext(ctx, "INSERT INTO activity(at,gateway,action,target) VALUES(unixepoch(),'','admin.login','private')"); err != nil {
+		t.Fatal(err)
+	}
+	poll()
+	if len(watch.Urgent) != 1 {
+		t.Fatal(watch.Urgent)
+	}
+	submitBot(t, n, url.Values{"action": {"configure-bot"}, "chat_id": {"43"}, "notify": {"yes"}, "events": {`["login"]`}}, 200)
+	b = n.botConfig(ctx)
+	poll()
+	if len(watch.Urgent) != 0 {
+		t.Fatal(watch.Urgent)
+	}
+}
+
+func TestBotAlertsOnlyForFreshServices(t *testing.T) {
+	b := botSettings{Events: []string{eventServer, eventExit}}
+	w := botWatch{Incidents: map[string]incident{}, Urgent: notices{}, Summary: notices{}}
+	g := View{ID: "gw", Items: []domain.Resource{{Kind: domain.KindWireGuard, ID: "wg", Generation: 1}, {Kind: "wg-exit", ID: "out", Generation: 1}},
+		States: map[string]domain.Status{"wg": {Generation: 1, State: domain.StateError, Problem: "sensitive diagnostic"}, "out": {Generation: 1, State: domain.StateError, Problem: "exit handshake unavailable"}}}
+	poll := func(sec int64, status string) {
+		next := map[string]string{}
+		w.resourceStatus(b, next, g, "Москва", status, time.Unix(sec, 0))
+		w.states = next
+	}
+	poll(1, gatewayOnline)
+	poll(35, gatewayOffline)
+	poll(36, gatewayOnline)
+	if len(w.Urgent) != 0 {
+		t.Fatal(w.Urgent)
+	}
+	poll(66, gatewayOnline)
+	msg := w.message(b, time.Now(), false)
+	if len(w.Urgent) != 2 || strings.Contains(msg, "sensitive") || !strings.Contains(msg, "выход не подтвердил соединение") || !strings.Contains(msg, "проверьте журнал шлюза") {
+		t.Fatal(msg)
+	}
+	clear(w.Urgent)
+	poll(67, gatewayOnline)
+	if len(w.Urgent) != 0 {
+		t.Fatal(w.Urgent)
+	}
+	g.Items[0].Disabled = true
+	g.States["out"] = domain.Status{Generation: 1, Applied: 1, State: domain.StateRunning}
+	poll(70, gatewayOnline)
+	if len(w.Urgent) != 1 || !strings.Contains(w.Urgent["exit/gw/out"].Text, "🟢") {
+		t.Fatal(w.Urgent)
+	}
+}
+
+func TestGatewayFlapAcrossDigest(t *testing.T) {
+	n, b := testAlertBot(t, `["system"]`)
+	ctx := t.Context()
+	var watch botWatch
+	var sent []string
+	poll := func(sec int64) {
+		n.notifyBatch(ctx, b, &watch, map[string]string{}, time.Unix(sec, 0), func(_ context.Context, _ botSettings, id, text string) error {
+			sent = append(sent, text)
+			return nil
+		})
+	}
+	exec := func(query string) {
+		t.Helper()
+		if _, err := n.DB.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES('gw',0,X'01',100,'[]')")
+	poll(100)
+	poll(111)
+	exec("UPDATE gateways SET seen=113")
+	poll(113)
+	exec("UPDATE gateways SET seen=988")
+	poll(988)
+	poll(999)
+	poll(1000)
+	exec("UPDATE gateways SET seen=1001")
+	poll(1001)
+	if len(sent) != 3 || !strings.Contains(sent[2], "повторных обрывов") {
+		t.Fatal(sent)
+	}
+	exec("UPDATE gateways SET seen=1900")
+	poll(1900)
+	if len(sent) != 4 || !strings.Contains(sent[3], "восстановлена. Время без связи — 2 с.") {
+		t.Fatal(sent)
+	}
+}
+
+func TestBotRetrySchedule(t *testing.T) {
+	w := botWatch{Urgent: notices{"a": {Text: "alert"}}}
+	now := time.Unix(100, 0)
+	for _, delay := range []time.Duration{5, 10, 20, 40, 80, 160, 300, 300} {
+		w.deliveryResult(now, false, false)
+		now = now.Add(delay * time.Second)
+		if !w.waiting(now.Add(-time.Second)) || w.waiting(now) {
+			t.Fatal(delay)
+		}
+	}
+	w.deliveryResult(now, false, false)
+	w.Urgent["b"] = botNotice{Text: "new"}
+	if w.waiting(now) {
+		t.Fatal("new urgent event delayed")
+	}
+}
+
+func TestBotDeliveryDuringShutdown(t *testing.T) {
+	for _, recipient := range []string{"owner", "admin"} {
+		t.Run(recipient, func(t *testing.T) {
+			n, b := testAlertBot(t, `["login"]`)
+			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			var watch botWatch
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			deliveries := 0
+			send := func(_ context.Context, _ botSettings, _ string, _ string) error {
+				deliveries++
+				cancel()
+				return nil
+			}
+			if recipient == "owner" {
+				if _, err := n.DB.ExecContext(ctx, `INSERT INTO users(id,global_limit) VALUES('alice',100);
+INSERT INTO telegram_users VALUES('43','alice');
+INSERT INTO totals VALUES('alice','gw','2026-01',1,90,0,0,90)`); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				n.notifyBatch(ctx, b, &watch, map[string]string{}, now, send)
+				if _, err := n.DB.ExecContext(ctx, "INSERT INTO activity(at,gateway,action,target) VALUES(?,'','admin.login','')", now.Unix()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			n.notifyBatch(ctx, b, &watch, map[string]string{}, now, send)
+			if deliveries != 1 {
+				t.Fatalf("got %d notifications, want 1", deliveries)
+			}
+			n.notifyBatch(t.Context(), b, &botWatch{}, map[string]string{}, now.Add(time.Second), send)
+			if deliveries != 1 {
+				t.Fatalf("successful notification repeated after restart: %d deliveries", deliveries)
+			}
+		})
+	}
+}
+
+func TestQuotaReceiptsOnlyForVisibleNotices(t *testing.T) {
+	n, b := testAlertBot(t, `["login"]`)
+	ctx := t.Context()
+	_, err := n.DB.ExecContext(ctx, `INSERT INTO users(id) VALUES('a');
+INSERT INTO telegram_users VALUES('42','a');
+WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<80)
+INSERT INTO gateways(id,expires) SELECT printf('g%03d',i),0 FROM seq;
+INSERT INTO quotas SELECT 'a',id,100,0 FROM gateways;
+INSERT INTO totals SELECT 'a',id,'2026-01',1,95,0,0,95 FROM gateways;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var watch botWatch
+	last := map[string]string{}
+	var delivered strings.Builder
+	for i := range 6 {
+		if i == 1 {
+			watch.Summary["large"] = botNotice{Text: "Admin summary " + strings.Repeat("🔑", 1800)}
+		}
+		n.notifyBatch(ctx, b, &watch, last, now, func(_ context.Context, _ botSettings, uid, text string) error {
+			if uid != "42" {
+				t.Fatal(uid)
+			}
+			delivered.WriteString(text)
+			return nil
+		})
+		var receipts int
+		if err := n.DB.QueryRowContext(ctx, "SELECT count(*) FROM bot_limit_receipts").Scan(&receipts); err != nil || receipts != strings.Count(delivered.String(), "📊") {
+			t.Fatalf("receipts=%d, visible=%d, err=%v", receipts, strings.Count(delivered.String(), "📊"), err)
+		}
+		now = now.Add(digestInterval)
+	}
+	if strings.Count(delivered.String(), "Admin summary") != 1 {
+		t.Fatal("missing or repeated administrator summary")
+	}
+	for i := 1; i <= 80; i++ {
+		if id := fmt.Sprintf("#g%03d", i); strings.Count(delivered.String(), id) != 1 {
+			t.Fatalf("missing or repeated %s", id)
+		}
+	}
+}
+
+func TestLedgerPersistsUTC(t *testing.T) {
+	n, _ := testAlertBot(t, `["system"]`)
+	at := time.Date(2026, 1, 1, 0, 1, 2, 0, time.FixedZone("NPT", 20700))
+	w := botWatch{Start: at, RetryAt: at, Alerted: map[string]time.Time{"a": at}}
+	n.saveLedger(t.Context(), &w)
+	var stored botLedger
+	if err := json.Unmarshal(w.saved, &stored); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []time.Time{stored.Start, stored.RetryAt, stored.Alerted["a"]} {
+		if v.Location() != time.UTC || !v.Equal(at) {
+			t.Fatalf("persisted timestamp %v", v)
+		}
+	}
+	if w.Alerted["a"] != at || w.Start != at || w.RetryAt != at {
+		t.Fatal("mutated live ledger")
+	}
+}

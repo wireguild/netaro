@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 globalThis.localStorage = { getItem: key => key === "awgr.lang" ? "ru" : null };
 globalThis.document = { querySelector: () => null };
-const { ApiError, request, bytes } = await import(process.env.NETARO_TEST_ROOT
+const { ApiError, request, bytes, uuidV7 } = await import(process.env.NETARO_TEST_ROOT
   ? pathToFileURL(resolve(process.env.NETARO_TEST_ROOT, "frontend/src/api.ts"))
   : new URL("../frontend/src/api.ts", import.meta.url));
 
@@ -61,11 +61,11 @@ test("a terminal unknown operation still stops polling", async () => {
 
 test("counter formatting keeps byte and scaled precision independent", () => {
   assert.equal(bytes(undefined), "—");
-  assert.equal(bytes(0, "/с"), "0 Б/с");
-  assert.equal(bytes(1536, "/с"), "1,5 КБ/с");
-  assert.equal(bytes(12.6), "13 Б");
-  assert.equal(bytes(1024 ** 2), "1 МБ");
-  assert.equal(bytes(1.25 * 1024 ** 3), "1,3 ГБ");
+  assert.equal(bytes(0, "/s"), "0 B/s");
+  assert.equal(bytes(1536, "/s"), "1,5 KiB/s");
+  assert.equal(bytes(12.6), "13 B");
+  assert.equal(bytes(1024 ** 2), "1 MiB");
+  assert.equal(bytes(1.25 * 1024 ** 3), "1,3 GiB");
 });
 
 test("cancelling the wait for an accepted operation prevents the next poll", async () => {
@@ -100,3 +100,12 @@ test("cancelling an active operation poll reaches its transport", async () => {
     signal: controller.signal,
   }), { name: "AbortError" });
 });
+
+test("request IDs use UUIDv7 with a millisecond timestamp", () => {
+  const before = Date.now()
+  const id = uuidV7()
+  assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  const ms = parseInt(id.slice(0, 13).replace("-", ""), 16)
+  assert.ok(ms >= before && ms <= Date.now())
+  assert.notEqual(uuidV7(), id)
+})

@@ -36,7 +36,7 @@ test("console messages cover every tr call and preserve placeholders", () => {
     }
   }
   const I18N = {};
-  runInNewContext(readFileSync(new URL("../internal/web/ui/static/i18n/ru.js", import.meta.url), "utf8"), { I18N });
+  runInNewContext(readFileSync(new URL("./console_server_ru.js", import.meta.url), "utf8"), { I18N });
   for (const [key, [en, zh]] of Object.entries(errors)) {
     assert.equal(typeof I18N.ru[key], "string", key);
     assert.deepEqual(slots(I18N.ru[key]), slots(en), key);

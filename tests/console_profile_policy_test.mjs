@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { test } from "node:test";
+
+test("profile creation requires routing, assigns the sole policy and respects explicit selection", async (t) => {
+  const mock =
+    "data:text/javascript,export let sent;export async function panelRequest(path,opts){sent=opts.body;return {status:204}}";
+  const hooks = registerHooks({
+    resolve(specifier, ctx, next) {
+      if (specifier === "./browser-session")
+        return { shortCircuit: true, url: mock };
+      return next(
+        specifier.startsWith("./") && !specifier.endsWith(".ts")
+          ? specifier + ".ts"
+          : specifier,
+        ctx,
+      );
+    },
+  });
+  try {
+    globalThis.document = {
+      querySelector: () => null,
+      documentElement: { lang: "ru" },
+    };
+    const { quotaBytes,expandDirectory, creationFields, changeDialog, incompatibleGateways, compatibilityState, featureError } =
+      await import("../frontend/src/master.ts");
+    await t.test("shared directory keeps device names and isolates gateway quotas", () => {
+      const alice = {User:"a",Device:"phone",Quota:42,Until:101};
+      const bob = {User:"b",Device:"",Quota:0,Until:0};
+      const [first,second,third] = expandDirectory([
+        {Accounts:[alice,bob],Names:{phone:"Phone",server:"Private"}},
+        {SharedDirectory:true, Names:{other:"Other"}},
+        {SharedDirectory:true, Quotas:{b:{Quota:0,Until:202}}},
+      ]);
+      assert.deepEqual(second.Names,{phone:"Phone",other:"Other"});
+      assert.deepEqual(second.Accounts,[{...alice,Quota:0,Until:0},bob]);
+      assert.deepEqual(third.Accounts[1],{...bob,Until:202});
+      assert.equal(first.Accounts[0].Quota,42);
+      assert.equal(first.Accounts[1].Until,0);
+    });
+    await t.test("pause warnings identify only gateways with affected active profiles", () => {
+      const current = { AgentFeatures: "profile-suspension-v1", Items: [] };
+      const peer = { Kind: "profile", Device: "phone", Owner: "alice" };
+      const old = { Items: [peer] };
+      const other = { Items: [{ ...peer, Device: "tablet" }] };
+      const paused = { Items: [{ ...peer, Disabled: true }] };
+      const gateways = [current, old, other, paused];
+      const affected = (op, id) => incompatibleGateways(gateways, current, op, id);
+      assert.deepEqual(affected("disable-user", "alice"), [old, other]);
+      assert.deepEqual(affected("disable-device", "phone"), [old]);
+      assert.deepEqual(affected("disable-profile", "p"), []);
+      assert.deepEqual(incompatibleGateways(gateways, old, "disable-profile", "p"), [old]);
+      assert.deepEqual(incompatibleGateways(gateways, old, "revoke", "p"), []);
+      old.AgentFeatures = "future,profile-suspension-v1";
+      assert.deepEqual(affected("disable-device", "phone"), []);
+    });
+    await t.test("legacy settings stay distinct from blocked revisions", () => {
+      const gateway = {
+        AgentFeatures: "remote-update-v1",
+        FeatureCatalog: ["dual-stack-v1", "remote-update-v1"],
+        UsedFeatures: ["dual-stack-v1"],
+      };
+      assert.deepEqual(compatibilityState(gateway), {missing: ["dual-stack-v1"], blocked: []});
+      gateway.RequiredFeatures = ["dual-stack-v1"];
+      assert.deepEqual(compatibilityState(gateway).blocked, ["dual-stack-v1"]);
+      gateway.AgentFeatures += ",dual-stack-v1";
+      assert.deepEqual(compatibilityState(gateway), {missing: [], blocked: []});
+      const response = new Response(null, {status: 409, headers: {"Netaro-Features": "dual-stack-v1"}});
+      assert.match(featureError(response), /IPv4 и IPv6/);
+    });
+    const request = await import(mock);
+    await t.test("changing device expiry preserves suspension and the exact UTC instant", async () => {
+      const gateway = {
+        ID: "gw", Revision: 7,
+        Accounts: [{ User: "u", Device: "phone", DeviceDisabled: true }],
+      };
+      const spec = changeDialog(gateway, () => {}, "", "expire-device",
+        [{ key: "expires", type: "datetime-local" }], { id: "phone", expires: 0 });
+      await spec.submit({ ...spec.values, expires: "2026-03-08T23:59:59" }, new AbortController().signal);
+      assert.equal(request.sent.get("action"), "expire-device");
+      assert.equal(request.sent.get("id"), "phone");
+      assert.equal(request.sent.get("expires"), String(Date.parse("2026-03-08T23:59:59Z") / 1000));
+      assert.equal(request.sent.has("enabled"), false);
+      assert.equal(request.sent.has("disabled"), false);
+    });
+    await t.test("quotas round-trip exact int64 bytes even when only changing expiry", async () => {
+      assert.equal(quotaBytes("1,5","GiB"),"1610612736");
+      assert.equal(quotaBytes("0.25","MiB"),"262144");
+      assert.equal(quotaBytes("0","GiB"),"0");
+      for(const value of ["0.1","1e3","-1","","9223372036854775808"])
+        assert.throws(()=>quotaBytes(value,"B"));
+      for(const raw of ["9007199254740992","9007199254740993","9223372036854775807"]){
+        const [first,second]=expandDirectory([
+          {ID:"a",Accounts:[{User:"u",Quota:0,Global:Number(raw)}],ExactGlobal:{u:raw}},
+          {ID:"b",SharedDirectory:true,Quotas:{u:{Quota:Number(raw),Until:0}},ExactQuota:{u:raw}}
+        ]);
+        assert.equal(first.Accounts[0].Quota,0);
+        for(const action of ["global","limit"]){
+          const spec=changeDialog(second,()=>{},"",action,[],{id:"u",quota:Number(raw)});
+          await spec.submit({...spec.values,expires:"2030-12-01T10:00"},new AbortController().signal);
+          assert.equal(request.sent.get("quota"),raw);
+          assert.equal(request.sent.get("expires"),"1922349600");
+        }
+      }
+    });
+    const g = {
+      ID: "gw",
+      Revision: 1,
+      Accounts: [],
+      Items: [{ Kind: "vless", ID: "v" }],
+    };
+    const fields = () => creationFields(g, "profile");
+    const choice = () => fields().find((f) => f.key === "policy");
+    const submit = (draft) =>
+      changeDialog(g, () => {}, "", "create", fields(), {
+        kind: "profile",
+      }).submit(draft, new AbortController().signal);
+    const field = (key) => fields().find((f) => f.key === key);
+    assert.deepEqual(
+      field("owner").options.map((o) => o.value),
+      ["+"],
+    );
+    assert.equal(field("device").visibleWhen({ owner: "+" }), false);
+    assert.equal(field("address").visibleWhen({}), false);
+    g.Items.push({ Kind: "wireguard", ID: "wg" });
+    assert.equal(field("address").visibleWhen({ instance: "wg" }), true);
+    assert.equal(field("address").optional, true);
+    assert.equal(field("address6").visibleWhen({ instance: "wg" }), false);
+    g.Items[1].Address6 = "fd77::1/64";
+    assert.equal(field("address6").visibleWhen({ instance: "wg" }), true);
+    await submit({ name: "Phone", owner: "+" });
+    assert.equal(request.sent.get("device"), "+");
+    assert.equal(request.sent.get("owner"), "+");
+
+    g.Accounts.push(
+      { User: "u", Device: "phone" },
+      { User: "u", Device: "old", DeviceDisabled: true },
+      { User: "v", Device: "laptop" },
+      { User: "blocked", Device: "tablet", Disabled: true },
+    );
+    assert.deepEqual(
+      field("owner").options.map((o) => o.value),
+      ["+", "u", "v"],
+    );
+    assert.deepEqual(
+      field("device")
+        .optionsWhen({ owner: "u" })
+        .map((o) => o.value),
+      ["+", "phone"],
+    );
+    const name = field("devicename");
+    assert.equal(name.visibleWhen({ owner: "u", device: "phone" }), false);
+    assert.equal(name.visibleWhen({ owner: "v", device: "phone" }), true);
+    await submit({ owner: "u", device: "phone" });
+    assert.equal(request.sent.has("owner"), false);
+    assert.equal(request.sent.get("device"), "phone");
+    assert.deepEqual(choice().options, []);
+    g.Items.push({ Kind: "policy", ID: "first" });
+    assert.equal(choice(), undefined);
+    await submit({});
+    assert.equal(request.sent.get("policy"), "first");
+    g.Items.push({ Kind: "policy", ID: "second" });
+    assert.deepEqual(
+      choice().options.map((o) => o.value),
+      ["first", "second"],
+    );
+    await submit({ policy: "second" });
+    assert.equal(request.sent.get("policy"), "second");
+  } finally {
+    delete globalThis.document;
+    hooks.deregister();
+  }
+});

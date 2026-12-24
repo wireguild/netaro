@@ -1,0 +1,55 @@
+package agent
+
+import (
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/wireguild/netaro/internal/domain"
+)
+
+func TestExitCheckFallback(t *testing.T) {
+	var seen []string
+	ok := checkDestinations("out", "", func(id, custom string, p checkProvider) bool {
+		if id != "out" || custom != "" {
+			t.Fatal("unexpected override")
+		}
+		seen = append(seen, p.ip)
+		return p.name == "dns.quad9.net"
+	})
+	if !ok || !slices.Equal(seen, []string{"1.1.1.1", "8.8.8.8", "9.9.9.9"}) {
+		t.Fatal(seen)
+	}
+	const address = "http://10.89.0.1:8080/health"
+	attempts := 0
+	ok = checkDestinations("out", address, func(_, target string, _ checkProvider) bool {
+		attempts++
+		if target != address {
+			t.Fatal("public fallback bypassed custom target")
+		}
+		return false
+	})
+	if ok || attempts != 3 {
+		t.Fatal("accepted unavailable target")
+	}
+}
+
+func TestBoundExitCheck(t *testing.T) {
+	if os.Getenv("NETARO_BOUND_PROBE") != "yes" {
+		t.Skip("requires isolated test tunnel")
+	}
+	g := &gateway{}
+	v := domain.Resource{Kind: domain.ExitWG, ID: "out",
+		ImportedProfile: true,
+		CheckURL:        "http://198.18.12.1:8080/health"}
+	if !g.checkExit(v) {
+		t.Fatal("custom destination not reached over tunnel")
+	}
+	if probeDestination("missing", v.CheckURL, checkProvider{}) {
+		t.Fatal("fell back to another interface")
+	}
+	v.CheckURL = "http://198.18.12.1:8081/health"
+	if probeDestination(v.ID, v.CheckURL, checkProvider{}) {
+		t.Fatal("redirect accepted")
+	}
+}

@@ -30,3 +30,17 @@ export function stagedOrder(ids: string[], first: string, planned?: string[]) {
     return null
   return order
 }
+
+export function newerStable(current: string | undefined, target: string) {
+  const stable = /^v?\d+(?:\.\d+){1,4}$/
+  if (!stable.test(target)) return false
+  if (!current || !stable.test(current)) return true
+  const a = versionNumber(current).split(".").map(BigInt)
+  const b = versionNumber(target).split(".").map(BigInt)
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const left = a[i] ?? BigInt(0)
+    const right = b[i] ?? BigInt(0)
+    if (left !== right) return left < right
+  }
+  return false
+}

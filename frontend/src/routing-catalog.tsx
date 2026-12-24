@@ -145,7 +145,7 @@ const categories = [
     ],
   ],
 ] as [string, string[][]][]
-const items = categories.flatMap(([group, entries]) =>
+export const items = categories.flatMap(([group, entries]) =>
   entries.map(([name, ...lines]) => ({ name, source: lines.join("\n"), group }))
 )
 type CatalogItem = (typeof items)[number] & { sourceFingerprint?: string }
@@ -215,10 +215,9 @@ export function subscriptionEditor(
         },
         {
           key: "hours",
-          label: tr("Интервал обновления подписки, ч"),
+          label: tr("Интервал обновления подписки, h"),
           type: "number",
           min: 1,
-          max: 720,
           optional: true,
           placeholder: tr("Общий интервал автообновления"),
           help: tr(
@@ -278,10 +277,7 @@ export function subscriptionEditor(
               "Для нескольких узлов выберите автоматическую или прямую загрузку."
             )
           )
-        const targets = [
-          tools.base,
-          ...nodes.map((id) => nodeBasePath(id)),
-        ]
+        const targets = [tools.base, ...nodes.map((id) => nodeBasePath(id))]
         const changes = []
         for (const base of new Set(targets)) {
           let targetData = data
@@ -353,12 +349,14 @@ export function subscriptionEditor(
 }
 
 export function SubscriptionToolbar({
+  schedule,
   query,
   onChange,
   placeholder,
   create,
 }: {
   query: string
+  schedule?: React.ReactNode
   onChange: (value: string) => void
   placeholder: string
   create: () => void
@@ -366,10 +364,13 @@ export function SubscriptionToolbar({
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <SearchBox placeholder={placeholder} value={query} onChange={onChange} />
-      <Button onClick={create}>
-        <Plus data-icon="inline-start" />
-        {tr("Своя подписка")}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        {schedule}
+        <Button onClick={create}>
+          <Plus data-icon="inline-start" />
+          {tr("Своя подписка")}
+        </Button>
+      </div>
     </div>
   )
 }
@@ -385,8 +386,6 @@ export function RoutingCatalog({
   lists: RecordData[]
   flow?: CreateContinuation
 }) {
-  const [query, setQuery] = useState("")
-  const [group, setGroup] = useState("")
   const exits = rows(view.upstreams)
   const sources = useResource(sourcePath, tools.base, tools.revision)
   const addresses = object(sources.data?.addresses)
@@ -431,6 +430,68 @@ export function RoutingCatalog({
   const identityReady = Boolean(
     sources.data && catalog.every((item) => item.sourceFingerprint)
   )
+  return (
+    <CatalogGrid
+      catalog={catalog}
+      identityReady={identityReady}
+      create={subscriptionEditor(tools, exits, undefined, undefined, flow)}
+      action={(item) => {
+        const active = lists.find((l) => matches(l, item, addresses))
+        const click =
+          active && flow
+            ? () => flow.onCreated(active)
+            : active
+              ? active.count && !active.pending_source
+                ? ruleEditor(tools, { initialList: active })
+                : () => tools.go("routing", "sources")
+              : subscriptionEditor(tools, exits, item, undefined, flow)
+
+        const label = active
+          ? flow
+            ? tr("Выбрать")
+            : active.count && !active.pending_source
+              ? tr("Добавить правило")
+              : tr("Источники")
+          : tr("Добавить")
+        return { active: !!active, click, label }
+      }}
+    >
+      {sources.error && <Notice error={sources.error} retry={tools.refresh} />}
+      {identities?.error && (
+        <Notice error={identities.error} retry={tools.refresh} />
+      )}
+      {!flow && identityReady && (
+        <Scenarios
+          tools={tools}
+          view={view}
+          lists={lists}
+          addresses={addresses}
+          catalog={catalog}
+        />
+      )}
+    </CatalogGrid>
+  )
+}
+
+export function CatalogGrid({
+  catalog = items,
+  identityReady = true,
+  create,
+  action,
+  children,
+}: {
+  catalog?: CatalogItem[]
+  identityReady?: boolean
+  create: () => void
+  action: (item: CatalogItem) => {
+    active: boolean
+    click: () => void
+    label: string
+  }
+  children?: React.ReactNode
+}) {
+  const [query, setQuery] = useState("")
+  const [group, setGroup] = useState("")
   const filtered = catalog.filter(
     (x) =>
       (!group || group === x.group) &&
@@ -445,7 +506,7 @@ export function RoutingCatalog({
           query={query}
           onChange={setQuery}
           placeholder={tr("Поиск сервиса")}
-          create={subscriptionEditor(tools, exits, undefined, undefined, flow)}
+          create={create}
         />
         <ToggleGroup
           type="single"
@@ -465,19 +526,7 @@ export function RoutingCatalog({
           ))}
         </ToggleGroup>
       </div>
-      {sources.error && <Notice error={sources.error} retry={tools.refresh} />}
-      {identities?.error && (
-        <Notice error={identities.error} retry={tools.refresh} />
-      )}
-      {!flow && identityReady && (
-        <Scenarios
-          tools={tools}
-          view={view}
-          lists={lists}
-          addresses={addresses}
-          catalog={catalog}
-        />
-      )}
+      {children}
       {!filtered.length && (
         <Blank
           title={tr("Списки не найдены")}
@@ -486,7 +535,7 @@ export function RoutingCatalog({
       )}
       <ItemGroup className="grid gap-px bg-border @3xl:grid-cols-2">
         {filtered.map((item) => {
-          const active = lists.find((l) => matches(l, item, addresses))
+          const { active, click, label } = action(item)
           const labels = item.source
             .split("\n")
             .filter((x) => x.includes(" @"))
@@ -522,23 +571,9 @@ export function RoutingCatalog({
                 disabled={!identityReady}
                 variant="outline"
                 className="h-auto min-h-7 max-w-[43%] whitespace-normal"
-                onClick={
-                  active && flow
-                    ? () => flow.onCreated(active)
-                    : active
-                      ? active.count && !active.pending_source
-                        ? ruleEditor(tools, { initialList: active })
-                        : () => tools.go("routing", "sources")
-                      : subscriptionEditor(tools, exits, item, undefined, flow)
-                }
+                onClick={click}
               >
-                {active
-                  ? flow
-                    ? tr("Выбрать")
-                    : active.count && !active.pending_source
-                      ? tr("Добавить правило")
-                      : tr("Источники")
-                  : tr("Добавить")}
+                {label}{" "}
               </Button>
             </Item>
           )

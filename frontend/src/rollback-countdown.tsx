@@ -13,7 +13,7 @@ export function RollbackCountdown({
 }) {
   const seconds = num(remaining)
   if (seconds === undefined)
-    return <span>{tr("Автооткат через {0} с", "—")}</span>
+    return <span>{tr("Автооткат через {0} s", "—")}</span>
   return (
     <Countdown
       key={receivedAt ?? seconds}
@@ -50,7 +50,7 @@ function Countdown({
     .join(":")
   return (
     <span className="rollback-countdown" role="timer" aria-live="off">
-      <span className="sr-only">{tr("Автооткат через {0} с", left)}</span>
+      <span className="sr-only">{tr("Автооткат через {0} s", left)}</span>
       <span aria-hidden>{tr("Автооткат через")}</span>
       <span className="rollback-digits" aria-hidden>
         <SegmentDisplay value={time} />

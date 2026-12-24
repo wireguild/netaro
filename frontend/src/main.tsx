@@ -1,6 +1,7 @@
+import { lazyView } from "./lazy-view"
 import { languageError, locale } from "./locale"
 import { toast } from "sonner"
-import { StrictMode, useEffect, useState } from "react"
+import { StrictMode, Suspense, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 
 import "@/styles/globals.css"
@@ -15,9 +16,16 @@ import "@/styles/themes.css"
 import "@/styles/controls.css"
 import "@/styles/instruments.css"
 import { consoleThemes } from "./themes"
-import App from "./App.tsx"
+import { panelPath } from "./panel-path"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import { Loading } from "./feedback"
 import { telegram, useMobileViewport } from "./mobile"
 import { ThemeProvider, useTheme } from "next-themes"
+
+const Screen =
+  location.pathname === panelPath("/login")
+    ? lazyView(() => import("./sign-in"))
+    : lazyView(() => import("./App"))
 
 const launch = new URLSearchParams(location.search)
 const insideTelegram = launch.get("telegram") === "1"
@@ -60,7 +68,11 @@ function Console() {
       disableTransitionOnChange
     >
       <ThemeSync sync={setScheme} />
-      <App />
+      <TooltipProvider>
+        <Suspense fallback={<Loading />}>
+          <Screen />
+        </Suspense>
+      </TooltipProvider>
     </ThemeProvider>
   )
 }

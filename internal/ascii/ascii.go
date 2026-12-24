@@ -29,6 +29,3 @@ func Digit(c byte) bool { return '0' <= c && c <= '9' }
 
 // Word reports whether c is an ASCII letter, digit or underscore.
 func Word(c byte) bool { return Letter(c) || Digit(c) || c == '_' }
-
-// LowerHex reports whether c is a digit or a lowercase hexadecimal letter.
-func LowerHex(c byte) bool { return Digit(c) || 'a' <= c && c <= 'f' }

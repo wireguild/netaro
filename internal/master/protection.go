@@ -1,0 +1,113 @@
+package master
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/wireguild/netaro/internal/domain"
+)
+
+const (
+	protectionPath = "/console/protection"
+	confirmFilter  = "confirm"
+	protectAction  = "protect"
+)
+
+// Copy the reviewed CIDRs into the snapshot. Background source refreshes
+// never change an active listener. One transaction covers the whole gateway.
+func (n *Master) protect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || r.ParseForm() != nil {
+		http.Error(w, "invalid", 400)
+		return
+	}
+
+	f := r.PostForm.Get
+	rev, err := strconv.Atoi(f("revision"))
+
+	ids := strings.Fields(f("targets"))
+	if err != nil || len(ids) == 0 {
+		http.Error(w, "invalid", 400)
+		return
+	}
+
+	var entries string
+
+	switch f("action") {
+	case installAction, "trial":
+		err = n.ListEntries(r.Context(), f("list"), f("updated")).Scan(&entries)
+		if err != nil || entries == "" {
+			http.Error(w, "stale", http.StatusConflict)
+			return
+		}
+	case removeAction, confirmFilter, "rollback":
+	default:
+		http.Error(w, "invalid", 400)
+		return
+	}
+
+	var (
+		ops     []Change
+		sources []string
+	)
+	if entries != "" {
+		sources = strings.Split(entries, "\n")
+	}
+
+	for _, id := range ids {
+		v := domain.Resource{ID: id, DenySources: sources}
+
+		ops = append(ops, Change{Action: protectAction, Resource: v, protected: true, protectionMode: f("action")})
+	}
+
+	c := ops[0]
+	c.Gateway = f("gateway")
+	c.Revision = rev
+
+	c.Batch = ops[1:]
+	if err := n.Change(c); err != nil {
+		if writeFeatureError(w, r, err) {
+			return
+		}
+
+		http.Error(w, "invalid or stale", http.StatusConflict)
+
+		return
+	}
+
+	w.WriteHeader(204)
+}
+
+func (c Change) applyProtection(v *domain.Resource) error {
+	if !c.protected || !v.IsInstance() {
+		return domain.ErrInvalid
+	}
+
+	switch c.protectionMode {
+	case "trial":
+		if v.TrialUntil > time.Now().Unix() || len(c.Resource.DenySources) == 0 {
+			return domain.ErrInvalid
+		}
+
+		v.TrialSources = c.Resource.DenySources
+		v.TrialUntil = time.Now().Unix() + 120
+	case confirmFilter, "rollback":
+		if v.TrialUntil <= time.Now().Unix() {
+			return domain.ErrInvalid
+		}
+
+		if c.protectionMode == confirmFilter {
+			v.DenySources = append(v.DenySources, v.TrialSources...)
+		}
+
+		v.TrialSources = nil
+		v.TrialUntil = 0
+	default:
+		v.DenySources = c.Resource.DenySources
+		v.TrialSources = nil
+		v.TrialUntil = 0
+	}
+
+	return nil
+}

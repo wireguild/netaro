@@ -1,0 +1,119 @@
+package master
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/wireguild/netaro/internal/domain"
+)
+
+func (n *Master) countryList(w http.ResponseWriter, r *http.Request) {
+	code := r.PostForm.Get("country")
+	zones := map[string]string{"ru": "ru su xn--p1ai", "cn": "cn xn--fiqs8s xn--fiqz9s", "ir": "ir xn--mgba3a4f16a"}
+	feed := map[string]string{"ru": "runetIP", "cn": "loyalIP", "ir": "iranIP"}[code]
+
+	providers, err := n.providers(r.Context())
+	if feed == "" || err != nil {
+		http.Error(w, "invalid", 400)
+		return
+	}
+
+	source := providers.Addresses[feed] + "#geoip:" + code + "\ndomain:" + strings.Join(strings.Fields(zones[code]), "\ndomain:")
+
+	entries, err := n.fetchList(r.Context(), source)
+	if err == nil && r.PostForm.Get("dynamic") != formYes {
+		entries, err = expand(entries, r.PostForm.Get("entries"))
+	}
+
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusBadGateway)
+		return
+	}
+
+	w.Header().Set("Content-Type", jsonType)
+	_ = json.NewEncoder(w).Encode(entries)
+}
+
+type routeDelta struct {
+	Profile string
+	Before  string
+	After   string
+}
+
+func (n *Master) previewPolicy(w http.ResponseWriter, r *http.Request) {
+	var c Change
+
+	ip, e := netip.ParseAddr(strings.TrimSpace(r.PostForm.Get("address")))
+	if e != nil || !domain.ValidIP(ip) || json.Unmarshal([]byte(r.PostForm.Get("draft")), &c) != nil || c.Resource.Kind != domain.KindPolicy || c.Action != domain.KindPolicy {
+		http.Error(w, "invalid", 400)
+		return
+	}
+
+	if err := n.withTx(r.Context(), func(tx *sql.Tx) error { return resolvePolicyLists(tx, &c) }); err != nil {
+		http.Error(w, "invalid or stale list", http.StatusConflict)
+		return
+	}
+
+	views, e := n.Views()
+	if e != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	for _, v := range views {
+		if v.ID != c.Gateway || v.Stale || v.Revision != c.Revision || v.Report.Applied != c.Revision {
+			continue
+		}
+
+		rows, ok := policyDiff(v, c.Resource, ip, time.Now().Unix())
+		if !ok {
+			break
+		}
+
+		w.Header().Set("Content-Type", jsonType)
+		_ = json.NewEncoder(w).Encode(rows)
+
+		return
+	}
+
+	http.Error(w, "stale or unresolved", http.StatusConflict)
+}
+
+func policyDiff(v View, next domain.Resource, ip netip.Addr, now int64) ([]routeDelta, bool) {
+	old := v.index[next.ID]
+	if old.Kind != domain.KindPolicy || !next.ValidShape() || !next.ValidPolicy(v.index) || !old.ValidPolicy(v.index) {
+		return nil, false
+	}
+
+	before, ok := old.ResolveForTrace(v.Report.Answers, now)
+
+	after, ready := next.ResolveForTrace(v.Report.Answers, now)
+	if !ok || !ready {
+		return nil, false
+	}
+
+	failed := map[string]bool{}
+
+	for _, item := range v.Items {
+		if item.IsExit() {
+			failed[item.ID] = v.States[item.ID].State != domain.StateRunning
+		}
+	}
+
+	rows := []routeDelta{}
+	// The destination is shared by every profile. Only balancing depends on its ID.
+	traceBefore := before.TraceResolver(ip, v.index, failed)
+	traceAfter := after.TraceResolver(ip, v.index, failed)
+
+	for _, item := range v.Items {
+		if item.Kind == domain.KindProfile && item.Policy == old.ID && item.Enabled(v.index) {
+			rows = append(rows, routeDelta{item.ID, traceBefore(item.ID).Exit, traceAfter(item.ID).Exit})
+		}
+	}
+
+	return rows, true
+}

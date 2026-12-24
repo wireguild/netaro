@@ -1,0 +1,141 @@
+package master
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wireguild/netaro/internal/testsession"
+)
+
+func TestListSourceError(t *testing.T) {
+	n := testPanel(t)
+	form := url.Values{
+		"action":  {"save"},
+		"updated": {"0"},
+		"name":    {"Заблокированные ресурсы"},
+		"source":  {"domain:ru\nhttp://example.org#geosite:ru-blocked"},
+	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, listPath, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	n.lists(w, r)
+	var detail listError
+	if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &detail) != nil || detail.Code != "list.source.invalid" || detail.Line != 2 || strings.Contains(w.Body.String(), "example.org") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestListDownloadError(t *testing.T) {
+	for code, cause := range map[string]error{
+		"list.timeout":  context.DeadlineExceeded,
+		"list.dns":      &net.DNSError{IsNotFound: true},
+		"list.download": net.ErrClosed,
+	} {
+		err := listDownloadError(&url.Error{Op: "Get", URL: "https://example.org/?token=private", Err: cause})
+		if err.Error() != code {
+			t.Fatalf("want %s, got %v", code, err)
+		}
+	}
+}
+
+type listDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	cleared bool
+}
+
+func (w *listDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.cleared = deadline.IsZero()
+	return nil
+}
+
+func TestListDownloadDeadline(t *testing.T) {
+	n := testPanel(t)
+	for _, tc := range []struct {
+		action, source string
+		clear          bool
+	}{
+		{"save", "https://example.org#geosite:", true},
+		{"country", "", true},
+		{"save", "", false},
+		{"remove", "https://example.org", false},
+	} {
+		form := url.Values{"action": {tc.action}, "source": {tc.source}, "updated": {"0"}, "name": {"Test"}}
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, listPath, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := &listDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		n.lists(w, r)
+		if w.cleared != tc.clear {
+			t.Errorf("%s source=%q: deadline cleared=%t", tc.action, tc.source, w.cleared)
+		}
+	}
+}
+
+func TestListLargeForm(t *testing.T) {
+	n := testPanel(t)
+	var entries strings.Builder
+	for i := range 250001 {
+		entries.WriteString("host-" + strconv.Itoa(i) + ".large-routing-list.example.org\n")
+	}
+	form := url.Values{"action": {"save"}, "updated": {"0"}, "name": {"Large list"}, "entries": {entries.String()}}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, listPath, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	testsession.Authenticate(t, n.ServeAdmin, n.Admin, r)
+	w := httptest.NewRecorder()
+	n.ServeAdmin(w, r)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	rows, err := n.routeLists(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].Entries != strings.TrimSuffix(entries.String(), "\n") {
+		t.Fatal("large list not preserved", err)
+	}
+}
+
+func TestListLargeGeoDownload(t *testing.T) {
+	field := func(text string) string { return string(binary.AppendUvarint([]byte{10}, uint64(len(text)))) + text }
+	// Reuse a single group so the fixture itself doesn't need 97 MiB.
+	group := field(field("ZZ") + "\x12" + string(binary.AppendUvarint(nil, 1<<20)) + strings.Repeat("x", 1<<20))
+	parts := make([]io.Reader, 0, 98)
+	for range 97 {
+		parts = append(parts, strings.NewReader(group))
+	}
+	parts = append(parts, strings.NewReader("\x0a\x15\x0a\x02US\x12\x0f\x08\x03\x12\x0bexample.org"))
+	got, err := decodeFeed(io.MultiReader(parts...), "", "geosite", "US")
+	if err != nil || got != "example.org" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestListRedirectChain(t *testing.T) {
+	via := make([]*http.Request, 0, 7)
+	for i := range 7 {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://github.com/download/"+strconv.Itoa(i), nil)
+		if i != 0 && feedRedirect(req, via) != nil {
+			t.Fatalf("redirect %d rejected", i)
+		}
+		via = append(via, req)
+	}
+	if feedRedirect(via[1], via) == nil {
+		t.Fatal("redirect loop accepted")
+	}
+}
+
+func TestListManySources(t *testing.T) {
+	n := testPanel(t)
+	_, err := n.fetchList(t.Context(), strings.Repeat("domain:ru\n", 7)+"http://invalid.example")
+	detail, ok := errors.AsType[*listError](err)
+	if !ok || detail.Line != 8 || detail.Code != "list.source.invalid" {
+		t.Fatalf("expected validation of source 8, got %#v", err)
+	}
+}

@@ -31,6 +31,7 @@ const groups = [
   tr("Изменения защиты"),
 ]
 function category(kind: string) {
+  if (["access_changed", "templates_changed"].includes(kind)) return 4
   if (kind.startsWith("ssh_")) return 1
   if (kind === "firewall_ip" || kind.endsWith("_drop")) return 2
   if (
@@ -58,7 +59,12 @@ function details(e: RecordData) {
   else if (e.count) parts.push(tr("Пакетов — {0}", e.count))
   if (e.until)
     parts.push(
-      tr("Срок до {0}", new Date(Number(e.until) * 1000).toLocaleString(locale))
+      tr(
+        "Срок до {0}",
+        new Date(Number(e.until) * 1000).toLocaleString(locale, {
+          timeZone: "UTC",
+        })
+      )
     )
   if (e.viaMaster) parts.push(tr("Через общую панель"))
   return parts.filter(Boolean).join(" · ")
@@ -79,6 +85,30 @@ export function SecurityJournal({
     15000
   )
   const source = panel ? tr("Общая панель") : tools.gatewayName
+  return (
+    <JournalView
+      journal={journal}
+      source={source}
+      refresh={tools.refresh}
+      panel={panel}
+      sshOnly={sshOnly}
+    />
+  )
+}
+
+export function JournalView({
+  journal,
+  source,
+  refresh,
+  panel = false,
+  sshOnly = false,
+}: {
+  journal: { data?: RecordData; error?: string }
+  source: string
+  refresh: () => void
+  panel?: boolean
+  sshOnly?: boolean
+}) {
   const [query, search] = useState("")
   const [group, select] = useState(sshOnly ? 1 : 0)
   const [limit, show] = useState(25)
@@ -94,7 +124,7 @@ export function SecurityJournal({
         source,
         labels[k],
         details(e),
-        new Date(Number(e.at)).toLocaleString(locale),
+        new Date(Number(e.at)).toLocaleString(locale, { timeZone: "UTC" }),
       ]
         .join(" ")
         .toLowerCase()
@@ -110,7 +140,7 @@ export function SecurityJournal({
           <Button
             variant="ghost"
             className="ml-auto"
-            onClick={tools.refresh}
+            onClick={refresh}
             aria-label={tr("Обновить данные")}
           >
             <RefreshCw />
@@ -153,9 +183,7 @@ export function SecurityJournal({
             )}
           </Picker>
         </div>
-        {journal.error && (
-          <Notice error={journal.error} retry={tools.refresh} />
-        )}
+        {journal.error && <Notice error={journal.error} retry={refresh} />}
         {!journal.data && !journal.error && <Loading />}
         {!visible.length && journal.data && (
           <Blank title={tr("Подходящих событий нет")} />
@@ -172,7 +200,9 @@ export function SecurityJournal({
               >
                 <ItemContent className="min-w-0 text-muted-foreground">
                   <time className="tabular-nums">
-                    {new Date(Number(e.at)).toLocaleString(locale)}
+                    {new Date(Number(e.at)).toLocaleString(locale, {
+                      timeZone: "UTC",
+                    })}
                   </time>
                   <div className="text-xs break-all">{source}</div>
                 </ItemContent>

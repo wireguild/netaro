@@ -69,76 +69,78 @@ export function webChallenge(tools: PageTools) {
 export function systemDiagnostics(tools: PageTools) {
   return asyncAction(async () => {
     const data = await request("system/diagnostics", tools.base)
-    const groups = [
-      ["ruleset", tr("Правила nftables")],
-      ["ip_rules", tr("Правила IP")],
-      ["routes", tr("Таблицы маршрутизации")],
-    ] as const
-    const previewLimit = 12_000
     tools.show({
       title: tr("Диагностика маршрутизации"),
       wide: true,
-      content: (
-        <div className="grid min-w-0 gap-3">
-          {str(data.error) && <Notice error={str(data.error)} />}
-          <Accordion type="single" collapsible>
-            {groups.map(([key, label]) => {
-              const value = str(data[key])
-              const shortened = value.length > previewLimit
-              return (
-                <AccordionItem key={key} value={key}>
-                  <AccordionTrigger
-                    data-diagnostic={key}
-                    className="min-h-10 items-center px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                  >
-                    <span>{label}</span>
-                    {!value && (
-                      <span className="ms-auto text-xs text-muted-foreground">
-                        {tr("Нет данных")}
-                      </span>
-                    )}
-                  </AccordionTrigger>
-                  <AccordionContent className="flex flex-col items-start gap-2">
-                    {value ? (
-                      <>
-                        <div className="flex flex-wrap gap-2">
-                          <CopyButton value={value} />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              download("netaro-" + key + ".txt", value)
-                            }
-                          >
-                            {tr("Скачать")}
-                          </Button>
-                        </div>
-                        {shortened && (
-                          <p className="text-xs text-muted-foreground">
-                            {tr(
-                              "Показано начало вывода. Копирование и скачивание сохраняют полный текст."
-                            )}
-                          </p>
-                        )}
-                        <TechnicalOutput wrap={false}>
-                          {shortened ? value.slice(0, previewLimit) : value}
-                        </TechnicalOutput>
-                      </>
-                    ) : (
-                      <p>{tr("Шлюз не вернул данные для этого раздела.")}</p>
-                    )}
-                  </AccordionContent>
-                </AccordionItem>
-              )
-            })}
-          </Accordion>
-        </div>
-      ),
+      content: <NetworkDiagnostics data={data} />,
     })
   })
 }
-
+export function NetworkDiagnostics({ data }: { data: RecordData }) {
+  const groups = [
+    ["ruleset", tr("Правила nftables")],
+    ["ip_rules", tr("Правила IP")],
+    ["routes", tr("Таблицы маршрутизации")],
+  ] as const
+  const previewLimit = 12_000
+  return (
+    <div className="grid min-w-0 gap-3">
+      {str(data.error) && <Notice error={str(data.error)} />}
+      <Accordion type="single" collapsible>
+        {groups.map(([key, label]) => {
+          const value = str(data[key])
+          const shortened = value.length > previewLimit
+          return (
+            <AccordionItem key={key} value={key}>
+              <AccordionTrigger
+                data-diagnostic={key}
+                className="min-h-10 items-center px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                <span>{label}</span>
+                {!value && (
+                  <span className="ms-auto text-xs text-muted-foreground">
+                    {tr("Нет данных")}
+                  </span>
+                )}
+              </AccordionTrigger>
+              <AccordionContent className="flex flex-col items-start gap-2">
+                {value ? (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      <CopyButton value={value} />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          download("netaro-" + key + ".txt", value)
+                        }
+                      >
+                        {tr("Скачать")}
+                      </Button>
+                    </div>
+                    {shortened && (
+                      <p className="text-xs text-muted-foreground">
+                        {tr(
+                          "Показано начало вывода. Копирование и скачивание сохраняют полный текст."
+                        )}
+                      </p>
+                    )}
+                    <TechnicalOutput wrap={false}>
+                      {shortened ? value.slice(0, previewLimit) : value}
+                    </TechnicalOutput>
+                  </>
+                ) : (
+                  <p>{tr("Шлюз не вернул данные для этого раздела.")}</p>
+                )}
+              </AccordionContent>
+            </AccordionItem>
+          )
+        })}
+      </Accordion>
+    </div>
+  )
+}
 const eventLabels: Record<string, string> = {
   exit: tr("Состояние выходов"),
   server: tr("VPN-сервер"),

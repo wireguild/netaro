@@ -1,49 +1,28 @@
 # Netaro tests
 
-Run commands from the repository root.
+**English** · [Русский](README.ru.md)
 
-## Integration tests
+Run these commands from the repository root. `make check` runs without the panel, even when `frontend/dist/` exists. To run Go tests with the panel, run `make frontend` and then `go test ./...`.
 
-Run the complete integration suite after `make deps`.
+- `make check` runs Go vet, all Go tests with the race detector, the clean installer tests, and Compose validation.
+- `make test-ui` checks the embedded panel and profile downloads.
+- `make docker && bash tests/control.sh netaro:ci` checks registration, backup and role isolation in Docker.
+- `make integration` builds the master image, runs the control checks and exercises IPv4 and IPv6, the VPN engines, proxies, Linux networking and guest reboot.
 
-```sh
-make integration
-```
+For trusted local builds of Xray, PKI and egress, run `NETARO_TEST_LOCAL_BUILDS=yes make integration`. This selects the local fixture IDs for this run only. Use plain `make integration` to test against the release pins. Both modes enforce the AWG pins.
 
-Use a local Linux Docker engine (amd64 or arm64) with TUN, WireGuard, nftables and support for privileged containers. The suite also needs Bash, curl, shasum, Python 3, OpenSSH, qemu-img and QEMU for the image architecture. On Linux install cloud-image-utils and the QEMU firmware (OVMF on amd64). On macOS the arm64 guest uses the QEMU firmware and hdiutil.
+Prepare the local Docker images and QEMU fixtures described in the [operations guide](../docs/operations.md) before running integration tests. Use an isolated test host with the required network capabilities.
 
-The suite builds temporary images, runs subscription and network tests in disposable containers with no external network, then exercises HTTP/3, Docker restart and VM reboot scenarios. The restart tests use a privileged nested Docker daemon and a disposable Ubuntu guest. Only the guest reboots. Image builds, fixture downloads and guest package installation require internet access. The final loopback load tests include three 130-second runs.
+## Browser acceptance
 
-[`tests/integration-data.sh`](integration-data.sh) pins nine feed snapshots and the Ubuntu image by SHA-256. It verifies files in `.cache/integration/` on every run, downloads missing or damaged files and rejects mismatches before publishing them. To refresh a fixture, review its format and source, then update the versioned URL and digest together. After setup, you can rerun just the catalog checks.
+Run `bash tests/console.sh netaro:ci` with a built master image, the local `netaro-phase0` gateway fixture, Node.js, OpenSSL and Chrome. Set `CHROME` to override the executable. The test creates a temporary network, database and browser profile, registers a gateway, checks desktop and mobile layouts, creates a user, device, policy, WireGuard server and profile, and verifies that the profile becomes downloadable. It removes its containers and browser profile on exit.
 
-```sh
-NETARO_FEED_FIXTURES="$PWD/.cache/integration/feeds" go test -count=1 \
-  -run '^(TestSubscriptionRealFiles|TestOtherCatalogFeeds|TestCatalogSubscriptionFiles)$' \
-  ./internal/router/routelist ./internal/panel
-```
+The populated walk exercises the console at 1440 and 390 CSS pixels. It changes access and quotas, rotates and revokes a profile, and deletes resources on the disposable master. The protocol editor matrix substitutes capability reports in Chrome, checks required fields and cancels the dialogs. Actual engine execution is covered separately by the Linux tests. A route visit or canceled dialog does not establish that every operation succeeded.
 
-You can also run the HTTP/3 and AWG crash recovery tests individually.
+## Integration checks
 
-```sh
-make docker
-bash tests/http3_test.sh netaro:ci
-bash tests/external_restart_test.sh netaro:ci
-```
-
-The reboot and Docker `live-restore` test starts a separate Ubuntu VM. On Linux, it requires QEMU, OVMF and `cloud-localds`.
-
-```sh
-make docker docker-awg
-bash tests/host_restart_test.sh netaro:ci netaro-awg:ci
-```
-
-## Panel performance tests
-
-Run these from the repository root after `make frontend`. The last two commands opt into local load tests.
-
-```sh
-go test ./internal/panel -run '^$' -bench '^(BenchmarkFreshViewFrame|BenchmarkAdminRead|BenchmarkRuleTop|BenchmarkSQLiteTrafficView)$' -benchmem -count=8 -benchtime=500ms
-go test ./internal/panel -run '^$' -bench '^BenchmarkPanelMapParallel$' -cpu=1,4,12 -benchmem -count=3
-NETARO_TEST_SOAK=1 go test -count=1 -v -run '^TestPanelBurst$' ./internal/panel
-NETARO_MAP_SOAK=15s go test -count=1 -v -run '^TestMapHTTPSoak$' ./internal/web
-```
+- `NETARO_LIVE_RELEASE=yes bash tests/console.sh netaro:ci` requires access to the public GitHub release API from the master. It checks the response and the rendered release link.
+- `go test -tags nofrontend,live_dns -count=1 -run '^TestPublicResolvers$' ./internal/agent` sends A queries for example.org to Cloudflare and Google over DoH and DoT with the agent's certificate checks.
+- `NETARO_TEST_LOCAL_BUILDS=yes bash tests/dual-stack.sh` selects the local Docker test fixtures. Only the Xray, PKI and egress tests replace their image pins after verifying the local tags. AWG still requires a permitted image ID under `netaro-local:awg`. Production pins remain unchanged.
+- `bash tests/awg-kernel.sh` runs the kernel switch test in a guest. `bash tests/awg-dkms.sh` checks installation in a separate guest. `bash tests/acme-nginx.sh` checks HTTP-01 publication and cleanup locally.
+- Run `make frontend` first. The command `go test -tags live_telegram -v -count=1 -run '^TestTelegramLiveBundle$' ./internal/agent` starts a temporary master and waits up to eight minutes for delivery. Configure a test bot and chat. The test supplies a temporary backup key. From the console send one encrypted test bundle to the authorized chat. The automated test checks the delivery response. Verify receipt in the chat separately.

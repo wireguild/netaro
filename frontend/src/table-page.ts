@@ -2,12 +2,14 @@
 // lookup hint for unchanged tables and must always match the key.
 export type RowCursor = { key: string; hint: number; before: boolean }
 
+export const tablePageSize = 30
+
 export function tablePage<T>(
   entries: T[],
   keyOf: (row: T) => string,
   cursor?: RowCursor
 ) {
-  const size = 30
+  const size = tablePageSize
   let first = 0
   let end = size
   if (cursor && entries.length > size) {

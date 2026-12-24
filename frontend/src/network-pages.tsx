@@ -1,30 +1,13 @@
-import { clientSettingsPatch } from "./client-settings"
 import { ValidatedForm } from "./validated-form"
 import { eventMessage } from "./event-message"
 import { Hint } from "@/components/ui/hint"
-import { Checkbox } from "@/components/ui/checkbox"
-import { tr, locale, serverText } from "./locale"
+import { tr, serverText } from "./locale"
 import { useId, useState } from "react"
 import { toast } from "sonner"
-import {
-  TriangleAlert,
-  ArrowLeft,
-  ArrowRight,
-  SlidersHorizontal,
-  X,
-  Download,
-  Search,
-} from "lucide-react"
+import { TriangleAlert, ArrowLeft, ArrowRight, X } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import {
-  Item,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-  ItemTitle,
-} from "@/components/ui/item"
 import {
   Accordion,
   AccordionContent,
@@ -39,17 +22,6 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { Picker, PickerOption } from "@/components/ui/picker"
 import {
   Card,
@@ -73,15 +45,8 @@ import {
   str,
   type RecordData,
 } from "./api"
-import {
-  assignClientExit,
-  clientMasking,
-  clientRouting,
-  optionalLimit,
-  routeChoices,
-} from "./routing-tools"
+import { optionalLimit, routeChoices } from "./routing-tools"
 import { translate } from "./api"
-import { ProfileQR } from "./panel-assets"
 import { useResource } from "./hooks"
 import { protocol } from "./overview"
 import { TrafficCard } from "./traffic-card"
@@ -117,1201 +82,11 @@ import {
   type PageTools,
 } from "./page-tools"
 
-export function createClient(tools: PageTools) {
-  tools.show({
-    title: tr("Добавить клиента"),
-    description: tr(
-      "VPN-профиль будет создан на шлюзе «{0}».",
-      tools.gatewayName
-    ),
-    fields: [
-      nameField,
-      {
-        key: "host",
-        label: tr("Адрес подключения"),
-        placeholder: tr("Из настроек шлюза"),
-        help: tr(
-          "Используйте адрес, настроенный на шлюзе, или оставьте поле пустым."
-        ),
-        optional: true,
-      },
-    ],
-    action: tr("Создать клиента"),
-    submit: async (values) => {
-      const result = await write(
-        tools,
-        "clients",
-        "POST",
-        values,
-        undefined,
-        tr("Клиент создан")
-      )
-      tools.go("clients", str(result.id))
-    },
-  })
-}
-
-function editClient(tools: PageTools, client: RecordData) {
-  const path = `clients/${segment(client.id)}/configuration`
-  return asyncAction(async () => {
-    const configuration = await request(path, tools.base)
-    const policy = object(configuration.policy)
-    const limits = object(configuration.limits)
-    const expiry = num(limits.expires)
-    const expiryDate = expiry ? new Date(expiry * 1000) : undefined
-    const expiryDay = expiryDate
-      ? [
-          String(expiryDate.getFullYear()).padStart(4, "0"),
-          String(expiryDate.getMonth() + 1).padStart(2, "0"),
-          String(expiryDate.getDate()).padStart(2, "0"),
-        ].join("-")
-      : ""
-    tools.show({
-      title: tr("Настройки клиента"),
-      description: str(client.name) || str(client.ip),
-      fields: [
-        { ...nameField, section: tr("Подключение") },
-        {
-          key: "host",
-          section: tr("Подключение"),
-          label: tr("Адрес подключения"),
-        },
-        { ...enabledField, section: tr("Подключение") },
-        { key: "note", section: tr("Подключение"), label: tr("Заметка") },
-        {
-          key: "expires",
-          section: tr("Срок и лимиты"),
-          label: tr("Действует до"),
-          type: "date",
-        },
-        {
-          ...optionalLimit("quota_gb", tr("Квота, ГиБ")),
-          section: tr("Срок и лимиты"),
-        },
-        {
-          key: "period",
-          section: tr("Срок и лимиты"),
-          label: tr("Период квоты"),
-          type: "select",
-          options: [
-            { value: "month", label: tr("За месяц") },
-            { value: "total", label: tr("За всё время") },
-          ],
-        },
-        {
-          ...optionalLimit("rate_down", tr("Приём, Мбит/с")),
-          section: tr("Срок и лимиты"),
-        },
-        {
-          ...optionalLimit("rate_up", tr("Передача, Мбит/с")),
-          section: tr("Срок и лимиты"),
-        },
-      ],
-      values: {
-        ...limits,
-        ...policy,
-        ...configuration,
-        quota_gb:
-          num(limits.quota) === undefined ? "" : num(limits.quota)! / 1024 ** 3,
-        expires: expiryDay,
-        period: str(limits.period, "month"),
-      },
-      submit: async (values) => {
-        await write(
-          tools,
-          path,
-          "PATCH",
-          clientSettingsPatch(values, expiryDay, configuration.enabled),
-          str(configuration.revision)
-        )
-      },
-    })
-  })
-}
-
-export function clientProfile(tools: PageTools, client: RecordData) {
-  return asyncAction(async () => {
-    const preparation = tools.prepareDialog()
-    const profile = await request(
-      `clients/${segment(client.id)}/profile`,
-      tools.base
-    )
-    if (preparation.aborted) return
-    const conf = str(profile.conf ?? profile.config)
-    const link = str(profile.link)
-    tools.show({
-      wide: true,
-      title: tr("Профиль подключения"),
-      description: [str(client.name) || str(client.ip), tools.gatewayName]
-        .filter(Boolean)
-        .join(" · "),
-      content: (
-        <>
-          {profile.warn_host === true && (
-            <Notice
-              error={tr(
-                "Проверьте публичный адрес шлюза перед импортом профиля."
-              )}
-            />
-          )}
-          <div className="group/profile grid shrink-0 items-center gap-5 sm:grid-cols-[18rem_minmax(0,1fr)] sm:has-[[data-large]]:grid-cols-1">
-            <ProfileQR expandable value={link || conf} />
-            <div className="flex min-w-0 flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <h3 className="text-sm font-medium">
-                  {tr("Импорт в приложение")}
-                </h3>
-                <p className="hidden text-sm text-muted-foreground group-has-[img]/profile:block">
-                  {tr("Отсканируйте QR-код в VPN-приложении.")}
-                </p>
-                {link && (
-                  <CopyButton
-                    className="h-9"
-                    value={link}
-                    label={tr("Копировать ссылку vpn://")}
-                  />
-                )}
-              </div>
-              {conf && (
-                <div className="flex flex-col gap-2 border-t pt-4">
-                  <h3 className="text-sm font-medium">
-                    {tr("Конфигурация VPN")}
-                  </h3>
-                  <Button
-                    className="h-9"
-                    onClick={() =>
-                      download(str(profile.filename, "netaro.conf"), conf)
-                    }
-                  >
-                    <Download data-icon="inline-start" /> {tr("Скачать .conf")}
-                  </Button>
-                  <CopyButton
-                    className="h-9"
-                    value={conf}
-                    label={tr("Копировать конфигурацию")}
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {tr(
-              "Профиль содержит закрытый ключ. Передавайте его только владельцу устройства."
-            )}
-          </p>
-        </>
-      ),
-    })
-  })
-}
-
-function clientShare(
-  tools: PageTools,
-  client: RecordData,
-  method: "POST" | "DELETE"
-) {
-  const resource =
-    client.has_config === false
-      ? tr("статистике и лимитам")
-      : tr("VPN-профилю, статистике и лимитам")
-  const issue =
-    client.share_url || client.share
-      ? tr("Заменить ссылку")
-      : tr("Выпустить ссылку")
-  const target = str(client.name) || str(client.ip)
-  return () =>
-    tools.show({
-      title:
-        method === "POST"
-          ? issue + (locale === "zh" ? "？" : "?")
-          : tr("Отозвать ссылку?"),
-      description:
-        method === "POST"
-          ? tr(
-              "Новая ссылка даст доступ к {0} клиента «{1}». Ранее выданная ссылка перестанет работать.",
-              resource,
-              target
-            )
-          : tr(
-              "Получатели потеряют доступ к {0} клиента «{1}» по текущей ссылке.",
-              resource,
-              target
-            ),
-      action: method === "POST" ? issue : tr("Отозвать"),
-      danger: method === "DELETE",
-      submit: async () => {
-        const result = await write(
-          tools,
-          `clients/${segment(client.id)}/share-link`,
-          method,
-          method === "POST" ? { rotate: true } : undefined,
-          undefined,
-          method === "POST" ? tr("Ссылка выпущена") : tr("Ссылка отозвана")
-        )
-        const url = str(result.url)
-        if (url)
-          tools.show({
-            title:
-              client.has_config === false
-                ? tr("Ссылка на статистику клиента")
-                : tr("Ссылка на VPN-профиль"),
-            content: (
-              <div className="flex max-w-full min-w-0 flex-col items-start gap-3 wrap-anywhere">
-                <code>{url}</code>
-                <CopyButton value={url} />
-              </div>
-            ),
-          })
-      },
-    })
-}
-
-function ClientCounters({ traffic }: { traffic: RecordData }) {
-  return (
-    <span className="inline-flex gap-2 font-mono text-xs whitespace-nowrap tabular-nums">
-      <Hint text={tr("Получено")}>
-        <span>↓ {bytes(traffic.month_rx)}</span>
-      </Hint>
-      <Hint text={tr("Передано")}>
-        <span>↑ {bytes(traffic.month_tx)}</span>
-      </Hint>
-    </span>
-  )
-}
-
 function ResetFilters({ onReset }: { onReset: () => void }) {
   return (
     <Button size="sm" variant="ghost" onClick={onReset}>
       <X data-icon="inline-start" /> {tr("Сбросить фильтры")}
     </Button>
-  )
-}
-
-function expiryLabel(value: unknown) {
-  const expiry = num(value)
-  if (expiry === undefined || expiry <= 0) return tr("Без срока")
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(expiry * 1000))
-}
-
-function clientHistoryMessage(event: RecordData) {
-  switch (event.hint) {
-    case "rm_expiring":
-      return tr("Срок доступа истекает в течение трёх дней.")
-    case "rm_quota_warn":
-      return tr("Использовано не менее 90% квоты.")
-    case "rm_expired":
-      return tr("Доступ отключён по истечении срока.")
-    case "rm_quota":
-      return tr("Доступ отключён после исчерпания квоты.")
-    case "rm_quota_reset":
-      return tr("Начался новый период квоты. Доступ снова включён.")
-    default:
-      return str(event.message)
-  }
-}
-
-function ClientHistory({ tools, id }: { tools: PageTools; id: string }) {
-  const history = useResource(
-    "clients/" + segment(id) + "/history",
-    tools.base,
-    tools.revision
-  )
-  const fields: Record<string, [string, (value: unknown) => string]> = {
-    enabled: [
-      tr("Доступ"),
-      (value) => (value === true ? tr("Включён") : tr("Отключён")),
-    ],
-    expires: [tr("Доступ до"), expiryLabel],
-    quota: [
-      tr("Квота"),
-      (value) => (num(value) ? bytes(value) : tr("Без лимита")),
-    ],
-    period: [
-      tr("Период"),
-      (value) => (value === "total" ? tr("За всё время") : tr("За месяц")),
-    ],
-  }
-  return (
-    <Resource source={history} retry={tools.refresh}>
-      {(data) => (
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            {tr("Хранятся данные за текущий и два предыдущих месяца по UTC.")}
-          </p>
-          <Details
-            entries={rows(data.usage).map((month) => [
-              new Intl.DateTimeFormat(locale, {
-                month: "long",
-                year: "numeric",
-                timeZone: "UTC",
-              }).format(new Date(str(month.month) + "-01T00:00:00Z")),
-              tr(
-                "Получено {0} · передано {1}",
-                bytes(month.rx),
-                bytes(month.tx)
-              ),
-            ])}
-          />
-          {rows(data.usage).length === 0 && (
-            <p>{tr("Нет сохранённых месяцев.")}</p>
-          )}
-          {rows(data.events).length === 0 && (
-            <p>{tr("В журнале пока нет записей по этому клиенту.")}</p>
-          )}
-          <ItemGroup>
-            {rows(data.events).map((event) => (
-              <Item
-                role="listitem"
-                size="xs"
-                variant="outline"
-                key={str(event.id)}
-              >
-                <ItemContent className="min-w-0 wrap-anywhere">
-                  <ItemDescription>
-                    {dateTime(event.t)}{" "}
-                    {event.source === "master"
-                      ? tr("Мастер")
-                      : event.source === "panel"
-                        ? tr("Панель")
-                        : event.source === "telegram"
-                          ? "Telegram"
-                          : ""}
-                  </ItemDescription>
-                  {Object.keys(object(event.changes)).length ? (
-                    Object.entries(object(event.changes)).map(
-                      ([key, value]) => {
-                        const field = fields[key]
-                        if (!field) return null
-                        const change = object(value)
-                        return (
-                          <div key={key}>
-                            {field[0]} · {field[1](change.before)} →{" "}
-                            {field[1](change.after)}
-                          </div>
-                        )
-                      }
-                    )
-                  ) : (
-                    <div>{clientHistoryMessage(event)}</div>
-                  )}
-                </ItemContent>
-              </Item>
-            ))}
-          </ItemGroup>
-        </div>
-      )}
-    </Resource>
-  )
-}
-
-type SelectedClient = { id: string; name: string }
-
-function bulkClientAccess(tools: PageTools, clients: SelectedClient[]) {
-  tools.show({
-    title: tr("Изменить доступ выбранных клиентов"),
-    description: tr(
-      "Выбрано клиентов на шлюзе «{0}» — {1}.",
-      tools.gatewayName,
-      clients.length
-    ),
-    action: tr("Предпросмотр"),
-    fields: [
-      {
-        key: "days",
-        label: tr("Продлить доступ на (дней)"),
-        help: tr("Если срок уже истёк, дни отсчитываются с текущего момента."),
-        type: "number",
-        min: 1,
-        max: 3650,
-        optional: true,
-      },
-      {
-        key: "gib",
-        label: tr("Увеличить квоту на (ГиБ)"),
-        type: "number",
-        min: 1,
-        max: 1000000,
-        optional: true,
-      },
-      {
-        key: "access",
-        label: tr("Доступ"),
-        type: "select",
-        options: [
-          { value: "keep", label: tr("Оставить как есть") },
-          { value: "enable", label: tr("Включить") },
-          { value: "disable", label: tr("Отключить") },
-        ],
-      },
-    ],
-    values: { access: "keep" },
-    submit: async ({ days, gib, access }) => {
-      const addDays = num(days) ?? 0
-      const addGiB = num(gib) ?? 0
-      if (
-        !Number.isInteger(addDays) ||
-        !Number.isInteger(addGiB) ||
-        (!addDays && !addGiB && access !== "enable" && access !== "disable")
-      ) {
-        throw new Error(tr("Укажите изменение доступа, срока или квоты."))
-      }
-      const now = Math.floor(Date.now() / 1000)
-      const changes: {
-        client: SelectedClient
-        path?: string
-        revision?: string
-        patch?: RecordData
-        label: string
-      }[] = []
-      for (const client of clients) {
-        const path = "clients/" + segment(client.id) + "/configuration"
-        try {
-          const config = await request(path, tools.base)
-          const revision = str(config.revision)
-          if (!revision) throw new Error(tr("Конфигурация недоступна"))
-          const limits = object(config.limits)
-          const patch: RecordData = {}
-          const limitsPatch: RecordData = {}
-          const preview: string[] = []
-          const expires = num(limits.expires) ?? 0
-          const quota = num(limits.quota) ?? 0
-          if (expires > 0 && addDays) {
-            limitsPatch.expires = Math.max(expires, now) + addDays * 86400
-            preview.push(tr("Доступ до {0}", expiryLabel(limitsPatch.expires)))
-          }
-          if (quota > 0 && addGiB) {
-            limitsPatch.quota_gb = quota / 1073741824 + addGiB
-            preview.push(
-              tr("Квота {0}", bytes(Number(limitsPatch.quota_gb) * 1073741824))
-            )
-          }
-          if (addDays && !expires) preview.push(tr("Доступ бессрочный"))
-          if (addGiB && !quota) preview.push(tr("Квота без ограничений"))
-          if (Object.keys(limitsPatch).length) patch.limits = limitsPatch
-          if (
-            (access === "enable" || access === "disable") &&
-            config.enabled !== (access === "enable")
-          ) {
-            patch.enabled = access === "enable"
-            preview.push(patch.enabled ? tr("Включить") : tr("Отключить"))
-          }
-          changes.push({
-            client,
-            path,
-            revision,
-            patch,
-            label:
-              preview.join(" · ") ||
-              tr("Запрошенные параметры уже выставлены."),
-          })
-        } catch (error) {
-          changes.push({ client, label: message(error) })
-        }
-      }
-      tools.show({
-        title: tr("Проверьте изменения перед сохранением"),
-        description: tr(
-          "Срок изменится только у клиентов с датой окончания доступа, квота — у клиентов с заданным лимитом."
-        ),
-        action: tr("Применить"),
-        content: (
-          <Details
-            entries={changes.map(({ client, label }) => [client.name, label])}
-          />
-        ),
-        submit: async () => {
-          const results: [string, string][] = []
-          for (const change of changes) {
-            let result = change.label
-            if (
-              change.path &&
-              change.patch &&
-              Object.keys(change.patch).length
-            ) {
-              try {
-                await request(change.path, tools.base, {
-                  method: "PATCH",
-                  revision: change.revision,
-                  data: change.patch,
-                })
-                result = tr("Настройки сохранены. {0}", change.label)
-              } catch (error) {
-                result =
-                  error instanceof ApiError && error.status === 412
-                    ? tr(
-                        "Настройки изменились после предпросмотра. Проверьте текущий доступ клиента."
-                      )
-                    : message(error)
-              }
-            }
-            results.push([change.client.name, result])
-          }
-          tools.refresh()
-          tools.show({
-            title: tr("Результат изменений доступа"),
-            content: <Details entries={results} />,
-          })
-        },
-      })
-    },
-  })
-}
-
-export function ClientsPage(tools: PageTools) {
-  const [query, setQuery] = useState("")
-  const [status, setStatus] = useState("")
-  const [cursor, setCursor] = useState("")
-  const [sort, setSort] = useState("ip")
-  const [expiring, setExpiring] = useState(false)
-  const [selection, setSelection] = useState<{
-    base: string
-    clients: SelectedClient[]
-  }>()
-  const selected =
-    selection?.base === tools.base ? (selection?.clients ?? []) : []
-  const refreshInterval = 2_000
-  const searching = new URLSearchParams({
-    q: query,
-    status,
-    cursor,
-    sort,
-    limit: "30",
-    ...(expiring ? { soon: "1" } : {}),
-  }).toString()
-  const catalog = useResource(
-    "clients?" + searching,
-    tools.base,
-    tools.revision,
-    refreshInterval,
-    { search: query }
-  )
-  const detail = useResource(
-    tools.id ? "clients/" + segment(tools.id) : null,
-    tools.base,
-    tools.revision,
-    refreshInterval
-  )
-  const exitData = useResource("exits", tools.base, tools.revision)
-  const exits = rows(exitData.data?.items)
-  if (cursor && catalog.errorCode === "err.cursor_expired") {
-    setCursor((current) => (current === cursor ? "" : current))
-  }
-  const statuses = [
-    { key: "", label: tr("Все") },
-    { key: "online", label: tr("В сети") },
-    { key: "offline", label: tr("Не в сети") },
-    { key: "disabled", label: tr("Отключённые") },
-  ]
-  const filtered = Boolean(query || status || expiring)
-  function resetFilters() {
-    setQuery("")
-    setStatus("")
-    setExpiring(false)
-    setCursor("")
-  }
-  if (tools.id)
-    return (
-      <>
-        <Button
-          className="self-start"
-          variant="ghost"
-          onClick={() => tools.go("clients")}
-        >
-          <ArrowLeft data-icon="inline-start" /> {tr("Все клиенты")}
-        </Button>
-        <Resource source={detail} retry={tools.refresh}>
-          {(data) => {
-            const client: RecordData = { ...data, id: tools.id }
-            const name = str(client.name) || str(client.ip) || tr("Клиент")
-            const link = str(client.share_url ?? client.share)
-            const choices = routeChoices(exits)
-            const policy = object(client.policy)
-            const assigned = str(policy.outbound, "inherit")
-            const effective = client.effectiveId || client.effective
-            const traffic = object(client.traffic)
-            const limits = object(client.limits)
-            const hasProfile = client.has_config !== false
-            return (
-              <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_16rem]">
-                <div className="flex min-w-0 flex-col gap-4">
-                  <Card className="min-w-0">
-                    <CardHeader className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 grow">
-                        <CardTitle className="flex flex-wrap items-center gap-2">
-                          <h2 className="min-w-0 text-xl wrap-anywhere">
-                            {name}
-                          </h2>
-                          <Status
-                            value={
-                              client.status ??
-                              (client.enabled === false ? "disabled" : "")
-                            }
-                          />
-                        </CardTitle>
-                        <CardDescription className="mt-1">
-                          AmneziaWG
-                          {catalog.data?.simulated === true &&
-                            " · " + tr("Демотрафик")}
-                        </CardDescription>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {hasProfile && (
-                          <Button onClick={clientProfile(tools, client)}>
-                            <Download data-icon="inline-start" />{" "}
-                            {tr("Выдать профиль")}
-                          </Button>
-                        )}
-                        <Button
-                          variant="outline"
-                          onClick={editClient(tools, client)}
-                        >
-                          {tr("Настроить")}
-                        </Button>
-                        <Actions
-                          label={tr("Действия: {0}", name)}
-                          items={[
-                            {
-                              label: tr("Удалить клиента"),
-                              danger: true,
-                              act: () =>
-                                askDelete(
-                                  {
-                                    ...tools,
-                                    refresh: () => {
-                                      tools.refresh()
-                                      tools.go("clients")
-                                    },
-                                  },
-                                  tr(
-                                    "Клиент «{0}» исчезнет из панели. VPN и ссылка на профиль перестанут работать. Настройки и история трафика сохранятся.",
-                                    name
-                                  ),
-                                  "clients/" +
-                                    segment(client.id) +
-                                    "/configuration",
-                                  tr("Удалить клиента?")
-                                ),
-                            },
-                          ]}
-                        />
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      <FactGrid
-                        entries={[
-                          [
-                            tr("VPN-адрес"),
-                            <code>{str(client.ip) || "—"}</code>,
-                          ],
-                          ["IPv6", <code>{str(client.ipv6) || "—"}</code>],
-                          [tr("Доступ до"), expiryLabel(limits.expires)],
-                          [
-                            tr("Последнее рукопожатие"),
-                            dateTime(object(client.live).handshake),
-                          ],
-                        ]}
-                      />
-                      {str(policy.note) && (
-                        <p className="mt-3 wrap-anywhere whitespace-pre-wrap text-muted-foreground">
-                          {str(policy.note)}
-                        </p>
-                      )}
-                    </CardContent>
-                    <CardContent className="flex min-w-0 flex-col gap-4 border-t pt-4">
-                      <CardTitle>{tr("Маршрут и трафик")}</CardTitle>
-                      {exitData.error && (
-                        <Notice error={exitData.error} retry={tools.refresh} />
-                      )}
-                      <FactGrid
-                        entries={[
-                          [
-                            tr("Назначенный выход"),
-                            outboundLabel(assigned, choices),
-                          ],
-                          [
-                            tr("Текущий выход"),
-                            outboundLabel(effective, choices),
-                          ],
-                          [
-                            tr("За месяц"),
-                            <ClientCounters traffic={traffic} />,
-                          ],
-                          [
-                            tr("За 3 месяца"),
-                            `↓ ${bytes(traffic.total_rx)} · ↑ ${bytes(traffic.total_tx)}`,
-                          ],
-                        ]}
-                      />
-                      {Boolean(num(limits.quota)) && (
-                        <p className="text-sm text-muted-foreground">
-                          {limits.period === "total"
-                            ? tr("Квота за всё время")
-                            : tr("Квота за месяц")}{" "}
-                          · {bytes(limits.quota)}
-                        </p>
-                      )}
-                      <div className="grid grid-cols-2 gap-2 max-sm:*:h-auto max-sm:*:min-h-9 max-sm:*:px-1.5 max-sm:*:whitespace-normal sm:flex sm:flex-wrap">
-                        <Button
-                          variant="outline"
-                          onClick={assignClientExit(tools, client)}
-                        >
-                          {tr("Назначить выход")}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          onClick={traceClient(tools, client)}
-                        >
-                          <Search data-icon="inline-start" />{" "}
-                          {tr("Проверить маршрут")}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          onClick={clientRouting(tools, client)}
-                        >
-                          {tr("Правила клиента")}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          onClick={clientMasking(tools, client)}
-                        >
-                          {tr("Маскировка")}
-                        </Button>
-                      </div>
-                    </CardContent>
-                    <CardContent className="border-t pt-4">
-                      <Disclosure label={tr("История клиента")}>
-                        <ClientHistory tools={tools} id={str(client.id)} />
-                      </Disclosure>
-                    </CardContent>
-                    <CardContent className="flex flex-col gap-3 border-t pt-4">
-                      <CardTitle>
-                        {hasProfile
-                          ? tr("Ссылка на профиль")
-                          : tr("Ссылка на статистику")}
-                      </CardTitle>
-                      <CardDescription>
-                        {!hasProfile
-                          ? tr(
-                              "Конфигурация недоступна. По ссылке видны состояние подключения, трафик и лимиты."
-                            )
-                          : link
-                            ? tr(
-                                "Ссылка активна. Передавайте её только владельцу устройства."
-                              )
-                            : tr(
-                                "Можно выпустить ссылку для импорта в VPN-клиент."
-                              )}
-                      </CardDescription>
-                      {link && (
-                        <Disclosure
-                          key={tools.id}
-                          label={tr("Показать ссылку")}
-                          expandedLabel={tr("Скрыть ссылку")}
-                        >
-                          <TechnicalOutput>{link}</TechnicalOutput>
-                        </Disclosure>
-                      )}
-                      <div className="flex flex-wrap items-center gap-2">
-                        {link && (
-                          <CopyButton
-                            value={link}
-                            label={tr("Копировать ссылку")}
-                          />
-                        )}
-                        <Button
-                          variant="outline"
-                          onClick={clientShare(tools, client, "POST")}
-                        >
-                          {link
-                            ? tr("Заменить ссылку")
-                            : tr("Выпустить ссылку")}
-                        </Button>
-                        {link && (
-                          <Button
-                            variant="outline"
-                            onClick={clientShare(tools, client, "DELETE")}
-                          >
-                            {tr("Отозвать ссылку")}
-                          </Button>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
-                <Card className="hidden min-w-0 xl:flex">
-                  <CardHeader>
-                    <CardTitle>{tr("Клиенты шлюза")}</CardTitle>
-                  </CardHeader>
-                  <CardContent className="min-w-0">
-                    <SearchBox
-                      value={query}
-                      onChange={(value) => {
-                        setQuery(value)
-                        setCursor("")
-                      }}
-                      placeholder={tr("Имя или VPN-адрес")}
-                      maxLength={120}
-                    />
-                    {(status || expiring) && (
-                      <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                        {[
-                          status &&
-                            statuses.find((item) => item.key === status)?.label,
-                          expiring && tr("Срок или квота"),
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                        <ResetFilters onReset={resetFilters} />
-                      </div>
-                    )}
-                    <Resource source={catalog} retry={tools.refresh}>
-                      {(result) => (
-                        <>
-                          {rows(result.items).length ? (
-                            <ItemGroup
-                              role="group"
-                              aria-label={tr("Клиенты шлюза")}
-                              className="mt-2 max-h-96 gap-0 overflow-y-auto pe-1"
-                            >
-                              {rows(result.items).map((row) => {
-                                const selected = row.id === client.id
-                                const target = str(row.id)
-                                return (
-                                  <Item
-                                    key={target}
-                                    variant={selected ? "muted" : "default"}
-                                    size="xs"
-                                    asChild
-                                  >
-                                    <a
-                                      href={"#/clients/" + segment(target)}
-                                      aria-current={
-                                        selected ? "page" : undefined
-                                      }
-                                      onClick={() =>
-                                        tools.go("clients", target)
-                                      }
-                                    >
-                                      <ItemContent className="min-w-0">
-                                        <ItemTitle className="block w-auto truncate">
-                                          {str(row.name) || str(row.ip)}
-                                        </ItemTitle>
-                                        <ItemDescription>
-                                          <code>{str(row.ip)}</code>
-                                        </ItemDescription>
-                                      </ItemContent>
-                                    </a>
-                                  </Item>
-                                )
-                              })}
-                            </ItemGroup>
-                          ) : (
-                            <Blank title={tr("Клиенты не найдены")} />
-                          )}
-                          {(Boolean(result.hasPrevious) ||
-                            Boolean(result.nextCursor)) && (
-                            <Pager
-                              count={num(result.count ?? result.total)}
-                              previous={
-                                result.hasPrevious
-                                  ? () => setCursor(str(result.previousCursor))
-                                  : undefined
-                              }
-                              next={
-                                result.nextCursor
-                                  ? () => setCursor(str(result.nextCursor))
-                                  : undefined
-                              }
-                            />
-                          )}
-                        </>
-                      )}
-                    </Resource>
-                  </CardContent>
-                </Card>
-              </div>
-            )
-          }}
-        </Resource>
-      </>
-    )
-  const data = catalog.data ?? {}
-  return (
-    <DataTable
-      entries={rows(data.items)}
-      loading={catalog.pending}
-      feedback={
-        catalog.error ? (
-          <Notice error={catalog.error} retry={tools.refresh} />
-        ) : data.nodeStale === true ? (
-          <Notice
-            error={tr(
-              "Шлюз не ответил. Показаны последние сохранённые данные."
-            )}
-            retry={tools.refresh}
-          />
-        ) : undefined
-      }
-      emptyHint={
-        filtered
-          ? tr("Измените запрос или сбросьте фильтры.")
-          : tr("Нажмите «Добавить клиента», чтобы создать первый VPN-профиль.")
-      }
-      empty={
-        filtered
-          ? tr("Клиенты по заданным условиям не найдены")
-          : tr("На шлюзе пока нет клиентов")
-      }
-      toolbar={
-        <>
-          {selected.length > 0 && (
-            <>
-              <Button
-                variant="outline"
-                onClick={() => bulkClientAccess(tools, selected)}
-              >
-                {tr("Изменить доступ ({0})", selected.length)}
-              </Button>
-              <Button variant="ghost" onClick={() => setSelection(undefined)}>
-                {tr("Снять выбор")}
-              </Button>
-            </>
-          )}
-          <div className="flex w-full sm:w-auto">
-            <SearchBox
-              value={query}
-              onChange={(value) => {
-                setQuery(value)
-                setCursor("")
-              }}
-              placeholder={tr("Имя или VPN-адрес")}
-              maxLength={120}
-            />
-          </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" className="max-w-full">
-                <SlidersHorizontal data-icon="inline-start" />
-                {status || expiring
-                  ? [
-                      status &&
-                        statuses.find((item) => item.key === status)?.label,
-                      expiring && tr("Срок или квота"),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : tr("Фильтры")}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="start"
-              className="w-72 max-w-[calc(100vw-2rem)]"
-            >
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>{tr("Все клиенты шлюза")}</DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value={status}
-                  onValueChange={(value) => {
-                    setStatus(value)
-                    setCursor("")
-                  }}
-                >
-                  {statuses.map((item) => (
-                    <DropdownMenuRadioItem key={item.key} value={item.key}>
-                      {item.key ? item.label : tr("Все состояния")}
-                      <span className="ms-auto ps-4 text-muted-foreground tabular-nums">
-                        {num(
-                          item.key
-                            ? object(data.statusCounts)[item.key]
-                            : data.total
-                        ) ?? "—"}
-                      </span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuCheckboxItem
-                  checked={expiring}
-                  onCheckedChange={(checked) => {
-                    setExpiring(checked === true)
-                    setCursor("")
-                  }}
-                >
-                  <span className="flex flex-col">
-                    {tr("Срок или квота")}{" "}
-                    <span className="text-xs text-muted-foreground">
-                      {tr("До 3 дней или осталось ≤ 10% квоты")}
-                    </span>
-                  </span>
-                  <span className="ms-auto ps-2 text-muted-foreground tabular-nums">
-                    {num(data.soonCount) ?? "—"}
-                  </span>
-                </DropdownMenuCheckboxItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Picker
-            aria-label={tr("Сортировка клиентов")}
-            className="max-w-full"
-            value={sort}
-            onValueChange={(nextValue) => {
-              setSort(nextValue)
-              setCursor("")
-            }}
-          >
-            <PickerOption value="ip">{tr("По IP")}</PickerOption>
-            <PickerOption value="name">{tr("По имени")}</PickerOption>
-            <PickerOption value="traffic">{tr("По трафику")}</PickerOption>
-            <PickerOption value="activity">{tr("По активности")}</PickerOption>
-          </Picker>
-          {(status || expiring) && <ResetFilters onReset={resetFilters} />}
-        </>
-      }
-      columns={[
-        {
-          label: tr("Выбор"),
-          className: "w-14 text-center",
-          render: (row) => {
-            const id = str(row.id)
-            const name =
-              [str(row.name), str(row.ip)].filter(Boolean).join(" · ") || id
-            const checked = selected.some((item) => item.id === id)
-            return (
-              <Checkbox
-                className="mx-auto"
-                aria-label={tr("Выбрать {0}", name)}
-                checked={checked}
-                disabled={!checked && selected.length >= 30}
-                onCheckedChange={(value) =>
-                  setSelection({
-                    base: tools.base,
-                    clients:
-                      value === true
-                        ? [...selected, { id, name }]
-                        : selected.filter((item) => item.id !== id),
-                  })
-                }
-              />
-            )
-          },
-        },
-        {
-          label: tr("Клиент"),
-          render: (row) => (
-            <Button
-              data-row-primary=""
-              variant="ghost"
-              size="sm"
-              className="h-auto justify-start px-0 text-start whitespace-normal"
-              onClick={() => tools.go("clients", str(row.id))}
-            >
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <TableText
-                  value={str(row.name) || str(row.ip) || tr("Без имени")}
-                />
-                <code className="text-xs text-muted-foreground md:hidden">
-                  {str(row.ip)}
-                </code>
-                <span className="min-[400px]:hidden">
-                  <Status value={row.status} />
-                </span>
-              </span>
-            </Button>
-          ),
-        },
-        {
-          label: tr("VPN-адрес"),
-          className: "hidden md:table-cell",
-          render: (row) => <code>{str(row.ip, "—")}</code>,
-        },
-        {
-          label: tr("Состояние"),
-          className: "hidden min-[400px]:table-cell",
-          render: (row) => <Status value={row.status} />,
-        },
-        {
-          label: tr("Выход"),
-          className: "hidden lg:table-cell",
-          render: (row) => (
-            <TableText
-              value={
-                str(exits.find((exit) => exit.id === row.effectiveId)?.name) ||
-                (row.effectiveId === "direct"
-                  ? tr("Напрямую")
-                  : str(row.effectiveId, "—"))
-              }
-            />
-          ),
-        },
-        {
-          label: tr("Трафик за месяц"),
-          className: "hidden lg:table-cell",
-          render: (row) => <ClientCounters traffic={object(row.traffic)} />,
-        },
-        {
-          label: tr("Профиль"),
-          className: "hidden sm:table-cell",
-          render: (row) =>
-            row.hasProfile === false ? (
-              "—"
-            ) : (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={clientProfile(tools, row)}
-              >
-                <Download data-icon="inline-start" /> {tr("Профиль")}
-              </Button>
-            ),
-        },
-      ]}
-      actions={(row) => [
-        ...(row.hasProfile === false
-          ? []
-          : [{ label: tr("Профиль"), act: clientProfile(tools, row) }]),
-        { label: tr("Настроить"), act: editClient(tools, row) },
-        { label: tr("Назначить выход"), act: assignClientExit(tools, row) },
-        { label: tr("Правила клиента"), act: clientRouting(tools, row) },
-        { label: tr("Маскировка"), act: clientMasking(tools, row) },
-        {
-          label: tr("Удалить"),
-          danger: true,
-          act: () =>
-            askDelete(
-              tools,
-              tr(
-                "Клиент «{0}» исчезнет из панели. VPN и ссылка на профиль перестанут работать. Настройки и история трафика сохранятся.",
-                str(row.name)
-              ),
-              "clients/" + segment(row.id) + "/configuration",
-              tr("Удалить клиента?")
-            ),
-        },
-      ]}
-      footer={
-        catalog.data && (
-          <Pager
-            count={num(data.count ?? data.total)}
-            unfilteredCount={filtered ? num(data.total) : undefined}
-            previous={
-              !catalog.pending && data.hasPrevious
-                ? () => setCursor(str(data.previousCursor))
-                : undefined
-            }
-            next={
-              !catalog.pending && data.nextCursor
-                ? () => setCursor(str(data.nextCursor))
-                : undefined
-            }
-          />
-        )
-      }
-    />
   )
 }
 
@@ -1481,7 +256,7 @@ export function configureExit(
           ],
         },
         {
-          ...optionalLimit("quota_gb", tr("Квота за месяц, ГиБ")),
+          ...optionalLimit("quota_gb", tr("Квота за месяц, GiB")),
           section: tr("Квоты и скорость"),
         },
         {
@@ -1495,19 +270,19 @@ export function configureExit(
           ],
         },
         {
-          ...optionalLimit("rate_down", tr("Приём, Мбит/с")),
+          ...optionalLimit("rate_down", tr("Приём, Mbps")),
           section: tr("Квоты и скорость"),
         },
         {
-          ...optionalLimit("rate_up", tr("Передача, Мбит/с")),
+          ...optionalLimit("rate_up", tr("Передача, Mbps")),
           section: tr("Квоты и скорость"),
         },
         {
-          ...optionalLimit("link_rx_mbps", tr("Канал приёма, Мбит/с")),
+          ...optionalLimit("link_rx_mbps", tr("Канал приёма, Mbps")),
           section: tr("Квоты и скорость"),
         },
         {
-          ...optionalLimit("link_tx_mbps", tr("Канал передачи, Мбит/с")),
+          ...optionalLimit("link_tx_mbps", tr("Канал передачи, Mbps")),
           section: tr("Квоты и скорость"),
         },
         {
@@ -1704,7 +479,7 @@ function probeExit(tools: PageTools, id: string, name: string) {
                 ],
                 [
                   tr("Задержка"),
-                  latency === undefined ? "—" : tr("{0} мс", latency),
+                  latency === undefined ? "—" : tr("{0} ms", latency),
                 ],
                 [
                   "UDP",
@@ -1748,7 +523,7 @@ function exitState(row: RecordData) {
 
 function exitLatency(row: RecordData) {
   const ms = num(object(row.health).latency_ms ?? row.latencyMs)
-  return ms === undefined ? "—" : tr("{0} мс", ms)
+  return ms === undefined ? "—" : tr("{0} ms", ms)
 }
 
 export function ExitsPage(tools: PageTools) {
@@ -2188,7 +963,7 @@ function previewNodeTemplate(tools: PageTools) {
               [tr("Изменено"), num(preview.listsChanged) ?? 0],
               [tr("Удалено"), num(preview.listsRemoved) ?? 0],
               [
-                tr("Политика"),
+                tr("Маршрутизация"),
                 preview.policyChanged === true
                   ? tr("Настройки различаются")
                   : tr("Без изменений"),
@@ -2338,7 +1113,7 @@ export function NodesPage(
           },
         },
         {
-          label: tr("Клиенты"),
+          label: tr("Профили"),
           className: "hidden sm:table-cell",
           render: (row) => {
             const runtime = object(row.runtime)
@@ -2352,20 +1127,20 @@ export function NodesPage(
             const count =
               online !== undefined
                 ? tr("{0} в сети из {1}", online, total ?? "—")
-                : (total ?? tr("Клиенты"))
+                : (total ?? tr("Профили"))
             return (
               <Button
                 size="sm"
                 variant="link"
                 className="px-0 tabular-nums"
                 aria-label={tr(
-                  "{0} · Клиенты шлюза {1}",
+                  "{0} · Профили шлюза {1}",
                   count,
                   str(row.name, str(row.id))
                 )}
                 onClick={() => {
                   tools.chooseNode(str(row.id))
-                  tools.go("clients")
+                  tools.go("profiles")
                 }}
               >
                 {count} <ArrowRight data-icon="inline-end" />
@@ -2389,10 +1164,10 @@ export function NodesPage(
           },
         },
         {
-          label: tr("Клиенты шлюза"),
+          label: tr("Профили шлюза"),
           act: () => {
             tools.chooseNode(str(row.id))
-            tools.go("clients")
+            tools.go("profiles")
           },
         },
         {
@@ -2584,8 +1359,8 @@ export function TrafficPage(tools: PageTools) {
 
 const operationLabels: Record<string, string> = {
   "routing.apply": tr("Применение маршрутизации"),
-  clients: tr("Создание клиента"),
-  "clients/*/configuration": tr("Настройки клиента"),
+  clients: tr("Выдача профиля"),
+  "clients/*/configuration": tr("Настройки профиля"),
   "clients/*/share-link": tr("Ссылка на VPN-профиль"),
   "clients/profile-revocations": tr("Отзыв VPN-профиля"),
   exits: tr("Создание выхода"),
@@ -2683,7 +1458,8 @@ function OperationDetails({
         entries={[
           [tr("Команда создана"), dateTime(operation.startedAt)],
           [tr("Завершение"), dateTime(operation.finishedAt)],
-          ...(typeof operation.gatewayAccepted === "boolean"
+          ...(operation.gatewayAccepted === true ||
+          (operation.gatewayAccepted === false && operation.state === "queued")
             ? [
                 [
                   tr("Подтверждение шлюза"),
@@ -2938,7 +1714,7 @@ export function EventsPage(tools: PageTools) {
                       (row.kind === "operation"
                         ? tr("Операция")
                         : row.kind === "client_configuration"
-                          ? tr("Настройки клиента")
+                          ? tr("Настройки профиля")
                           : row.kind === "login"
                             ? tr("Панель")
                             : str(row.kind, "—"))
@@ -3105,19 +1881,10 @@ export function outboundLabel(
   options: ReturnType<typeof routeChoices>
 ) {
   const id = str(value)
-  if (id === "inherit") return tr("По политике шлюза")
+  if (id === "inherit") return tr("По правилам шлюза")
   if (id === "system") return tr("Напрямую")
   if (typeof value === "number" && value > 0) return tr("Туннель №{0}", value)
   return options.find((option) => option.value === id)?.label || id || "—"
-}
-
-function traceClient(tools: PageTools, client: RecordData) {
-  return () =>
-    tools.show({
-      title: tr("Проверка маршрута"),
-      description: str(client.name) || str(client.ip),
-      content: <RouteTraceForm tools={tools} fixedClient={client} />,
-    })
 }
 
 export function verifyRouting(tools: PageTools, rule?: RecordData) {
@@ -3154,12 +1921,10 @@ export function RouteTrace({ tools }: { tools: PageTools }) {
 
 function RouteTraceForm({
   tools,
-  fixedClient,
   expectedRule,
   inDialog = false,
 }: {
   tools: PageTools
-  fixedClient?: RecordData
   expectedRule?: RecordData
   inDialog?: boolean
 }) {
@@ -3175,13 +1940,9 @@ function RouteTraceForm({
   const [client, setClient] = useState<{ id: string; label: string }>()
   const search = clientSearch.trim()
   const routing = useResource("views/routing", tools.base, tools.revision)
-  const clients = useResource(
-    fixedClient ? null : "clients?limit=100",
-    tools.base,
-    tools.revision
-  )
+  const clients = useResource("clients?limit=100", tools.base, tools.revision)
   const matches = useResource(
-    !fixedClient && search
+    search
       ? "clients?" + new URLSearchParams({ limit: "100", q: search })
       : null,
     tools.base,
@@ -3209,7 +1970,7 @@ function RouteTraceForm({
   const matchedRuleId = str(state.data?.ruleId)
   const appliedRules =
     state.data?.decision === "client_rule"
-      ? rows(object(fixedClient?.policy).rules)
+      ? []
       : rows(object(routing.data?.routing).rules)
   const matchedRule = appliedRules.find((rule) => rule.id === matchedRuleId)
   const matchedTitle =
@@ -3252,9 +2013,7 @@ function RouteTraceForm({
                 method: "POST",
                 data: {
                   destination: destination.trim(),
-                  clientId: fixedClient
-                    ? str(fixedClient.id)
-                    : (client?.id ?? ""),
+                  clientId: client?.id ?? "",
                 },
               }),
             })
@@ -3268,11 +2027,9 @@ function RouteTraceForm({
       >
         <FieldGroup
           className={
-            fixedClient
-              ? "gap-3 sm:flex-row sm:items-start sm:*:data-[slot=field]:flex-1"
-              : inDialog
-                ? "gap-3"
-                : "gap-3 xl:flex-row xl:items-start xl:*:data-[slot=field]:flex-1"
+            inDialog
+              ? "gap-3"
+              : "gap-3 xl:flex-row xl:items-start xl:*:data-[slot=field]:flex-1"
           }
         >
           <Field data-invalid={destinationError || undefined}>
@@ -3297,55 +2054,45 @@ function RouteTraceForm({
               <FieldError id={id + "-error"}>{state.error}</FieldError>
             )}
           </Field>
-          {!fixedClient && (
-            <Field>
-              <FieldLabel htmlFor={id + "-client"}>{tr("Клиент")}</FieldLabel>
-              {(num(clients.data?.total) ?? 0) > 100 && (
-                <Input
-                  aria-label={tr("Имя или VPN-адрес клиента для проверки")}
-                  placeholder={tr("Имя или VPN-адрес клиента")}
-                  maxLength={120}
-                  disabled={state.busy}
-                  value={clientSearch}
-                  onChange={(event) => setClientSearch(event.target.value)}
-                />
-              )}
-              <Picker
-                id={id + "-client"}
-                className="w-full max-w-full"
+          <Field>
+            <FieldLabel htmlFor={id + "-client"}>{tr("Клиент")}</FieldLabel>
+            {(num(clients.data?.total) ?? 0) > 100 && (
+              <Input
+                aria-label={tr("Имя или VPN-адрес клиента для проверки")}
+                placeholder={tr("Имя или VPN-адрес клиента")}
+                maxLength={120}
                 disabled={state.busy}
-                value={client?.id ?? ""}
-                onValueChange={(nextValue) => {
-                  setClient(options.find((option) => option.id === nextValue))
-                  setState({})
-                }}
-              >
-                <PickerOption value="">{tr("Политика шлюза")}</PickerOption>
-                {options.map((option) => (
-                  <PickerOption value={option.id} key={option.id}>
-                    {option.label}
-                  </PickerOption>
-                ))}
-              </Picker>
-              {search &&
-                !clientSource.pending &&
-                !clientSource.error &&
-                !rows(clientSource.data?.items).length && (
-                  <FieldDescription>
-                    {tr("Клиенты не найдены.")}
-                  </FieldDescription>
-                )}
-            </Field>
-          )}
+                value={clientSearch}
+                onChange={(event) => setClientSearch(event.target.value)}
+              />
+            )}
+            <Picker
+              id={id + "-client"}
+              className="w-full max-w-full"
+              disabled={state.busy}
+              value={client?.id ?? ""}
+              onValueChange={(nextValue) => {
+                setClient(options.find((option) => option.id === nextValue))
+                setState({})
+              }}
+            >
+              <PickerOption value="">{tr("Правила шлюза")}</PickerOption>
+              {options.map((option) => (
+                <PickerOption value={option.id} key={option.id}>
+                  {option.label}
+                </PickerOption>
+              ))}
+            </Picker>
+            {search &&
+              !clientSource.pending &&
+              !clientSource.error &&
+              !rows(clientSource.data?.items).length && (
+                <FieldDescription>{tr("Клиенты не найдены.")}</FieldDescription>
+              )}
+          </Field>
           <Button
             type="submit"
-            className={
-              fixedClient
-                ? "self-start sm:mt-6"
-                : inDialog
-                  ? "self-start"
-                  : "self-start xl:mt-6"
-            }
+            className={inDialog ? "self-start" : "self-start xl:mt-6"}
             disabled={state.busy || !destination.trim()}
           >
             {state.busy ? tr("Проверяется…") : tr("Проверить")}
@@ -3374,16 +2121,13 @@ function RouteTraceForm({
           {state.data.clientDefaultPending === true && (
             <Notice
               error={tr(
-                "Сохранённое назначение ещё не действует. Показан маршрут по текущей политике шлюза."
+                "Сохранённое назначение ещё не действует. Показан текущий маршрут шлюза."
               )}
             />
           )}
           <Details
             entries={[
-              [
-                tr("Выход по действующей политике"),
-                <strong>{actualOutbound}</strong>,
-              ],
+              [tr("Текущий выход"), <strong>{actualOutbound}</strong>],
               ...(probeAt && typeof exitHealth.probeOK === "boolean"
                 ? [
                     [
@@ -3409,7 +2153,7 @@ function RouteTraceForm({
                     [
                       tr("Задержка при проверке выхода"),
                       tr(
-                        "{0} мс · {1}",
+                        "{0} ms · {1}",
                         Math.round(latency),
                         dateTime(latencyAt)
                       ),
@@ -3452,7 +2196,7 @@ function RouteTraceForm({
               </ol>
             </Disclosure>
           )}
-          {!fixedClient && !inDialog && Boolean(state.data.ruleId) && (
+          {!inDialog && Boolean(state.data.ruleId) && (
             <Button
               className="self-start"
               variant="outline"

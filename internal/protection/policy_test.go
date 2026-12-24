@@ -1,218 +1,89 @@
 package protection_test
 
 import (
-	"context"
-	"errors"
-	"net/netip"
 	"strings"
 	"testing"
 
+	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/protection"
 )
 
-func TestFirewall(t *testing.T) {
+func TestShadowedRuleScope(t *testing.T) {
+	type rule = protection.Rule
+	for _, tc := range []struct {
+		name      string
+		previous  []rule
+		candidate rule
+		hidden    bool
+	}{
+		{"both_families", []rule{{Family: "ip"}, {Family: "ip6"}}, rule{}, true},
+		{"one_family", []rule{{Family: "ip"}}, rule{}, false},
+		{"trusted_ranges", []rule{{Source: "192.0.2.0/24"}, {Source: "2001:db8::/32"}}, rule{Source: "trusted"}, true},
+		{"trusted_ipv4_only", []rule{{Source: "trusted"}}, rule{Source: "192.0.2.7"}, true},
+		{"partial_trust", []rule{{Source: "trusted"}}, rule{Source: "192.0.2.0/24"}, false},
+		{"two_halves", []rule{{Source: "192.0.2.0/25"}, {Source: "192.0.2.128/25"}}, rule{Source: "192.0.2.0/24"}, true},
+		{"other_destination", []rule{{Destination: "192.0.2.2"}}, rule{Destination: "192.0.2.3"}, false},
+		{"temporary", []rule{{Until: 150}}, rule{Until: 151}, false},
+		{"one_transport", []rule{{Protocol: "tcp"}}, rule{Protocol: "both"}, false},
+		{"split_transports", []rule{{Protocol: "tcp"}, {Protocol: "udp"}}, rule{Protocol: "both"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := protection.Default()
+			p.Trusted = []string{"192.0.2.0/25", "2001:db8::1"}
+			p.Rules = append(p.Rules, tc.previous...)
+			p.Rules = append(p.Rules, tc.candidate)
+			for i := range p.Rules {
+				p.Rules[i].Port = 80
+				if p.Rules[i].Protocol == "" {
+					p.Rules[i].Protocol = "both"
+				}
+			}
+			if err := p.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if i, bad := p.ShadowedRule(100); bad != tc.hidden || bad && i != len(tc.previous) {
+				t.Fatalf("index %d hidden %t, want hidden %t", i, bad, tc.hidden)
+			}
+		})
+	}
+}
+
+func TestDenyVPNOnlyOnBoundAddresses(t *testing.T) {
 	p := protection.Default()
 	p.Enabled = true
-	p.DefaultDeny = true
-	p.Trusted = []string{"2001:db8::/32", "192.0.2.1"}
-	p.Rules = []protection.Rule{{Protocol: "tcp", Port: 22, Source: "trusted", Until: 150}, {Protocol: "tcp", Port: 80, Deny: true, Until: 80}}
-	a := protection.Plan{Current: protection.Default(), Trial: &p, Deadline: 220}
-	n := protection.Network{Port: 51820, Interface: "awg0"}
-	tables, err := a.Compile(n, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := tables[0].Script
-	for _, want := range []string{"udp dport 51820 accept", "timeout 50s", "timeout 120s", "goto candidate", "ip6 saddr 2001:db8::/32", "ip saddr 192.0.2.1/32", "fib daddr type != local", "counter drop"} {
-		if !strings.Contains(s, want) {
-			t.Fatal(want, s)
+	p.DenyVPN = []string{"192.0.2.1", "192.0.2.2"}
+	for _, listen := range []string{"192.0.2.1", ""} {
+		s := domain.Snapshot{Items: []domain.Resource{{Kind: "openvpn-tcp", Listen: listen, Port: 443}}}
+		script, err := (protection.Plan{Current: p}).Compile(s, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(script, "ip daddr 192.0.2.1/32 tcp dport 443 counter drop") ||
+			strings.Contains(script, "ip daddr 192.0.2.2/32 tcp dport 443 counter drop") != (listen == "") {
+			t.Errorf("unexpected denial for listener %q: %s", listen, script)
 		}
 	}
-	if strings.Contains(s, "dport 80") {
-		t.Fatal(s)
-	}
-	tables, err = a.Compile(n, 220)
-	if err != nil || strings.Contains(tables[0].Script, "candidate") {
-		t.Fatal(err)
-	}
-	p.Rules[0].Source = "1.2.3.4; flush ruleset"
-	if _, err = a.Compile(n, 100); err == nil {
-		t.Fatal("accepted malformed source")
-	}
 }
 
-func TestIsolation(t *testing.T) {
-	p := protection.Default()
-	p.Enabled = true
-	p.Isolate = true
-	p.Profiles = map[string]string{"removed": "admin", "office": "10.2.0.0/16"}
-	n := protection.Network{Interface: "awg0", Port: 50000, PID: 31, DNS: true, Peers: map[string][]netip.Addr{"office": {netip.MustParseAddr("10.0.0.2")}, "new": {netip.MustParseAddr("10.0.0.3")}}}
-	tables, err := (protection.Plan{Current: p}).Compile(n, 1)
-	if err != nil {
-		t.Fatal(err)
+func TestVPNListenerPreview(t *testing.T) {
+	items := []domain.Resource{
+		{ID: "ike", Kind: "ikev2", Port: 500},
+		{ID: "ss", Kind: "shadowsocks", Port: 443, Listen: "192.0.2.1", LocalPort: 32100},
+		{ID: "local", Kind: "openvpn-tcp", Port: 80, Listen: "127.0.0.1"},
+		{ID: "off", Kind: "wireguard", Disabled: true, Port: 51820},
+		{ID: "exit", Kind: domain.ExitAWG, Port: 5555},
 	}
-	s := tables[1].Script
-	if tables[1].PID != 31 || strings.Contains(s, "10.0.0.3 accept") || !strings.Contains(s, "ip saddr 10.0.0.2 ip daddr 10.2.0.0/16 accept") || !strings.Contains(s, "th dport 53 accept") {
-		t.Fatal(s)
+	got := protection.VPNListeners(items)
+	want := []domain.Binding{
+		{Transport: "udp", Address: "*", Port: 500}, {Transport: "udp", Address: "*", Port: 4500},
+		{Transport: "tcp", Address: "192.0.2.1", Port: 443}, {Transport: "udp", Address: "192.0.2.1", Port: 443},
 	}
-}
-
-func TestJournal(t *testing.T) {
-	p := protection.Default()
-	p.Threshold = 2
-	log := "100.1 vps sshd[1]: Failed password for invalid user x from 192.0.2.1 port 5000 ssh2\n"
-	if len(protection.Failures(log+log, p, 101, nil)) != 1 || len(protection.Failures(log+log, p, 101, map[string]int64{"192.0.2.1": 100})) != 0 {
-		t.Fatal("ban or release")
-	}
-	p.Trusted = []string{"192.0.2.0/24"}
-	if len(protection.Failures(log+log, p, 101, nil)) != 0 {
-		t.Fatal("trusted")
-	}
-}
-func TestPartialFailure(t *testing.T) {
-	calls := []string{}
-	exec := func(ctx context.Context, input string, args ...string) (string, error) {
-		calls = append(calls, input)
-		if len(calls) == 4 {
-			return "", errors.New("host failed")
-		}
-		return "", nil
-	}
-	p := protection.Default()
-	p.Enabled = true
-	p.Isolate = true
-	if protection.Apply(t.Context(), exec, protection.Network{Interface: "awg0", Port: 51820}, protection.Plan{Current: p}, protection.Plan{Current: protection.Default()}, 100) == nil || len(calls) != 5 || strings.Contains(calls[4], "counter drop") {
-		t.Fatal(calls)
-	}
-}
-
-func TestIndependentAccess(t *testing.T) {
-	p := protection.Default()
-	p.Enabled = true
-	p.Isolate = true
-	p.VPNOnly = true
-	p.Access = map[string]protection.Access{"client": {SSH: true, Networks: []string{"10.2.0.0/16", "10.3.0.0/16"}}}
-	n := protection.Network{Port: 51820, Interface: "awg0", Local: []netip.Addr{netip.MustParseAddr("192.0.2.1")}, Peers: map[string][]netip.Addr{"client": {netip.MustParseAddr("10.0.0.2")}}}
-	if p.CanManage(n) {
-		t.Fatal("only SSH")
-	}
-	tables, err := (protection.Plan{Current: p}).Compile(n, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, part := range []string{"tcp dport 22 accept", "tcp dport { 22, 8443 } counter drop", "10.2.0.0/16 accept", "10.3.0.0/16 accept"} {
-		if !strings.Contains(tables[1].Script, part) {
-			t.Fatal(tables[1].Script)
-		}
-	}
-	if !strings.Contains(tables[0].Script, "tcp dport { 22, 8443 } counter drop") {
-		t.Fatal(tables[0].Script)
-	}
-}
-
-func TestEscalation(t *testing.T) {
-	p := protection.Default()
-	p.Threshold = 2
-	p.Duration = 60
-	p.Escalate = true
-	line := " h sshd[1]: Failed password for test from 192.0.2.9 port 23 ssh2\n"
-	got := protection.Failures("100"+line+"101"+line+"170"+line+"171"+line, p, 180, nil)
-	if len(got) != 1 || got[0].Until != 291 {
+	if len(got) != len(want) {
 		t.Fatal(got)
 	}
-}
-
-func TestApplyPreservesCommitAndRollbackErrors(t *testing.T) {
-	commit, rollback := errors.New("commit failed"), errors.New("rollback failed")
-	calls := 0
-	execute := func(context.Context, string, ...string) (string, error) {
-		calls++
-		switch calls {
-		case 4:
-			return "", commit
-		case 5:
-			return "", rollback
-		default:
-			return "", nil
-		}
-	}
-	plan := protection.Plan{Current: protection.Default()}
-	err := protection.Apply(t.Context(), execute, protection.Network{Interface: "awg0", Port: 51820}, plan, plan, 100)
-	if !errors.Is(err, commit) || !errors.Is(err, rollback) {
-		t.Fatalf("expected both errors, got %v", err)
-	}
-}
-
-func TestCombinedProtocol(t *testing.T) {
-	p := protection.Default()
-	p.Enabled = true
-	both := protection.Rule{Protocol: "both", Port: 53}
-	p.Rules = []protection.Rule{both}
-	tables, err := (protection.Plan{Current: p}).Compile(protection.Network{Port: 51820, Interface: "awg0"}, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(tables[0].Script, `meta l4proto { tcp, udp } th dport 53 counter accept comment "rule-0"`) {
-		t.Fatal(tables[0].Script)
-	}
-	tcp, udp := both, both
-	tcp.Protocol = "tcp"
-	udp.Protocol = "udp"
-	for _, tc := range []struct {
-		rules  []protection.Rule
-		hidden bool
-	}{
-		{[]protection.Rule{tcp, udp}, false},
-		{[]protection.Rule{tcp, udp, both}, true},
-		{[]protection.Rule{both, tcp}, true},
-		{[]protection.Rule{tcp, both}, false},
-		{[]protection.Rule{{Protocol: "both", Port: 53, Deny: true, Until: 200}, tcp}, false},
-		{[]protection.Rule{{Protocol: "both", Port: 53, Source: "192.0.2.0/24"}, {Protocol: "udp", Port: 53, Source: "192.0.2.1", Deny: true}}, true},
-	} {
-		p.Rules = tc.rules
-		if i, ok := p.ShadowedRule(100); ok != tc.hidden || ok && i != len(tc.rules)-1 {
-			t.Errorf("%+v: %d %v", tc, i, ok)
-		}
-	}
-}
-
-func TestDestinationAccess(t *testing.T) {
-	p := protection.Default()
-	p.Enabled = true
-	p.PanelPort = 443
-	p.DenyVPN = []string{"192.0.2.1"}
-	p.DenyPanel = []string{"2001:db8::1"}
-	p.Trusted = []string{"192.0.2.0/24", "2001:db8:1::/64"}
-	p.Rules = []protection.Rule{
-		{Protocol: "both", Port: 53, Family: "ip"},
-		{Protocol: "both", Port: 53, Family: "ip6", Destination: "2001:db8::1", Source: "trusted"},
-		{Protocol: "both", Port: 53, Family: "ip6", Destination: "2001:db8::2"},
-	}
-	if _, hidden := p.ShadowedRule(10); hidden {
-		t.Fatal("different families or destinations overlap")
-	}
-	tables, err := (protection.Plan{Current: p}).Compile(protection.Network{Port: 51820, Interface: "awg0"}, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	script := tables[0].Script
-	for _, want := range []string{"ip daddr 192.0.2.1/32 udp dport 51820 counter drop", "ip6 daddr 2001:db8::1/128 tcp dport 443 counter drop", "meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53", "ip6 saddr 2001:db8:1::/64 ip6 daddr 2001:db8::1/128"} {
-		if !strings.Contains(script, want) {
-			t.Fatalf("missing %s in %s", want, script)
-		}
-	}
-	if strings.Index(script, "udp dport 51820 counter drop") > strings.Index(script, "udp dport 51820 accept") || strings.Contains(script, "ip saddr 192.0.2.0/24 ip6") {
-		t.Fatal(script)
-	}
-	for _, bad := range []protection.Rule{
-		{Protocol: "tcp", Port: 80, Family: "ip6", Destination: "192.0.2.1"},
-		{Protocol: "udp", Port: 80, Source: "192.0.2.1", Destination: "2001:db8::1"},
-		{Protocol: "tcp", Port: 80, Destination: "bad"},
-		{Protocol: "tcp", Port: 80, Family: "unknown"},
-	} {
-		p.Rules = []protection.Rule{bad}
-		if p.Validate() == nil {
-			t.Fatal(bad)
+	for i, b := range want {
+		if got[i].Binding != b || got[i].ID != items[i/2].ID || got[i].Kind != items[i/2].Kind {
+			t.Fatal(got)
 		}
 	}
 }

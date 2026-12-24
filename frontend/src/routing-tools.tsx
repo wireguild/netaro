@@ -78,49 +78,11 @@ function ensureChoice(
 function clientExitChoices(view: RecordData, selected: string) {
   return ensureChoice(
     [
-      { value: "inherit", label: tr("По политике шлюза") },
+      { value: "inherit", label: tr("По правилам шлюза") },
       ...routeChoices(rows(view.upstreams), object(view.addrs)),
     ],
     selected
   )
-}
-
-export function assignClientExit(tools: PageTools, client: RecordData) {
-  return asyncAction(async () => {
-    const path = `clients/${segment(client.id)}/configuration`
-    const [configuration, view] = await Promise.all([
-      request(path, tools.base),
-      request("views/routing", tools.base),
-    ])
-    const selected = str(object(configuration.policy).outbound, "inherit")
-    tools.show({
-      title: tr("Назначить выход"),
-      description: str(client.name) || str(client.ip),
-      values: { outbound: selected },
-      fields: [
-        {
-          key: "outbound",
-          label: tr("Выход по умолчанию"),
-          type: "select",
-          options: clientExitChoices(view, selected),
-          help: tr(
-            "Правила для конкретных адресов и доменов могут выбрать другой выход."
-          ),
-        },
-      ],
-      submit: async ({ outbound }) => {
-        if (outbound === selected) return
-        await write(
-          tools,
-          path,
-          "PATCH",
-          { policy: { outbound } },
-          str(configuration.revision),
-          tr("Выход по умолчанию сохранён")
-        )
-      },
-    })
-  })
 }
 
 type RuleEditorOptions = {
@@ -296,7 +258,7 @@ export function ruleEditor(
               ] satisfies FormField[])
             : []),
           {
-            ...optionalLimit("quota_gb", tr("Квота за месяц, ГиБ")),
+            ...optionalLimit("quota_gb", tr("Квота за месяц, GiB")),
             section: tr("Квоты и скорость"),
           },
           {
@@ -310,11 +272,11 @@ export function ruleEditor(
             ),
           },
           {
-            ...optionalLimit("rate_down", tr("Приём, Мбит/с")),
+            ...optionalLimit("rate_down", tr("Приём, Mbps")),
             section: tr("Квоты и скорость"),
           },
           {
-            ...optionalLimit("rate_up", tr("Передача, Мбит/с")),
+            ...optionalLimit("rate_up", tr("Передача, Mbps")),
             section: tr("Квоты и скорость"),
           },
         ],
@@ -910,9 +872,8 @@ export function routingListSchedule(tools: PageTools, hours: unknown) {
           label: tr("Интервал, часов"),
           type: "number",
           min: 1,
-          max: 720,
           required: true,
-          help: tr("Допустимый интервал от 1 до 720 часов."),
+          help: tr("Укажите интервал в часах."),
         },
       ],
       submit: async (values) => {
@@ -1048,58 +1009,4 @@ function peerId(publicKey: unknown) {
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "")
-}
-
-export function clientMasking(tools: PageTools, client: RecordData) {
-  return asyncAction(async () => {
-    const path = `clients/${segment(client.id)}/configuration`
-    const [configuration, templates] = await Promise.all([
-      request(path, tools.base),
-      request("server/obfuscation/presets", tools.base),
-    ])
-    const cps = object(configuration.cps)
-    const preset = str(cps.preset, "server")
-    const values = object(cps.values ?? templates.server)
-    tools.show({
-      title: tr("Маскировка клиента"),
-      description: tr(
-        "После изменения заново импортируйте профиль подключения."
-      ),
-      values: { preset, ...values },
-      fields: [
-        {
-          key: "preset",
-          label: tr("Шаблон"),
-          type: "select",
-          options: ensureChoice(
-            [
-              { value: "server", label: tr("Как на сервере") },
-              ...rows(templates.presets).map(toOption),
-              { value: "custom", label: tr("Свои параметры") },
-            ],
-            preset
-          ),
-        },
-        ...Array.from({ length: 5 }, (_, index): FormField => ({
-          key: "I" + (index + 1),
-          label: "I" + (index + 1),
-          help:
-            index === 0
-              ? tr("Поля I1–I5 используются только в режиме «Свои параметры».")
-              : undefined,
-        })),
-      ],
-      submit: async ({ preset, ...values }) => {
-        await write(
-          tools,
-          path,
-          "PATCH",
-          {
-            obfuscation: preset === "custom" ? { preset, values } : { preset },
-          },
-          str(configuration.revision)
-        )
-      },
-    })
-  })
 }

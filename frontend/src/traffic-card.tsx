@@ -1,5 +1,6 @@
+import { lazyView } from "./lazy-view"
 import { Hint } from "@/components/ui/hint"
-import { memo, useMemo, useState } from "react"
+import { Suspense, memo, useMemo, useState } from "react"
 import { ArrowDown, ArrowUp, Timer, Check } from "lucide-react"
 import {
   Card,
@@ -15,14 +16,16 @@ import { tr, locale } from "./locale"
 import { bytes, dateTime, num, object, rows, type RecordData } from "./api"
 import { historyHours, withHistoryGaps } from "./traffic-history"
 import { MonitorText, Readout } from "./monitor"
-import TrafficChart, { SeriesMark } from "./traffic-chart"
-import { useResource } from "./hooks"
+import { SeriesMark } from "./chart-series"
+import { useHistoryHour, useResource } from "./hooks"
 import { Blank, Loading, Notice } from "./ui"
+
+export const TrafficChart = lazyView(() => import("./traffic-chart"))
 
 const latencyFormat = new Intl.NumberFormat(locale, {
   maximumFractionDigits: 1,
 })
-const rate = (value: number) => bytes(value, tr("/с"))
+const rate = (value: number) => bytes(value, tr("/s"))
 const ranges = [
   ["15m", tr("15 минут")],
   ["1h", tr("1 час")],
@@ -52,7 +55,7 @@ const series = [
     jp: "遅延",
     icon: Timer,
     title: tr("Задержка"),
-    format: (value: number) => tr("{0} мс", latencyFormat.format(value)),
+    format: (value: number) => tr("{0} ms", latencyFormat.format(value)),
   },
 ] as const
 
@@ -96,9 +99,9 @@ function readHistory(data?: RecordData) {
 }
 
 function stepLabel(ms: number) {
-  if (ms % 3600000 === 0) return tr("{0} ч", ms / 3600000)
-  if (ms % 60000 === 0) return tr("{0} мин", ms / 60000)
-  return tr("{0} с", ms / 1000)
+  if (ms % 3600000 === 0) return tr("{0} h", ms / 3600000)
+  if (ms % 60000 === 0) return tr("{0} min", ms / 60000)
+  return tr("{0} s", ms / 1000)
 }
 
 export const TrafficCard = memo(function TrafficCard({
@@ -113,14 +116,13 @@ export const TrafficCard = memo(function TrafficCard({
   title?: string
 }) {
   const [range, setRange] = useState("24h")
-  const [hour, setHour] = useState("")
+  const { hour, setHour, anchor } = useHistoryHour()
   function selectRange(next: string) {
     if (!next) return
     setRange(next)
     setHour("")
   }
   const [attempt, retry] = useState(0)
-  const [anchor] = useState(() => Date.now())
   const history = useResource(
     exit
       ? `exits/${encodeURIComponent(exit)}/history?range=${hour ? "1h&from_ms=" + hour : range}`
@@ -128,6 +130,46 @@ export const TrafficCard = memo(function TrafficCard({
     base,
     revision + attempt
   )
+  return (
+    <TrafficView
+      title={title}
+      exit={exit}
+      history={history}
+      range={range}
+      hour={hour}
+      setHour={setHour}
+      selectRange={selectRange}
+      anchor={anchor}
+      retry={() => retry((x) => x + 1)}
+    />
+  )
+})
+
+export function TrafficView({
+  title,
+  exit,
+  history,
+  range,
+  hour,
+  setHour,
+  selectRange,
+  anchor,
+  retry,
+  description,
+  latencyLabel,
+}: {
+  title: string
+  exit: string
+  description?: string
+  latencyLabel?: string
+  history: { pending?: boolean; error?: string; data?: RecordData }
+  range: string
+  hour: string
+  setHour: (hour: string) => void
+  selectRange: (range: string) => void
+  anchor: number
+  retry: () => void
+}) {
   const { metrics, samples, points } = useMemo(
     () => readHistory(history.data),
     [history.data]
@@ -148,9 +190,10 @@ export const TrafficCard = memo(function TrafficCard({
               <MonitorText>通信履歴</MonitorText>
             </CardTitle>
             <CardDescription>
-              {exit === "direct"
-                ? tr("Прямое интернет-соединение")
-                : tr("Измерения выбранного выхода")}
+              {description ??
+                (exit === "direct"
+                  ? tr("Прямое интернет-соединение")
+                  : tr("Измерения выбранного выхода"))}
               {history.data?.simulated === true && (
                 <span className="traffic-demo-inline">
                   {tr(" · Демотрафик")}
@@ -222,12 +265,7 @@ export const TrafficCard = memo(function TrafficCard({
         className="flex min-w-0 flex-col gap-4"
         aria-busy={history.pending}
       >
-        {history.error && (
-          <Notice
-            error={history.error}
-            retry={() => retry((previous) => previous + 1)}
-          />
-        )}
+        {history.error && <Notice error={history.error} retry={retry} />}
         {!exit ? (
           <Blank title={tr("Выберите шлюз")} />
         ) : !history.data ? (
@@ -271,7 +309,9 @@ export const TrafficCard = memo(function TrafficCard({
                               aria-hidden
                               className="size-4"
                             />
-                            {title}
+                            {key === "latency"
+                              ? (latencyLabel ?? title)
+                              : title}
                             <MonitorText>{jp}</MonitorText>
                             <span className="series-code hidden text-foreground/75 sm:@min-[11rem]:inline">
                               {key === "latency" ? "LAT" : key.toUpperCase()}
@@ -304,7 +344,13 @@ export const TrafficCard = memo(function TrafficCard({
                     </div>
                   )}
                 </div>
-                <TrafficChart points={points} keys={keys} />
+                <Suspense fallback={<Loading />}>
+                  <TrafficChart
+                    points={points}
+                    keys={keys}
+                    latencyLabel={latencyLabel}
+                  />
+                </Suspense>
               </>
             ) : (
               <Blank
@@ -334,4 +380,4 @@ export const TrafficCard = memo(function TrafficCard({
       </CardContent>
     </Card>
   )
-})
+}

@@ -1,3 +1,4 @@
+import { historyHourEnd } from "./traffic-history"
 import { useEffect, useRef, useState } from "react"
 import {
   ApiError,
@@ -102,4 +103,26 @@ export function useResource(
         errorCode: undefined,
         pending: path !== null,
       }
+}
+
+export function useHistoryHour() {
+  const [anchor, setAnchor] = useState(() => Date.now())
+  const [selected, setHour] = useState("")
+  useEffect(() => {
+    // Recompute on minute boundaries, to expire stale selections.
+    let timer: number
+    function schedule() {
+      timer = window.setTimeout(
+        () => {
+          setAnchor(Date.now())
+          schedule()
+        },
+        60000 - (Date.now() % 60000)
+      )
+    }
+    schedule()
+    return () => clearTimeout(timer)
+  }, [])
+  const end = selected ? historyHourEnd(anchor, Number(selected)) : undefined
+  return { anchor, hour: end === undefined ? "" : selected, setHour, end }
 }

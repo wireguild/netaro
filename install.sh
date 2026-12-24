@@ -1,376 +1,561 @@
 #!/usr/bin/env bash
-
-# Install or manage a Netaro router.
-set -uo pipefail
-
-REPO="${AWGR_REPO:-}"
-BRANCH="${AWGR_BRANCH:-}"
-INSTALL_DIR="${AWGR_DIR:-/opt/netaro}"
-
-curl() { command curl ${AWGR_FROM:+--interface "$AWGR_FROM"} "$@"; }
-
+# Linux installation. The local-agent mode enrolls beside an existing master.
+set -euo pipefail
+umask 077
+fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
-  printf '%s\n' 'Install a panel with its own gateway by default. Use --join on a new server to accept an invitation.'
-  printf '%s\n' 'Usage: install.sh [--join | --promote | --demote | --info | --restart | --update | --uninstall | --install-kernel]'
+  printf '%s\n' 'Usage: install.sh [standalone [LISTEN_IP:PORT]]' \
+    '       install.sh master [LISTEN_IP:PORT]' \
+    '       install.sh agent MASTER_HOST:PORT < invitation' \
+    '       install.sh local-agent [LOOPBACK_IP:PORT]' \
+    '       install.sh engines [all|awg,xray,pki,egress]' \
+    'Prefix any gateway mode with --engines all|wireguard|awg,xray,pki,egress' \
+    'Standalone installs the panel and a local VPN gateway.' \
+    'Run from the extracted release or source tree with scripts/. NETARO_BINARY selects a trusted local build.'
+}
+selection=${NETARO_ENGINES:-}
+if [[ ${1:-} == --engines ]]; then
+  [[ -n ${2:-} ]] || fail 'Missing engine list.'
+  selection=$2
+  shift 2
+fi
+mode=${1:-standalone}
+case $mode in
+  -h|--help) usage; exit 0 ;;
+  engines)
+    (( $# <= 2 )) || fail 'Expected one comma-separated engine list.'
+    [[ $# == 1 || -n $2 ]] || fail 'Empty engine list.'
+    selection=${2-$selection}
+    set -- engines
+    ;;
+  standalone|master|local-agent) (( $# <= 2 )) || fail 'Expected at most one address.' ;;
+  agent) (( $# == 2 )) || fail 'Provide the master address.' ;;
+  *) usage >&2; exit 1 ;;
+esac
+endpoint=${2-[::]:443}
+if [[ $mode == local-agent ]]; then endpoint=${2-127.0.0.1:443}; fi
+[[ $endpoint =~ ^([a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\]):([0-9]{1,5})$ ]] || fail 'Expected HOST:PORT or [IPv6]:PORT.'
+host=${BASH_REMATCH[1]}
+port=${BASH_REMATCH[2]}
+(( 10#$port >= 1 && 10#$port <= 65535 )) || fail 'Invalid port.'
+[[ $(uname -s) == Linux && $(id -u) == 0 ]] || fail 'Run as root on Linux.'
+case $(uname -m) in
+  x86_64) arch=amd64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) fail 'Unsupported architecture.' ;;
+esac
+base=/opt/netaro
+unit_dir=/etc/systemd/system
+cli=/usr/local/bin/netaro
+if [[ -e $cli || -L $cli ]]; then
+  [[ -L $cli && $(readlink "$cli") == "$base/netaro" ]] || fail "Existing command: $cli"
+fi
+command -v systemctl >/dev/null && [[ -d /run/systemd/system ]] || fail 'A running systemd is required.'
+engines=
+if [[ $mode != master ]]; then
+  if [[ -z $selection && -t 0 && $mode != agent ]]; then
+    printf '%s\n' 'WireGuard included. Choose additional engines (comma-separated):' \
+      '  awg     AmneziaWG' '  xray    VLESS Reality, Shadowsocks' \
+      '  pki     OpenVPN UDP/TCP, IKEv2' '  egress  SOCKS5, WARP' \
+      '  all     All engines (default)' '  wireguard  No additional engines' >&2
+    read -r -p 'Engines [all]: ' selection || fail 'Cancelled.'
+  fi
+  case ${selection:-all} in
+    all) engines='awg xray pki egress' ;;
+    wireguard) ;;
+    *)
+      [[ $selection =~ ^(awg|xray|pki|egress)(,(awg|xray|pki|egress))*$ ]] || fail 'Invalid engine list.'
+      engines=${selection//,/ }
+      ;;
+  esac
+fi
+if [[ $mode == engines ]]; then
+  agent_home=$base
+  agent_unit=netaro.service
+  if [[ -d $base/gateway ]]; then agent_home=$base/gateway; agent_unit=netaro-agent.service; fi
+  [[ -f $agent_home/agent/identity && ! -L $agent_home && -x $agent_home/netaro ]] ||
+    fail 'No installed gateway.'
+  [[ -n $engines ]] || exit 0
+  exec 9<"$base"
+  flock -n 9 || fail 'Another installer or uninstall is running.'
+else
+  install_root=$base
+  install_master_role=0
+  case $mode in
+    standalone|master) install_master_role=1 ;;
+    local-agent)
+      case $host in
+        127.0.0.1|'[::1]') ;;
+        *) fail 'Use the existing master loopback address.' ;;
+      esac
+      [[ -d $base && ! -L $base && -d $base/master && ! -L $base/master ]] || fail 'An installed master is required.'
+      [[ $(systemctl show -p User --value netaro.service) == netaro ]] &&
+        systemctl is-active --quiet netaro.service || fail 'Start the installed Netaro master first.'
+      install_root=$base/gateway
+      ;;
+  esac
+  [[ ! -e $install_root && ! -L $install_root ]] || fail "Existing installation path: $install_root."
+  if [[ $mode == local-agent ]]; then
+    [[ ! -e $base/agent && ! -L $base/agent ]] || fail 'An agent is already installed.'
+    command -v runuser >/dev/null || fail 'Missing runuser.'
+  else
+    [[ ! -e /var/lib/netaro && ! -L /var/lib/netaro ]] || fail 'Existing installation path: /var/lib/netaro.'
+  fi
+  for name in netaro.service netaro-agent.service netaro-awg.service; do
+    if [[ $mode == local-agent && $name == netaro.service ]]; then continue; fi
+    path=$unit_dir/$name
+    if [[ -e $path || -L $path ]] || systemctl cat "$name" >/dev/null 2>&1; then
+      fail "Existing $name found. Use a clean host."
+    fi
+  done
+  bind_capability=
+  if (( install_master_role )); then
+    (( 10#$port == 443 || 10#$port >= 1024 )) || fail 'Choose HTTPS port 443 or an unprivileged master port.'
+    if (( 10#$port == 443 )); then
+      bind_capability='CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE'
+    fi
+    if id netaro >/dev/null 2>&1; then fail 'The netaro account already exists.'; fi
+    for tool in useradd userdel runuser; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
+  fi
+  if [[ $mode == agent ]]; then
+    [[ ! -t 0 ]] || fail 'Redirect the invitation file to stdin.'
+  fi
+fi
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+maintenance=(update.sh engines.sh uninstall.sh)
+if [[ $mode != engines && $mode != local-agent ]]; then
+  [[ -d $root/scripts && ! -L $root/scripts ]] || fail 'Missing scripts directory. Extract the full Netaro release.'
+  for script in "${maintenance[@]}"; do
+    file=$root/scripts/$script
+    [[ -f $file && -s $file && ! -L $file ]] || fail "Missing or invalid maintenance script: $file"
+    /bin/bash -np "$file" || fail "Invalid Bash syntax: $file"
+  done
+fi
+binary=${NETARO_BINARY:-$root/build/release-bin/netaro-linux-$arch}
+[[ -f $binary && -x $binary ]] || fail "Missing executable: $binary. Extract the release archive or set NETARO_BINARY."
+"$binary" version
+if [[ $mode == engines ]]; then
+  cmp -s "$binary" "$agent_home/netaro" || fail 'Update the gateway to this release before adding engines.'
+fi
+
+assets=$root/build/release-bin
+for n in $engines; do
+  [[ -s $assets/$n-$arch.ids ]] || fail "Missing $n package. Extract the full Netaro release."
+  (cd "$assets"; sha256sum -c "$n-$arch.sha256")
+done
+if [[ $mode != master ]]; then
+  packages=()
+  for dependency in ip:iproute2 nft:nftables wg:wireguard-tools curl:curl; do
+    if ! command -v "${dependency%%:*}" >/dev/null; then
+      packages+=("${dependency#*:}")
+    fi
+  done
+  if [[ -n $engines ]]; then
+    if ! command -v docker >/dev/null; then packages+=(docker.io); fi
+    # Debian's docker.io only recommends the parser, but Docker needs it
+    # to load the default container profile when AppArmor is enabled.
+    if [[ -x /usr/bin/apt-get ]] && grep -qs '^Y' /sys/module/apparmor/parameters/enabled &&
+      ! command -v apparmor_parser >/dev/null; then
+      packages+=(apparmor)
+    fi
+  fi
+  if (( ${#packages[@]} )); then
+    [[ -x /usr/bin/apt-get ]] || fail "Install the gateway dependencies: ${packages[*]}"
+    /usr/bin/apt-get update </dev/null
+    DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get -y --no-remove --no-install-recommends install "${packages[@]}" </dev/null
+  fi
+  for tool in curl ip nft wg; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
+fi
+
+if [[ $mode != engines ]]; then
+  agent_home=$base
+  agent_unit=netaro.service
+  agent_endpoint=$endpoint
+  if [[ $mode == standalone || $mode == local-agent ]]; then
+    agent_home=$base/gateway
+    agent_unit=netaro-agent.service
+    case $host in
+      0.0.0.0) agent_endpoint=127.0.0.1:$port ;;
+      '[::]') agent_endpoint="[::1]:$port" ;;
+    esac
+  fi
+fi
+settings=()
+owned=()
+remove_new_images() {
+  local tag
+  for tag in "${owned[@]}"; do docker image rm "$tag" >/dev/null || true; done
+}
+if [[ -n $engines ]]; then
+  if [[ $engines =~ awg|pki|egress && ! -c /dev/net/tun ]]; then
+    modprobe tun && [[ -c /dev/net/tun ]] || fail 'Gateway requires /dev/net/tun.'
+  fi
+  if [[ $engines == *pki* && ! -d /sys/module/xfrm_interface ]]; then
+    modprobe xfrm_interface || fail 'IKEv2 requires kernel support for xfrm_interface.'
+  fi
+  trap remove_new_images EXIT
+  systemctl is-active --quiet docker.service || systemctl enable --now docker.service
+  for n in $engines; do
+    tag=$n-$arch
+    key=NETARO_${n^^}_IMAGE
+    if [[ $n == egress ]]; then key=NETARO_EXIT_IMAGE; fi
+    # Keep a separately updated engine only if the installed gateway still
+    # accepts it and all ownership records agree with the live Docker tag.
+    if [[ $mode == engines && -f $base/engine-pins ]] && grep -q "^$key=" "$base/engine-pins"; then
+      id=$(docker image inspect --format '{{.Id}}' "netaro-engine:$tag")
+      [[ $id =~ ^sha256:[0-9a-f]{64}$ ]] &&
+        grep -Fxq "$key=$id" "$base/engine-pins" &&
+        grep -Fxq "$key=$id" "$agent_home/environment" &&
+        grep -Fxq "netaro-engine:$tag $id" "$agent_home/engine-images" ||
+        fail "Inconsistent installed engine: $n."
+      env -i PATH="$PATH" "$key=$id" "$agent_home/netaro" check-engines "$key"
+      continue
+    fi
+    if ! docker image inspect "netaro-engine:$tag" >/dev/null 2>&1; then
+      docker load -q -i "$assets/$tag.tar.gz" </dev/null
+      owned+=("netaro-engine:$tag")
+    fi
+    id=$(docker image inspect --format '{{.Id}}' "netaro-engine:$tag")
+    if [[ ! $id =~ ^sha256:[0-9a-f]{64}$ ]] || ! grep -Fxq "$arch $key $id" "$assets/$tag.ids"; then
+      fail "Unexpected image for $n."
+    fi
+    settings+=("$key=$id")
+  done
+fi
+
+install_awg_helper() {
+  local file=$root/scripts/awg-install.sh
+  [[ -f $file && -s $file && ! -L $file && ! -L $root/scripts ]] || fail 'Missing AmneziaWG installer.'
+  /bin/bash -np "$file"
+  install -m 0755 "$file" "$base/awg-install"
 }
 
-fail() { printf '%s\n' "$*" >&2; exit 1; }
-
-ensure_ca_certificates() {
-  local bundle=/etc/ssl/certs/ca-certificates.crt
-  [ -s "$bundle" ] && return 0
-  command -v apt-get >/dev/null || fail 'Install ca-certificates before installing Netaro.'
-  apt-get -o DPkg::Lock::Timeout=300 update || fail 'Could not refresh the package index for ca-certificates.'
-  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends ca-certificates ||
-    fail 'Could not install ca-certificates.'
-  if [ ! -s "$bundle" ]; then
-    update-ca-certificates || fail 'Could not update the system CA certificates.'
-    [ -s "$bundle" ] || fail "Could not create $bundle."
+ensure_awg() {
+  [[ " $engines " == *" awg "* && -x $base/awg-install ]] || return 0
+  if [[ $mode == engines ]]; then
+    # Older installed helpers do not implement --ensure.
+    install_awg_helper
+  fi
+  if ! "$base/awg-install" --ensure; then
+    echo 'AmneziaWG kernel setup failed. Using AmneziaWG Go. See journalctl -u netaro-awg.' >&2
   fi
 }
 
-is_sha256() {
-  local LC_ALL=C
-  [[ ${#1} = 64 && "$1" != *[!0-9a-f]* ]]
-}
-
-valid_repo() {
-  local LC_ALL=C owner="${1%%/*}" repo="${1#*/}"
-  [[ "$1" = */* && -n "$owner" && -n "$repo" && "$owner" != *[!A-Za-z0-9._-]* && "$repo" != *[!A-Za-z0-9._-]* ]]
-}
-
-config_name() {
-  local LC_ALL=C blank=$' \t'
-  REPLY="${1%"${1##*[!"$blank"]}"}"
-  [[ "$REPLY" = [A-Za-z_]* && "$REPLY" != *[!A-Za-z_0-9]* ]]
-}
-
-config_trim() {
-  local blanks=$' \t\r'
-  REPLY="${1#"${1%%[!"$blanks"]*}"}"
-  REPLY="${REPLY%"${REPLY##*[!"$blanks"]}"}"
-}
-
-config_value() {
-  local original="$1" raw tail char
-  config_trim "$original"
-  raw="$REPLY"
-  case "$raw" in
-    \#*) if [[ "$raw" != "$original" ]]; then REPLY=; return 0; fi ;;
-    \'*)
-      raw="${raw:1}"
-      [[ "$raw" = *"'"* ]] || return 1
-      tail="${raw#*\'}"
-      raw="${raw%%\'*}"
-      config_trim "$tail"
-      [[ -z "$REPLY" || "$REPLY" = '#'* ]] || return 1
-      REPLY="$raw"
-      return 0 ;;
-    \"*)
-      REPLY=
-      raw="${raw:1}"
-      local quoted=
-      while [[ -n "$raw" ]]; do
-        char="${raw:0:1}"; raw="${raw:1}"
-        case "$char" in
-          \")
-            config_trim "$raw"
-            [[ -z "$REPLY" || "$REPLY" = '#'* ]] || return 1
-            REPLY="$quoted"
-            return 0 ;;
-          \\)
-            char="${raw:0:1}"; raw="${raw:1}"
-            [[ "$char" = '"' || "$char" = '\' ]] || return 1 ;;
-        esac
-        quoted+="$char"
-      done
-      return 1 ;;
-  esac
-  local inline=$'[ \t]#'
-  config_trim "${raw%%$inline*}"
-}
-
-config_get() (
-  local wanted="$1" line key value="" number=0 REPLY
-  [[ -f "$CONFIG_FILE" ]] || return 0
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    number=$((number+1))
-    config_trim "$line"
-    line="$REPLY"
-    [[ -z "$line" || "$line" = '#'* ]] && continue
-    if [[ "$line" != *=* ]] || ! config_name "${line%%=*}"; then
-      printf '%s:%s: expected a configuration assignment\n' "$CONFIG_FILE" "$number" >&2
-      return 1
-    fi
-    key="$REPLY"
-    if ! config_value "${line#*=}"; then
-      printf '%s:%s: invalid value for %s\n' "$CONFIG_FILE" "$number" "$key" >&2
-      return 1
-    fi
-    if [[ "$key" = "$wanted" ]]; then value="$REPLY"; fi
-  done < "$CONFIG_FILE"
-  printf '%s' "$value"
-)
-
-check_installer_archive() {
-  local root="$1" files="$2" file
-  for file in install.sh installer/cluster.sh installer/kernel.sh build/compose.yml netaro.conf.example; do
-    grep -Fxq "$root/$file" <<<"$files" || return 1
+configure_engines() {
+  [[ -n $engines ]] || return 0
+  local env=$agent_home/environment tmp item tag digest
+  tmp=$(mktemp "$agent_home/.engines.XXXXXX")
+  if [[ -f $env ]]; then cat "$env" > "$tmp"; fi
+  for item in "${settings[@]}"; do
+    awk -v key="${item%%=*}=" 'index($0, key) != 1' "$tmp" > "$tmp.next"
+    printf '%s\n' "$item" >> "$tmp.next"
+    mv -f "$tmp.next" "$tmp"
+  done
+  mv -f "$tmp" "$env"
+  for tag in "${owned[@]}"; do
+    digest=$(docker image inspect --format '{{.Id}}' "$tag")
+    printf '%s %s\n' "$tag" "$digest" >> "$agent_home/engine-images"
   done
 }
 
-# Use checksummed releases on the default branch and source archives for explicit branches.
-fetch_code() {
-  local arch tmp url sum_url ok=0 code sum assets api_url api_sum_url module root files urls=()
-  local accept="Accept: application/octet-stream"
-  tmp="$(mktemp -d)" || return 1
-  if [ -z "${AWGR_SRC_URL:-}" ] && [ "$BRANCH" = master ] && [ "${AWGR_CHANNEL:-stable}" = stable ]; then
-    url="https://github.com/$REPO/releases/latest/download/netaro.tar.gz"
-    sum_url="$url.sha256"
-    code=$(curl -sSL --retry 3 --max-time 300 -w '%{http_code}' -o "$tmp/src.tgz" "$url" 2>/dev/null) || true
-    if [ "$code" != 200 ] && [ "$code" != 404 ]; then
-      echo "github.com did not serve the release (HTTP ${code:-000}), trying api.github.com …" >&2
-      assets=$(curl -fsSL --retry 2 --max-time 30 "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
-        | jq -r '.assets[]? | select(.name == "netaro.tar.gz" or .name == "netaro.tar.gz.sha256")
-          | select(.url | type == "string")
-          | select(.url | split("/releases/assets/") | length > 1 and (last | length > 0 and (explode | all(. >= 48 and . <= 57))))
-          | [.name, .url] | @tsv') || true
-      api_url=$(printf '%s\n' "$assets" | awk '$1 == "netaro.tar.gz" { print $2; exit }')
-      api_sum_url=$(printf '%s\n' "$assets" | awk '$1 == "netaro.tar.gz.sha256" { print $2; exit }')
-      # only 200 counts: a 404 here must not be taken for "no release yet" and install the branch
-      if [ -n "$api_url" ] && [ -n "$api_sum_url" ] && [ "$(curl -sSL --retry 3 --max-time 300 -H "$accept" \
-           -w '%{http_code}' -o "$tmp/src.tgz" "$api_url" 2>/dev/null)" = 200 ]; then
-        code=200; sum_url="$api_sum_url"
-      fi
-    fi
-    if [ "$code" = 200 ]; then
-      sum=$(curl -fsSL --retry 3 --max-time 60 -H "$accept" "$sum_url" 2>/dev/null | awk '{print $1; exit}')
-      if [ -z "$sum" ] || ! echo "$sum  $tmp/src.tgz" | sha256sum -c - >/dev/null 2>&1 \
-         || ! tar -tzf "$tmp/src.tgz" >/dev/null 2>&1; then
-        rm -rf "$tmp"; echo "The release archive failed its checksum check. Try again later." >&2; return 1
-      fi
-      ok=1
-    else
-      rm -rf "$tmp"; echo "Could not download the latest release (HTTP ${code:-000}). Try again later." >&2; return 1
-    fi
-  fi
-  if [ "$ok" != 1 ]; then
-    if [ -n "${AWGR_SRC_URL:-}" ]; then urls=("$AWGR_SRC_URL")
-    else urls=("https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH"); fi
-    for url in "${urls[@]}"; do
-      if curl -fsSL --retry 3 --max-time 300 "$url" -o "$tmp/src.tgz" 2>/dev/null \
-         && tar -tzf "$tmp/src.tgz" >/dev/null 2>&1; then
-        case "$url" in
-          "https://github.com/${REPO:-wireguild/netaro}/releases/download/"*/netaro.tar.gz|https://github.com/wireguild/netaro/releases/download/*/netaro.tar.gz)
-            sum=$(curl -fsSL --retry 3 --max-time 60 "$url.sha256" 2>/dev/null | awk '{print $1; exit}')
-            if ! is_sha256 "$sum" || ! echo "$sum  $tmp/src.tgz" | sha256sum -c - >/dev/null 2>&1; then
-              rm -rf "$tmp"; echo "The rollback archive failed its checksum check." >&2; return 1
-            fi ;;
-        esac
-        ok=1; break
-      fi
-    done
-  fi
-  if [ "$ok" != 1 ]; then
-    rm -rf "$tmp"; echo "Could not download ${urls[*]:-https://github.com/$REPO}" >&2; return 1
-  fi
-  files=$(tar -tzf "$tmp/src.tgz")
-  module=$(awk -F/ 'NF == 2 && $2 == "go.mod" { file = $0; count++ } END { if (count == 1) print file }' <<<"$files")
-  if [ -z "$module" ] || ! tar -xOzf "$tmp/src.tgz" "$module" 2>/dev/null | grep -Fx 'module github.com/wireguild/netaro' >/dev/null; then
-    rm -rf "$tmp"; echo "The downloaded archive is not a Netaro release." >&2; return 1
-  fi
-  root="${module%/go.mod}"
-  if ! check_installer_archive "$root" "$files"; then
-    rm -rf "$tmp"; echo "The Netaro release archive is incomplete." >&2; return 1
-  fi
-  if [[ ${AWGR_CHANNEL:-} == stable ]]; then
-    for arch in amd64 arm64; do
-      if ! grep -Fxq "$root/build/release-bin/netaro-linux-$arch" <<<"$files"; then
-        rm -rf "$tmp"; echo "Stable requires prebuilt Linux binaries." >&2; return 1
-      fi
-    done
-  fi
-  # Older rollback archives may use awg-server/data.
-  mkdir -p "$1" &&
-    tar -xzf "$tmp/src.tgz" --strip-components=1 -C "$1" \
-      --exclude="$root/netaro.conf" --exclude="$root/netaro.conf.bak" \
-      --exclude="$root/data" --exclude="$root/backup" \
-      --exclude="$root/build/awg/data" --exclude="$root/awg-server/data"
-  local rc=$? revision
-  # Git archives include the exact commit in the global PAX header. Release
-  # packages already carry a tag, which takes precedence over that commit.
-  if [ "$rc" = 0 ] && ! grep -Fxq "$root/build/VERSION" <<<"$files"; then
-    revision=$(gzip -dc "$tmp/src.tgz" | head -c 1024 | LC_ALL=C grep -aoE 'comment=([0-9a-f]{64}|[0-9a-f]{40})$' || true)
-    if [[ $revision =~ ^comment=([0-9a-f]{64}|[0-9a-f]{40})$ ]]; then
-      printf '%s\n' "${BASH_REMATCH[1]}" >"$tmp/VERSION" && mv -f "$tmp/VERSION" "$1/build/VERSION" || rc=1
-    fi
-  fi
-  rm -rf "$tmp"; return $rc
-}
-
-run_release_update() (
-  local target="$1"
-  shift
-  local staging release_stage="" release_path candidate file
-  local replacing=0
-  local -a added=() new_dirs=()
-  staging=$(mktemp -d) || return 1
-  copy_release_tree() {
-    local source="$1" destination="$2" entry path
-    for entry in "$source"/*; do
-      path="$destination/${entry##*/}"
-      if [ -d "$entry" ] && [ ! -L "$entry" ] && [ -d "$path" ] && [ ! -L "$path" ]; then
-        # Leave existing directory ownership and permissions in place.
-        copy_release_tree "$entry" "$path" || return 1
+if [[ $mode == engines ]]; then
+  backup=$(mktemp -d "$agent_home/.previous.XXXXXX")
+  for file in environment engine-images; do
+    if [[ -f $agent_home/$file ]]; then cp "$agent_home/$file" "$backup/$file"; fi
+  done
+  rollback_engines() {
+    local file
+    for file in environment engine-images; do
+      if [[ -f $backup/$file ]]; then
+        mv -f "$backup/$file" "$agent_home/$file"
       else
-        cp -a -- "$entry" "$destination/" || return 1
+        rm -f -- "$agent_home/$file"
       fi
     done
+    rmdir "$backup"
+    systemctl restart "$agent_unit" || echo 'Check gateway service status.' >&2
+    remove_new_images
   }
-  cleanup_release_update() {
-    local status="$1" dir
-    trap '' TERM INT
-    if [ "$status" != 0 ] && [ "$replacing" = 1 ]; then
-      if { [ ! -d "$candidate" ] && ! mv -- "$release_path" "$candidate"; } ||
-         { [ -d "$release_stage/previous" ] && ! mv -- "$release_stage/previous" "$release_path"; }; then
-        echo "Could not restore the previous Netaro build source; check $release_stage." >&2
-        return
-      fi
-      if ! { rm -f -- "${added[@]}" && copy_release_tree "$staging/previous" .; }; then
-        echo "Could not restore the previous Netaro release files; the backup is in $staging/previous." >&2
-        return
-      fi
-      for dir in "${new_dirs[@]}"; do
-        # Leave a directory alone if another process populated it.
-        rmdir -- "$dir" 2>/dev/null || true
-      done
-    fi
-    if [ -n "$release_stage" ]; then rm -rf -- "$release_stage"; fi
-    rm -rf -- "$staging"
-  }
-  trap 'cleanup_release_update "$?"' EXIT
-  trap 'exit 143' TERM
-  trap 'exit 130' INT
-  cd "$target" || return 1
-  mkdir -p data "$staging/previous" || return 1
-  release_stage=$(mktemp -d "$PWD/data/.netaro-update.XXXXXXXX") || return 1
-  release_path="$PWD/data/.netaro-release"
-  candidate="$release_stage/candidate"
-  mkdir "$candidate" || return 1
-  fetch_code "$candidate" || return 1
-  [ -f "$candidate/install.sh" ] || return 1
-  (
-    cd "$candidate" &&
-      find . -depth \( -type f -o -type l -o -type d \) -print0
-  ) >"$staging/files" || return 1
-  while IFS= read -r -d '' file; do
-    if [ -d "$candidate/$file" ] && [ ! -L "$candidate/$file" ]; then
-      if [ ! -e "$file" ] && [ ! -L "$file" ]; then
-        new_dirs+=("$file")
-      elif [ ! -d "$file" ] || [ -L "$file" ]; then
-        return 1
-      fi
-      continue
-    fi
-    if [ -e "$file" ] || [ -L "$file" ]; then
-      [ ! -d "$file" ] || return 1
-      mkdir -p "$staging/previous/${file%/*}" &&
-        cp -a -- "$file" "$staging/previous/$file" || return 1
-    else
-      added+=("$file")
-    fi
-  done <"$staging/files"
-
-  trap '' HUP
-  shopt -s dotglob nullglob
-  replacing=1
-  copy_release_tree "$candidate" . || return 1
-  if [ -e "$release_path" ] || [ -L "$release_path" ]; then
-    [ -d "$release_path" ] && [ ! -L "$release_path" ] &&
-      mv -- "$release_path" "$release_stage/previous" || return 1
+  trap rollback_engines EXIT
+  configure_engines
+  ensure_awg
+  if ! systemctl restart "$agent_unit" || ! systemctl is-active --quiet "$agent_unit"; then
+    fail 'Gateway restart failed. Restoring previous settings.'
   fi
-  # Keep a clean copy for subsequent local builds and role transitions.
-  mv -- "$candidate" "$release_path" || return 1
-  NETARO_STAGED_UPDATE=1 bash ./install.sh --update </dev/null
-)
+  trap - EXIT
+  rm -f -- "$backup/environment" "$backup/engine-images"
+  rmdir "$backup"
+  echo "Gateway engines installed: $engines"
+  exit 0
+fi
 
-lock_installer() {
-  local lock=/run/netaro-install.lock
-  # The bootstrap and the staged release installer share this open descriptor.
-  if ! [[ "${NETARO_INSTALL_FD:-}" =~ ^[0-9]+$ && "/proc/self/fd/${NETARO_INSTALL_FD:-}" -ef "$lock" ]]; then
-    exec {NETARO_INSTALL_FD}>>"$lock" || return 1
-    export NETARO_INSTALL_FD
+units=()
+services=()
+created_user=0
+rollback() {
+  local status=$? i name state
+  (( status != 0 )) || return 0
+  for (( i=${#services[@]}-1; i>=0; i-- )); do
+    name=${services[i]}
+    if ! systemctl disable --now "$name" >/dev/null 2>&1; then
+      state=$(systemctl show -p ActiveState --value "$name" 2>/dev/null || true)
+      if [[ $state != inactive && $state != failed ]]; then
+        printf 'Could not stop %s. Installation files kept at %s.\n' "$name" "$install_root" >&2
+        return "$status"
+      fi
+    fi
+  done
+  if [[ $mode != standalone && -f $agent_home/agent/identity ]]; then
+    printf 'Gateway identity kept at %s/agent. See the failed-enrollment recovery instructions.\n' "$agent_home" >&2
+    return "$status"
   fi
-  flock -n "$NETARO_INSTALL_FD"
+  for name in "${units[@]}"; do rm -f -- "$unit_dir/$name"; done
+  systemctl daemon-reload || true
+  remove_new_images
+  rm -rf -- "$install_root"
+  if (( created_user )); then userdel netaro || true; fi
+}
+mkdir -m 0755 "$install_root"
+trap rollback EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+install_payload() {
+  local payload_base=$1
+  install -m 0755 "$binary" "$payload_base/netaro"
+  mkdir -m 0755 "$payload_base/stage"
+  cat > "$payload_base/promote" <<'PROMOTE'
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$0")"
+# A failed ExecStartPost or an interrupted trial returns here on restart.
+if [[ ${1:-} == verify ]]; then
+  for ((i=0; i<90; i++)); do
+    [[ -e stage/trial ]] || exit 0
+    sleep 1
+  done
+  [[ ! -e stage/trial ]]
+  exit
+fi
+if [[ ${1:-} == agent && -e stage/trial ]]; then
+  ln -f stage/previous stage/restore
+  mv -f stage/restore netaro
+  if [[ -f stage/old-installed ]]; then
+    cp -f stage/old-installed stage/installed
+  else
+    rm -f stage/installed
+  fi
+  mv -f stage/trial stage/rollback
+  exit 0
+fi
+if [[ ${1:-} == agent && -f stage/request ]]; then
+  rm -f stage/healthy stage/rollback
+  mv -f stage/request stage/incompatible
+  read -r plan digest tag <stage/incompatible
+  [[ $plan =~ ^[0-9a-f-]{36}$ && $digest =~ ^[0-9a-f]{64}$ && $tag =~ ^v?[0-9]+(\.[0-9]+){1,4}$ ]] || exit 0
+  [[ ! -e stage/sha256 && -f stage/pull && ! -L stage/pull ]] || exit 0
+  actual=$(sha256sum stage/pull) || exit 0
+  [[ ${actual%% *} == "$digest" ]] || exit 0
+  chmod 0755 stage/pull
+  version=$(timeout 10 stage/pull version) || exit 0
+  schema=$(timeout 10 stage/pull agent-schema) || exit 0
+  [[ $version == "$tag" && $schema =~ ^[0-9]+$ && $schema == "$(timeout 10 ./netaro agent-schema)" ]] || exit 0
+  engines=()
+  for key in NETARO_AWG_IMAGE NETARO_XRAY_IMAGE NETARO_PKI_IMAGE NETARO_EXIT_IMAGE; do
+    if [[ -n ${!key:-} ]]; then engines+=("$key"); fi
+  done
+  if (( ${#engines[@]} )); then timeout 20 stage/pull check-engines "${engines[@]}" || exit 0; fi
+  if [[ -f stage/installed ]]; then cp -f stage/installed stage/old-installed; else rm -f stage/old-installed; fi
+  cp -p netaro stage/previous.tmp
+  mv -f stage/previous.tmp stage/previous
+  mv -f stage/incompatible stage/trial
+  mv -f stage/pull netaro
+  printf '%s\n' "$digest" >stage/installed
+  exit 0
+fi
+case ${1:-} in master|agent) ;; *) exit 1 ;; esac
+[[ -f stage/sha256 && -f stage/netaro ]] || exit 0
+digest=$(cat stage/sha256)
+[[ $digest =~ ^[0-9a-f]{64}$ ]] || exit 0
+request=$1/activate-$digest
+[[ -d $request && ! -L $request ]] || exit 0
+rmdir -- "$request" || exit 0
+# Neither the panel nor its account can write to stage or the install root.
+actual=$(sha256sum stage/netaro)
+[[ ${actual%% *} == "$digest" ]] || exit 0
+chmod 0755 stage/netaro
+stage/netaro version >/dev/null || exit 0
+ln -f netaro stage/previous
+mv -f stage/netaro netaro
+mv -f stage/sha256 stage/installed
+PROMOTE
+  chmod 0755 "$payload_base/promote"
 }
 
-# Parse the complete bootstrap before executing it from a pipe.
-{
-  case "${1:-}" in
-    --help|-h) [ "$#" = 1 ] || { usage >&2; exit 2; }; usage; exit 0 ;;
-    "")
-      [ "$#" = 0 ] || { usage >&2; exit 2; }
-      [ -z "${NETARO_ROLE:-}" ] || fail 'NETARO_ROLE is obsolete. Run install.sh to create a panel or install.sh --join to accept an invitation.'
-      action=router ;;
-    --share|--join|--promote|--demote|--info|--restart|--update|--uninstall|--install-kernel)
-      [ "$#" = 1 ] || { usage >&2; exit 2; }
-      action="$1" ;;
-    *) usage >&2; exit 2 ;;
-  esac
-  [ "$(uname -s)" = Linux ] || fail 'Netaro installation requires Linux.'
-  [ "$(id -u)" = 0 ] || fail 'Run the Netaro installer as root.'
-  lock_installer || fail 'Could not acquire the Netaro installer lock.'
+install_master() {
+  useradd --system --user-group --home-dir "$base/master" --no-create-home --shell /usr/sbin/nologin netaro
+  created_user=1
+  install -d -m 0700 -o netaro -g netaro "$base/master"
+  admin_password=$(runuser -u netaro -- "$base/netaro" init "$base/master")
+  [[ -n $admin_password ]] || fail 'The binary did not provide an initial password.'
+  runuser -u netaro -- bash -euo pipefail -c '
+    umask 077
+    od -An -v -N5 -tx1 /dev/urandom | tr -d "[:space:]" > "$1"
+  ' _ "$base/master/panel.path"
+  [[ $(wc -c < "$base/master/panel.path") -eq 10 ]] || fail 'Could not generate the panel path.'
+}
 
-  _src="${BASH_SOURCE[0]:-}"
-  _here=
-  if [ -n "$_src" ] && [ -f "$_src" ]; then _here="$(cd "$(dirname "$_src")" && pwd)"; fi
-  _target="${_here:-$INSTALL_DIR}"
-  _repo=
-  if [ -r "$_target/netaro.conf" ]; then
-    _repo="$(CONFIG_FILE="$_target/netaro.conf" config_get AWGR_REPO)" || exit 1
-    _branch="$(CONFIG_FILE="$_target/netaro.conf" config_get AWGR_BRANCH)" || exit 1
-    REPO="${REPO:-$_repo}"
-    BRANCH="${BRANCH:-$_branch}"
+install_awg_support() {
+  if [[ -x /usr/bin/apt-get ]]; then
+    install_awg_helper
+    units+=(netaro-awg.service)
+    cat > "$unit_dir/netaro-awg.service" <<AWGUNIT
+[Unit]
+Description=Install AmneziaWG packages or build pinned sources with DKMS
+After=network-online.target
+[Service]
+Type=oneshot
+TimeoutStartSec=15min
+ExecStart=$base/awg-install
+AWGUNIT
+    chmod 0644 "$unit_dir/netaro-awg.service"
   fi
-  if [ -z "$REPO${AWGR_SRC_URL:-}" ] && [ -z "$_src" ]; then REPO=wireguild/netaro; fi
-  if [ -z "$REPO" ] && [[ ${AWGR_SRC_URL:-} =~ ^https://github.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/releases/download/[^/]+/netaro\.tar\.gz$ ]]; then
-    REPO="${BASH_REMATCH[1]}"
-  fi
-  BRANCH="${BRANCH:-master}"
-  case ${AWGR_CHANNEL:-} in
-    stable|unstable) BRANCH=master ;;
-    "") if [[ $BRANCH == master && -z ${AWGR_SRC_URL:-} && -n $REPO ]]; then export AWGR_CHANNEL=stable; fi ;;
-    *) fail 'AWGR_CHANNEL must be stable or unstable.' ;;
-  esac
-  if [ -n "$REPO" ]; then valid_repo "$REPO" || fail 'AWGR_REPO must be a GitHub owner/repository.'; fi
+}
 
-  if [ "$action" = --update ] && [ ! -f "$_target/data/cluster/cluster.sqlite" ]; then
-    fail 'Netaro has not been installed.'
+write_service() {
+  local unit=$1 role=$2 service_base=$3 listen=$4 user=root capability='' local_master=''
+  if [[ $role == master ]]; then
+    user=netaro
+    capability=$bind_capability
+  elif [[ $mode == standalone || $mode == local-agent ]]; then
+    local_master=' netaro.service'
   fi
-  case "$action" in
-    router|--update|--share|--join|--promote|--demote) ensure_ca_certificates ;;
-  esac
-  if [ "$action" = --update ] && [ -n "${REPO}${AWGR_SRC_URL:-}" ] && [ "${NETARO_STAGED_UPDATE:-}" != 1 ] ||
-      [ ! -f "$_target/build/compose.yml" ] || [ ! -f "$_target/installer/cluster.sh" ]; then
-    [ -n "${REPO}${AWGR_SRC_URL:-}" ] || fail 'Use a complete Netaro checkout or specify AWGR_REPO.'
-    for tool in curl tar jq; do
-      type -P "$tool" >/dev/null || fail "Install $tool before downloading Netaro."
+  local verify=''
+  if [[ $role == agent ]]; then
+    verify="Environment=NETARO_PULL=1
+TimeoutStartSec=180
+ExecStartPost=+$service_base/promote verify"
+  fi
+  units+=("$unit")
+  services+=("$unit")
+  cat > "$unit_dir/$unit" <<UNIT
+[Unit]
+Description=Netaro $role
+Wants=network-online.target$local_master
+After=network-online.target docker.service$local_master
+
+[Service]
+User=$user
+$capability
+UMask=0077
+EnvironmentFile=-$service_base/environment
+Environment=NETARO_STAGE=$service_base/stage
+$verify
+ExecStartPre=+$service_base/promote $role
+ExecStart=$service_base/netaro $role $service_base/$role $listen
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  chmod 0644 "$unit_dir/$unit"
+}
+
+start_service() {
+  systemctl start "$1"
+  systemctl is-active --quiet "$1"
+}
+
+wait_for_local_master() {
+  local attempt
+  for (( attempt=0; attempt<15; attempt++ )); do
+    if curl --silent --output /dev/null --max-time 1 --noproxy '*' \
+      --cacert "$base/master/master.pem" --connect-to "netaro.internal:$port:$agent_endpoint" \
+      "https://netaro.internal:$port/"; then
+      return
+    fi
+    sleep 1
+  done
+  fail 'The local master did not start listening. Check the listen address and port.'
+}
+
+install_payload "$install_root"
+if [[ $install_root == "$base" ]]; then
+  mkdir -m 0755 "$base/scripts"
+  for script in "${maintenance[@]}"; do
+    install -m 0755 "$root/scripts/$script" "$base/scripts/$script"
+  done
+fi
+if (( install_master_role )); then
+  install_master
+  write_service netaro.service master "$base" "$endpoint"
+fi
+if [[ $mode != master ]]; then
+  if [[ $mode == standalone ]]; then
+    mkdir -m 0755 "$agent_home"
+    install_payload "$agent_home"
+  fi
+  configure_engines
+  install_awg_support
+  write_service "$agent_unit" agent "$agent_home" "$agent_endpoint"
+fi
+
+systemctl daemon-reload
+ensure_awg
+if (( install_master_role )); then
+  start_service netaro.service
+fi
+if [[ $mode == standalone ]]; then
+  wait_for_local_master
+  runuser -u netaro -- "$base/netaro" invite-local "$base/master" |
+    "$agent_home/netaro" join "$agent_home/agent" "$agent_endpoint"
+elif [[ $mode == local-agent ]]; then
+  wait_for_local_master
+  runuser -u netaro -- "$agent_home/netaro" invite-local "$base/master" > "$agent_home/invitation"
+  "$agent_home/netaro" join "$agent_home/agent" "$agent_endpoint" < "$agent_home/invitation"
+  rm -- "$agent_home/invitation"
+elif [[ $mode == agent ]]; then
+  "$agent_home/netaro" join "$agent_home/agent" "$agent_endpoint"
+fi
+if [[ $mode != master ]]; then
+  start_service "$agent_unit"
+fi
+systemctl enable "${services[@]}"
+if [[ ! -L $cli ]]; then
+  mkdir -p "$(dirname "$cli")"
+  ln -s "$base/netaro" "$cli"
+fi
+trap - EXIT INT TERM
+
+echo "Netaro $mode installed at $base."
+if [[ $mode == standalone || $mode == local-agent ]]; then
+  echo "Local VPN gateway enrolled. Services: netaro.service and netaro-agent.service."
+fi
+if (( install_master_role )); then
+  echo "Panel path: $base/master/panel.path"
+  panel_host=netaro.internal
+  panel_port=
+  if (( 10#$port != 443 )); then panel_port=:$port; fi
+  public_ip=$("$base/netaro" public-ip "$endpoint")
+  if [[ -n $public_ip ]]; then
+    panel_host=$public_ip
+    if [[ $public_ip == *:* ]]; then panel_host="[$public_ip]"; fi
+    for (( attempt=0; attempt<30; attempt++ )); do
+      [[ ! -s $base/master/public-ip.pem ]] || break
+      sleep 1
     done
-    export AWGR_REPO="$REPO" AWGR_BRANCH="$BRANCH"
-    if [ "$action" = --update ]; then
-      run_release_update "$_target"
-      exit $?
+    if [[ ! -s $base/master/public-ip.pem ]]; then
+      echo 'Public HTTPS certificate pending. Netaro will retry automatically.'
     fi
-    fetch_code "$_target" || exit 1
   fi
-  if [ "$action" = --install-kernel ]; then
-    exec bash "$_target/installer/kernel.sh"
+  printf 'Panel URL: https://%s%s/%s/login\n' "$panel_host" "$panel_port" "$(cat "$base/master/panel.path")"
+  printf 'Initial admin password (shown once): %s\n' "$admin_password"
+  if [[ -z $public_ip ]]; then
+    echo "Internal TLS certificate: $base/master/master.pem."
   fi
-  # Only seed a missing source. An explicit configuration takes precedence
-  # over the download location of a one-off update.
-  export NETARO_SEED_REPO="" NETARO_SEED_BRANCH="$BRANCH"
-  if [[ -z $_repo && -n $REPO ]]; then
-    export NETARO_SEED_REPO="$REPO"
-  fi
-  exec bash "$_target/installer/cluster.sh" "$action"
-}
+fi

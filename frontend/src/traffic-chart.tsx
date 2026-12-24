@@ -1,3 +1,4 @@
+import { config, patterns, SeriesMark } from "./chart-series"
 import { useId } from "react"
 import { tr, locale, hourCycle } from "./locale"
 import {
@@ -12,7 +13,6 @@ import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
-  type ChartConfig,
 } from "@/components/ui/chart"
 import { bytes, dateTime } from "./api"
 import {
@@ -27,50 +27,34 @@ const noVerticalLines = () => []
 const latencyFormat = new Intl.NumberFormat(locale, {
   maximumFractionDigits: 1,
 })
-const config = {
-  latency: { label: tr("Задержка"), color: "var(--chart-latency)" },
-  rx: {
-    label: tr("Входящий"),
-    color: "var(--chart-rx)",
-  },
-  tx: { label: tr("Исходящий"), color: "var(--chart-2)" },
-} satisfies ChartConfig
-
-const patterns = { rx: undefined, tx: "8 3", latency: "2 3" }
-
-export function SeriesMark({ series }: { series: TrafficKey }) {
-  return (
-    <svg
-      aria-hidden="true"
-      width="21"
-      height="8"
-      viewBox="0 0 21 8"
-      className="series-mark shrink-0"
-    >
-      <path
-        d="M0 4H21"
-        stroke={config[series].color}
-        strokeWidth={2}
-        strokeDasharray={patterns[series]}
-      />
-    </svg>
-  )
-}
-
 export default function TrafficChart({
   points,
   keys,
+  timeline,
+  latencyLabel,
 }: {
+  latencyLabel?: string
+  timeline?: { domain: [number, number]; ticks: number[] }
   points: TrafficPoint[]
   keys: TrafficKey[]
 }) {
   const id = useId()
+  const percent = keys.includes("cpu") || keys.includes("memory")
   const speed = keys.some((key) => key !== "latency")
   const latency = keys.includes("latency")
+  const label = (key: TrafficKey) =>
+    key === "latency" && latencyLabel ? latencyLabel : config[key].label
   const format = (value: number, ms: boolean) =>
-    ms ? tr("{0} мс", latencyFormat.format(value)) : bytes(value, tr("/с"))
+    ms
+      ? timeline
+        ? tr("{0} мс", latencyFormat.format(value))
+        : tr("{0} ms", latencyFormat.format(value))
+      : percent
+        ? latencyFormat.format(value) + "%"
+        : bytes(value, tr("/s"))
   const scale = points.filter((point) => point.time !== undefined)
   const idle =
+    !percent &&
     speed &&
     latency &&
     !scale.some(
@@ -88,20 +72,37 @@ export default function TrafficChart({
       showsTrafficDot(scale, index, direction) ? (
         <circle cx={cx} cy={cy} r={3} fill={`var(--color-${direction})`} />
       ) : null
-  const span = (scale.at(-1)?.time ?? 0) - (scale[0]?.time ?? 0)
+  const span = timeline
+    ? timeline.domain[1] - timeline.domain[0]
+    : (scale.at(-1)?.time ?? 0) - (scale[0]?.time ?? 0)
   const timeFormat = new Intl.DateTimeFormat(
     locale,
     span > 2 * 86_400_000
-      ? { day: "numeric", month: "short" }
-      : { hourCycle, hour: "2-digit", minute: "2-digit" }
+      ? { timeZone: "UTC", day: "numeric", month: "short" }
+      : {
+          timeZone: "UTC",
+          hourCycle,
+          hour: "2-digit",
+          minute: "2-digit",
+          ...(timeline && span >= 86400000
+            ? ({ day: "numeric", month: "short" } as const)
+            : {}),
+        }
   )
   return (
-    <ChartContainer config={config} className="h-60 w-full sm:h-72 xl:h-80">
+    <ChartContainer
+      config={config}
+      className={
+        timeline
+          ? "aspect-auto h-[185px] w-full min-w-0 sm:h-[222px]"
+          : "h-60 w-full sm:h-72 xl:h-80"
+      }
+    >
       <AreaChart
         accessibilityLayer
         data={scale}
         margin={{ right: speed && latency ? 0 : 12, top: 8 }}
-        title={keys.map((key) => config[key].label).join(", ")}
+        title={keys.map(label).join(", ")}
       >
         <defs>
           {keys.map((key) => (
@@ -128,17 +129,19 @@ export default function TrafficChart({
           dataKey="time"
           type="number"
           scale="time"
-          domain={["dataMin", "dataMax"]}
+          domain={timeline?.domain ?? ["dataMin", "dataMax"]}
+          ticks={timeline?.ticks}
+          interval={timeline ? "preserveStartEnd" : "preserveEnd"}
           tickLine={false}
           axisLine={false}
-          minTickGap={28}
+          minTickGap={timeline ? 14 : 28}
           tickFormatter={(value: number) => timeFormat.format(value)}
         />
         {speed && (
           <YAxis
             tick={{ fill: "var(--plot-tick, var(--muted-foreground))" }}
             yAxisId="speed"
-            domain={[0, "auto"]}
+            domain={[0, percent ? 100 : "auto"]}
             axisLine={false}
             tickLine={false}
             width="auto"
@@ -164,13 +167,13 @@ export default function TrafficChart({
             <ChartTooltipContent
               className="traffic-tip"
               labelFormatter={(_, payload) =>
-                dateTime(payload[0]?.payload?.time)
+                dateTime(payload[0]?.payload?.time) + (timeline ? " UTC" : "")
               }
               formatter={(value, name) => (
                 <div className="flex flex-1 justify-between gap-3">
                   <span className="flex items-center gap-1.5">
                     <SeriesMark series={name as TrafficKey} />
-                    {config[name as TrafficKey].label}
+                    {label(name as TrafficKey)}
                   </span>
                   <span className="font-mono tabular-nums">
                     {format(Number(value), name === "latency")}
@@ -185,11 +188,19 @@ export default function TrafficChart({
             key={key}
             className={`plot-${key}`}
             yAxisId={key === "latency" ? "latency" : "speed"}
-            type="monotone"
+            type={timeline ? "linear" : "monotone"}
             baseValue={0}
             connectNulls={false}
             fill={`url(#${id}${key})`}
-            fillOpacity={key === "latency" && speed && !idle ? 0 : 1}
+            fillOpacity={
+              timeline
+                ? key !== keys[0]
+                  ? 0
+                  : 0.45
+                : key === "latency" && speed && !idle
+                  ? 0
+                  : 1
+            }
             dataKey={key}
             stroke={`var(--color-${key})`}
             strokeWidth={key === "latency" && speed && !idle ? 1.5 : 2}

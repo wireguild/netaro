@@ -1,3 +1,4 @@
+import { routingPolicies } from "./routing-default"
 import { gatewayUsage } from "./resource-usage"
 import { Hint } from "@/components/ui/hint"
 import { useTheme } from "next-themes"
@@ -5,7 +6,7 @@ import { alternativeThemes } from "./themes"
 import { Telemetry } from "./telemetry"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { tr } from "./locale"
-import { useEffect, useCallback, useMemo, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import {
   ArrowDown,
   ArrowUp,
@@ -19,23 +20,18 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ConnectionMap, connected, type MapPoint } from "./map-connections"
-import { useMapClients } from "./map-clients"
+import { section, protocolNames, type Gateway } from "./master"
 import { OverviewConnection, OverviewHistory } from "./overview-notifications"
 import { gatewayStatus, recentIncidents } from "./overview-status"
 import {
   Card,
   CardAction,
-  CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
 import {
-  ApiError,
-  message,
-  request,
-  segment,
   clusterMode,
   bytes,
   num,
@@ -44,77 +40,8 @@ import {
   str,
   type RecordData,
 } from "./api"
-import { useResource } from "./hooks"
-import { Blank, Details, Loading, Notice, SearchBox, Status } from "./ui"
 
-type Watcher = { open: () => void; pause: () => void }
-declare global {
-  interface Window {
-    netaroWatchMap?: (
-      path: string,
-      options: {
-        render: (snapshot: RecordData) => void
-        onError: () => void
-        unauthorized: () => void
-      }
-    ) => Watcher
-  }
-}
-
-export function useTopology(base: string, revision: number) {
-  const key = base + ":" + revision
-  const [result, setResult] = useState<{
-    key: string
-    data?: RecordData
-    error?: string
-  }>({ key: "" })
-  useEffect(() => {
-    if (!window.netaroWatchMap) {
-      const job = window.setTimeout(
-        () =>
-          setResult({
-            key,
-            error: tr("Не удалось подключиться к карте сети."),
-          }),
-        0
-      )
-      return () => window.clearTimeout(job)
-    }
-    const watcher = window.netaroWatchMap(base + "/api/v1/map", {
-      render: (data) => setResult({ key, data }),
-      onError: () =>
-        setResult((previous) => ({
-          key,
-          data: previous.key.startsWith(base + ":") ? previous.data : undefined,
-          error: tr("Соединение с картой прервалось. Повторное подключение…"),
-        })),
-      unauthorized: () =>
-        window.dispatchEvent(new Event("netaro-session-expired")),
-    })
-    const syncVisibility = () => {
-      if (document.hidden) watcher.pause()
-      else watcher.open()
-    }
-    document.addEventListener("visibilitychange", syncVisibility)
-    syncVisibility()
-    return () => {
-      watcher.pause()
-      document.removeEventListener("visibilitychange", syncVisibility)
-    }
-  }, [base, key])
-  return result.key === key
-    ? { ...result, pending: false }
-    : {
-        key,
-        data: result.key.startsWith(base + ":") ? result.data : undefined,
-        pending: true,
-      }
-}
-
-export function topologyRouters(snapshot?: RecordData) {
-  const state = snapshot ?? {}
-  return rows(state.routers)
-}
+import { Blank, Details, Loading, SearchBox, Status } from "./ui"
 
 const protocolName: Record<string, string> = {
   awg: "AmneziaWG",
@@ -144,12 +71,12 @@ function GatewayMetrics({ row }: { row: RecordData }) {
       <span>
         <ArrowDown className="text-foreground" />
         <span className="sr-only">{tr("Приём")} </span>
-        {bytes(connected ? rates.rxBps : undefined, tr("/с"))}
+        {bytes(connected ? rates.rxBps : undefined, tr("/s"))}
       </span>
       <span>
         <ArrowUp className="text-chart-2" />
         <span className="sr-only">{tr("Передача")} </span>
-        {bytes(connected ? rates.txBps : undefined, tr("/с"))}
+        {bytes(connected ? rates.txBps : undefined, tr("/s"))}
       </span>
       <span>CPU {cpu}</span>
       <span>RAM {memory}</span>
@@ -223,7 +150,7 @@ function GatewayStrip({
         <div className="grid grid-cols-[auto_1fr_1fr] items-center gap-x-3 gap-y-2 px-3 py-3 text-xs text-muted-foreground not-last:border-b sm:flex sm:flex-wrap sm:gap-x-6 sm:px-4 sm:py-3 [&_b]:ms-1 [&_b]:font-semibold [&_b]:text-foreground">
           {status}
           <span>
-            {tr("Клиенты")} <b>{totalClients}</b>
+            {tr("Профили")} <b>{totalClients}</b>
           </span>
           <span>
             {tr("Выходы")} <b>{totalExits}</b>
@@ -308,84 +235,88 @@ function GatewayStrip({
   )
 }
 
-type OverviewProps = {
-  topology: ReturnType<typeof useTopology>
-  nodeBase: string
-  selectedNode: string
-  revision: number
-  chooseNode: (id: string) => void
-  go: (page: string, id?: string) => void
-  refresh: () => void
-}
-
-function ExternalAddress({ base, id }: { base: string; id: string }) {
-  const [pending, setPending] = useState(false)
-  const [ip, setIP] = useState("")
-  const [note, setNote] = useState("")
-  async function check() {
-    setPending(true)
-    setIP("")
-    setNote("")
-    try {
-      const result = await request("exits/" + segment(id) + "/probes", base, {
-        method: "POST",
-      })
-      if (result.ok === false || !str(result.ip))
-        throw new ApiError(409, {
-          ...result,
-          code: str(result.code) || "operation.probe_failed",
-        })
-      setIP(str(result.ip))
-      if (result.simulated === true)
-        setNote(tr("Проверка выполнена в деморежиме."))
-    } catch (error) {
-      setNote(message(error))
-    } finally {
-      setPending(false)
-    }
-  }
-  return (
-    <div className="flex min-w-0 flex-col items-end gap-1" aria-live="polite">
-      {ip && <code className="wrap-anywhere">{ip}</code>}
-      {note && (
-        <span className="text-xs wrap-anywhere text-muted-foreground">
-          {note}
-        </span>
-      )}
-      <Button
-        variant="link"
-        size="sm"
-        className="h-auto p-0"
-        disabled={pending}
-        onClick={() => void check()}
-      >
-        {pending ? tr("Проверяем…") : tr("Проверить IP")}
-      </Button>
-    </div>
+function networkNode(g: Gateway) {
+  const host = g.Summary?.Host
+  const servers = g.Items.filter((i) => section(i.Kind) === "server")
+  const clients = g.Items.filter(
+    (i) => i.Kind === "profile" && g.Released?.[i.ID] !== true
   )
+  const exits = g.Items.filter((i) => section(i.Kind) === "exits")
+  const status = (id: string) =>
+    g.Stale ? "stale" : (g.States[id]?.State ?? "pending")
+  const owners = new Map(g.Accounts.map((a) => [a.User, a.Name]))
+  const services = new Map(
+    servers.map((i) => [i.ID, protocolNames[i.Kind] ?? i.Kind])
+  )
+  return {
+    id: g.ID,
+    name: g.Name || g.ID,
+    stale: g.Stale,
+    online: !g.Stale,
+    monthBytes: g.Summary?.MonthBytes ?? undefined,
+    shape: {
+      interface: [...new Set(services.values())].join(", ") || "—",
+      address: servers
+        .map((i) => i.Address || i.Endpoint)
+        .filter(Boolean)
+        .join(", "),
+      clientCount: clients.length,
+      direct: g.Items.some((i) => i.Kind === "policy" && i.Direct),
+      exits: exits.map((i) => ({
+        id: i.ID,
+        name: g.Names?.[i.ID] || i.ID,
+        kind: protocolNames[i.Kind] ?? i.Kind,
+        enabled: !i.Disabled,
+        address: i.Endpoint,
+        tunnelIPv4: i.Address,
+        tunnelIPv6: i.Address6,
+      })),
+    },
+    runtime: {
+      cpu: host?.CPU,
+      memory: host?.Total ? (100 * host.Used) / host.Total : undefined,
+      clients: g.Rates,
+      clientsObserved: !g.Stale && clients.every((i) => !!g.States[i.ID]),
+      clientsOnline: clients.filter((i) => status(i.ID) === "running").length,
+      exits: Object.fromEntries(
+        exits.map((i) => [i.ID, { status: status(i.ID) }])
+      ),
+    },
+    profiles: clients.map((i) => ({
+      id: i.ID,
+      name: g.Names?.[i.ID] || i.ID,
+      ip: i.Address,
+      owner: owners.get(String(i.Owner)) || i.Owner,
+      device: g.Names?.[String(i.Device)] || i.Device,
+      protocol: services.get(i.Instance),
+      status: status(i.ID),
+    })),
+  }
 }
-
 export function Overview({
-  topology,
-  nodeBase,
-  selectedNode,
-  revision,
-  chooseNode,
+  list,
+  g,
   go,
+  switchGateway: chooseNode,
   refresh,
-}: OverviewProps) {
+}: {
+  list: Gateway[]
+  g: Gateway
+  go: (page: string, id?: string) => void
+  switchGateway: (id: string) => void
+  refresh: () => void
+}) {
+  const selectedNode = g.ID
+  const routers: RecordData[] = useMemo(() => list.map(networkNode), [list])
+  const mapStale = g.Stale
   const { resolvedTheme } = useTheme()
   const synapse = Object.hasOwn(alternativeThemes, resolvedTheme ?? "")
-  const mapStale = Boolean(topology.error || topology.pending)
-  const routers = topologyRouters(topology.data).map((row) =>
-    mapStale ? { ...row, stale: true } : row
-  )
   const router = routers.find((node) => node.id === selectedNode) ?? routers[0]
   const shape = object(router?.shape)
   const runtime = object(router?.runtime)
   const { cpu, memory } = gatewayUsage(router)
   const exits = rows(shape.exits)
-  const isReady = Boolean(topology.data)
+  const isReady = true
   const routerId = str(router?.id)
   const [choice, setChoice] = useState<{
     router: string
@@ -399,32 +330,39 @@ export function Overview({
     [selectedNode]
   )
   const [search, setSearch] = useState("")
-  const catalog = useMapClients(
-    nodeBase,
-    routerId,
-    num(shape.clientCount),
-    search,
-    revision
+  const { only } = routingPolicies(g.Items)
+  const incidents = recentIncidents(
+    Object.values(g.States)
+      .filter((s) => s.Problem)
+      .map((s) => ({
+        id: s.ID,
+        t: g.Seen,
+        level: "error",
+        msg:
+          (s.ID === only?.ID ? tr("Маршрутизация") : g.Names?.[s.ID] || s.ID) +
+          " · " +
+          s.Problem,
+      }))
   )
-  const events = useResource(
-    router ? "events?period=day" : null,
-    nodeBase,
-    revision,
-    30_000
-  )
-  const incidents = recentIncidents(rows(events.data?.items))
-  const clientsStale = mapStale || Boolean(catalog.error)
+  const clientsStale = mapStale
   const clients = useMemo(
     () =>
-      (catalog.data?.items ?? []).map((client): MapPoint => ({
-        id: str(client.id),
-        label: str(client.name) || str(client.ip),
-        detail: str(client.ip),
-        group: "client",
-        status: clientsStale ? "stale" : str(client.status),
-        data: client,
-      })),
-    [catalog.data, clientsStale]
+      rows(router?.profiles)
+        .filter((c) =>
+          [c.name, c.ip, c.owner, c.device]
+            .join(" ")
+            .toLowerCase()
+            .includes(search.trim().toLowerCase())
+        )
+        .map((client): MapPoint => ({
+          id: str(client.id),
+          label: str(client.name) || str(client.ip),
+          detail: str(client.ip),
+          group: "client",
+          status: clientsStale ? "stale" : str(client.status),
+          data: client,
+        })),
+    [router, search, clientsStale]
   )
   const gateway: MapPoint | undefined = router
     ? {
@@ -474,10 +412,7 @@ export function Overview({
   return (
     <>
       <OverviewConnection
-        mapError={topology.error}
-        eventsError={events.error}
-        clientsError={catalog.error}
-        lastUpdate={num(topology.data?.now)}
+        lastUpdate={g.Seen}
         serverError={Boolean(
           router &&
           !mapStale &&
@@ -486,7 +421,7 @@ export function Overview({
         openServer={() => go("server")}
         retry={refresh}
       />
-      {!isReady && !topology.error && (
+      {!isReady && (
         <Skeleton
           aria-hidden
           className={
@@ -536,8 +471,7 @@ export function Overview({
               : router?.online === false
                 ? tr("Нет связи")
                 : tr("Карта шлюза")}
-            {(runtime.simulated === true || catalog.data?.simulated === true) &&
-              tr(" · Демотрафик")}
+            {runtime.simulated === true && tr(" · Демотрафик")}
           </CardDescription>
           <CardAction className="flex flex-wrap items-center gap-2 max-sm:mt-2 max-sm:w-full">
             <SearchBox
@@ -548,15 +482,6 @@ export function Overview({
             />
           </CardAction>
         </CardHeader>
-        {topology.data?.fenced === true && (
-          <CardContent className="pb-4">
-            <Notice
-              error={tr(
-                "Мастер кластера ограничен. Запись настроек может быть недоступна."
-              )}
-            />
-          </CardContent>
-        )}
         {active && gateway ? (
           <div className="grid min-w-0 grow border-t @min-[800px]/topology:grid-cols-[minmax(0,1fr)_14rem] @min-[950px]/topology:grid-cols-[minmax(0,1fr)_16rem]">
             <ConnectionMap
@@ -623,7 +548,7 @@ export function Overview({
                       : active.group === "client"
                         ? [
                             [tr("VPN-адрес"), <code>{active.detail}</code>],
-                            [tr("Протокол"), "AmneziaWG"],
+                            [tr("Протокол"), str(active.data.protocol) || "—"],
                             [
                               tr("Выход"),
                               active.data.effectiveId === "direct"
@@ -659,41 +584,21 @@ export function Overview({
                                 ]
                               ),
                             [
-                              tr("Внешний адрес"),
-                              active.status === "online" &&
-                              !router?.stale &&
-                              (!clusterMode || routerId === selectedNode) ? (
-                                <ExternalAddress
-                                  key={JSON.stringify([
-                                    nodeBase,
-                                    active.id,
-                                    active.data.address,
-                                    active.data.tunnelIPv4,
-                                    active.data.tunnelIPv6,
-                                  ])}
-                                  base={nodeBase}
-                                  id={active.id}
-                                />
-                              ) : (
-                                "—"
-                              ),
-                            ],
-                            [
                               tr("Задержка"),
                               num(active.data.latencyMs) === undefined
                                 ? "—"
                                 : tr(
-                                    "{0} мс",
+                                    "{0} ms",
                                     Math.round(num(active.data.latencyMs)!)
                                   ),
                             ],
                             [
                               tr("Входящий"),
-                              bytes(active.data.rxBps, tr("/с")),
+                              bytes(active.data.rxBps, tr("/s")),
                             ],
                             [
                               tr("Исходящий"),
-                              bytes(active.data.txBps, tr("/с")),
+                              bytes(active.data.txBps, tr("/s")),
                             ],
                           ]
                   }
@@ -707,7 +612,7 @@ export function Overview({
                     active.group === "router"
                       ? "server"
                       : active.group === "client"
-                        ? "clients"
+                        ? "profiles"
                         : active.id === "direct"
                           ? "traffic"
                           : "exits",
@@ -718,7 +623,7 @@ export function Overview({
                 {active.group === "router"
                   ? tr("Настройки сервера")
                   : active.group === "client"
-                    ? tr("Карточка клиента")
+                    ? tr("Карточка профиля")
                     : active.id === "direct"
                       ? tr("История трафика")
                       : tr("Карточка выхода")}{" "}
@@ -738,21 +643,19 @@ export function Overview({
         )}
         {active && (
           <CardFooter className="flex-wrap justify-between gap-2 border-t py-2">
-            <Button variant="ghost" size="sm" onClick={() => go("clients")}>
-              {tr("Все клиенты")} <ArrowRight data-icon="inline-end" />
+            <Button variant="ghost" size="sm" onClick={() => go("profiles")}>
+              {tr("Все профили")} <ArrowRight data-icon="inline-end" />
             </Button>
             <span className="text-xs text-muted-foreground" role="status">
-              {catalog.pending
-                ? tr("Загрузка клиентов…")
-                : !catalog.error && search.trim()
-                  ? clients.length
-                    ? tr(
-                        "Клиентов на карте: {0} из {1}",
-                        clients.length,
-                        num(shape.clientCount) ?? clients.length
-                      )
-                    : tr("Клиенты не найдены")
-                  : null}
+              {search.trim()
+                ? clients.length
+                  ? tr(
+                      "Клиентов на карте: {0} из {1}",
+                      clients.length,
+                      num(shape.clientCount) ?? clients.length
+                    )
+                  : tr("Клиенты не найдены")
+                : null}
             </span>
             <Button variant="ghost" size="sm" onClick={() => go("exits")}>
               {tr("Все выходы")} <ArrowRight data-icon="inline-end" />

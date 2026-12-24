@@ -1,0 +1,72 @@
+package agent
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
+)
+
+type failedAWGSwitch struct {
+	recorded
+	attempts int
+	failBoth bool
+}
+
+func (h *failedAWGSwitch) ensure(v domain.Resource, index map[string]domain.Resource) (domain.Status, error) {
+	if v.Generation == 2 {
+		h.attempts++
+		return domain.Status{}, errors.New("candidate failed")
+	}
+	if h.failBoth {
+		return domain.Status{}, errors.New("previous engine failed")
+	}
+	return h.recorded.ensure(v, index)
+}
+
+func TestAWGEngineRollback(t *testing.T) {
+	for _, kernel := range []bool{false, true} {
+		for _, both := range []bool{false, true} {
+			a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+			s := example()
+			s.Items = s.Items[:1]
+			v := &s.Items[0]
+			v.Kind = domain.KindAWG31
+			v.KernelAWG = kernel
+			h := &failedAWGSwitch{recorded: recorded{}}
+			check(t, a.accept(domain.Pack(s)))
+			r, err := a.reconcile(h)
+			check(t, err)
+			if !r.FullyApplied() {
+				t.Fatal(r)
+			}
+			s.Revision++
+			v.Generation++
+			v.KernelAWG = !kernel
+			v.AWGSwitch = v.Generation
+			h.failBoth = both
+			check(t, a.accept(domain.Pack(s)))
+			for range 2 {
+				r, err = a.reconcile(h)
+				check(t, err)
+				st := r.Status[0]
+				if h.attempts != 1 || st.State != domain.StateError || r.FullyApplied() {
+					t.Fatal(h.attempts, st)
+				}
+				if both {
+					if st.Applied != 0 || st.Problem != domain.AWGRestoreFailed {
+						t.Fatal(st)
+					}
+				} else {
+					actual, err := a.KernelAWG(v.ID)
+					check(t, err)
+					if st.Applied != 1 || st.Problem != domain.AWGRollback || actual != kernel || h.recorded[v.ID].Generation != 1 {
+						t.Fatal(st, actual, h.recorded)
+					}
+				}
+				a.timers = nil
+			}
+		}
+	}
+}

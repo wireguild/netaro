@@ -1,0 +1,238 @@
+package agent
+
+import (
+	"database/sql"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/master"
+	"github.com/wireguild/netaro/internal/nodestore"
+	"github.com/wireguild/netaro/internal/syncwire"
+)
+
+func example() domain.Snapshot {
+	return domain.Snapshot{ID: "gw", Epoch: 1, Revision: 1, Items: []domain.Resource{
+		{ID: "wg", Kind: "wireguard", Generation: 1, Address: "10.77.0.1/24", Port: 51111},
+		{ID: "allow", Kind: "policy", Generation: 1, Direct: true},
+		{ID: "client", Kind: "profile", Generation: 1, Address: "10.77.0.2", Instance: "wg", Policy: "allow", Device: "mobile", Owner: "alice", KeyGeneration: 1},
+	}}
+}
+
+func TestSnapshot(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	s := example()
+	check(t, a.accept(domain.Pack(s)))
+	check(t, a.accept(domain.Pack(s)))
+	bad := domain.Pack(s)
+	bad.Body = bad.Body[:len(bad.Body)-1]
+	if a.accept(bad) == nil {
+		t.Fatal("truncated snapshot")
+	}
+	for _, x := range []domain.Snapshot{{ID: "other", Epoch: 1, Revision: 3, Items: s.Items}, {ID: "gw", Epoch: 2, Revision: 3, Items: s.Items}, {ID: "gw", Epoch: 1, Revision: 1, Items: []domain.Resource{}}, {ID: "gw", Epoch: 1, Revision: 2, Items: nil}, {ID: "gw", Epoch: 1, Revision: 0, Items: s.Items}} {
+		if a.accept(domain.Pack(x)) == nil {
+			t.Fatalf("invalid accepted %+v", x)
+		}
+	}
+	s.Revision = 9
+	s.Items = s.Items[:2]
+	check(t, a.accept(domain.Pack(s)))
+	var denied bool
+	check(t, a.DB.QueryRowContext(t.Context(), "SELECT denied FROM local WHERE id='client'").Scan(&denied))
+	if !denied {
+		t.Fatal("revocation not durable")
+	}
+}
+
+func TestDeletionAck(t *testing.T) {
+	m := freshMaster(t)
+	i, e := m.Invite()
+	check(t, e)
+	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET revision=3")
+	check(t, e)
+	_, e = m.DB.ExecContext(t.Context(), "INSERT INTO resources VALUES('gone',?,'policy',1,'{}',2,NULL)", i.ID)
+	check(t, e)
+	h := syncwire.Hello{ID: i.ID, Epoch: 1, Report: &domain.Report{Revision: 2, Status: []domain.Status{}, FailedDeletes: []string{}}}
+	for k := range 3 {
+		if k == 1 {
+			h.Report.Revision = 3
+			h.Report.FailedDeletes = []string{"gone"}
+		}
+		if k == 2 {
+			h.Report.FailedDeletes = []string{}
+		}
+		_, e = m.delivery(h)
+		check(t, e)
+		var ack sql.NullInt64
+		check(t, m.DB.QueryRowContext(t.Context(), "SELECT confirmed FROM resources").Scan(&ack))
+		if ack.Valid != (k == 2) {
+			t.Fatalf("ack %v at %d", ack, k)
+		}
+	}
+}
+
+func TestLive(t *testing.T) {
+	if os.Getenv("NETARO_ISOLATED") != "yes" {
+		t.Skip("requires isolated Linux network")
+	}
+	dir := t.TempDir()
+	check(t, nodestore.Init(dir, "agent", nodestore.Invitation{ID: "gw", Epoch: 1}))
+	a, e := openAgent(dir)
+	check(t, e)
+	s := example()
+	check(t, a.accept(domain.Pack(s)))
+	w := newGateway(hostRuntime{n: a})
+	apply := func() {
+		if w.n != a {
+			w = newGateway(hostRuntime{n: a})
+		}
+		t.Helper()
+		r, e := a.reconcile(w)
+		check(t, e)
+		if r.Applied != s.Revision {
+			t.Fatalf("%+v", r)
+		}
+	}
+	apply()
+	apply()
+	apply()
+	peers := func() string { out, e := runTool("", "wg", "show", iface("wg"), "peers"); check(t, e); return out }
+	key := peers()
+	if key == "" {
+		t.Fatal("no peer")
+	}
+	_, e = runTool("", "wg", "set", iface("wg"), "peer", key, "remove")
+	check(t, e)
+	apply()
+	if peers() != key {
+		t.Fatal("peer drift")
+	}
+	s.Revision = 2
+	s.Items[1].Direct = false
+	s.Items[1].Generation++
+	check(t, a.accept(domain.Pack(s)))
+	apply()
+	if peers() != "" {
+		t.Fatal("default deny failed")
+	}
+	s.Revision = 3
+	s.Items[1].Direct = true
+	s.Items[1].Generation++
+	check(t, a.accept(domain.Pack(s)))
+	apply()
+	if peers() != key {
+		t.Fatal("allow did not restore original peer")
+	}
+	// Corrupt the durable target while the unmetered peer remains installed.
+	active := func() bool {
+		raw, err := runTool("", "nft", "list", "set", "inet", iface(s.ID), "direct")
+		check(t, err)
+		return strings.Contains(raw, s.Items[2].Address)
+	}
+	if !active() {
+		t.Fatal("missing initial admission")
+	}
+	_, e = a.DB.ExecContext(t.Context(), "UPDATE target SET snapshot='{}'")
+	check(t, e)
+	if _, err := a.reconcile(w); err == nil || active() {
+		t.Fatal("invalid target kept forwarding")
+	}
+	_, e = a.DB.ExecContext(t.Context(), "UPDATE target SET snapshot=?", []byte(domain.Pack(s).Body))
+	check(t, e)
+	apply()
+	if !active() {
+		t.Fatal("admission not restored")
+	}
+	s.Revision = 5
+	s.Items = s.Items[:2]
+	check(t, a.accept(domain.Pack(s)))
+	check(t, a.DB.Close())
+	a, e = openAgent(dir)
+	check(t, e)
+	defer a.DB.Close()
+	apply()
+	if strings.Contains(peers(), key) {
+		t.Fatal("revocation lost")
+	}
+	s.Revision++
+	s.Items = []domain.Resource{}
+	check(t, a.accept(domain.Pack(s)))
+	apply()
+	if _, e = runTool("", "ip", "link", "show", iface("wg")); e == nil {
+		t.Fatal("interface retained")
+	}
+	_, _, e = a.Target()
+	if errors.Is(e, sql.ErrNoRows) {
+		t.Fatal("empty target lost")
+	}
+}
+
+func TestSharedExit(t *testing.T) {
+	s := example()
+	s.Items[1].Rules = []domain.Rule{{Destination: "198.18.5.4/32", Exit: "out"}}
+	if s.Validate() == nil {
+		t.Fatal("foreign exit")
+	}
+	second := s.Items[2]
+	second.ID = "tablet"
+	second.Device = "tablet"
+	second.Address = "10.77.0.3"
+	s.Items = append(s.Items, second, domain.Resource{ID: "out", Kind: "wg-exit", Generation: 1, Address: "10.79.0.2/24", Port: 44222, Endpoint: "198.18.5.4:52222", PublicKey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="})
+	check(t, s.Validate())
+	index := map[string]domain.Resource{}
+	for _, v := range s.Items {
+		index[v.ID] = v
+	}
+	rules, _ := compileRules(index, nil, &strings.Builder{}, nil)
+	if strings.Count(rules, "meta mark set "+domain.TableID("out")) != 2 {
+		t.Fatal(rules)
+	}
+	rules, _ = compileRules(index, map[string]bool{"out": true}, &strings.Builder{}, nil)
+	if strings.Count(rules, "198.18.5.4/32 counter drop") != 2 {
+		t.Fatal(rules)
+	}
+}
+
+func TestOfflineDeletion(t *testing.T) {
+	m := freshMaster(t)
+	i, e := m.Invite()
+	check(t, e)
+	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=1")
+	check(t, e)
+	v := example().Items[0]
+	v.Endpoint = "198.18.6.2"
+	check(t, m.Change(master.Change{Gateway: i.ID, Action: "create", Resource: v}))
+	check(t, m.Change(master.Change{Gateway: i.ID, Revision: 1, Action: "delete", Resource: v}))
+	a := freshAgent(t, i)
+	h := syncwire.Hello{ID: i.ID, Epoch: 1}
+	env, e := m.delivery(h)
+	check(t, e)
+	check(t, a.accept(env))
+	host := recorded{"foreign": {ID: "foreign"}}
+	h.Report, e = a.reconcile(host)
+	check(t, e)
+	if len(host) != 1 || host["foreign"].ID == "" || h.Report.Applied != 2 {
+		t.Fatal(host, h.Report)
+	}
+	for range 2 {
+		_, e = m.delivery(h)
+		check(t, e)
+	}
+	var ack int
+	check(t, m.DB.QueryRowContext(t.Context(), "SELECT confirmed FROM resources WHERE id=?", v.ID).Scan(&ack))
+	if ack != 2 {
+		t.Fatal(ack)
+	}
+}
+
+func cleanupGuest(a *Agent) {
+	w := newGateway(hostRuntime{n: a})
+	if owned, e := w.owned("wg"); e == nil && owned {
+		runTool("", "ip", "link", "del", iface("wg"))
+	}
+	for _, suffix := range []string{"", "acct"} {
+		runTool("", "nft", "delete", "table", "inet", iface(a.Link.ID)+suffix)
+	}
+}

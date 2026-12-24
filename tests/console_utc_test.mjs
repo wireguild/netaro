@@ -1,0 +1,20 @@
+import { utcInput, utcMillis, utcSeconds } from "../frontend/src/utc.ts";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+test("expiry uses UTC even during a missing browser hour", (t) => {
+  const previous = process.env.TZ;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  });
+  process.env.TZ = "America/New_York";
+  const seconds = Date.parse("2026-03-08T02:30:17Z") / 1000;
+  assert.equal(utcInput(seconds), "2026-03-08T02:30:17");
+  assert.equal(utcSeconds(utcInput(seconds)), seconds);
+  assert.equal(utcSeconds("2026-03-08T02:30"), seconds - 17);
+  assert.equal(utcMillis("2026-03-08T02:30:17"), seconds * 1000);
+  assert.equal(utcMillis("2026-03-08T08:15:17+05:45"), seconds * 1000);
+  assert.equal(utcInput(0), "");
+  assert.throws(() => utcSeconds("bad"), RangeError);
+});
