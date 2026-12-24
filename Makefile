@@ -39,6 +39,7 @@ test-shell: ## Test the clean installer
 	$(TEST_BASH) tests/update_test.sh
 	$(TEST_BASH) tests/rollout_test.sh
 	$(TEST_BASH) tests/engines_test.sh
+	$(TEST_BASH) tests/engine_pins_test.sh
 	$(TEST_BASH) tests/acme.sh
 
 vet: ## Run go vet

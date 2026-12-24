@@ -24,6 +24,42 @@ Use a clean Linux host (amd64 or arm64) with systemd. The default installation r
 
 > **Start with a clean installation.** The installer refuses an occupied directory. Databases, configuration and backups from the previous cluster format are incompatible. Keep the old deployment intact on a separate host. Restrict the administration port to trusted administrators and gateways.
 
+### Quick install on one host
+
+To install the panel and gateway from the latest GitHub release, run this on a clean Linux host with systemd, curl, tar and sha256sum.
+
+```sh
+set -o pipefail
+curl -q -fsSL https://raw.githubusercontent.com/wireguild/netaro/master/install.sh | sudo bash
+```
+
+Set `TAG` to a release with a native installer for your architecture and put `--tag` before any other options.
+
+```sh
+curl -q -fsSL https://raw.githubusercontent.com/wireguild/netaro/master/install.sh | sudo bash -s -- --tag "${TAG:?Set TAG first}"
+```
+
+The script downloads `netaro-install-linux-ARCH.tar.gz` with the prebuilt binary and engines for the host (amd64 or arm64), without Netaro sources. It verifies SHA-256 and removes temporary files after installation. All engines are installed by default. For WireGuard only, append `-s -- --engines wireguard` to `sudo bash`. To enroll an agent with an invitation or verify the release manually, download the archive as described below.
+
+### Install from source
+
+Use `--source` to build Netaro and the panel on the host. Before building, the installer installs missing dependencies (Docker, Buildx, jq and system tools) from configured APT repositories and starts Docker if needed. If APT or the required packages are unavailable, install the dependencies manually. Set `URL`, then choose one command.
+
+```bash
+URL=https://raw.githubusercontent.com/wireguild/netaro/master/install.sh
+
+# Latest GitHub release
+curl -q -fsSL "$URL" | sudo bash -s -- --source
+
+# Specific tag
+curl -q -fsSL "$URL" | sudo bash -s -- --source --tag v1.0.0-rc.1
+
+# Current commit on the master branch
+curl -q -fsSL "$URL" | sudo bash -s -- --source --master
+```
+
+The `--master` flag selects the branch. The positional argument `master` installs only the panel. For WireGuard only, append `--engines wireguard` after the version options. Both modes skip engine image builds. Other modes build all four images and install the selected engines.
+
 ### Verify the release
 
 Download `netaro.tar.gz` and `netaro.tar.gz.sha256` from the [same release](https://github.com/wireguild/netaro/releases). On each host, run the following in the download directory. Continue only if the checksum passes.
@@ -186,7 +222,7 @@ See [architecture](docs/architecture.md) for synchronization and failure handlin
 
 ### Local engine builds
 
-For a full Linux build with Docker, Python 3 and SHA-256, use the target architecture below. The agent embeds the image allowlist at compile time.
+For a full Linux build with Docker, jq and SHA-256, use the target architecture below. The agent embeds the image allowlist at compile time.
 
 ```sh
 arch=amd64

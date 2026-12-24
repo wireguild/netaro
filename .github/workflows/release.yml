@@ -79,6 +79,21 @@ jobs:
           tar -tzf netaro.tar.gz netaro/install.sh netaro/scripts/{update.sh,apply-update.sh,engines.sh,uninstall.sh,awg-install.sh} netaro/frontend/index.html netaro/build/compose.yml
           sha256sum netaro.tar.gz > netaro.tar.gz.sha256
 
+          # Native installs need only the selected architecture and maintenance scripts.
+          mkdir "$stage/netaro/scripts"
+          cp LICENSE install.sh "$stage/netaro/"
+          cp scripts/{update,engines,uninstall,awg-install}.sh "$stage/netaro/scripts/"
+          printf '%s' "$RELEASE_TAG" >"$stage/netaro/build/VERSION"
+          for arch in amd64 arm64; do
+            archive="netaro-install-linux-$arch.tar.gz"
+            tar --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner \
+              -C "$stage" -cf - netaro/{LICENSE,install.sh,build/VERSION} \
+              netaro/scripts/{update,engines,uninstall,awg-install}.sh \
+              netaro/build/release-bin/netaro-linux-"$arch" \
+              netaro/build/release-bin/{awg,xray,pki,egress}-"$arch".{ids,sha256,tar.gz} | gzip -n >"$archive"
+            sha256sum "$archive" >"$archive.sha256"
+          done
+
       - name: Verify the packaged binary in a container
         shell: bash
         run: |
@@ -94,7 +109,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=(install.sh netaro.tar.gz netaro.tar.gz.sha256 netaro-linux-amd64 netaro-linux-arm64 netaro-binaries.sha256)
+          files=(install.sh netaro-install-linux-{amd64,arm64}.tar.gz{,.sha256} netaro.tar.gz netaro.tar.gz.sha256 netaro-linux-amd64 netaro-linux-arm64 netaro-binaries.sha256)
           if ! existing=$(gh release view --json assets --jq '.assets[].name' -- "$RELEASE_TAG"); then
             gh release create --verify-tag --generate-notes --title "$RELEASE_TAG" \
               -- "$RELEASE_TAG" "${files[@]}"

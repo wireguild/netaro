@@ -11,8 +11,235 @@ usage() {
     '       install.sh engines [all|awg,xray,pki,egress]' \
     'Prefix any gateway mode with --engines all|wireguard|awg,xray,pki,egress' \
     'Standalone installs the panel and a local VPN gateway.' \
+    '       install.sh --source [--tag TAG | --master] [OPTIONS]' \
+    'Source builds default to the latest release. APT installs missing build dependencies.' \
+    'When piped to bash -s -- [--tag TAG] [OPTIONS], download the latest or specified release.' \
     'Run from the extracted release or source tree with scripts/. NETARO_BINARY selects a trusted local build.'
 }
+detect_arch() {
+  case $(uname -m) in
+    x86_64) arch=amd64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) fail 'Unsupported architecture.' ;;
+  esac
+}
+
+# Keep engine packaging independent of the selected revision's host tools.
+package_engines() (
+  arch=${1:?expected amd64 or arm64}
+  [[ $arch == amd64 || $arch == arm64 ]]
+  out=${OUTPUT:-build/release-bin}
+  mkdir -p "$out"
+  if [[ ${2:-} != --pins-only ]]; then
+    local -a built=()
+    local recipe
+    cleanup_build_images() {
+      local entry image id
+      for entry in "${built[@]}"; do
+        image=${entry%%=*}
+        id=${entry#*=}
+        if [[ $(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null) == "$id" ]]; then
+          docker image rm "$image" >/dev/null || echo "Could not remove $image" >&2
+        fi
+      done
+    }
+    if [[ ${2:-} == --temporary ]]; then trap cleanup_build_images EXIT; fi
+    build_engine() {
+      local image=netaro-engine:$1-$arch id
+      shift
+      docker build --platform "linux/$arch" --provenance=false -t "$image" "$@"
+      id=$(docker image inspect --format '{{.Id}}' "$image")
+      built+=("$image=$id")
+    }
+    build_engine awg -f build/awg.Dockerfile .
+    build_engine xray - < tests/phase0/Dockerfile
+    for n in pki egress; do
+      recipe=$(sed "s/^FROM netaro-phase0$/FROM netaro-engine:xray-$arch/" "tests/$n.Dockerfile")
+      build_engine "$n" - <<<"$recipe"
+    done
+  fi
+  for n in awg xray pki egress; do
+    tag=$n-$arch
+    if [[ ${2:-} != --pins-only ]]; then
+      docker save "netaro-engine:$tag" | gzip -n > "$out/$tag.tar.gz"
+      (cd "$out"; sha256sum "$tag.tar.gz" > "$tag.sha256")
+    fi
+    archive=$out/$tag.tar.gz
+    config=$(tar -xOzf "$archive" manifest.json | jq -er '
+      if length == 1 then .[0].Config | strings else error("expected one image") end')
+    [[ $config =~ ^(blobs/sha256/)?([0-9a-f]{64})(\.json)?$ ]] || exit 1
+    digest=sha256:${BASH_REMATCH[2]}
+    tar -xOzf "$archive" "$config" |
+      jq -e --arg arch "$arch" '.os == "linux" and .architecture == $arch' >/dev/null
+    key=${n^^}
+    if [[ $n == egress ]]; then key=EXIT; fi
+    members=$(tar -tzf "$archive")
+    {
+      echo "$arch NETARO_${key}_IMAGE $digest"
+      if grep -Fxq index.json <<<"$members"; then
+        tar -xOzf "$archive" index.json | jq -er --arg prefix "$arch NETARO_${key}_IMAGE " '
+          .manifests[].digest |
+          if test("^sha256:[0-9a-f]{64}$") then $prefix + . else error("invalid digest") end'
+      fi
+    } >"$out/$tag.ids"
+  done
+  awk -v arch="$arch" '$1 != arch {exit 1} {print $2 "=" $3}' \
+    "$out"/{awg,xray,pki,egress}-"$arch".ids | paste -sd, - > "$out/pins-$arch"
+)
+
+if [[ ${BASH_SOURCE[0]:-} && ${BASH_SOURCE[0]} != "$0" ]]; then return; fi
+
+apt_candidate() {
+  local policy
+  policy=$(LC_ALL=C apt-cache policy "$1") || return 1
+  [[ $policy =~ Candidate:[[:space:]]+[0-9] ]]
+}
+
+ensure_build_dependencies() {
+  local dependency need_docker=0 need_buildx=0
+  local -a packages=()
+  for dependency in curl:curl tar:tar gzip:gzip sha256sum:coreutils awk:mawk sed:sed jq:jq; do
+    command -v "${dependency%%:*}" >/dev/null || packages+=("${dependency#*:}")
+  done
+  command -v docker >/dev/null || need_docker=1
+  docker buildx version >/dev/null 2>&1 || need_buildx=1
+  if [[ -x /usr/bin/apt-get ]]; then
+    [[ -s /etc/ssl/certs/ca-certificates.crt ]] || packages+=(ca-certificates)
+    if grep -qs '^Y' /sys/module/apparmor/parameters/enabled && ! command -v apparmor_parser >/dev/null; then
+      packages+=(apparmor)
+    fi
+  fi
+  if (( ${#packages[@]} || need_docker || need_buildx )); then
+    [[ -x /usr/bin/apt-get ]] || fail "Source builds need Docker with Buildx, jq and standard Linux tools. Missing packages: ${packages[*]}. Automatic installation requires APT."
+    /usr/bin/apt-get update </dev/null
+    if (( need_docker )); then
+      if apt_candidate docker-ce; then
+        packages+=(docker-ce docker-ce-cli containerd.io)
+      else
+        packages+=(docker.io)
+      fi
+    fi
+    if (( need_buildx )); then
+      if apt_candidate docker-buildx-plugin; then
+        packages+=(docker-buildx-plugin)
+      elif apt_candidate docker-buildx; then
+        packages+=(docker-buildx)
+      else
+        fail 'No Docker Buildx package in configured APT repositories. Install Docker with Buildx and retry.'
+      fi
+    fi
+    DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get -y --no-remove --no-install-recommends install "${packages[@]}" </dev/null
+  fi
+  command -v jq >/dev/null || fail 'Missing jq.'
+  docker buildx version >/dev/null || fail 'Source builds require Docker Buildx.'
+  if ! docker info >/dev/null 2>&1; then
+    systemctl start docker.service || fail 'Cannot start Docker.'
+    docker info >/dev/null || fail 'Docker is unavailable after starting docker.service.'
+  fi
+}
+
+build_source() {
+  local ref version pins='' name
+  local api=https://api.github.com/repos/wireguild/netaro
+  if [[ $branch == master ]]; then
+    ref=$(curl -q --proto '=https' -fsSL --retry 2 "$api/commits/master" |
+      jq -er '.sha | strings')
+    [[ $ref =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid master commit.'
+    version=git-$ref
+  else
+    if [[ -z $tag ]]; then
+      tag=$(curl -q --proto '=https' -fsSL --retry 2 "$api/releases/latest" |
+        jq -er '.tag_name | strings')
+    fi
+    valid_tag "$tag"
+    version=$tag
+    ref=refs/tags/$tag
+  fi
+  echo "Building Netaro $version for linux/$arch..." >&2
+  curl -q --proto '=https' -fsSL --retry 2 -o source.tar.gz "https://codeload.github.com/wireguild/netaro/tar.gz/$ref"
+  mkdir netaro
+  tar -xzf source.tar.gz --strip-components=1 -C netaro
+  cd netaro
+  [[ -f build/Dockerfile && -f install.sh ]] || fail 'Unsupported Netaro source layout.'
+  local assets=$PWD/build/release-bin
+  mkdir -p "$assets"
+  if [[ $mode != master && $selection != wireguard ]]; then
+    for name in awg xray pki egress; do
+      if docker image inspect "netaro-engine:$name-$arch" >/dev/null 2>&1; then
+        fail "Refusing to overwrite existing image netaro-engine:$name-$arch."
+      fi
+    done
+    OUTPUT="$assets" package_engines "$arch" --temporary
+    pins=$(<"$assets/pins-$arch")
+    [[ -n $pins ]] || fail 'Missing engine image IDs.'
+  fi
+  docker buildx build --platform "linux/$arch" --target binary --build-arg "VERSION=$version" \
+    --build-arg "ENGINE_PINS=$pins" --output "type=local,dest=$assets" -f build/Dockerfile .
+  mv "$assets/netaro" "$assets/netaro-linux-$arch"
+}
+
+valid_tag() {
+  [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]] || fail 'Missing or invalid release tag.'
+}
+
+download_release() (
+  local url=https://github.com/wireguild/netaro/releases/latest/download
+  local tag='' work digest tool file mode arch archive
+  local source=0 branch='' selection=${NETARO_ENGINES:-}
+  if [[ ${1:-} == --source ]]; then
+    source=1
+    shift
+    if [[ ${1:-} == --master ]]; then branch=master; shift; fi
+  fi
+  if [[ ${1:-} == --tag ]]; then
+    tag=${2:-}
+    [[ -z $branch ]] || fail 'Choose either --master or --tag.'
+    valid_tag "$tag"
+    url=https://github.com/wireguild/netaro/releases/download/$tag
+    shift 2
+  fi
+  mode=${1:-}
+  if [[ $mode == --engines ]]; then selection=${2:-}; mode=${3:-}; fi
+  case $mode in ''|standalone|master|agent|local-agent|engines) ;; *) usage >&2; exit 1 ;; esac
+  [[ $mode != agent || -n ${BASH_SOURCE[0]:-} ]] || fail 'Run agent from an extracted release with an invitation on stdin.'
+  [[ $(uname -s) == Linux && $(id -u) == 0 ]] || fail 'Run as root on Linux.'
+  detect_arch
+  if (( source )); then ensure_build_dependencies; fi
+  archive=netaro-install-linux-$arch.tar.gz
+  for tool in curl sha256sum tar; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
+  work=$(mktemp -d /tmp/netaro-install.XXXXXXXX)
+  trap 'rm -rf -- "$work"' EXIT
+  trap 'exit 1' INT TERM
+  cd "$work"
+  if (( source )); then
+    build_source </dev/null
+  else
+    echo "Downloading Netaro ${tag:-latest}..." >&2
+    for file in "$archive.sha256" "$archive"; do
+      curl -q --proto '=https' -fsSL --retry 2 -o "$file" "$url/$file"
+    done
+    read -r digest _ <"$archive.sha256"
+    [[ $digest =~ ^[[:xdigit:]]{64}$ ]] || fail 'Invalid release checksum.'
+    printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
+    tar -xzf "$archive"
+    cd netaro
+    if [[ -n $tag && $(<build/VERSION) != "$tag" ]]; then fail 'Release tag mismatch.'; fi
+  fi
+  unset NETARO_BINARY
+  bash install.sh "$@"
+)
+
+if [[ -z ${BASH_SOURCE[0]:-} ]]; then
+  # Drain the remaining script before handing off to avoid closing curl's pipe early.
+  cat >/dev/null
+  case ${1:-} in -h|--help) usage; exit 0 ;; esac
+  download_release "$@" </dev/null
+  exit
+elif [[ ${1:-} == --source ]]; then
+  download_release "$@"
+  exit
+fi
+
 selection=${NETARO_ENGINES:-}
 if [[ ${1:-} == --engines ]]; then
   [[ -n ${2:-} ]] || fail 'Missing engine list.'
@@ -39,11 +266,7 @@ host=${BASH_REMATCH[1]}
 port=${BASH_REMATCH[2]}
 (( 10#$port >= 1 && 10#$port <= 65535 )) || fail 'Invalid port.'
 [[ $(uname -s) == Linux && $(id -u) == 0 ]] || fail 'Run as root on Linux.'
-case $(uname -m) in
-  x86_64) arch=amd64 ;;
-  aarch64|arm64) arch=arm64 ;;
-  *) fail 'Unsupported architecture.' ;;
-esac
+detect_arch
 base=/opt/netaro
 unit_dir=/etc/systemd/system
 cli=/usr/local/bin/netaro

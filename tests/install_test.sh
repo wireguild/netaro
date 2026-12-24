@@ -11,6 +11,7 @@ sed -e 's|^base=/opt/netaro$|base="$FIXTURE/netaro"|' \
     -e 's|^cli=/usr/local/bin/netaro$|cli="$FIXTURE/bin/netaro"|' \
     -e 's|^unit_dir=/etc/systemd/system$|unit_dir="$FIXTURE"|' \
     -e 's|/usr/bin/apt-get|"$FIXTURE/bin/apt-get"|g' \
+    -e 's|/etc/ssl/certs/ca-certificates.crt|"$FIXTURE/ca-certificates.crt"|g' \
     -e 's|/sys/module/apparmor/parameters/enabled|"$FIXTURE/apparmor-enabled"|g' \
     -e 's|command -v apparmor_parser|command -v "$FIXTURE/bin/apparmor_parser"|' \
     -e 's|/dev/net/tun|/dev/null|g' \
@@ -22,7 +23,10 @@ for tool in flock apt-cache apt-get modprobe modinfo awg curl systemctl useradd 
   cat >"$work/bin/$tool" <<'STUB'
 #!/usr/bin/env bash
 case ${0##*/} in
-  apt-get) echo "$*" >>"$FIXTURE/apt-requests" ;;
+  apt-cache) if [[ $2 == docker-buildx ]]; then echo '  Candidate: 1.0'; fi ;;
+  apt-get)
+    echo "$*" >>"$FIXTURE/apt-requests"
+    if [[ $* == *docker-buildx* ]]; then touch "$FIXTURE/build-tools"; fi ;;
   uname) if [[ $1 == -m ]]; then echo x86_64; else echo Linux; fi ;;
   modinfo) test -f "$FIXTURE/module" ;;
   awg) echo "amneziawg-tools v3.1.20260812" ;;
@@ -38,7 +42,19 @@ case ${0##*/} in
     else exit 1
     fi
     ;;
-  curl) echo "https $*" >>"$FIXTURE/systemctl" ;;
+  curl)
+    if [[ -d $FIXTURE/release ]]; then
+      echo "${!#}" >>"$FIXTURE/urls"
+      case ${!#} in
+        */releases/latest) echo '{"tag_name":"v1.2.3"}' ;;
+        */commits/master) printf '{"sha":"%040d"}' 1 ;;
+        https://codeload.github.com/*) cp "$FIXTURE/release/source.tar.gz" . ;;
+        *) cp "$FIXTURE/release/$(basename "${!#}")" . ;;
+      esac
+    else
+      echo "https $*" >>"$FIXTURE/systemctl"
+    fi
+    ;;
   userdel) echo "userdel $*" >>"$FIXTURE/systemctl" ;;
   runuser) shift 3; exec "$@" ;;
   install) if [[ $1 == -d ]]; then mkdir -m 700 "${!#}"; else cp "$3" "$4"; chmod "$2" "$4"; fi ;;
@@ -46,6 +62,82 @@ esac
 STUB
   chmod +x "$work/bin/$tool"
 done
+# Exercise the stdin installer with a local release and no network.
+(
+  mkdir -p "$work/release/netaro/build"
+  cd "$work/release"
+  echo v1.2.3 >netaro/build/VERSION
+  echo 'echo "$PWD $*" >>"$FIXTURE/invoked"' >netaro/install.sh
+  tar -czf netaro-install-linux-amd64.tar.gz netaro
+  sha256sum netaro-install-linux-amd64.tar.gz >netaro-install-linux-amd64.tar.gz.sha256
+)
+cat install.sh | bash
+grep -Fxq 'https://github.com/wireguild/netaro/releases/latest/download/netaro-install-linux-amd64.tar.gz' "$work/urls"
+bash -s -- --tag v1.2.3 --engines wireguard <install.sh
+grep -Fxq 'https://github.com/wireguild/netaro/releases/download/v1.2.3/netaro-install-linux-amd64.tar.gz' "$work/urls"
+grep -q ' --engines wireguard$' "$work/invoked"
+while read -r dir _; do [[ ! -d $dir ]]; done <"$work/invoked"
+if bash -s -- --tag v2 <install.sh; then exit 1; fi
+echo corrupt >>"$work/release/netaro-install-linux-amd64.tar.gz"
+if bash <install.sh; then exit 1; fi
+[[ $(wc -l <"$work/invoked") -eq 2 ]]
+# Source builds use only GitHub source archives, even for pinned releases.
+cat >"$work/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "buildx version") test -f "$FIXTURE/build-tools" ;;
+  "info ") grep -qx 'start docker.service' "$FIXTURE/systemctl" ;;
+  "save "*) cat "$FIXTURE/release/image.tar" ;;
+  "build "*)
+    if [[ $6 == netaro-engine:xray-* && -f $FIXTURE/fail-build ]]; then exit 1; fi
+    touch "$FIXTURE/$6" ;;
+  "image inspect")
+    [[ -e $FIXTURE/${!#} ]] || exit 1
+    echo "sha256:$(printf '%064d' 1)" ;;
+  "image rm") rm "$FIXTURE/$3" ;;
+  "buildx build")
+    echo "$*" >>"$FIXTURE/builds"
+    touch build/release-bin/netaro ;;
+esac
+STUB
+chmod +x "$work/bin/docker"
+(
+  cd "$work/release"
+  touch netaro/build/Dockerfile
+  mkdir -p netaro/tests/phase0
+  touch netaro/tests/{phase0/Dockerfile,pki.Dockerfile,egress.Dockerfile}
+  digest=$(printf '%064d' 1)
+  echo '[{"Config":"'$digest'.json"}]' >manifest.json
+  echo '{"os":"linux","architecture":"amd64"}' >"$digest.json"
+  tar -cf image.tar manifest.json "$digest.json"
+  echo 'test -f build/release-bin/netaro-linux-amd64 || exit 1' >netaro/install.sh
+  echo 'echo "installed $*" >>"$FIXTURE/source-runs"' >>netaro/install.sh
+  tar -czf source.tar.gz netaro
+)
+echo test >"$work/ca-certificates.crt"
+touch "$work/fail-build"
+if bash -s -- --source <"$work/install"; then exit 1; fi
+[[ ! -e $work/netaro-engine:awg-amd64 ]]
+rm "$work/fail-build"
+bash -s -- --source <"$work/install"
+for name in awg xray pki egress; do [[ ! -e $work/netaro-engine:$name-amd64 ]]; done
+grep -q 'install docker-buildx$' "$work/apt-requests"
+grep -qx 'start docker.service' "$work/systemctl"
+grep -Fq 'VERSION=v1.2.3 --build-arg ENGINE_PINS=NETARO_AWG_IMAGE=sha256:' "$work/builds"
+bash "$work/install" --source --tag v1.2.2 --engines wireguard
+grep -Fxq 'https://codeload.github.com/wireguild/netaro/tar.gz/refs/tags/v1.2.2' "$work/urls"
+grep -Fxq 'installed --engines wireguard' "$work/source-runs"
+bash -s -- --source --master master 127.0.0.1:443 <"$work/install"
+grep -Fq "VERSION=git-$(printf '%040d' 1) --build-arg ENGINE_PINS= " "$work/builds"
+grep -Fxq 'installed master 127.0.0.1:443' "$work/source-runs"
+if bash -s -- --source --master --tag v1 <install.sh; then exit 1; fi
+if bash -s -- --source --tag ../invalid <install.sh; then exit 1; fi
+[[ $(wc -l <"$work/source-runs") -eq 3 ]]
+[[ $(grep -cx update "$work/apt-requests") -eq 1 ]]
+[[ $(grep -cx 'start docker.service' "$work/systemctl") -eq 1 ]]
+mv "$work/bin/docker" "$work/source-docker"
+mv "$work/release" "$work/tested-release"
+
 export NETARO_ENGINES=wireguard
 export NETARO_BINARY="$work/fake"
 cat >"$NETARO_BINARY" <<'STUB'
@@ -146,8 +238,8 @@ bash "$work/netaro/awg-install"
 rm "$work/module"
 grep -q ' ready$' "$work/netaro/awg-status"
 if bash "$work/netaro/awg-install"; then exit 1; fi
-tail -2 "$work/netaro/awg-status" | grep -q ' verify$'
-tail -1 "$work/netaro/awg-status" | grep -q ' failed$'
+grep -q ' verify$' < <(tail -2 "$work/netaro/awg-status")
+grep -q ' failed$' < <(tail -1 "$work/netaro/awg-status")
 grep -Fxq 'User=root' "$work/netaro.service"
 if grep -Eq '^(AmbientCapabilities|CapabilityBoundingSet)=' "$work/netaro.service"; then
   echo 'Unexpected port capability for agent' >&2
