@@ -1,3 +1,4 @@
+import { TrafficSourcePicker } from "./traffic-source-picker"
 import { dnsServerFields } from "./dns-fields"
 import { dnsPresets } from "./dns-presets"
 import { ReleaseVersion } from "./release-version"
@@ -11,7 +12,16 @@ import { TrafficChart, TrafficView } from "./traffic-card"
 import { Picker, PickerOption } from "@/components/ui/picker"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { Shield, Globe2, Database, Pencil } from "lucide-react"
+import {
+  Shield,
+  Globe2,
+  Database,
+  Pencil,
+  Server,
+  Network,
+  ArrowUpRight,
+  Users,
+} from "lucide-react"
 import { SectionCard, SettingRow } from "./admin-pages"
 import { ItemGroup, ItemSeparator } from "@/components/ui/item"
 import { FactGrid } from "./ui"
@@ -22,6 +32,8 @@ import { useHistoryHour } from "./hooks"
 import {
   type Sample,
   sampleRates,
+  trafficTimeline,
+  withHistoryGaps,
   hostHistory,
   hostWindows,
   type HostPeriod as Period,
@@ -38,7 +50,7 @@ import {
   CardDescription,
   CardAction,
 } from "@/components/ui/card"
-import { Loading, Notice, Status, type DialogSpec, type FormField } from "./ui"
+import { Loading, Notice, type DialogSpec, type FormField } from "./ui"
 import { locale, tr } from "./locale"
 import {
   hasFeature,
@@ -516,9 +528,11 @@ function Periods({
 }
 
 export function TrafficHistory({
+  openHistory,
   g,
   probe,
 }: {
+  openHistory: () => void
   g: Gateway
   probe: (
     item: Item
@@ -528,18 +542,51 @@ export function TrafficHistory({
   const [showResources, setShowResources] = useState(false)
   const { hour, setHour, anchor, end } = useHistoryHour()
   const [attempt, retry] = useState(0)
-  const options = g.Items.filter(
-    (i) => i.Kind === "profile" || i.Kind.endsWith("-exit") || i.Port
-  )
-  const [selected, select] = useState("")
-  const item = options.find((i) => i.ID === selected) ?? options[0]
-  const check = item && probe(item)
+  const groups = [
+    { key: "gateway", label: tr("Шлюз"), icon: Network, items: [] },
+    {
+      key: "server",
+      label: tr("Серверы"),
+      icon: Server,
+      items: g.Items.filter(
+        (i) => i.Port && i.Kind !== "profile" && !i.Kind.endsWith("-exit")
+      ),
+    },
+    {
+      key: "exit",
+      label: tr("Выходы"),
+      icon: ArrowUpRight,
+      items: g.Items.filter((i) => i.Kind.endsWith("-exit")),
+    },
+    {
+      key: "profile",
+      label: tr("Профили"),
+      icon: Users,
+      items: g.Items.filter((i) => i.Kind === "profile"),
+    },
+  ]
+  const [source, setSource] = useState("gateway")
+  const [selected, select] = useState<Record<string, string>>({})
+  const group =
+    groups.find((v) => v.key === source && v.items.length) ?? groups[0]
+  const item =
+    group.items.find((i) => i.ID === selected[group.key]) ?? group.items[0]
+  const name = (i: Item) => g.Names?.[i.ID] || i.ID
+  const check = group.key === "exit" && item && probe(item)
   const range = hour ? "detail" : period
-  const { data, error } = useMonitor<Sample[]>(
-    item?.ID
-      ? "/console/traffic?" +
-          new URLSearchParams({ gateway: g.ID, id: item.ID, range })
-      : null,
+  const id = item?.ID ?? "gateway"
+  const { data: settings } = useMonitor<{
+    Preferences: { ExitHistory: boolean }
+  }>(group.key === "exit" ? "/console/lists?providers" : null)
+  const disabledHistory = settings?.Preferences?.ExitHistory === false
+  type Total = {
+    Bucket: number
+    SyncMicros: number
+    RXRate: number | null
+    TXRate: number | null
+  }
+  const { data, error } = useMonitor<Sample[] | Total[]>(
+    "/console/traffic?" + new URLSearchParams({ gateway: g.ID, id, range }),
     attempt
   )
   const resourceToggle = (
@@ -553,30 +600,25 @@ export function TrafficHistory({
     </div>
   )
   const resources = showResources && <HostHistory g={g} period={period} />
-  if (!item?.ID) {
-    return (
-      <>
-        <Card>
-          <CardHeader>
-            <CardTitle>{tr("История трафика")}</CardTitle>
-            <CardDescription>
-              {tr("На шлюзе нет ресурсов для измерения трафика")}
-            </CardDescription>
-            {resourceToggle}
-            {showResources && <Periods value={period} change={change} />}
-          </CardHeader>
-        </Card>
-        {resources}
-      </>
-    )
-  }
-  const points = sampleRates(
-    data ?? [],
+  const rates = item
+    ? sampleRates(
+        (data ?? []) as Sample[],
+        hour ? "1h" : period,
+        item.Kind === "profile"
+      )
+    : ((data ?? []) as Total[]).map((s) => ({
+        time: s.Bucket * 60000,
+        rx: s.RXRate ?? undefined,
+        tx: s.TXRate ?? undefined,
+        latency: s.SyncMicros ? s.SyncMicros / 1000 : undefined,
+      }))
+  const timeline = trafficTimeline(
     hour ? "1h" : period,
-    item.Kind === "profile"
+    end ?? Math.max(anchor, rates.at(-1)?.time ?? 0)
   )
+  const points = rates
     .filter(
-      (p) => end === undefined || (p.time >= Number(hour) && p.time < end)
+      (p) => p.time >= timeline.domain[0] && (end === undefined || p.time < end)
     )
     .map((p) => ({
       at_ms: p.time,
@@ -586,40 +628,105 @@ export function TrafficHistory({
     }))
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        <Picker
-          aria-label={tr("Ресурс")}
-          value={item.ID}
-          onValueChange={select}
-        >
-          {options.map((i) => (
-            <PickerOption key={i.ID} value={i.ID}>
-              {g.Names?.[i.ID] || i.ID}
-            </PickerOption>
-          ))}
-        </Picker>
-        {resourceToggle}
-        {check && (
-          <Button
-            className="sm:ms-auto"
-            variant="outline"
-            disabled={check.disabled || g.Stale}
-            onClick={check.act}
-          >
-            {check.label}
-          </Button>
+      <div className="grid min-w-0 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="grid min-w-0 gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              {tr("Источник трафика")}
+            </span>
+            <div
+              role="group"
+              aria-label={tr("Источник трафика")}
+              className="grid grid-cols-2 gap-1 rounded-lg border bg-muted/40 p-1 sm:flex"
+            >
+              {groups.map(({ key, label, icon: Icon, items }) => (
+                <Button
+                  key={key}
+                  size="sm"
+                  variant={group.key === key ? "default" : "ghost"}
+                  aria-pressed={group.key === key}
+                  disabled={key !== "gateway" && !items.length}
+                  onClick={() => setSource(key)}
+                >
+                  <Icon aria-hidden="true" />
+                  {label}
+                  {key !== "gateway" && (
+                    <span className="text-xs tabular-nums opacity-70">
+                      {items.length}
+                    </span>
+                  )}
+                </Button>
+              ))}
+            </div>
+          </div>
+          {resourceToggle}
+        </div>
+        {!g.Items.length && (
+          <p className="text-sm text-muted-foreground">
+            {tr("На шлюзе нет ресурсов для измерения трафика")}
+          </p>
         )}
       </div>
+      {disabledHistory && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 text-sm"
+        >
+          {tr("История трафика выключена")}
+          <Button size="sm" variant="outline" onClick={openHistory}>
+            {tr("Хранение истории")}
+          </Button>
+        </div>
+      )}
       <TrafficView
-        title={tr("История трафика")}
+        key={id}
+        timeline={timeline}
+        controls={
+          item && (
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+              <TrafficSourcePicker
+                key={group.key}
+                gateway={g}
+                items={group.items}
+                item={item}
+                onChange={(v) => select({ ...selected, [group.key]: v })}
+              />
+              {check && (
+                <Button
+                  variant="outline"
+                  disabled={check.disabled || g.Stale}
+                  onClick={check.act}
+                >
+                  {check.label}
+                </Button>
+              )}
+            </div>
+          )
+        }
+        title={
+          tr("История трафика") +
+          " · " +
+          (item ? name(item) : g.Name || tr("Шлюз"))
+        }
         latencyLabel={tr("Ответ мастера")}
-        exit={item.ID}
-        description={tr("Средняя скорость между измерениями шлюза")}
+        exit={id}
+        description={
+          item
+            ? tr("Средняя скорость между измерениями шлюза")
+            : tr(
+                "Средняя скорость по всем профилям. Приём и передача со стороны шлюза."
+              )
+        }
         history={{
           pending: !data && !error,
           error,
           data: data
-            ? { points, step_ms: (hour ? 1 : hostWindows[period].step) * 60000 }
+            ? {
+                points,
+                from_ms: timeline.domain[0],
+                to_ms: timeline.domain[1],
+                step_ms: (hour ? 1 : hostWindows[period].step) * 60000,
+              }
             : undefined,
         }}
         range={period}
@@ -634,7 +741,15 @@ export function TrafficHistory({
         anchor={anchor}
         retry={() => retry((x) => x + 1)}
       />
-      {item.Kind === "profile" && <RuleUsage g={g} id={item.ID} />}
+      {points.some((p) => p.latency_ms === undefined) &&
+        points.some((p) => p.latency_ms !== undefined) && (
+          <p className="text-xs text-muted-foreground">
+            {tr(
+              "Разрыв линии ответа мастера означает, что за этот интервал нет замера задержки."
+            )}
+          </p>
+        )}
+      {item?.Kind === "profile" && <RuleUsage g={g} id={item.ID} />}
       {resources}
     </>
   )
@@ -703,10 +818,23 @@ function RuleUsage({ g, id }: { g: Gateway; id: string }) {
   function trafficLabel(number: number) {
     if (!number) return tr("По умолчанию")
     const family = route.defaultFamily(number)
-    if (family)
+    if (family) {
+      const target = routeLabel(g, route.mode)
+      const blocked =
+        family === "IPv6" &&
+        g.Items.some((i) => route.mode === "exit:" + i.ID && !i.Address6)
       return (
-        tr("По умолчанию") + " · " + family + " → " + routeLabel(g, route.mode)
+        tr("По умолчанию") +
+        " · " +
+        family +
+        " → " +
+        (blocked
+          ? tr("Блокировать") +
+            " · " +
+            tr("У выхода «{0}» нет IPv6-адреса.", target)
+          : target)
       )
+    }
     const rule = rules[number - 1]
     if (!rule) return "#" + number
     const set = sets[rule.Destination]
@@ -798,6 +926,7 @@ function Graph({
   id: string
   period: Period
 }) {
+  const { anchor } = useHistoryHour()
   const { data, error } = useMonitor<Sample[]>(
     "/console/traffic?" + new URLSearchParams({ gateway, id, range: period })
   )
@@ -808,7 +937,11 @@ function Graph({
   const last = points.at(-1)
   return points.some((p) => p.rx !== undefined) ? (
     <Suspense fallback={<Loading />}>
-      <TrafficChart points={points} keys={["rx", "tx"]} />
+      <TrafficChart
+        timeline={trafficTimeline(period, Math.max(anchor, last?.time ?? 0))}
+        points={withHistoryGaps(points, hostWindows[period].step * 60000)}
+        keys={["rx", "tx"]}
+      />
       <p className="text-sm text-muted-foreground">
         {date(data.at(-1)?.Measured ?? 0)}{" "}
         {last?.rx !== undefined &&
@@ -1715,106 +1848,35 @@ export function UpdatePlan({
       </div>
     )
   const active = running(data?.Plan)
-  const rollout = (
+  if (!data) return <Loading />
+  return (
     <Suspense fallback={<Loading />}>
       <AgentRollout
+        key={data.Latest}
         active={active}
         list={list}
         show={show}
-        key={data?.Latest}
-        tag={data?.Latest ?? ""}
-        channel={data?.Channel}
-        branch={data?.Branch}
-        latest={data?.GitHubLatest}
-        prerelease={data?.Prerelease}
-        plan={data?.Plan}
+        tag={data.Latest ?? ""}
+        channel={data.Channel}
+        branch={data.Branch}
+        latest={data.GitHubLatest}
+        prerelease={data.Prerelease}
+        plan={data.Plan}
+        master={data.Release}
+        masterCandidate={data.Candidate}
+        activate={(g) => (
+          <Activate
+            show={show}
+            g={g}
+            digest={g ? g.Summary?.Host?.Candidate : data.Candidate}
+          />
+        )}
         refresh={() => {
           refresh()
           set((x) => x + 1)
         }}
       />
     </Suspense>
-  )
-  if (active) return rollout
-  const gatewayStatus = (g: Gateway) => (
-    <Status
-      value={
-        g.Stale
-          ? "stale"
-          : g.Revision === g.Report.Applied
-            ? "online"
-            : "pending"
-      }
-    />
-  )
-  const versions = list.map((g) =>
-    g.Stale ? undefined : g.Summary?.Host?.Release
-  )
-  const mismatch = new Set(versions.filter(Boolean)).size > 1
-  const version = (tag?: string) => (
-    <ReleaseVersion
-      tag={tag}
-      latest={data?.GitHubLatest}
-      prerelease={data?.Prerelease && tag === data.Latest}
-    />
-  )
-  const master = (
-    <SettingRow title={tr("Мастер")} description={version(data?.Release)}>
-      <Activate show={show} digest={data?.Candidate} />
-    </SettingRow>
-  )
-  if (list.length < 2)
-    return (
-      <ItemGroup>
-        {rollout}
-        {master}
-        {list.map((g) => (
-          <SettingRow
-            key={g.ID}
-            title={g.Name}
-            description={version(g.Summary?.Host?.Release)}
-          >
-            {gatewayStatus(g)}
-            <Activate digest={g.Summary?.Host?.Candidate} show={show} g={g} />
-          </SettingRow>
-        ))}
-      </ItemGroup>
-    )
-  return (
-    <div className="grid min-w-0 gap-4">
-      {rollout}
-      {master}
-      {mismatch && <Notice error={tr("Версии шлюзов различаются")} />}
-      {versions.some((v) => !v) && (
-        <Notice error={tr("Не все шлюзы сообщили версию")} />
-      )}
-      <div className="divide-y overflow-hidden rounded-lg border">
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/40 px-3 py-2">
-          <strong>{tr("Порядок обновления")}</strong>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              refresh()
-              set((x) => x + 1)
-            }}
-          >
-            {tr("Обновить данные")}
-          </Button>
-        </div>
-        {list.map((g) => (
-          <div
-            key={g.ID}
-            className="flex flex-wrap items-center gap-2 px-3 py-3"
-          >
-            <strong>{g.Name || g.ID}</strong>
-            {version(g.Summary?.Host?.Release)}
-            {gatewayStatus(g)}
-            <Activate digest={g.Summary?.Host?.Candidate} show={show} g={g} />
-          </div>
-        ))}
-      </div>
-    </div>
   )
 }
 

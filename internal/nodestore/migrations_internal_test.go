@@ -236,14 +236,15 @@ func TestMasterReadContracts(t *testing.T) {
 			t.Fatal("sample missing", rows.Err())
 		}
 		v, err := rows.Read()
-		if err != nil || v != (TrafficRecord{Measured: 11, Generation: 22, RX: 33, TX: 44}) {
+		firstBucket := v.Bucket
+		if err != nil || firstBucket <= 0 || v != (TrafficRecord{Bucket: firstBucket, Measured: 11, Generation: 22, RX: 33, TX: 44}) {
 			t.Fatal(v, err)
 		}
 		if !rows.Next() {
 			t.Fatal("sample with latency missing", rows.Err())
 		}
 		v, err = rows.Read()
-		if err != nil || v != (TrafficRecord{Measured: 66, Generation: 77, RX: 88, TX: 99, SyncMicros: 10700}) {
+		if err != nil || v != (TrafficRecord{Bucket: firstBucket + 6, Measured: 66, Generation: 77, RX: 88, TX: 99, SyncMicros: 10700}) {
 			t.Fatal(v, err)
 		}
 		if err = rows.Close(); err != nil {

@@ -119,18 +119,13 @@ func (n *Agent) reconcileHost(host engine, includeDiagnostics bool) (report *dom
 	}
 
 	recordRouting(r, host, routing, failed, includeDiagnostics)
-	// Profiles consume the observed status of their own instance and policy.
-	for _, profiles := range []bool{false, true} {
-		for i := range s.Items {
-			v := &s.Items[i]
-			if v.IsExit() || (v.Kind == domain.KindProfile) != profiles {
-				continue
-			}
 
-			if err := apply(i); err != nil {
-				return nil, err
-			}
-		}
+	if e = applyNonExits(s.Items, apply); e != nil {
+		return nil, e
+	}
+
+	if _, ok := host.(*gateway); ok {
+		measureInterfaces(n.Link.ID, byID, r.Status, time.Now().Unix(), readLink)
 	}
 
 	if e = n.finishRosterDeletes(blocked, byID, failed, r); e != nil {
@@ -151,6 +146,24 @@ func (n *Agent) reconcileHost(host engine, includeDiagnostics bool) (report *dom
 	}
 
 	return r, nil
+}
+
+func applyNonExits(items []domain.Resource, apply func(int) error) error {
+	// Profiles consume the observed status of their own instance and policy.
+	for _, profiles := range []bool{false, true} {
+		for i := range items {
+			v := &items[i]
+			if v.IsExit() || (v.Kind == domain.KindProfile) != profiles {
+				continue
+			}
+
+			if err := apply(i); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 func (n *Agent) finishRosterDeletes(blocked []domain.Resource, byID map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, r *domain.Report) error {

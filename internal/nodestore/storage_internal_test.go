@@ -102,6 +102,10 @@ func TestTrafficCounterRangeAndRetention(t *testing.T) {
 		t.Fatal("sample missing", rows.Err())
 	}
 	sample, err := rows.Read()
+	if err != nil || sample.Measured != 5 || sample.RX != math.MaxUint64 || sample.TX != 1<<63 || !rows.Next() {
+		t.Fatal("missing initial counter baseline", sample, err)
+	}
+	sample, err = rows.Read()
 	if err != nil || sample.Measured != 7 || sample.RX != math.MaxUint64 || sample.TX != 1<<63 || rows.Next() {
 		t.Fatal(sample, err)
 	}

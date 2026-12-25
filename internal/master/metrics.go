@@ -31,15 +31,26 @@ func saveMetrics(tx *sql.Tx, gateway uuid.UUID, m *syncwire.HostMetrics, now int
 		return nil
 	}
 
-	body, err := cbor.Marshal(&hostPoint{At: now, HostMetrics: *m})
+	ctx := context.Background()
+	bucket := now / 60
+	point := hostPoint{At: now, HostMetrics: *m}
+	// A restarted agent has no previous exchange. Preserve a valid latency
+	// already observed in this minute, never a value from a different minute.
+	if point.SyncMicros == 0 {
+		previous, err := nodestore.MinuteLatency(ctx, tx, gateway, bucket)
+		if err != nil {
+			return err
+		}
+
+		point.SyncMicros = previous
+	}
+
+	body, err := cbor.Marshal(&point)
 	if err != nil {
 		return nil
 	}
 
-	ctx := context.Background()
-	bucket := now / 60
-
-	_, err = nodestore.SaveHostMetrics(ctx, tx, gateway, bucket, now, body, m.SyncMicros, m.Release, m.Candidate)
+	_, err = nodestore.SaveHostMetrics(ctx, tx, gateway, bucket, now, body, point.SyncMicros, m.Release, m.Candidate)
 	if err != nil {
 		return err
 	}

@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/status-badge"
 import { Maximize2, Minimize2, Monitor, Shield } from "lucide-react"
 import { useEffect, useState } from "react"
 import { tr } from "./locale"
-import { Spinner } from "@/components/ui/spinner"
+import { QRLoading } from "./feedback"
 import { Fingerprint } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -300,7 +300,7 @@ export function ProfileQR({
     }
   }, [gateway, id, format])
   if (error) return <Notice error={error} />
-  if (!src) return <Spinner />
+  if (!src) return <QRLoading />
   const ZoomIcon = large ? Minimize2 : Maximize2
   const zoomLabel = large ? tr("Уменьшить QR-код") : tr("Увеличить QR-код")
   return (

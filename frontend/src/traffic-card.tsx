@@ -147,6 +147,7 @@ export const TrafficCard = memo(function TrafficCard({
 })
 
 export function TrafficView({
+  controls,
   title,
   exit,
   history,
@@ -158,7 +159,10 @@ export function TrafficView({
   retry,
   description,
   latencyLabel,
+  timeline,
 }: {
+  timeline?: { domain: [number, number]; ticks: number[] }
+  controls?: React.ReactNode
   title: string
   exit: string
   description?: string
@@ -182,31 +186,33 @@ export function TrafficView({
   // A new period or exit may only have samples for previously hidden series.
   const keys = visible.length ? visible : available
   return (
-    <Card className="traffic-panel min-w-0">
+    <Card className="traffic-panel min-w-0" aria-label={title}>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="traffic-heading flex flex-col gap-1">
-            <CardTitle>
-              {title}
-              <MonitorText>通信履歴</MonitorText>
-            </CardTitle>
-            <CardDescription>
-              {description ??
-                (exit === "direct"
-                  ? tr("Прямое интернет-соединение")
-                  : tr("Измерения выбранного выхода"))}
-              {history.data?.simulated === true && (
-                <span className="traffic-demo-inline">
-                  {tr(" · Демотрафик")}
-                </span>
-              )}
-              {metrics.length > 0 && (
-                <span className="monitor-only">
-                  {tr("Среднее по измерениям")}
-                </span>
-              )}
-            </CardDescription>
-          </div>
+          {controls || (
+            <div className="traffic-heading flex flex-col gap-1">
+              <CardTitle>
+                {title}
+                <MonitorText>通信履歴</MonitorText>
+              </CardTitle>
+              <CardDescription>
+                {description ??
+                  (exit === "direct"
+                    ? tr("Прямое интернет-соединение")
+                    : tr("Измерения выбранного выхода"))}
+                {history.data?.simulated === true && (
+                  <span className="traffic-demo-inline">
+                    {tr(" · Демотрафик")}
+                  </span>
+                )}
+                {metrics.length > 0 && (
+                  <span className="monitor-only">
+                    {tr("Среднее по измерениям")}
+                  </span>
+                )}
+              </CardDescription>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <div className="traffic-range-select">
               <Picker
@@ -277,6 +283,13 @@ export function TrafficView({
           )
         ) : (
           <>
+            {timeline &&
+              points.length > 0 &&
+              !metrics.some((m) => m.key === "rx" || m.key === "tx") && (
+                <p className="mb-3 text-sm text-muted-foreground">
+                  {tr("Для графика нужны два последовательных измерения.")}
+                </p>
+              )}
             {metrics.length ? (
               <>
                 <div className="traffic-readings">
@@ -347,6 +360,7 @@ export function TrafficView({
                 </div>
                 <Suspense fallback={<Loading />}>
                   <TrafficChart
+                    timeline={timeline}
                     points={points}
                     keys={keys}
                     latencyLabel={latencyLabel}
@@ -371,7 +385,7 @@ export function TrafficView({
                   num(history.data.to_ms) !== undefined && (
                     <span className="tabular-nums">
                       {dateTime(history.data.from_ms)} –{" "}
-                      {dateTime(history.data.to_ms)}
+                      {dateTime(history.data.to_ms)} UTC
                     </span>
                   )}
               </div>

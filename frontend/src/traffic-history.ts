@@ -37,8 +37,11 @@ export function withHistoryGaps(
   let previous: number | undefined
   for (const point of points) {
     if (point.time !== undefined) {
-      if (previous !== undefined && point.time - previous > step) {
-        series.push({ time: previous + step })
+      if (
+        previous !== undefined &&
+        Math.floor(point.time / step) > Math.floor(previous / step) + 1
+      ) {
+        series.push({ time: (Math.floor(previous / step) + 1) * step })
       }
       previous = point.time
     }
@@ -104,6 +107,7 @@ export function hostHistory(
 }
 
 export type Sample = {
+  Bucket?: number
   Measured: number
   Generation: number
   RX: number
@@ -117,7 +121,8 @@ export function sampleRates(
   profile: boolean
 ) {
   return data.map((s, i) => {
-    const time = s.Measured * 1000
+    // The master groups reports by receipt minute. Agent clocks can straddle that boundary.
+    const time = s.Bucket === undefined ? s.Measured * 1000 : s.Bucket * 60000
     const latency = s.SyncMicros ? s.SyncMicros / 1000 : undefined
     const p = data[i - 1]
     const dt = p ? s.Measured - p.Measured : 0
@@ -128,7 +133,9 @@ export function sampleRates(
       p.Generation !== s.Generation ||
       p.RX > s.RX ||
       p.TX > s.TX ||
-      new Date(p.Measured * 1000).getUTCMonth() !== new Date(time).getUTCMonth()
+      (profile &&
+        new Date(p.Measured * 1000).getUTCMonth() !==
+          new Date(s.Measured * 1000).getUTCMonth())
     )
       return { time, latency }
     // Gateway RX is client upload for both tunnels and proxy profiles.
@@ -138,4 +145,16 @@ export function sampleRates(
       ? { time, latency, rx: tx, tx: rx }
       : { time, latency, rx, tx }
   })
+}
+
+export function trafficTimeline(period: HostPeriod, end: number) {
+  const { minutes, divisions } = hostWindows[period]
+  const start = end - minutes * 60000
+  return {
+    domain: [start, end] as [number, number],
+    ticks: Array.from(
+      { length: divisions + 1 },
+      (_, i) => start + (i * minutes * 60000) / divisions
+    ),
+  }
 }

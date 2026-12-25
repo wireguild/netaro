@@ -74,3 +74,51 @@ func TestStoredFirewallStable(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayChart(t *testing.T) {
+	n, h := performanceGateway(t, 2)
+	ctx := t.Context()
+	tx, err := n.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix() / 60 * 60
+	for i := range 3 {
+		at := now - 120 + int64(i)*60
+		for j := range h.Report.Status {
+			s := &h.Report.Status[j]
+			s.Measured = 600 + int64(i)*60
+			s.RX += 60
+			s.TX += 120
+		}
+		if i == 2 {
+			h.Report.Status[2].Generation++
+		}
+		if err := recordTraffic(tx, h.ID, h.Report.Status, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, m := range []syncwire.HostMetrics{{SyncMicros: 4500}, {Release: "restart"}} {
+		if err := saveMetrics(tx, h.ID, &m, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	points, err := n.GatewayTraffic(ctx, h.ID, 15, 1)
+	if err != nil || len(points) != 3 || points[0].RXRate != nil || points[2].SyncMicros != 4500 {
+		t.Fatal(points, err)
+	}
+	for i, want := range []float64{2, 1} {
+		p := points[i+1]
+		if p.RXRate == nil || *p.RXRate != want || *p.TXRate != 2*want {
+			t.Fatal(p)
+		}
+	}
+	host, err := n.metrics(ctx, h.ID, "15m")
+	if err != nil || len(host) != 1 || host[0].SyncMicros != 4500 || host[0].Release != "restart" {
+		t.Fatal(host, err)
+	}
+}

@@ -29,6 +29,14 @@ func MaintenanceReady(ctx context.Context, tx *sql.Tx, gateway uuid.UUID, revisi
 	return tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM gateways WHERE id=? AND revision=? AND peer IS NOT NULL AND seen>=unixepoch()-?)", IDKey(gateway), revision, freshness)
 }
 
+func MinuteLatency(ctx context.Context, tx *sql.Tx, gateway uuid.UUID, bucket int64) (int64, error) {
+	var value int64
+
+	err := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT sync_us FROM host_metrics WHERE gateway=? AND bucket=?),0)", IDKey(gateway), bucket).Scan(&value)
+
+	return value, err
+}
+
 func SaveHostMetrics(ctx context.Context, tx *sql.Tx, gateway uuid.UUID, bucket int64, observed int64, body []byte, syncMicros int64, release, candidate string) (sql.Result, error) {
 	return tx.ExecContext(ctx, `INSERT INTO host_metrics(gateway,bucket,observed,body,sync_us,release,candidate) VALUES(?,?,?,?,?,?,?) ON CONFLICT(gateway,bucket) DO UPDATE SET observed=excluded.observed,body=excluded.body,sync_us=excluded.sync_us,release=excluded.release,candidate=excluded.candidate`, IDKey(gateway), bucket, observed, body, syncMicros, release, candidate)
 }
@@ -108,6 +116,7 @@ func PruneIncidents(ctx context.Context, tx *sql.Tx) (sql.Result, error) {
 }
 
 type TrafficRecord struct {
+	Bucket     int64
 	Measured   int64
 	Generation int64
 	RX         uint64
@@ -117,7 +126,7 @@ type TrafficRecord struct {
 
 // Match the gateway's master response time to the stored traffic minute.
 // A gateway may have traffic history without a corresponding host reading.
-const trafficSelect = `SELECT t.measured,t.generation,t.rx,t.tx,coalesce(h.sync_us,0)
+const trafficSelect = `SELECT t.bucket,t.measured,t.generation,t.rx,t.tx,coalesce(h.sync_us,0)
  FROM traffic t LEFT JOIN host_metrics h ON h.gateway=t.gateway AND h.bucket=t.bucket
  WHERE `
 
@@ -125,7 +134,7 @@ func scanTraffic(r *sql.Rows, v *TrafficRecord) error {
 	// SQLite integers are signed. Preserve the full uint64 bit pattern in
 	// both directions. SQL never compares or sums these raw counters.
 	var rx, tx int64
-	if err := r.Scan(&v.Measured, &v.Generation, &rx, &tx, &v.SyncMicros); err != nil {
+	if err := r.Scan(&v.Bucket, &v.Measured, &v.Generation, &rx, &tx, &v.SyncMicros); err != nil {
 		return err
 	}
 
@@ -139,9 +148,11 @@ func (n *Store) Traffic(ctx context.Context, gateway uuid.UUID, id uuid.UUID, mi
 	return records(rows, err, scanTraffic)
 }
 
+// SampledTraffic retains the initial baseline even when all observations fit in one chart bucket.
 func (n *Store) SampledTraffic(ctx context.Context, gateway uuid.UUID, id uuid.UUID, minutes int, step int) (*Rows[TrafficRecord], error) {
 	rows, err := n.DB.QueryContext(ctx, trafficSelect+`t.gateway=?1 AND t.id=?2 AND t.bucket IN
- (SELECT max(bucket) FROM traffic WHERE gateway=?1 AND id=?2 AND bucket>=unixepoch()/60-?3 GROUP BY bucket/?) ORDER BY t.bucket`, IDKey(gateway), IDKey(id), minutes, step)
+ (SELECT max(bucket) FROM traffic WHERE gateway=?1 AND id=?2 AND bucket>=unixepoch()/60-?3 GROUP BY bucket/?4
+ UNION SELECT min(bucket) FROM traffic WHERE gateway=?1 AND id=?2 AND bucket>=unixepoch()/60-?3) ORDER BY t.bucket`, IDKey(gateway), IDKey(id), minutes, step)
 
 	return records(rows, err, scanTraffic)
 }

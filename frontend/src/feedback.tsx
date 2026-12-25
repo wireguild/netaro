@@ -47,3 +47,15 @@ export function Loading() {
     </div>
   )
 }
+
+export function QRLoading() {
+  return (
+    <div
+      className="mx-auto grid aspect-square w-4/5 max-w-72 place-items-center text-muted-foreground"
+      role="status"
+      aria-label={tr("Загрузка данных")}
+    >
+      <Spinner className="size-6" aria-hidden="true" />
+    </div>
+  )
+}

@@ -139,6 +139,21 @@ export function restrictions(a: Account, now: number) {
   if (a.Until && a.Until <= now) reasons.push(tr("Истёк срок доступа на шлюзе"))
   return reasons
 }
+export function restrictionReason(reason: string, gatewayName: string) {
+  const labels: Record<string, string> = {
+    "monthly limit": tr(
+      "Исчерпан лимит пользователя на шлюзе «{0}» за календарный месяц (UTC)",
+      gatewayName
+    ),
+    "global confirmation required": tr("Ожидается подтверждение общего лимита"),
+    "accounting uncertain": tr("Нет точных данных о расходе"),
+    "clock confirmation required": tr("Требуется сверка времени"),
+    "measurement required": tr("Ожидается замер трафика"),
+    expired: tr("Срок доступа истёк"),
+    "permission expired": tr("Истекло разрешение шлюза"),
+  }
+  return labels[reason] || reason
+}
 export function profileReasons({
   gateway: g,
   item: p,
@@ -161,27 +176,13 @@ export function profileReasons({
     st?.Blocked &&
     (g.AwaitingRevision || (!g.Stale && st.Applied === p.Generation))
   ) {
-    const labels: Record<string, string> = {
-      "monthly limit": tr(
-        "Исчерпан лимит пользователя на шлюзе «{0}» за календарный месяц (UTC)",
-        g.Name
-      ),
-      "global confirmation required": tr(
-        "Ожидается подтверждение общего лимита"
-      ),
-      "accounting uncertain": tr("Нет точных данных о расходе"),
-      "clock confirmation required": tr("Требуется сверка времени"),
-      "measurement required": tr("Ожидается замер трафика"),
-      expired: tr("Срок доступа истёк"),
-      "permission expired": tr("Истекло разрешение шлюза"),
-    }
     if (
       st.Blocked !== "expired" ||
       ![account.Expires, account.DeviceExpires, account.Until].some(
         (end) => end && end <= (g.Now ?? g.Seen)
       )
     ) {
-      const cause = labels[st.Blocked] || st.Blocked
+      const cause = restrictionReason(st.Blocked, g.Name)
       reasons.push(
         g.AwaitingRevision ? tr("По последнему отчёту — {0}", cause) : cause
       )

@@ -93,7 +93,7 @@ export default function TrafficChart({
     <ChartContainer
       config={config}
       className={
-        timeline
+        timeline && !keys.includes("rx") && !keys.includes("tx")
           ? "aspect-auto h-[185px] w-full min-w-0 sm:h-[222px]"
           : "h-60 w-full sm:h-72 xl:h-80"
       }
@@ -131,6 +131,7 @@ export default function TrafficChart({
           scale="time"
           domain={timeline?.domain ?? ["dataMin", "dataMax"]}
           ticks={timeline?.ticks}
+          allowDataOverflow={!!timeline}
           interval={timeline ? "preserveStartEnd" : "preserveEnd"}
           tickLine={false}
           axisLine={false}
@@ -193,7 +194,7 @@ export default function TrafficChart({
             connectNulls={false}
             fill={`url(#${id}${key})`}
             fillOpacity={
-              timeline
+              percent
                 ? key !== keys[0]
                   ? 0
                   : 0.45

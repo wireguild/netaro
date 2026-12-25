@@ -122,3 +122,28 @@ test("profile rates use client directions while servers keep gateway directions"
   assert.deepEqual([client.rx, client.tx], [239, 7]);
   assert.deepEqual([gateway.rx, gateway.tx], [7, 239]);
 });
+
+test("minute jitter does not split a continuous traffic series", () => {
+  const data = [{ time: 61000, rx: 1 }, { time: 124000, rx: 2 }, { time: 242000, rx: 3 }];
+  assert.deepEqual(withHistoryGaps(data,60000),[data[0],data[1],{time:180000},data[2]]);
+});
+
+test("traffic axis spans the requested window regardless of sample count", async () => {
+  const {trafficTimeline} = await import("../frontend/src/traffic-history.ts");
+  const end = Date.UTC(2026,11,25,17,0);
+  for (const [range,hours] of [["1h",1],["3h",3],["30d",720]]) {
+    const {domain,ticks}=trafficTimeline(range,end);
+    assert.deepEqual(domain,[end-hours*3600000,end]);
+    assert.equal(ticks[0],domain[0]);
+    assert.equal(ticks.at(-1),end);
+    assert.ok(ticks.length<=8);
+  }
+});
+
+test("chart placement follows receipt minutes but speed uses elapsed seconds", () => {
+  const values = [58,120,178].map((Measured,i)=>({Measured,Bucket:i+1,RX:Measured*4,TX:Measured*2,Generation:1}));
+  const points = withHistoryGaps(sampleRates(values,"1h",false),60000);
+  assert.deepEqual(points.map(p=>p.time),[60000,120000,180000]);
+  assert.equal(points[1].rx,4);
+  assert.equal(points[2].tx,2);
+});

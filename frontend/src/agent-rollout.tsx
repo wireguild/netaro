@@ -1,11 +1,11 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { tr } from "./locale"
 import { hasFeature, type Gateway } from "./master"
-import { newerRelease } from "./update-version"
+import { newerRelease, sameVersion } from "./update-version"
 import { ReleaseVersion } from "./release-version"
 import { post } from "./monitor-api"
-import type { DialogSpec } from "./ui"
+import { Status, type DialogSpec } from "./ui"
 
 export type Plan = {
   ID: string
@@ -35,6 +35,9 @@ function label(phase: string) {
 }
 
 export default function AgentRollout({
+  master,
+  masterCandidate,
+  activate,
   list,
   tag,
   channel,
@@ -46,6 +49,9 @@ export default function AgentRollout({
   show,
   refresh,
 }: {
+  master?: string
+  masterCandidate?: string
+  activate: (g?: Gateway) => ReactNode
   list: Gateway[]
   tag: string
   channel?: string
@@ -60,17 +66,39 @@ export default function AgentRollout({
   const [selected, choose] = useState<string[]>([])
   const [pause, setPause] = useState(true)
   const name = (id: string) => list.find((g) => g.ID === id)?.Name || id
-  const eligible = list.filter(
-    (g) =>
-      tag &&
-      !g.Stale &&
-      g.Revision === g.Report.Applied &&
-      hasFeature(g, "agent-pull-v1") &&
-      hasFeature(g, "remote-update-v1") &&
-      !g.Summary?.Host?.Candidate &&
-      newerRelease(g.Summary?.Host?.Release, tag, channel)
-  )
-  const order = selected.filter((id) => eligible.some((g) => g.ID === id))
+  function reason(g: Gateway) {
+    const current = g.Summary?.Host?.Release
+    if (g.Stale) return tr("Дождитесь подключения шлюза.")
+    if (g.Revision !== g.Report.Applied)
+      return tr("Дождитесь применения конфигурации.")
+    if (!hasFeature(g, "remote-update-v1"))
+      return tr("Обновите агент на самом шлюзе")
+    if (g.Summary?.Host?.Candidate) return tr("Сборка готова к установке")
+    if (!tag || branch) return ""
+    if (sameVersion(current, tag)) return tr("Установлена выбранная версия")
+    if (!hasFeature(g, "agent-pull-v1"))
+      return tr("Шлюз не поддерживает загрузку сборок")
+    if (!current) return tr("Шлюз не сообщил версию")
+    if (!newerRelease(current, tag, channel))
+      return tr("Проверьте версию и канал обновлений.")
+    return ""
+  }
+  const versions = list
+    .filter((g) => !g.Stale)
+    .map((g) => g.Summary?.Host?.Release)
+  const eligible = tag && !branch ? list.filter((g) => !reason(g)) : []
+  const single = list.length === 1 && eligible.length === 1
+  const order = single
+    ? [eligible[0].ID]
+    : selected.filter((id) => eligible.some((g) => g.ID === id))
+  const failed = plan && !active && !["done", "stopped"].includes(plan.Phase)
+  const retry =
+    failed && single && plan.Tag === tag && plan.Order[plan.Index] === order[0]
+  const start = retry
+    ? tr("Повторить обновление")
+    : single
+      ? tr("Обновить шлюз")
+      : tr("Обновить выбранные")
   const version = (value?: string) => (
     <ReleaseVersion
       tag={value}
@@ -106,7 +134,7 @@ export default function AgentRollout({
             id: plan?.ID ?? "",
             tag,
             order: ids.join(","),
-            pause: pause ? "1" : "0",
+            pause: pause && ids.length > 1 ? "1" : "0",
           },
           signal
         )
@@ -116,32 +144,56 @@ export default function AgentRollout({
     })
   }
   return (
-    <div className="grid min-w-0 gap-3">
+    <div className="grid min-w-0 gap-4 text-sm">
       {plan && (
         <div
-          className="grid gap-2 rounded-lg border bg-muted/30 p-3"
           role="status"
+          className={`grid gap-2 rounded-lg border p-3 ${failed ? "border-destructive/35 bg-destructive/5" : "bg-muted/30"}`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <strong>{label(plan.Phase)}</strong>
-            <span className="font-mono text-xs">
-              {version(plan.Tag)} · {plan.Index + 1} / {plan.Order.length}
-            </span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <strong className={failed ? "text-destructive" : ""}>
+              {failed ? tr("Обновление не выполнено") : label(plan.Phase)}
+            </strong>
+            {plan.Phase !== "done" && plan.Order[plan.Index] && (
+              <span className="wrap-anywhere">
+                {name(plan.Order[plan.Index])}
+              </span>
+            )}
+            {(active || plan.Tag !== tag || branch) && (
+              <span className="font-mono text-xs wrap-anywhere">
+                {plan.Tag}
+              </span>
+            )}
           </div>
-          <ol className="flex flex-wrap gap-2 text-sm">
-            {plan.Order.map((id, i) => (
-              <li
-                className={
-                  i === plan.Index ? "font-semibold" : "text-muted-foreground"
-                }
-                key={id}
-              >
-                {i > 0 && "→ "}
-                {i < plan.Index || plan.Phase === "done" ? "✓ " : ""}
-                {name(id)}
-              </li>
-            ))}
-          </ol>
+          {failed && <p>{label(plan.Phase)}</p>}
+          {plan.Phase === "incompatible" && (
+            <details className="text-muted-foreground">
+              <summary className="cursor-pointer font-medium text-foreground">
+                {tr("Что проверить на шлюзе")}
+              </summary>
+              <p className="mt-2">
+                {tr(
+                  "Новая сборка не запущена. На шлюзе проверьте контрольную сумму, версию, схему данных и совместимость движков."
+                )}
+              </p>
+            </details>
+          )}
+          {plan.Order.length > 1 && (
+            <ol className="flex flex-wrap gap-2">
+              {plan.Order.map((id, i) => (
+                <li
+                  key={id}
+                  className={
+                    i === plan.Index ? "font-semibold" : "text-muted-foreground"
+                  }
+                >
+                  {i > 0 && "→ "}
+                  {i < plan.Index || plan.Phase === "done" ? "✓ " : ""}
+                  {name(id)}
+                </li>
+              ))}
+            </ol>
+          )}
           {active && (
             <div className="flex flex-wrap gap-2">
               {plan.Phase === "paused" && (
@@ -169,90 +221,158 @@ export default function AgentRollout({
       )}
       {!active && (
         <>
-          <strong>
-            {tr("Загрузка сборок агентами")} · {version(tag)}
-          </strong>
-          {!tag ? (
-            <p className="text-sm text-muted-foreground">
-              {branch
-                ? tr(
-                    "Сборка из ветки {0} запускается на сервере командой netaro update.",
-                    branch
-                  )
-                : tr(
-                    "Выберите GitHub Releases и проверьте наличие обновлений ниже."
-                  )}
-            </p>
-          ) : !eligible.length ? (
-            <p className="text-sm text-muted-foreground">
-              {tr(
-                "Нет готовых к обновлению шлюзов. Проверьте версии и совместимость."
-              )}
-            </p>
-          ) : (
-            <>
-              <p className="text-sm text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {branch ? (
+              <p>
                 {tr(
-                  "Выберите шлюзы в порядке обновления. Каждый скачает свою сборку напрямую из GitHub Releases."
+                  "Сборка из ветки {0} запускается на сервере командой netaro update.",
+                  branch
                 )}
               </p>
-              <div className="divide-y rounded-lg border">
-                {eligible.map((g) => (
-                  <label
-                    key={g.ID}
-                    className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={order.includes(g.ID)}
-                      onChange={(e) =>
-                        choose(
-                          e.target.checked
-                            ? [...order, g.ID]
-                            : order.filter((id) => id !== g.ID)
-                        )
-                      }
-                    />
-                    <span className="min-w-0 flex-1 break-words">
-                      {name(g.ID)}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {version(g.Summary?.Host?.Release)}
-                    </span>
-                    {order.includes(g.ID) && (
-                      <strong>#{order.indexOf(g.ID) + 1}</strong>
-                    )}
-                  </label>
-                ))}
+            ) : tag ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <strong>{tr("Целевая версия")}</strong>
+                {version(tag)}
               </div>
-              {order.length > 1 && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={pause}
-                    onChange={(e) => setPause(e.target.checked)}
-                  />
-                  {tr("Пауза после первого шлюза")}
-                </label>
-              )}
-              <div className="flex flex-wrap gap-2">
+            ) : (
+              <p>
+                {tr(
+                  "Выберите GitHub Releases и проверьте наличие обновлений ниже."
+                )}
+              </p>
+            )}
+            <Button size="sm" variant="ghost" onClick={refresh}>
+              {tr("Обновить данные")}
+            </Button>
+          </div>
+          {new Set(versions.filter(Boolean)).size > 1 && (
+            <p className="text-warning">{tr("Версии шлюзов различаются")}</p>
+          )}
+          {list.length > 1 && versions.some((v) => !v) && (
+            <p className="text-warning">{tr("Не все шлюзы сообщили версию")}</p>
+          )}
+          {list.length > 1 && eligible.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-muted-foreground">
+                {tr("Выберите шлюзы в порядке обновления.")}
+              </span>
+              {eligible.length > 1 && (
                 <Button
-                  disabled={!order.length}
+                  size="sm"
+                  variant="outline"
                   onClick={() =>
-                    confirm("start-rollout", tr("Обновить агентов"))
+                    choose(
+                      order.length === eligible.length
+                        ? []
+                        : eligible.map((g) => g.ID)
+                    )
                   }
                 >
-                  {tr("Обновить агентов")} · {order.length}
+                  {order.length === eligible.length
+                    ? tr("Снять выбор")
+                    : tr("Выбрать все шлюзы")}
                 </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => choose(eligible.map((g) => g.ID))}
+              )}
+            </div>
+          )}
+          <div className="divide-y rounded-lg border">
+            {list.map((g) => {
+              const can = eligible.includes(g)
+              const pos = order.indexOf(g.ID)
+              return (
+                <div
+                  key={g.ID}
+                  className="flex flex-wrap items-center gap-3 p-3"
                 >
-                  {tr("Выбрать все шлюзы")}
+                  <label
+                    className={`flex min-w-0 flex-1 basis-44 items-center gap-3 ${can && !single ? "cursor-pointer" : ""}`}
+                  >
+                    {can && !single && (
+                      <input
+                        type="checkbox"
+                        checked={pos >= 0}
+                        onChange={(e) =>
+                          choose(
+                            e.target.checked
+                              ? [...order, g.ID]
+                              : order.filter((id) => id !== g.ID)
+                          )
+                        }
+                      />
+                    )}
+                    <span className="grid min-w-0 gap-1">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <strong className="wrap-anywhere">{name(g.ID)}</strong>
+                        <Status
+                          value={
+                            g.Stale
+                              ? "stale"
+                              : g.Revision === g.Report.Applied
+                                ? "online"
+                                : "pending"
+                          }
+                        />
+                        {pos >= 0 && !single && <b>#{pos + 1}</b>}
+                      </span>
+                      <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
+                        {g.Summary?.Host?.Release || "—"}
+                      </span>
+                      {reason(g) && (
+                        <span className="text-muted-foreground">
+                          {reason(g)}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                  {g.Summary?.Host?.Candidate &&
+                    hasFeature(g, "remote-update-v1") &&
+                    activate(g)}
+                  {single && (
+                    <Button onClick={() => confirm("start-rollout", start)}>
+                      {start}
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+            {!single && order.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3">
+                {order.length > 1 && (
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={pause}
+                      onChange={(e) => setPause(e.target.checked)}
+                    />
+                    {tr("Пауза после первого шлюза")}
+                  </label>
+                )}
+                <Button onClick={() => confirm("start-rollout", start)}>
+                  {start} · {order.length}
                 </Button>
               </div>
-            </>
-          )}
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-muted/20 p-3">
+              <div className="grid min-w-0 gap-1">
+                <strong>{tr("Мастер")}</strong>
+                <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
+                  {master || "—"}
+                </span>
+              </div>
+              {masterCandidate ? (
+                activate()
+              ) : !branch && newerRelease(master, tag, channel) ? (
+                <span className="text-muted-foreground">
+                  {tr("На сервере мастера выполните")}{" "}
+                  <code className="text-foreground select-all">
+                    sudo netaro update
+                  </code>
+                </span>
+              ) : tag && !branch && sameVersion(master, tag) ? (
+                tr("Установлена выбранная версия")
+              ) : null}
+            </div>
+          </div>
         </>
       )}
     </div>

@@ -1,3 +1,4 @@
+import { QRLoading } from "./feedback"
 import { keepaliveValue } from "./awg-options"
 import type { ResourceAction } from "./exit-summary"
 import { Obfuscation, obfuscationDialog, withServerAWG } from "./obfuscation"
@@ -128,6 +129,7 @@ import {
   editFields,
   protocolNames,
   type Gateway,
+  type Status as ResourceStatus,
   type Item,
 } from "./master"
 
@@ -136,6 +138,7 @@ import {
   affectedGroups,
   hiddenSelectionCount,
   occupied,
+  restrictionReason,
   profileReasons,
   profileView,
   isDirectoryPage,
@@ -144,9 +147,12 @@ import {
 const Security = lazyView(async () => ({
   default: (await import("./master-security")).Security,
 }))
-const ProfileQR = lazyView(async () => ({
-  default: (await import("./master-security")).ProfileQR,
-}))
+const ProfileQR = lazyView(
+  async () => ({
+    default: (await import("./master-security")).ProfileQR,
+  }),
+  <QRLoading />
+)
 const GatewayTable = lazyView(() => import("./gateway-table"))
 const ExitSummary = lazyView(() => import("./exit-summary"))
 const Compatibility = lazyView(async () => ({
@@ -449,7 +455,7 @@ function Downloads({
       title: g.Names?.[r.ID] || r.ID,
       wide: true,
       content: (
-        <Suspense fallback={<Loading />}>
+        <Suspense fallback={<QRLoading />}>
           <ProfileQR gateway={g.ID} id={r.ID} format={format} />
         </Suspense>
       ),
@@ -569,6 +575,18 @@ function Downloads({
     </form>
   )
 }
+function restrictionColumns(
+  g: Gateway
+): [string, (s: ResourceStatus) => ReactNode][] {
+  if (!g.Report.Status?.some((s) => s.Blocked)) return []
+  return [
+    [
+      tr("Причина ограничения"),
+      (s) => (s.Blocked ? restrictionReason(s.Blocked, g.Name) : "—"),
+    ],
+  ]
+}
+
 function Table<T extends RecordData>({
   searchName,
   rows,
@@ -913,7 +931,10 @@ const accountTabs = [
   ["access", tr("Безопасность")],
   ["sessions", tr("Сессии")],
 ] as const
-const clusterTabs = clusterSections
+const clusterTabs = [
+  ...clusterSections,
+  ["history", tr("Хранение истории")],
+] as const
 const settingsTabs = [
   ...gatewaySections,
   ["compatibility", tr("Совместимость")],
@@ -2918,10 +2939,11 @@ export function MasterPages(props: Props) {
         )}
         {page === "resources" && <HostHistory g={g} />}
         {page === "traffic" && (
-          <>
-            <TrafficHistory g={g} probe={probeAction} />
-            <HistorySettings show={show} scope="history" />
-          </>
+          <TrafficHistory
+            g={g}
+            probe={probeAction}
+            openHistory={() => go("cluster", "history")}
+          />
         )}
         {page === "traffic" && <Accounting g={g} show={show} />}
         {page === "traffic" && (
@@ -2950,7 +2972,7 @@ export function MasterPages(props: Props) {
                   </span>
                 ),
               ],
-              [tr("Блокировка"), (s) => s.Blocked || "—"],
+              ...restrictionColumns(g),
             ]}
           />
         )}
@@ -3157,6 +3179,8 @@ export function MasterSettings({
               </Card>
             )}
           </>
+        ) : tab === "history" ? (
+          <HistorySettings show={show} scope="history" />
         ) : tab === "maintenance" ? (
           <div className="grid gap-4">
             <SectionCard

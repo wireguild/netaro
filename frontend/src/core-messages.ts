@@ -1,4 +1,51 @@
 export const coreMessages = {
+  "Разрыв линии ответа мастера означает, что за этот интервал нет замера задержки.":
+    [
+      "A gap in the master response line means no latency sample was recorded for that interval.",
+      "主服务器响应曲线中的空白表示该时段没有延迟测量值。",
+    ],
+  "Источник трафика": ["Traffic source", "流量来源"],
+  "Средняя скорость по всем профилям. Приём и передача со стороны шлюза.": [
+    "Average combined rate across profiles, received and sent by the gateway.",
+    "所有配置的平均总速率，按网关接收和发送方向统计。",
+  ],
+  "Что проверить на шлюзе": ["What to check on the gateway", "网关检查项"],
+  "Дождитесь подключения шлюза.": [
+    "Wait for the gateway to reconnect.",
+    "请等待网关重新连接。",
+  ],
+  "Дождитесь применения конфигурации.": [
+    "Wait for the configuration to apply.",
+    "请等待配置生效。",
+  ],
+  "Сборка готова к установке": ["Build ready to install", "构建已准备好安装"],
+  "Установлена выбранная версия": [
+    "Selected version installed",
+    "已安装所选版本",
+  ],
+  "Шлюз не сообщил версию": ["Gateway version unavailable", "网关未报告版本"],
+  "Проверьте версию и канал обновлений.": [
+    "Check the version and update channel.",
+    "请检查版本和更新渠道。",
+  ],
+  "Повторить обновление": ["Retry update", "重试更新"],
+  "Обновить шлюз": ["Update gateway", "更新网关"],
+  "Обновить выбранные": ["Update selected", "更新所选网关"],
+  "Обновление не выполнено": ["Update failed", "更新失败"],
+  "Новая сборка не запущена. На шлюзе проверьте контрольную сумму, версию, схему данных и совместимость движков.":
+    [
+      "The new build did not start. Check the checksum, version, data schema and engine compatibility on the gateway.",
+      "新版本未启动。请在网关上检查校验和、版本、数据架构和引擎兼容性。",
+    ],
+  "Целевая версия": ["Target version", "目标版本"],
+  "Выберите шлюзы в порядке обновления.": [
+    "Select gateways in update order.",
+    "按更新顺序选择网关。",
+  ],
+  "На сервере мастера выполните": [
+    "Run on the master server",
+    "在主服务器上运行",
+  ],
   "Правило сохранено. Обновляем список…": [
     "Rule saved. Refreshing the list…",
     "规则已保存。正在刷新列表…",
@@ -11,19 +58,9 @@ export const coreMessages = {
     "需要支持回滚的 systemd 服务",
   ],
   "Выбрать все шлюзы": ["Select all gateways", "选择所有网关"],
-  "Обновить агентов": ["Update agents", "更新代理"],
   "Пауза после первого шлюза": [
     "Pause after the first gateway",
     "首个网关更新后暂停",
-  ],
-  "Выберите шлюзы в порядке обновления. Каждый скачает свою сборку напрямую из GitHub Releases.":
-    [
-      "Select gateways in update order. Each downloads its build directly from GitHub Releases.",
-      "请按更新顺序选择网关。每个网关将直接从 GitHub Releases 下载对应的构建。",
-    ],
-  "Нет готовых к обновлению шлюзов. Проверьте версии и совместимость.": [
-    "No gateways ready to update. Check versions and compatibility.",
-    "没有可更新的网关。请检查版本与兼容性。",
   ],
   "Выберите GitHub Releases и проверьте наличие обновлений ниже.": [
     "Select GitHub Releases and check for updates below.",
@@ -1452,14 +1489,16 @@ export const coreMessages = {
     "The operation outcome is unknown. Check the gateway status.",
     "操作结果未知。请检查网关状态。",
   ],
-  "Мастер отклонил правила защиты. Проверьте порты, адреса, интервалы и порядок правил.": [
-    "The master rejected the protection rules. Check ports, addresses, time intervals and rule order.",
-    "主控端拒绝了防护规则。请检查端口、地址、时间间隔和规则顺序。",
-  ],
-  "Шлюз недоступен или его настройки изменились. Обновите данные и повторите попытку.": [
-    "The gateway is unavailable or its settings changed. Refresh and try again.",
-    "网关不可用或设置已更改。请刷新后重试。",
-  ],
+  "Мастер отклонил правила защиты. Проверьте порты, адреса, интервалы и порядок правил.":
+    [
+      "The master rejected the protection rules. Check ports, addresses, time intervals and rule order.",
+      "主控端拒绝了防护规则。请检查端口、地址、时间间隔和规则顺序。",
+    ],
+  "Шлюз недоступен или его настройки изменились. Обновите данные и повторите попытку.":
+    [
+      "The gateway is unavailable or its settings changed. Refresh and try again.",
+      "网关不可用或设置已更改。请刷新后重试。",
+    ],
   "Мастер не смог поставить задание в очередь.": [
     "The master could not queue the job.",
     "主控端无法将任务加入队列。",
@@ -1892,6 +1931,7 @@ export const coreMessages = {
   "Нет измерений": ["No measurements", "暂无测量数据"],
   Ресурс: ["Resource", "资源"],
   "Граница учёта": ["Accounting boundary", "计量边界"],
+  "Причина ограничения": ["Restriction reason", "限制原因"],
   Блокировка: ["Block reason", "阻止原因"],
   "Нет заданий": ["No tasks", "暂无任务"],
   "Создать копию шлюза": ["Back up gateway", "备份网关"],

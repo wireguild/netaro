@@ -187,7 +187,7 @@ export async function walk({
     server: "dns engine protection security-log",
     routing: "clients lists catalog sources addresses trace",
     events: "operations",
-    cluster: "security tls api templates maintenance security-log",
+    cluster: "security tls api templates maintenance security-log history",
     settings: "list-sources backup notifications diagnostics compatibility",
     account: "access sessions",
   };
@@ -195,7 +195,7 @@ export async function walk({
     nodes: ["Пригласить шлюз"],
     users: ["Добавить пользователя", "Добавить устройство"],
     profiles: ["Выдать профиль"],
-    traffic: ["Настроить хранение"],
+    "cluster/history": ["Настроить хранение"],
     "account/access": ["Выключить WebAuthn", "Добавить ключ"],
     "settings/list-sources": ["Своя подписка", "Изменить адрес"],
     "routing/clients": ["Сменить политику"],
@@ -234,7 +234,8 @@ export async function walk({
         const path = page + (tab ? "/" + tab : "");
         await openTab(path);
         await settle();
-        if (path === "cluster/maintenance") await textIn("main", "Загрузка сборок агентами");
+        if (path === "traffic") assert.equal(await evaluate(() => document.querySelector("main").innerText.includes("Настроить хранение")), false);
+        if (path === "cluster/maintenance") await textIn("main", "Обновить данные");
         if (path === "cluster/api") await textIn("main", keyName);
         if (path === "users") await textIn("main", prefix + "_phone");
         if (path === "routing/lists") await textIn("main", prefix + "_list");

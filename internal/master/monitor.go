@@ -72,6 +72,7 @@ type event struct {
 	Label   string
 }
 type sample struct {
+	Bucket     int64
 	Measured   int64
 	Generation int64
 	RX         uint64
@@ -129,6 +130,10 @@ func (n *Master) monitor(r *http.Request) (any, error) {
 			// The panel offers 24 completed UTC hours. Include the
 			// partial hour and the preceding rate sample.
 			minutes, step = 26*60, 1
+		}
+
+		if q.Get("id") == "gateway" && domain.IsID(gateway) {
+			return n.GatewayTraffic(ctx, gateway, minutes, step)
 		}
 
 		var (
