@@ -312,6 +312,8 @@ function Workspace() {
       }
       route(currentRoute())
       cancelAnimationFrame(frame)
+      if (old.split("/")[1] === "exits" && hash.split("/")[1] === "exits")
+        return
       const back = positions.get(hash)
       if (!back) {
         window.scrollTo(0, 0)
@@ -489,7 +491,9 @@ function Workspace() {
                     : [
                         gateway.ID,
                         current.id,
-                        current.id === "profiles" ? "" : id,
+                        current.id === "profiles" || current.id === "exits"
+                          ? ""
+                          : id,
                       ].join("/")
                 }
                 page={current.id}

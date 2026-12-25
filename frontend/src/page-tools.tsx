@@ -224,6 +224,23 @@ export function TechnicalOutput({
   )
 }
 
+export function Address({ value }: { value: string }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <span className="min-w-0 wrap-anywhere">{value}</span>
+      <CopyButton
+        className="size-7 shrink-0 border-0 bg-transparent text-muted-foreground shadow-none [&_svg]:size-3.5"
+        value={value}
+        label={
+          <span className="sr-only">
+            {tr("Копировать")} {value}
+          </span>
+        }
+      />
+    </span>
+  )
+}
+
 export function CopyButton({
   primary,
   value,

@@ -1,4 +1,10 @@
 export const networkMessages = {
+  "Изменить параметры обфускации": [
+    "Edit obfuscation settings",
+    "修改混淆参数",
+  ],
+  Интерфейсы: ["Interfaces", "接口"],
+  "Поиск сервера": ["Search servers", "搜索服务器"],
   "В группе и на резервном маршруте нет выхода с IPv6.": [
     "Neither the group nor its fallback has an IPv6 exit.",
     "此组及备用路由均没有可用的 IPv6 出口。",

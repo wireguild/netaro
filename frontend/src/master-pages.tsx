@@ -1,6 +1,6 @@
 import { Compatibility } from "./compatibility"
 import { keepaliveValue } from "./awg-options"
-import { ExitSummary, type ResourceAction } from "./exit-summary"
+import type { ResourceAction } from "./exit-summary"
 import { Obfuscation, obfuscationDialog, withServerAWG } from "./obfuscation"
 import { lazyView } from "./lazy-view"
 import {
@@ -18,7 +18,7 @@ import { JournalView } from "./security-journal"
 import { ItemGroup, ItemSeparator } from "@/components/ui/item"
 import { routingSections } from "./routing-sections"
 import { ArrowLeft, ListFilter, X } from "lucide-react"
-import { PageSections } from "./page-tools"
+import { Address, PageSections } from "./page-tools"
 import { Overview } from "./overview"
 import {
   SectionCard,
@@ -52,7 +52,7 @@ import {
 } from "./master-monitor"
 import { tr } from "./locale"
 import { useListValue } from "./list-memory"
-import { useState, type ReactNode } from "react"
+import { Suspense, useState, type ReactNode } from "react"
 
 import {
   SlidersHorizontal,
@@ -70,6 +70,14 @@ import {
   Server,
   Users,
 } from "lucide-react"
+import {
+  Sheet,
+  SheetContent,
+  SheetClose,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Button } from "@/components/ui/button"
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card"
@@ -87,6 +95,7 @@ import {
 
 import {
   Blank,
+  Loading,
   Details,
   DataTable,
   TableText,
@@ -102,6 +111,7 @@ import { bytes, dateTime, type RecordData } from "./api"
 
 import {
   section,
+  serverEndpoint,
   creationFields,
   exitCheck,
   resourceName,
@@ -128,6 +138,7 @@ import {
   isDirectoryPage,
   relatedProfiles,
 } from "./access-model"
+const ExitSummary = lazyView(() => import("./exit-summary"))
 const AccessDirectory = lazyView(() => import("./access-directory"))
 const GatewaySettings = lazyView(() => import("./gateway-settings"))
 const HostProtection = lazyView(async () => ({
@@ -298,10 +309,17 @@ export function ResourceDetails({
       r.Kind === "profile" ? tr("Задержка") : tr("Внешний IP и время HTTPS"),
       probeResult(String(probe.Result)),
     ])
-  if (r.Endpoint) facts.push([tr("Адрес"), r.Endpoint])
-  if (r.Port) facts.push([tr("Порт"), r.Port])
-  if (r.Address) facts.push(["IPv4", r.Address])
-  if (r.Address6) facts.push(["IPv6", String(r.Address6)])
+  const server = section(r.Kind) === "server"
+  const address = (value: string) =>
+    server ? <Address value={value} /> : value
+  if (server && r.Endpoint) {
+    facts.push([tr("Внешний адрес"), address(serverEndpoint(r))])
+  } else {
+    if (r.Endpoint) facts.push([tr("Адрес"), r.Endpoint])
+    if (r.Port) facts.push([tr("Порт"), r.Port])
+  }
+  if (r.Address) facts.push(["IPv4", address(r.Address)])
+  if (r.Address6) facts.push(["IPv6", address(String(r.Address6))])
   if (r.Kind === "policy")
     facts.push(
       [tr("Выход по умолчанию"), routeLabel(g, route.mode)],
@@ -399,6 +417,7 @@ function Table<T extends RecordData>({
   extra,
   searchFilter,
   resetFilters,
+  compact = false,
   alwaysSearch = false,
   count = true,
   placeholder,
@@ -415,6 +434,7 @@ function Table<T extends RecordData>({
   extra?: ReactNode | ((rows: T[]) => ReactNode)
   resetFilters?: () => void
   searchFilter?: ReactNode
+  compact?: boolean
   alwaysSearch?: boolean
   count?: boolean
   placeholder?: string
@@ -435,6 +455,7 @@ function Table<T extends RecordData>({
   return (
     <DataTable
       actionName={searchName ? (row) => searchName(row as T) : undefined}
+      hideSinglePage={compact}
       entries={filtered}
       columns={columns.map(([label, render, className]): Column => ({
         className,
@@ -444,7 +465,9 @@ function Table<T extends RecordData>({
       actions={actions ? (r) => actions(r as T) : undefined}
       rowKey={(r) => identity(r as T)}
       toolbar={
-        rows.length > 0 || alwaysSearch ? (
+        alwaysSearch ||
+        !!resetFilters ||
+        (compact ? rows.length > 1 || !!search : rows.length > 0) ? (
           <>
             {searchFilter ? (
               <SearchBox
@@ -489,6 +512,229 @@ function Table<T extends RecordData>({
   )
 }
 
+function InterfaceTable({
+  g,
+  rows,
+  actions,
+  add,
+  go,
+  exits,
+}: Pick<Props, "g" | "go"> & {
+  rows: Item[]
+  actions: (item: Item) => ResourceAction[]
+  add: ReactNode
+  exits?: {
+    selected?: Item
+    query: string
+    filter: ReactNode
+    reset?: () => void
+    total: number
+  }
+}) {
+  const [server, setServer] = useState("")
+  const selected = exits ? exits.selected : rows.find((r) => r.ID === server)
+  const open = (id: string) => (exits ? go("exits", id) : setServer(id))
+  const name = (item: Item) => g.Names?.[item.ID] || item.ID
+  const protocol = (item: Item) => protocolNames[item.Kind] ?? item.Kind
+  const endpoint = (item: Item) =>
+    exits ? item.Endpoint || "—" : serverEndpoint(item)
+  const commands = selected ? actions(selected) : []
+  const diagnostic = (r: Item) => {
+    const status = g.States[r.ID]
+    const problem =
+      status?.Problem === "waiting for exit profile"
+        ? tr("Ожидаем конфигурацию от мастера")
+        : status?.Problem || status?.Blocked
+    const update = r.PreviousExit
+      ? r.Disabled
+        ? tr("Проверка при запуске")
+        : tr("Проверяем новый конфиг")
+      : r.ExitRolledBack
+        ? tr("Новый конфиг не прошёл проверку. Возвращён прежний.")
+        : ""
+    return [update, problem].filter(Boolean).join(" ")
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {exits ? (
+          exits.filter
+        ) : (
+          <Button variant="outline" onClick={() => go("server", "protection")}>
+            <Shield />
+            {tr("Доступ по IP")}
+          </Button>
+        )}
+        {add}
+      </div>
+      <Table<Item>
+        compact
+        rows={rows}
+        identity={(r) => r.ID}
+        searchName={(r) => [name(r), protocol(r), endpoint(r)].join(" ")}
+        placeholder={exits ? tr("Поиск выхода") : tr("Поиск сервера")}
+        query={exits?.query}
+        alwaysSearch={!!exits && exits.total > 1}
+        resetFilters={exits?.reset}
+        empty={
+          exits
+            ? exits.reset
+              ? tr("Выходы не найдены")
+              : tr("Нет настроенных выходов")
+            : tr("Ничего не найдено")
+        }
+        emptyHint={
+          exits
+            ? exits.reset
+              ? tr("Измените запрос или сбросьте фильтры.")
+              : tr("Добавьте WireGuard, Cloudflare WARP, AmneziaWG или SOCKS5.")
+            : undefined
+        }
+        actions={actions}
+        columns={[
+          [
+            exits ? tr("Выход") : tr("Сервер"),
+            (r) => (
+              <Button
+                variant="link"
+                data-row-primary=""
+                data-access-key={r.ID}
+                onClick={() => open(r.ID)}
+                className="h-auto max-w-full flex-col items-start gap-0 px-0 text-start whitespace-normal"
+              >
+                <TableText value={name(r)} />
+                <span className="text-xs font-normal text-muted-foreground">
+                  {protocol(r)}
+                </span>
+              </Button>
+            ),
+          ],
+          [
+            tr("Состояние"),
+            (r) => {
+              const problem = diagnostic(r)
+              return (
+                <div className="grid justify-items-start gap-1">
+                  <Status value={state(g, r)} />
+                  {problem && (
+                    <span className="max-w-xs text-xs wrap-anywhere whitespace-normal text-muted-foreground">
+                      {problem}
+                    </span>
+                  )}
+                </div>
+              )
+            },
+          ],
+          [
+            exits ? tr("Адрес сервера") : tr("Внешний адрес"),
+            (r) => (
+              <code className="wrap-anywhere whitespace-normal">
+                {endpoint(r)}
+              </code>
+            ),
+          ],
+          [
+            tr("IP интерфейса"),
+            (r) => (
+              <div className="grid wrap-anywhere whitespace-normal">
+                {r.Address && <code>{r.Address}</code>}
+                {!!r.Address6 && <code>{String(r.Address6)}</code>}
+                {!r.Address && !r.Address6 && String(r.DNS || "—")}
+              </div>
+            ),
+          ],
+        ]}
+      />
+      {selected && (
+        <Sheet
+          open
+          onOpenChange={(value) => {
+            if (!value) open("")
+          }}
+        >
+          <SheetContent
+            className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-md"
+            onCloseAutoFocus={(event) => {
+              const trigger = document.querySelector<HTMLElement>(
+                '[data-access-key="' + CSS.escape(selected.ID) + '"]'
+              )
+              if (trigger) {
+                event.preventDefault()
+                trigger.focus({ preventScroll: true })
+              }
+            }}
+          >
+            <SheetHeader className="pe-12 pb-0">
+              <SheetTitle className="wrap-anywhere">
+                {name(selected)}
+              </SheetTitle>
+              <SheetDescription className="wrap-anywhere">
+                {g.Name || g.ID}
+              </SheetDescription>
+            </SheetHeader>
+            <div className="space-y-3 px-6">
+              {exits ? (
+                <>
+                  {diagnostic(selected) && (
+                    <p className="text-sm wrap-anywhere">
+                      {diagnostic(selected)}
+                    </p>
+                  )}
+                  <Suspense fallback={<Loading />}>
+                    <ExitSummary
+                      g={g}
+                      item={selected}
+                      status={state(g, selected)}
+                      actions={commands}
+                    />
+                  </Suspense>
+                </>
+              ) : (
+                <>
+                  <ResourceDetails g={g} item={selected} />
+                  {g.States[selected.ID]?.Blocked && (
+                    <Notice error={g.States[selected.ID].Blocked} />
+                  )}
+                </>
+              )}
+            </div>
+            <div className="grid gap-2 border-t p-6">
+              {!exits && !selected.Disabled && (
+                <details className="text-sm">
+                  <summary className="cursor-pointer rounded-md border px-3 py-2 text-center font-medium hover:bg-muted">
+                    {tr("Изменить адрес подключения")}
+                  </summary>
+                  <p className="py-2 text-muted-foreground">
+                    {tr("Для изменения параметров остановите сервер.")}
+                  </p>
+                </details>
+              )}
+              {commands
+                .filter(
+                  (a) => !exits || (a.role !== "probe" && a.role !== "start")
+                )
+                .map((a) => (
+                  <SheetClose key={a.label} asChild>
+                    <Button
+                      variant="outline"
+                      className={a.danger ? "text-destructive" : undefined}
+                      disabled={a.disabled || (!!exits && g.Stale)}
+                      onClick={a.act}
+                    >
+                      {a.role === "awg"
+                        ? tr("Изменить параметры обфускации")
+                        : a.label}
+                    </Button>
+                  </SheetClose>
+                ))}
+            </div>
+          </SheetContent>
+        </Sheet>
+      )}
+    </>
+  )
+}
+
 const accountTabs = [
   ["preferences", tr("Предпочтения")],
   ["access", tr("Безопасность")],
@@ -500,7 +746,7 @@ const settingsTabs = [
   ["compatibility", tr("Совместимость")],
 ] as const
 const serverTabs = [
-  ["network", tr("Интерфейс")],
+  ["network", tr("Интерфейсы")],
   ["dns", "DNS"],
   ["engine", tr("Движок и ресурсы")],
   ["protection", tr("Защита сервера")],
@@ -1549,7 +1795,10 @@ export function MasterPages(props: Props) {
       result.push(
         r.Disabled
           ? action(tr("Запустить"), "start", r.ID)
-          : action(tr("Остановить"), "stop", r.ID, {}, true)
+          : {
+              ...action(tr("Остановить"), "stop", r.ID, {}, true),
+              disabled: g.Stale,
+            }
       )
       if (!r.Disabled)
         result.push(
@@ -1558,7 +1807,10 @@ export function MasterPages(props: Props) {
       if (r.Kind !== "ikev2" && !r.LocalPort && !r.Disabled)
         result.push(action(tr("Изменить порт"), "port", r.ID, r))
       if (r.Disabled) {
-        result.push(action(tr("Настроить подключения"), "listener", r.ID, r))
+        result.push({
+          ...action(tr("Настроить подключения"), "listener", r.ID, r),
+          disabled: g.Stale,
+        })
         if (!["vless", "shadowsocks"].includes(r.Kind))
           result.push(action(tr("Настроить IPv6"), "ipv6", r.ID, r))
       }
@@ -1605,9 +1857,11 @@ export function MasterPages(props: Props) {
     return result
   }
   const detail =
-    ["profiles", "exits"].includes(page) &&
+    page === "profiles" &&
     id !== "archive" &&
     (items.find((i) => i.ID === id) ?? archived.find((i) => i.ID === id))
+  const selectedExit =
+    page === "exits" ? items.find((r) => r.ID === id) : undefined
   const available = capabilities.filter((c) => !c.Unavailable)
   const awgUnavailable =
     page === "exits" &&
@@ -1857,69 +2111,44 @@ export function MasterPages(props: Props) {
       addControls
     )
   }
-  const resourceTable = page !== "routing" && (
+  const resourceTable = gatewayProfiles && (
     <Table<Item>
-      key={gatewayProfiles ? String(archive) : page + id}
-      count={!gatewayProfiles}
+      key={String(archive)}
+      count={false}
       rows={filtered}
-      resetFilters={selectable && filter ? () => setFilter("") : undefined}
+      resetFilters={filter ? () => setFilter("") : undefined}
       searchName={(r) =>
-        gatewayProfiles
-          ? [
-              g.Names?.[r.ID],
-              ownerName(r),
-              deviceName(r),
-              g.Name,
-              serverKinds.get(r.Instance),
-              g.Names?.[r.Instance],
-              r.Address,
-              r.Address6,
-            ].join(" ")
-          : g.Names?.[r.ID]
+        [
+          g.Names?.[r.ID],
+          ownerName(r),
+          deviceName(r),
+          g.Name,
+          serverKinds.get(r.Instance),
+          g.Names?.[r.Instance],
+          r.Address,
+          r.Address6,
+        ].join(" ")
       }
       extra={toolbar}
-      memoryKey={
-        gatewayProfiles
-          ? listKey + (archive ? "/archive" : "/current")
-          : undefined
-      }
+      memoryKey={listKey + (archive ? "/archive" : "/current")}
       alwaysSearch
-      placeholder={
-        gatewayProfiles
-          ? tr("Имя, устройство или IP")
-          : page === "exits"
-            ? tr("Поиск выхода")
-            : undefined
-      }
+      placeholder={tr("Имя, устройство или IP")}
       identity={(r) => r.ID}
-      query={page === "exits" && id !== "+" ? id : ""}
       empty={
         archive
           ? tr("Архив пуст")
-          : gatewayProfiles
-            ? filter
-              ? tr("Профили не найдены")
-              : tr("Нет профилей")
-            : page === "exits"
-              ? filter
-                ? tr("Выходы не найдены")
-                : tr("Нет настроенных выходов")
-              : tr("Ресурсы пока не добавлены")
+          : filter
+            ? tr("Профили не найдены")
+            : tr("Нет профилей")
       }
       emptyHint={
         archive
           ? tr("Здесь появятся профили после подтверждения отзыва шлюзом.")
-          : selectable && filter
+          : filter
             ? tr("Измените запрос или сбросьте фильтры.")
-            : gatewayProfiles
-              ? tr(
-                  "Выберите пользователя и устройство или создайте их при выдаче профиля."
-                )
-              : page === "exits"
-                ? tr(
-                    "Добавьте WireGuard, Cloudflare WARP, AmneziaWG или SOCKS5."
-                  )
-                : undefined
+            : tr(
+                "Выберите пользователя и устройство или создайте их при выдаче профиля."
+              )
       }
       actions={resourceActions}
       columns={[
@@ -1955,14 +2184,8 @@ export function MasterPages(props: Props) {
                 variant="link"
                 className="h-auto max-w-full px-0 text-start wrap-anywhere whitespace-normal"
                 data-access-key={r.ID}
-                onClick={() =>
-                  page === "profiles" || page === "exits"
-                    ? go(page, r.ID)
-                    : show({
-                        title: g.Names?.[r.ID] || r.ID,
-                        content: <ResourceDetails g={g} item={r} />,
-                      })
-                }
+                data-row-primary=""
+                onClick={() => go(page, r.ID)}
               >
                 {g.Names?.[r.ID] || r.ID}
               </Button>
@@ -1983,57 +2206,26 @@ export function MasterPages(props: Props) {
         ],
         [tr("Состояние"), (r) => <Status value={state(g, r)} />],
         [
-          gatewayProfiles ? tr("Пользователь и устройство") : tr("Адрес"),
-          (r) =>
-            page === "profiles" ? (
-              <div className="wrap-anywhere">
-                {ownerName(r)}
-                <div className="text-xs text-muted-foreground">
-                  {deviceName(r)}
-                </div>
+          tr("Пользователь и устройство"),
+          (r) => (
+            <div className="wrap-anywhere">
+              {ownerName(r)}
+              <div className="text-xs text-muted-foreground">
+                {deviceName(r)}
               </div>
-            ) : (
-              r.Endpoint + (page === "server" ? ":" + r.Port : "")
-            ),
+            </div>
+          ),
         ],
+        [tr("Сервер"), (r) => g.Names?.[r.Instance] || r.Instance || "—"],
         [
-          page === "profiles" ? tr("Сервер") : tr("IP интерфейса"),
-          (r) =>
-            g.Names?.[r.Instance] ||
-            r.Instance ||
-            r.Address ||
-            String(r.DNS || "—"),
-        ],
-        [
-          archive
-            ? tr("ID профиля")
-            : gatewayProfiles
-              ? tr("Скачать")
-              : tr("Диагностика"),
+          archive ? tr("ID профиля") : tr("Скачать"),
           (r) =>
             archive ? (
               <span className="font-mono text-xs wrap-anywhere">{r.ID}</span>
-            ) : gatewayProfiles ? (
-              g.Downloads[r.ID] ? (
-                <Downloads g={g} item={r} show={show} />
-              ) : (
-                "—"
-              )
+            ) : g.Downloads[r.ID] ? (
+              <Downloads g={g} item={r} show={show} />
             ) : (
-              [
-                r.PreviousExit
-                  ? r.Disabled
-                    ? tr("Проверка при запуске")
-                    : tr("Проверяем новый конфиг")
-                  : r.ExitRolledBack
-                    ? tr("Новый конфиг не прошёл проверку. Возвращён прежний.")
-                    : "",
-                g.States[r.ID]?.Problem === "waiting for exit profile"
-                  ? tr("Ожидаем конфигурацию от мастера")
-                  : g.States[r.ID]?.Problem || g.States[r.ID]?.Blocked,
-              ]
-                .filter(Boolean)
-                .join(" ") || "—"
+              "—"
             ),
         ],
       ]}
@@ -2072,7 +2264,7 @@ export function MasterPages(props: Props) {
             : "mb-4 flex min-w-0 flex-wrap items-center justify-between gap-2"
         }
       >
-        <div className="min-w-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h1
             id="page-title"
             className="flex items-center gap-2 font-heading text-lg font-semibold tracking-tight lg:text-xl"
@@ -2080,6 +2272,14 @@ export function MasterPages(props: Props) {
             <Icon aria-hidden="true" className="size-5 shrink-0" />
             {page === "overview" ? tr("Обзор сети") : title}
           </h1>
+          {(page === "server" || page === "exits") && (
+            <>
+              <span className="text-sm wrap-anywhere text-muted-foreground">
+                {g.Name || g.ID}
+              </span>
+              <Status value={g.Stale ? "stale" : "online"} />
+            </>
+          )}
         </div>
         {page === "overview" && (
           <DropdownMenu>
@@ -2162,7 +2362,6 @@ export function MasterPages(props: Props) {
               </>
             )}
             {page === "profiles" && !archive && !emptyProfiles && issueProfile}
-            {page === "exits" && addControls}
           </div>
         )}
       </div>
@@ -2356,49 +2555,36 @@ export function MasterPages(props: Props) {
                 <ArrowLeft />
                 {g.Released?.[detail.ID] === true ? tr("Архив") : title}
               </Button>
-              {page === "exits" ? (
-                <ExitSummary
-                  item={detail}
-                  g={g}
-                  actions={resourceActions(detail)}
-                  status={state(g, detail)}
-                />
-              ) : (
-                <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_16rem]">
-                  <div className="flex min-w-0 flex-col gap-4">
-                    <Card className="min-w-0">
-                      <CardHeader className="flex flex-wrap items-start justify-between gap-3">
-                        <CardTitle>
-                          {g.Names?.[detail.ID] || detail.ID}
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent className="space-y-3">
-                        <ResourceDetails g={g} item={detail} go={go} />
-                      </CardContent>
-                    </Card>
-                    {page === "profiles" && (
-                      <History g={g} initial={detail.ID} />
-                    )}
-                  </div>
-                  <Card>
-                    <CardContent className="flex flex-col gap-2">
-                      {gatewayProfiles && !detail.Disabled && (
-                        <Downloads g={g} item={detail} show={show} />
-                      )}
-                      {resourceActions(detail).map((a) => (
-                        <Button
-                          key={a.label}
-                          variant={a.danger ? "destructive" : "outline"}
-                          disabled={a.disabled}
-                          onClick={a.act}
-                        >
-                          {a.label}
-                        </Button>
-                      ))}
+              <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_16rem]">
+                <div className="flex min-w-0 flex-col gap-4">
+                  <Card className="min-w-0">
+                    <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+                      <CardTitle>{g.Names?.[detail.ID] || detail.ID}</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                      <ResourceDetails g={g} item={detail} go={go} />
                     </CardContent>
                   </Card>
+                  {page === "profiles" && <History g={g} initial={detail.ID} />}
                 </div>
-              )}
+                <Card>
+                  <CardContent className="flex flex-col gap-2">
+                    {gatewayProfiles && !detail.Disabled && (
+                      <Downloads g={g} item={detail} show={show} />
+                    )}
+                    {resourceActions(detail).map((a) => (
+                      <Button
+                        key={a.label}
+                        variant={a.danger ? "destructive" : "outline"}
+                        disabled={a.disabled}
+                        onClick={a.act}
+                      >
+                        {a.label}
+                      </Button>
+                    ))}
+                  </CardContent>
+                </Card>
+              </div>
             </>
           ) : page === "routing" || page === "server" ? (
             <ResourceSections page={page} id={id} go={go} title={title}>
@@ -2496,31 +2682,50 @@ export function MasterPages(props: Props) {
                       />
                     </>
                   )
-                if (page === "routing") return wrap()
-                return wrap(
-                  !items.length ? (
-                    <div className="flex flex-col items-center gap-3 rounded-lg border bg-card px-5 py-10 text-center">
-                      <h2 className="font-heading font-semibold">
-                        {tr("Добавьте первый VPN-сервер")}
-                      </h2>
-                      <p className="max-w-md text-sm text-muted-foreground">
-                        {available.length
-                          ? tr(
-                              "Выберите протокол и укажите публичный IP. После запуска сервера можно выдать клиентам профили."
-                            )
-                          : tr("Шлюз ещё не сообщил о доступных протоколах.")}
-                      </p>
-                      {available.length > 0 && addControls}
-                    </div>
-                  ) : (
-                    resourceTable
-                  )
+                if (page === "routing" || tab !== "network") return wrap()
+                return !items.length ? (
+                  <div className="flex flex-col items-center gap-3 rounded-lg border bg-card px-5 py-10 text-center">
+                    <h2 className="font-heading font-semibold">
+                      {tr("Добавьте первый VPN-сервер")}
+                    </h2>
+                    <p className="max-w-md text-sm text-muted-foreground">
+                      {available.length
+                        ? tr(
+                            "Выберите протокол и укажите публичный IP. После запуска сервера можно выдать клиентам профили."
+                          )
+                        : tr("Шлюз ещё не сообщил о доступных протоколах.")}
+                    </p>
+                    {available.length > 0 && addControls}
+                  </div>
+                ) : (
+                  <InterfaceTable
+                    key={g.ID}
+                    g={g}
+                    rows={items}
+                    go={go}
+                    actions={resourceActions}
+                    add={addControls}
+                  />
                 )
               }}
             </ResourceSections>
-          ) : page === "profiles" ? null : (
-            resourceTable
-          ))}
+          ) : page === "exits" ? (
+            <InterfaceTable
+              key={selectedExit || id === "+" ? "" : id}
+              g={g}
+              go={go}
+              actions={resourceActions}
+              add={addControls}
+              rows={filtered}
+              exits={{
+                selected: selectedExit,
+                query: selectedExit || id === "+" ? "" : id,
+                total: items.length,
+                filter: toolbar(filtered),
+                reset: filter ? () => setFilter("") : undefined,
+              }}
+            />
+          ) : null)}
         {page === "profiles" && (
           <div hidden={!!detail}>
             <Tabs

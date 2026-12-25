@@ -918,10 +918,16 @@ try {
  if(process.env.NETARO_TEST_WG==="yes"&&process.env.NETARO_DISPOSABLE==="yes"){
  await section("server","VPN-сервер")
  await textIn("main","198.18.5.2:51111")
- await button("Остановить","main")
+ const serverPanel = '[data-slot="sheet-content"]'
+ assert.equal(await evaluate(()=>document.querySelector("main").innerText.split("198.18.5.2:51111").length-1),1)
+ await click("main [data-table-panel] code")
+ await textIn(serverPanel,"198.18.5.2:51111")
+ await button("Остановить",serverPanel)
+ await wait(()=>!document.querySelector('[data-slot="sheet-content"]'))
  await button("Остановить",'[role="dialog"]')
  await wait(()=>!document.querySelector('[role="dialog"]'))
- await button("Настроить адреса","main")
+ await click("main [data-table-panel] code")
+ await button("Настроить подключения",serverPanel)
  await shown('[role="dialog"] input[name="endpoint"]')
  assert.equal(await evaluate(()=>document.querySelector('[role="dialog"] input[name="endpoint"]').value),"198.18.5.2")
  await button("Отмена",'[role="dialog"]')

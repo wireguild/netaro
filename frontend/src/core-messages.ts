@@ -1859,7 +1859,6 @@ export const coreMessages = {
   Сервер: ["Server", "服务器"],
 
   "На шлюзе": ["On gateway", "网关上"],
-  "Ресурсы пока не добавлены": ["No resources yet", "暂无资源"],
   "IP интерфейса": ["Interface IP", "接口 IP"],
   "Нет измерений": ["No measurements", "暂无测量数据"],
   Ресурс: ["Resource", "资源"],

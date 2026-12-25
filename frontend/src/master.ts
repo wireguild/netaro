@@ -21,6 +21,11 @@ export type Item = RecordData & {
   Policy: string
   Generation: number
 }
+export function serverEndpoint({ Endpoint, Port }: Item) {
+  const host = Endpoint?.includes(":") ? "[" + Endpoint + "]" : Endpoint
+  return [host, Port].filter(Boolean).join(":") || "—"
+}
+
 export type Account = RecordData & {
   Name?: string
   User: string

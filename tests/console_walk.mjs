@@ -394,8 +394,13 @@ export async function walk({
           const input = client
             ? 'main input[placeholder="Имя, устройство или IP"]'
             : 'main input[placeholder="Поиск выхода"]';
-          await fill(input, "no-such-resource");
-          await textIn("main", "Ничего не найдено");
+          const searchable = client || await evaluate(() =>
+            document.querySelectorAll("main [data-table-panel] [data-row-primary]").length > 1,
+          );
+          if (searchable) {
+            await fill(input, "no-such-resource");
+            await textIn("main", "Ничего не найдено");
+          }
           if (client) {
             await fill(input, "wireguard");
             await textIn("main", name);
@@ -408,19 +413,34 @@ export async function walk({
             await fill(input, gatewayName);
             await textIn("main", name);
           }
-          await fill(input, name);
+          if (searchable) await fill(input, name);
           await button(client ? "Фильтры" : "Все состояния", "main");
           await accountItem("Остановлен");
           await button("Сбросить фильтры", "main");
-          await wait((s) => document.querySelector(s)?.value === "", input);
-          await button(name, "main");
-          await textIn("main", client ? "Применено" : "Применена · v1");
+          await wait(
+            (s, visible) => visible ? document.querySelector(s)?.value === "" : !document.querySelector(s),
+            input, searchable,
+          );
+          if (client) {
+            await button(name, "main");
+            await textIn("main", "Применено");
+          } else {
+            await evaluate(() => {
+              const address = [...document.querySelectorAll("main [data-table-panel] code")]
+                .find((el) => el.textContent === "198.18.5.4:1080");
+              address.click();
+            });
+            await textIn('[data-slot="sheet-content"]', "Применена · v1");
+            await wait(() => location.hash.startsWith("#/exits/"));
+            await escape();
+            await wait(() => location.hash === "#/exits");
+          }
           assert.ok(
             await evaluate(
               () => document.documentElement.scrollWidth <= innerWidth,
             ),
           );
-          await button(client ? "Профили" : "Выходы", "main");
+          if (client) await button("Профили", "main");
           await textIn("main", name);
         }
         if (path === "profiles") {
@@ -733,9 +753,14 @@ export async function resourceLifecycle({
   await checkItem("wg-exit", "Disabled", false);
   await checkItem("wg-exit", "Endpoint", "198.18.5.4:1080");
   await textIn("main", "Новый конфиг не прошёл проверку");
-  await button(prefix + "_exit", "main");
-  await rowMenu(wait);
-  await accountItem("Удалить выход");
+  await evaluate((name) => {
+    const row = [...document.querySelectorAll("main [data-table-panel] [data-row-primary]")]
+      .find((el) => el.firstElementChild?.textContent === name);
+    row.click();
+  }, prefix + "_exit");
+  await textIn('[data-slot="sheet-content"]', prefix + "_exit");
+  await button("Удалить выход", '[data-slot="sheet-content"]');
+  await wait(() => !document.querySelector('[data-slot="sheet-content"]'));
   await button("Удалить выход", dialog);
   await closed();
   await checkItem("wg-exit");

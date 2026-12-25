@@ -36,7 +36,6 @@ import {
   SettingHint,
   SearchBox,
   FactGrid,
-  Status,
   Notice,
   type DialogSpec,
   type FormField,
@@ -57,6 +56,7 @@ import {
   ruleExitLabel,
   dnsParameters,
   section,
+  serverEndpoint,
   type Gateway,
   type Item,
 } from "./master"
@@ -793,14 +793,11 @@ export default function GatewaySettings({
         {children}
       </>
     )
+  if (tab !== "addresses") return children
   const addresses = servers.length ? (
     <SectionCard
       icon={Globe2}
-      title={
-        tab === "addresses"
-          ? tr("IP-адреса")
-          : tr("Входящие и исходящие адреса")
-      }
+      title={tr("IP-адреса")}
       action={
         <Button variant="outline" onClick={() => go("server", "protection")}>
           {tr("Доступ по IP")}
@@ -818,14 +815,7 @@ export default function GatewaySettings({
                 {g.Names?.[i.ID] || i.Kind}
               </strong>
               <code className="text-xs wrap-anywhere text-muted-foreground">
-                {[
-                  i.Endpoint.includes(":")
-                    ? "[" + i.Endpoint + "]"
-                    : i.Endpoint,
-                  i.Port,
-                ]
-                  .filter(Boolean)
-                  .join(":")}
+                {serverEndpoint(i)}
                 {[i.Address, i.Address6]
                   .filter(Boolean)
                   .map((a) => " · " + String(a))}
@@ -848,36 +838,13 @@ export default function GatewaySettings({
       )}
     </SectionCard>
   ) : null
-  if (tab === "addresses")
-    return (
-      <>
-        {addresses}
-        <div className="grid gap-4 lg:grid-cols-2">
-          <AddressSection g={g} go={go} show={show} direction="Inbound" />
-          <AddressSection g={g} go={go} show={show} direction="Outbound" />
-        </div>
-      </>
-    )
   return (
     <>
-      <Card className="min-w-0 gap-4">
-        <CardHeader className="flex flex-wrap items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-            <Server className="size-5" aria-hidden="true" />
-          </div>
-          <div className="grid min-w-0 flex-1 gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-mono text-base font-semibold wrap-anywhere">
-                {tr("VPN-сервер")}
-              </h2>
-              <Status value={g.Stale ? "stale" : "online"} />
-            </div>
-            <CardDescription>{g.Name || g.ID}</CardDescription>
-          </div>
-        </CardHeader>
-      </Card>
       {addresses}
-      {children}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <AddressSection g={g} go={go} show={show} direction="Inbound" />
+        <AddressSection g={g} go={go} show={show} direction="Outbound" />
+      </div>
     </>
   )
 }

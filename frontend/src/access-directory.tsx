@@ -5,7 +5,15 @@ import { Card, CardContent, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Picker, PickerOption } from "@/components/ui/picker"
 import { StatusBadge } from "@/components/status-badge"
-import { Actions, Pager, SearchBox, Status, Blank, type RowAction } from "./ui"
+import {
+  activateRow,
+  Actions,
+  Pager,
+  SearchBox,
+  Status,
+  Blank,
+  type RowAction,
+} from "./ui"
 import { bytes, type RecordData } from "./api"
 import { tr } from "./locale"
 import { protocolNames, type Gateway, type Item } from "./master"
@@ -522,9 +530,10 @@ export default function AccessDirectory({
                     return (
                       <div
                         key={p.ID}
+                        onClick={activateRow}
                         className={
                           line +
-                          " border-t px-4 py-2.5 " +
+                          " cursor-pointer border-t px-4 py-2.5 hover:bg-muted " +
                           (page === "profiles" && p.ID === id ? "bg-muted" : "")
                         }
                       >
@@ -533,6 +542,7 @@ export default function AccessDirectory({
                             variant="link"
                             className="h-auto max-w-full px-0 text-start wrap-anywhere whitespace-normal"
                             data-access-key={"profile/" + p.ID}
+                            data-row-primary=""
                             onClick={() => open(node, p)}
                           >
                             {node.Names?.[p.ID] || p.ID}

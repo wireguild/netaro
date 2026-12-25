@@ -326,7 +326,7 @@ export function Actions({
   )
 }
 
-function activateRow(event: React.MouseEvent<HTMLElement>) {
+export function activateRow(event: React.MouseEvent<HTMLElement>) {
   const target = event.target
   const row = event.currentTarget
   if (
@@ -348,6 +348,7 @@ function activateRow(event: React.MouseEvent<HTMLElement>) {
 }
 
 type TableProps = {
+  hideSinglePage?: boolean
   inspect?: boolean
   columns: Column[]
   entries: RecordData[]
@@ -372,6 +373,7 @@ type TableProps = {
 export function DataTable({
   actionName,
   inspect,
+  hideSinglePage,
   columns,
   entries,
   endRow,
@@ -439,14 +441,19 @@ export function DataTable({
     cursor ? () => setPage({ key: pageKey, cursor }) : undefined
   const navigation =
     footer ||
-    (local && !loading && (
-      <Pager
-        count={entries.length}
-        unfilteredCount={results?.filtered ? results.total : undefined}
-        previous={navigate(local.previous)}
-        next={navigate(local.next)}
-      />
-    ))
+    (local &&
+      !loading &&
+      (!hideSinglePage ||
+        local.previous ||
+        local.next ||
+        results?.filtered) && (
+        <Pager
+          count={entries.length}
+          unfilteredCount={results?.filtered ? results.total : undefined}
+          previous={navigate(local.previous)}
+          next={navigate(local.next)}
+        />
+      ))
   const mobile = useIsMobile()
   const dragIndex = entries.findIndex((row) => rowKey(row) === dragging)
   const targetIndex = entries.findIndex((row) => rowKey(row) === dropTarget)
@@ -491,7 +498,7 @@ export function DataTable({
         size="sm"
         onClick={activateRow}
         className={cn(
-          "min-w-0 gap-2 wrap-anywhere",
+          "min-w-0 gap-2 wrap-anywhere has-[[data-row-primary]]:cursor-pointer",
           row === endRow && "border-t-2 border-dashed bg-muted/40",
           rowClassName?.(row)
         )}
