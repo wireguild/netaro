@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 )
 
 func TestIdleReconciliation(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	h := &cEngine{recorded: recorded{}}
 	s := example()
 	s.Items = s.Items[:2]
@@ -42,7 +43,7 @@ func TestIdleReconciliation(t *testing.T) {
 }
 
 func TestIdleTargetIntegrity(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	h := &cEngine{recorded: recorded{}}
 	s := example()
 	s.Items = s.Items[:2]
@@ -60,13 +61,13 @@ func TestIdleTargetIntegrity(t *testing.T) {
 type idleHost struct {
 	cEngine
 	quiet bool
-	usage map[string]domain.Status
+	usage map[uuid.UUID]domain.Status
 }
 
-func (h *idleHost) pollUsage(time.Time) (map[string]domain.Status, bool) { return h.usage, h.quiet }
+func (h *idleHost) pollUsage(time.Time) (map[uuid.UUID]domain.Status, bool) { return h.usage, h.quiet }
 
 func TestIdleProbeFailureAndRevocation(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	h := &idleHost{recorded: recorded{}, quiet: true}
 	s := example()
 	check(t, a.accept(domain.Pack(s)))
@@ -90,15 +91,15 @@ func TestIdleProbeFailureAndRevocation(t *testing.T) {
 	s.Items = s.Items[:2]
 	check(t, a.accept(domain.Pack(s)))
 	tick(5, 4)
-	if _, ok := h.recorded["client"]; ok {
+	if _, ok := h.recorded[fixtureClientID]; ok {
 		t.Fatal("retained revoked profile")
 	}
 }
 
 func TestIdleAccountingProbe(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	idx := example().ByID()
-	name := iface("client")
+	name := iface(fixtureClientID)
 	sample := func(rx, tx int) string {
 		return fmt.Sprintf(`{"nftables":[{"counter":{"name":"%srx","bytes":%d}},{"counter":{"name":"%stx","bytes":%d}}]}`, name, rx, name, tx)
 	}
@@ -112,7 +113,7 @@ func TestIdleAccountingProbe(t *testing.T) {
 	}
 	for i, next := range []string{sample(11, 20), sample(11, 21)} {
 		raw = next
-		if u, ok := w.pollUsage(time.Now()); !ok || u["client"].RX != 11 || u["client"].TX != uint64(20+i) {
+		if u, ok := w.pollUsage(time.Now()); !ok || u[fixtureClientID].RX != 11 || u[fixtureClientID].TX != uint64(20+i) {
 			t.Fatal("missing updated tunnel usage")
 		}
 	}
@@ -127,12 +128,12 @@ func TestIdleAccountingProbe(t *testing.T) {
 		t.Fatal("read failure treated as idle")
 	}
 	err = nil
-	v := idx["wg"]
+	v := idx[fixtureWgID]
 	v.Kind = "shadowsocks"
-	idx["wg"] = v
+	idx[fixtureWgID] = v
 	tx := int64(30)
 	w.readProxy = func(domain.Resource) (map[string]reading, error) {
-		return map[string]reading{idx["client"].Email(): {rx: 10, tx: tx}}, nil
+		return map[string]reading{idx[fixtureClientID].Email(): {rx: 10, tx: tx}}, nil
 	}
 	_, e = w.meter(idx, time.Now())
 	check(t, e)
@@ -140,7 +141,7 @@ func TestIdleAccountingProbe(t *testing.T) {
 		t.Fatal("unchanged proxy baseline")
 	}
 	tx++
-	if u, ok := w.pollUsage(time.Now()); !ok || u["client"].TX <= 30 {
+	if u, ok := w.pollUsage(time.Now()); !ok || u[fixtureClientID].TX <= 30 {
 		t.Fatal("missed proxy activity")
 	}
 }
@@ -148,7 +149,7 @@ func TestIdleAccountingProbe(t *testing.T) {
 func TestIdlePermissions(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	s := example()
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	a.targetCache = loopSnapshot{Snapshot: s, index: s.ByID()}
 	r := &domain.Report{}
 	s.Items[2].Quota = 1000
@@ -170,12 +171,12 @@ func TestIdlePermissions(t *testing.T) {
 }
 
 func TestIdleManyProfiles(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	s := example()
 	s.Items[0].Address = "10.77.0.1/16"
 	for i := 3; i <= 257; i++ {
 		p := s.Items[2]
-		p.ID = fmt.Sprintf("p%d", i)
+		p.ID = domain.NewID()
 		p.Device = p.ID
 		p.Address = fmt.Sprintf("10.77.%d.%d", i/256, i%256)
 		s.Items = append(s.Items, p)
@@ -194,23 +195,23 @@ func TestIdleManyProfiles(t *testing.T) {
 
 func TestIdleDNSExitChange(t *testing.T) {
 	idx := example().ByID()
-	p := idx["allow"]
+	p := idx[fixtureAllowID]
 	p.DNS = "1.1.1.1"
-	p.Rules = []domain.Rule{{Destination: "1.1.1.1/32", Exit: "out"}}
+	p.Rules = []domain.Rule{{Destination: "1.1.1.1/32", Exit: domain.RouteTarget{ID: fixtureOutID}}}
 	idx[p.ID] = p
-	idx["out"] = domain.Resource{Kind: domain.ExitAWG, ID: "out"}
+	idx[fixtureOutID] = domain.Resource{Kind: domain.ExitAWG, ID: fixtureOutID}
 	w := new(router)
 	d := w.dnsDecisions(p.ID, idx, nil)
-	w.dnsCache = map[string]dnsDecisions{p.ID: d}
-	if d.resolve[0]("client").Exit != "out" {
+	w.dnsCache = map[uuid.UUID]dnsDecisions{p.ID: d}
+	if d.resolve[0](fixtureClientID).Exit != domain.Route(fixtureOutID.String()) {
 		t.Fatal("missing initial exit")
 	}
-	down := w.dnsDecisions(p.ID, idx, map[string]bool{"out": true})
-	if down.resolve[0]("client").Exit != domain.RouteDeny {
+	down := w.dnsDecisions(p.ID, idx, map[uuid.UUID]bool{fixtureOutID: true})
+	if down.resolve[0](fixtureClientID).Exit != domain.Route(domain.RouteDeny) {
 		t.Fatal("kept failed DNS exit")
 	}
-	p.Rules[0].Exit = domain.RouteDirect
-	if w.dnsDecisions(p.ID, idx, nil).resolve[0]("client").Exit != domain.RouteDirect {
+	p.Rules[0].Exit = domain.Route(domain.RouteDirect)
+	if w.dnsDecisions(p.ID, idx, nil).resolve[0](fixtureClientID).Exit != domain.Route(domain.RouteDirect) {
 		t.Fatal("missed policy update")
 	}
 }

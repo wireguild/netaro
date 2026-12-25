@@ -128,8 +128,21 @@ func exchange(ctx context.Context, c *http.Client, addr string, h syncwire.Hello
 		return result, fmt.Errorf("sync refused (%d)", resp.StatusCode)
 	}
 
+	var sections map[string]string
+
+	if resp.Header.Get(syncwire.SectionHeader) == "1" {
+		sections, err = syncwire.ReadSections(resp.Body)
+		if err != nil {
+			return result, err
+		}
+	}
+
 	if domain.DecodeMessage(resp.Body, &result) != nil || result.Version != syncwire.Contract {
 		return syncwire.Reply{}, errors.New("invalid master response")
+	}
+
+	if result.Snapshot != nil {
+		result.Snapshot.Sections = sections
 	}
 
 	return result, nil
@@ -212,6 +225,7 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 
 		request := syncwire.Hello{Receipt: receipt, Transfer: file, Report: last, Version: syncwire.Contract, ID: n.Link.ID, Epoch: n.Link.Epoch, Token: token}
 		if cmd == nodestore.RoleAgent {
+			request.RouteSections = n.targetCache.RouteHashes()
 			request.Update = updates.report()
 			n.addHostState(&request, sent)
 
@@ -306,7 +320,7 @@ func (n *Agent) waitInterval(ctx context.Context, host *gateway) bool {
 		case <-timer.C:
 			return true
 		case <-host.inspection.wake:
-			if _, err := n.reconcile(host); err != nil {
+			if _, err := n.reconcileHost(host, false); err != nil {
 				log.Print(err)
 			}
 		}

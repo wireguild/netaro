@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/testsession"
@@ -135,16 +136,16 @@ func TestBotControls(t *testing.T) {
 	if n.detection.result() != "-999" || n.botConfig(t.Context()).BackupChat != "-123" {
 		t.Fatal("detection changed the recipient")
 	}
-	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO users(id) VALUES('alice')"); err != nil {
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO users(id) VALUES(x'018f0000000070008000616c69636500')"); err != nil {
 		t.Fatal(err)
 	}
-	invite := url.Values{"action": {"invite-client"}, "owner": {"alice"}}
+	invite := url.Values{"action": {"invite-client"}, "owner": {fixtureAliceID.String()}}
 	submitBot(t, n, invite, 200)
 	code := n.invitation.command
 	hook(group, code, secret, 403)
 	hook(personal, code, secret, 204)
 	hook(personal, code, secret, 403)
-	if n.invitation.pending() == nil || n.telegramOwner("42") != "" {
+	if n.invitation.pending() == nil || n.telegramOwner("42") != uuid.Nil() {
 		t.Fatal("invitation requires confirmation")
 	}
 	invite.Set("action", "approve-client")
@@ -152,7 +153,7 @@ func TestBotControls(t *testing.T) {
 	submitBot(t, n, invite, 409)
 	invite.Set("id", "42")
 	submitBot(t, n, invite, 200)
-	if n.telegramOwner("42") != "alice" || n.invitation.pending() != nil {
+	if n.telegramOwner("42") != fixtureAliceID || n.invitation.pending() != nil {
 		t.Fatal("wrong client")
 	}
 	submitBot(t, n, invite, 409)
@@ -188,7 +189,7 @@ func TestBotEventSelection(t *testing.T) {
 		})
 	}
 	poll(1)
-	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO activity(at,gateway,action,target) VALUES(1,'','admin.login','private'),(2,'','admin.https-install','private')"); err != nil {
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO activity(at,gateway,action,target) VALUES(1,NULL,'admin.login','private'),(2,NULL,'admin.https-install','private')"); err != nil {
 		t.Fatal(err)
 	}
 	poll(1)
@@ -218,13 +219,13 @@ func TestNotificationDigest(t *testing.T) {
 			return nil
 		})
 	}
-	if _, err := n.DB.ExecContext(ctx, "INSERT INTO users(id) VALUES('alice'),('bob');INSERT INTO telegram_users VALUES('42','alice'),('43','bob')"); err != nil {
+	if _, err := n.DB.ExecContext(ctx, "INSERT INTO users(id) VALUES(x'018f0000000070008000616c69636500'),(x'018f0000000070008000626f62000000');INSERT INTO telegram_users VALUES('42',x'018f0000000070008000616c69636500'),('43',x'018f0000000070008000626f62000000')"); err != nil {
 		t.Fatal(err)
 	}
 	poll()
-	last["42"] = "old"
-	last["43"] = "old"
-	if _, err := n.DB.ExecContext(ctx, "INSERT INTO activity(at,gateway,action,target) VALUES(1,'','admin.denied','private'),(2,'','admin.denied','private'),(3,'','admin.https-install','private')"); err != nil {
+	last["42"] = fixtureOldID.String()
+	last["43"] = fixtureOldID.String()
+	if _, err := n.DB.ExecContext(ctx, "INSERT INTO activity(at,gateway,action,target) VALUES(1,NULL,'admin.denied','private'),(2,NULL,'admin.denied','private'),(3,NULL,'admin.https-install','private')"); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(15*time.Minute - time.Second)
@@ -302,30 +303,30 @@ func TestUrgentNotifications(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES('gw',0,X'01',100,'[]')")
+	exec("INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES(x'018f0000000070008000677700000000',0,X'01',100,x'80')")
 	poll(100)
 	exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000)
-	INSERT INTO activity(at,gateway,action,target) SELECT 101,'','admin.denied','private' FROM n`)
+	INSERT INTO activity(at,gateway,action,target) SELECT 101,NULL,'admin.denied','private' FROM n`)
 	poll(101)
 	if len(sent) != 1 || !strings.Contains(sent[0], "⚠️ Подозрительная активность") {
 		t.Fatal(sent)
 	}
 	sent = nil
-	exec("INSERT INTO activity(at,gateway,action,target) VALUES(102,'','host_drop','private'),(102,'','firewall_ip','private')")
+	exec("INSERT INTO activity(at,gateway,action,target) VALUES(102,NULL,'host_drop','private'),(102,NULL,'firewall_ip','private')")
 	r := httptest.NewRequestWithContext(ctx, "POST", "/", nil)
-	n.startSession(httptest.NewRecorder(), r, 102, "test-key", nil)
+	n.startSession(httptest.NewRecorder(), r, 102, uuid.NewV7(), nil)
 	poll(102)
 	poll(111)
 	poll(112)
 	exec("UPDATE gateways SET seen=113")
 	poll(113)
-	if len(sent) != 3 || !strings.Contains(sent[2], "Связь со шлюзом «#gw» восстановлена. Время без связи — 2 с.") || strings.Contains(sent[2], "Срочно") {
+	if len(sent) != 3 || !strings.Contains(sent[2], "Связь со шлюзом «#"+fixtureGwID.String()[28:]+"» восстановлена. Время без связи — 2 с.") || strings.Contains(sent[2], "Срочно") {
 		t.Fatal(sent)
 	}
 	poll(114)
 	poll(124)
 	poll(999)
-	if len(sent) != 3 || !strings.Contains(sent[0], "Вход в панель по ключу доступа") || !strings.Contains(sent[1], "#gw") || !strings.Contains(sent[1], "00:01:40 UTC") || strings.Contains(strings.Join(sent, ""), "отклонён") {
+	if len(sent) != 3 || !strings.Contains(sent[0], "Вход в панель по ключу доступа") || !strings.Contains(sent[1], "#"+fixtureGwID.String()[28:]+"") || !strings.Contains(sent[1], "00:01:40 UTC") || strings.Contains(strings.Join(sent, ""), "отклонён") {
 		t.Fatal(sent)
 	}
 	poll(1000)
@@ -414,7 +415,7 @@ func TestGatewayRecoveryAfterMasterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES('gw',0,X'01',100,'[]')")
+	exec("INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES(x'018f0000000070008000677700000000',0,X'01',100,x'80')")
 	poll(100)
 	restart()
 	poll(111)

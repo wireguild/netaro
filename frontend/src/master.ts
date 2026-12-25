@@ -139,7 +139,7 @@ export async function readGateways(signal: AbortSignal): Promise<Gateway[]> {
   const response = await panelRequest("/console/state", {
     signal,
     cache: "no-store",
-    headers: { "Netaro-Directory": "shared" },
+    headers: { "Netaro-Directory": "shared", "Netaro-Compact": "1" },
   })
   if (response.status === 401) location.replace(panelPath("/login"))
   if (!response.ok)
@@ -151,6 +151,8 @@ export async function readGateways(signal: AbortSignal): Promise<Gateway[]> {
 
 export function expandDirectory(
   data: (Gateway & {
+    DownloadKinds?: Record<string, string>
+    FormatsByKind?: Gateway["Downloads"]
     SharedDirectory?: boolean
     Quotas?: Record<string, { Quota: number; Until: number }>
   })[]
@@ -180,7 +182,17 @@ export function expandDirectory(
     Items: g.Items ?? [],
     Jobs: g.Jobs ?? [],
     Capabilities: g.Capabilities ?? [],
-    States: g.States ?? {},
+    States:
+      g.States ??
+      Object.fromEntries((g.Report?.Status ?? []).map((s) => [s.ID, s])),
+    Downloads:
+      g.Downloads ??
+      Object.fromEntries(
+        Object.entries(g.DownloadKinds ?? {}).map(([id, kind]) => [
+          id,
+          g.FormatsByKind?.[kind],
+        ])
+      ),
   }))
 }
 

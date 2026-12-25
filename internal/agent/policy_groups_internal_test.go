@@ -6,18 +6,19 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 )
 
-func groupedProfiles(count int) map[string]domain.Resource {
+func groupedProfiles(count int) map[uuid.UUID]domain.Resource {
 	index := example().ByID()
-	template := index["client"]
-	delete(index, "client")
+	template := index[fixtureClientID]
+	delete(index, fixtureClientID)
 	for j := range count {
 		p := template
-		p.ID = fmt.Sprintf("peer%03d", j)
+		p.ID = groupPeerID(j)
 		p.Device = p.ID
 		p.Address = fmt.Sprintf("10.77.0.%d", j+2)
 		p.Address6 = fmt.Sprintf("fd00::%x", j+2)
@@ -29,9 +30,9 @@ func groupedProfiles(count int) map[string]domain.Resource {
 func TestPolicyGroups(t *testing.T) {
 	for _, count := range []int{1, profilesPerChain, profilesPerChain + 1, 2*profilesPerChain + 1} {
 		index := groupedProfiles(count)
-		policy := index["allow"]
+		policy := index[fixtureAllowID]
 		policy.RateKB, policy.DownloadKB = 10, 20
-		index["allow"] = policy
+		index[fixtureAllowID] = policy
 		var limits, replies strings.Builder
 		ingress, _ := compileRules(index, nil, &limits, nil)
 		replyRules(&replies, index, nil, &limits, nil)
@@ -39,14 +40,13 @@ func TestPolicyGroups(t *testing.T) {
 			t.Fatal(count, "unexpected lookup")
 		}
 		for j := range count {
-			id := fmt.Sprintf("peer%03d", j)
-			p := index[id]
+			p := index[groupPeerID(j)]
 			for _, addr := range []string{p.Address, p.Address6} {
-				key := fmt.Sprintf("%q . %s : goto ", iface("wg"), addr)
+				key := fmt.Sprintf("%q . %s : goto ", iface(fixtureWgID), addr)
 				if count > profilesPerChain && (!strings.Contains(ingress, key+fmt.Sprintf("up_%d", j/profilesPerChain)) || !strings.Contains(replies.String(), key+fmt.Sprintf("down_%d", j/profilesPerChain))) {
 					t.Fatal("missing dispatch", addr)
 				}
-				if !strings.Contains(ingress, "saddr "+addr+" limit name "+iface(id)+" counter drop") || !strings.Contains(replies.String(), "daddr "+addr+" limit name down"+iface(id)+" counter drop") {
+				if !strings.Contains(ingress, "saddr "+addr+" limit name "+iface(groupPeerID(j))+" counter drop") || !strings.Contains(replies.String(), "daddr "+addr+" limit name down"+iface(groupPeerID(j))+" counter drop") {
 					t.Fatal("lost rate limit", addr)
 				}
 			}
@@ -68,9 +68,9 @@ func checkInspectionSets(t *testing.T, split bool) {
 	t.Helper()
 	index := groupedProfiles(3)
 	for j := range 3 {
-		p := index[fmt.Sprintf("peer%03d", j)]
-		policy := index["allow"]
-		policy.ID = fmt.Sprintf("rule%d", j)
+		p := index[groupPeerID(j)]
+		policy := index[fixtureAllowID]
+		policy.ID = testResourceID(fmt.Sprintf("rule%d", j))
 		policy.DNSHistory = true
 		if j == 1 {
 			policy.Domains = map[string][]string{"subdomain:example": {}}
@@ -107,7 +107,7 @@ func checkInspectionSets(t *testing.T, split bool) {
 			t.Fatal(line)
 		}
 		dynamic := strings.Contains(line, "10.77.0.3") || strings.Contains(line, "fd00::3")
-		if !strings.Contains(line, fmt.Sprintf("%q . ", iface("wg"))) || dynamic && (strings.Contains(line, "bypass") || strings.Contains(line, "443")) {
+		if !strings.Contains(line, fmt.Sprintf("%q . ", iface(fixtureWgID))) || dynamic && (strings.Contains(line, "bypass") || strings.Contains(line, "443")) {
 			t.Fatal(line)
 		}
 		if strings.Contains(line, "sport 53") && (!dynamic || !strings.Contains(line, "ct direction reply") || !strings.Contains(line, "oifname . ")) {
@@ -121,29 +121,29 @@ func TestLivePolicyGroups(t *testing.T) {
 	if os.Getenv("NETARO_ISOLATED") != "yes" {
 		t.Skip("requires disposable Linux")
 	}
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916"), Epoch: 1})
 	defer cleanupGuest(a)
 	full, partial := 0, 0
 	w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
-		if strings.Contains(input, "delete table inet "+iface("gw")+"\n") {
+		if strings.Contains(input, "delete table inet "+iface(uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916"))+"\n") {
 			full++
 		}
-		if strings.Contains(input, "flush chain inet "+iface("gw")+" policy_in") {
+		if strings.Contains(input, "flush chain inet "+iface(uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916"))+" policy_in") {
 			partial++
 		}
 		return runTool(input, tool, args...)
 	}})
 	idx := groupedProfiles(profilesPerChain + 1)
 	for j := range 4 {
-		p := idx["allow"]
-		p.Rules = []domain.Rule{{Destination: fmt.Sprintf("198.18.1.%d/32", j+1), Exit: "deny"}}
+		p := idx[fixtureAllowID]
+		p.Rules = []domain.Rule{{Destination: fmt.Sprintf("198.18.1.%d/32", j+1), Exit: domain.Route("deny")}}
 		idx[p.ID] = p
-		check(t, w.route(idx, map[string]bool{}))
+		check(t, w.route(idx, map[uuid.UUID]bool{}))
 	}
 	if partial == 0 || full+partial != 4 {
 		t.Fatal("expected atomic policy replacement without retries", full, partial)
 	}
-	script, err := runTool("", "nft", "list", "table", "inet", iface("gw"))
+	script, err := runTool("", "nft", "list", "table", "inet", iface(uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916")))
 	check(t, err)
 	if strings.Contains(script, "198.18.1.3") || !strings.Contains(script, "198.18.1.4") {
 		t.Fatal("stale policy")
@@ -151,8 +151,8 @@ func TestLivePolicyGroups(t *testing.T) {
 	if w.measureRules != 4 {
 		t.Fatal("unexpected dual-stack meter count", w.measureRules)
 	}
-	check(t, w.route(groupedProfiles(1), map[string]bool{}))
-	script, err = runTool("", "nft", "list", "table", "inet", iface("gw"))
+	check(t, w.route(groupedProfiles(1), map[uuid.UUID]bool{}))
+	script, err = runTool("", "nft", "list", "table", "inet", iface(uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916")))
 	check(t, err)
 	if strings.Contains(script, "chain up_") || strings.Contains(script, "chain down_") {
 		t.Fatal("old group survived shrink")
@@ -197,13 +197,13 @@ func TestInspectionQueueLifecycle(t *testing.T) {
 func TestProxyPolicyGroups(t *testing.T) {
 	for _, count := range []int{profilesPerChain, profilesPerChain + 1, 2*profilesPerChain + 1} {
 		index := groupedProfiles(count)
-		server := index["wg"]
+		server := index[fixtureWgID]
 		server.Kind = "shadowsocks"
-		index["wg"] = server
-		policy := index["allow"]
+		index[fixtureWgID] = server
+		policy := index[fixtureAllowID]
 		policy.RateKB, policy.DownloadKB = 10, 20
-		policy.Rules = []domain.Rule{{Destination: "192.0.2.1/32", Exit: "deny"}}
-		index["allow"] = policy
+		policy.Rules = []domain.Rule{{Destination: "192.0.2.1/32", Exit: domain.Route("deny")}}
+		index[fixtureAllowID] = policy
 		w := newGateway(hostRuntime{})
 		up := w.proxyRules(index, nil, "")
 		var down, limits strings.Builder
@@ -213,7 +213,7 @@ func TestProxyPolicyGroups(t *testing.T) {
 			t.Fatal("unexpected proxy dispatch or missing default deny", count)
 		}
 		for j := range count {
-			p := index[fmt.Sprintf("peer%03d", j)]
+			p := index[groupPeerID(j)]
 			if grouped {
 				for dir, text := range map[string]string{"up": up, "down": down.String()} {
 					key := fmt.Sprintf("%d : jump proxy_%s_%d", p.Mark(), dir, j/profilesPerChain)
@@ -233,10 +233,13 @@ func TestProxyPolicyGroups(t *testing.T) {
 				}
 			}
 		}
-		blocked := index["peer000"]
-		excluded := w.proxyRules(index, map[string]bool{blocked.ID: true}, "")
+		blocked := index[uuid.MustParse("018f0000-0000-7000-8000-69a5da912651")]
+		excluded := w.proxyRules(index, map[uuid.UUID]bool{blocked.ID: true}, "")
 		if strings.Contains(excluded, fmt.Sprintf("meta mark %d ", blocked.Mark())) || strings.Contains(excluded, fmt.Sprintf("%d : jump", blocked.Mark())) {
 			t.Fatal("failed profile still dispatched")
 		}
 	}
+}
+func groupPeerID(j int) uuid.UUID {
+	return uuid.MustParse(fmt.Sprintf("018f0000-0000-7000-8000-%012x", j+1))
 }

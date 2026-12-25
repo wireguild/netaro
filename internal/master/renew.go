@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -95,7 +96,7 @@ func (n *Master) scheduleCertificate(r *http.Request) error {
 		return err
 	}
 
-	return commitChanges(tx, "", []Change{{Action: "admin.https-automatic"}})
+	return commitChanges(tx, uuid.Nil(), []Change{{Action: "admin.https-automatic"}})
 }
 
 func (n *Master) renewCertificates(ctx context.Context) {

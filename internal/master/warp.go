@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strconv"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/boundedjson"
 	"github.com/wireguild/netaro/internal/domain"
@@ -233,12 +234,12 @@ func (n *Master) registerWarp(w http.ResponseWriter, r *http.Request, client *ht
 	rev, e := strconv.Atoi(f("revision"))
 
 	port, err := strconv.Atoi(f("port"))
-	if e != nil || err != nil || f("terms") != formYes || !domain.ValidIdentifier(f("gateway")) {
+	if e != nil || err != nil || f("terms") != formYes || !domain.ValidID(f("gateway")) {
 		http.Error(w, "invalid registration", 400)
 		return
 	}
 
-	v := domain.Resource{Kind: domain.ExitWARP, ID: f("id"), Address: f("address"), Address6: f("address6"), Port: port, Endpoint: "162.159.192.1:2408", AssignedIP: "172.16.0.2", PublicKey: base64.StdEncoding.EncodeToString(make([]byte, 32))}
+	v := domain.Resource{Kind: domain.ExitWARP, ID: domain.LookupID(f("id")), Address: f("address"), Address6: f("address6"), Port: port, Endpoint: "162.159.192.1:2408", AssignedIP: "172.16.0.2", PublicKey: base64.StdEncoding.EncodeToString(make([]byte, 32))}
 	if !readCheckURL(w, r, &v) {
 		return
 	}
@@ -247,8 +248,8 @@ func (n *Master) registerWarp(w http.ResponseWriter, r *http.Request, client *ht
 		v.AssignedIP6 = "2606:4700::1"
 	}
 
-	c := Change{Action: domain.ActionCreate, Resource: v, Gateway: f("gateway"), Revision: rev}
-	if c.Resource.ID == "" {
+	c := Change{Action: domain.ActionCreate, Resource: v, Gateway: domain.LookupID(f("gateway")), Revision: rev}
+	if c.Resource.ID == uuid.Nil() {
 		c.Resource.ID = domain.NewID()
 
 		c.displayName = f("name")
@@ -258,7 +259,7 @@ func (n *Master) registerWarp(w http.ResponseWriter, r *http.Request, client *ht
 		}
 	}
 
-	if !domain.ValidID(c.Resource.ID) {
+	if !domain.IsID(c.Resource.ID) {
 		http.Error(w, "invalid or stale exit", http.StatusConflict)
 		return
 	}

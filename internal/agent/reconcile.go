@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -16,15 +17,17 @@ var errAwaitingTarget = errors.New("waiting for first snapshot")
 
 type engine interface {
 	suspend() error
-	finalize(map[string]domain.Resource) error
+	finalize(map[uuid.UUID]domain.Resource) error
 	preflight(domain.Resource, domain.Resource) error
-	fence(map[string]domain.Resource, []domain.Resource) error
-	route(map[string]domain.Resource, map[string]bool) error
+	fence(map[uuid.UUID]domain.Resource, []domain.Resource) error
+	route(map[uuid.UUID]domain.Resource, map[uuid.UUID]bool) error
 	remove(domain.Resource) error
-	ensure(domain.Resource, map[string]domain.Resource) (domain.Status, error)
+	ensure(domain.Resource, map[uuid.UUID]domain.Resource) (domain.Status, error)
 }
 
-func (n *Agent) reconcile(host engine) (report *domain.Report, err error) {
+func (n *Agent) reconcile(host engine) (*domain.Report, error) { return n.reconcileHost(host, true) }
+
+func (n *Agent) reconcileHost(host engine, includeDiagnostics bool) (report *domain.Report, err error) {
 	n.targetCache.window = reconcileWindow{}
 
 	defer func() { n.converged.Store(err == nil && report.FullyApplied()) }()
@@ -52,10 +55,11 @@ func (n *Agent) reconcile(host engine) (report *domain.Report, err error) {
 			return nil, errors.Join(domain.ErrInvalid, n.suspend(host))
 		}
 
+		compileNetworks(s.index)
 		n.targetCache = s
 	}
 
-	r := &domain.Report{Revision: s.Revision, Applied: applied, Status: make([]domain.Status, 0, len(s.Items)), FailedDeletes: []string{}}
+	r := &domain.Report{Revision: s.Revision, Applied: applied, Status: make([]domain.Status, 0, len(s.Items)), FailedDeletes: []uuid.UUID{}}
 	r.RestoreOnStop = n.restoreOnStop()
 
 	desired := s.index
@@ -72,18 +76,18 @@ func (n *Agent) reconcile(host engine) (report *domain.Report, err error) {
 		return nil, errors.Join(e, host.suspend())
 	}
 
-	failed := map[string]bool{}
+	failed := map[uuid.UUID]bool{}
 	if e = n.retire(host, byID, blocked, failed, r); e != nil {
 		return nil, e
 	}
 
-	allowed, e := n.AllowedGenerations()
+	allowed, e := n.AllowedGenerations(len(s.Items))
 	if e != nil {
 		return nil, errors.Join(e, host.suspend())
 	}
 
-	apply := func(v domain.Resource) error {
-		st, err := n.applyResource(host, v, byID, failed, allowed[v.ID])
+	apply := func(i int) error {
+		st, err := n.applyResource(host, s.Items[i], byID, failed, allowed[s.Items[i].ID])
 		if err == nil {
 			r.Status = append(r.Status, st)
 		}
@@ -91,9 +95,9 @@ func (n *Agent) reconcile(host engine) (report *domain.Report, err error) {
 		return err
 	}
 	// Establish exits before the router selects a member of each group.
-	for _, v := range s.Items {
-		if v.IsExit() {
-			if err := apply(v); err != nil {
+	for i := range s.Items {
+		if s.Items[i].IsExit() {
+			if err := apply(i); err != nil {
 				return nil, err
 			}
 		}
@@ -114,15 +118,16 @@ func (n *Agent) reconcile(host engine) (report *domain.Report, err error) {
 		return nil, e
 	}
 
-	recordRouting(r, host, routing, failed)
+	recordRouting(r, host, routing, failed, includeDiagnostics)
 	// Profiles consume the observed status of their own instance and policy.
 	for _, profiles := range []bool{false, true} {
-		for _, v := range s.Items {
+		for i := range s.Items {
+			v := &s.Items[i]
 			if v.IsExit() || (v.Kind == domain.KindProfile) != profiles {
 				continue
 			}
 
-			if err := apply(v); err != nil {
+			if err := apply(i); err != nil {
 				return nil, err
 			}
 		}
@@ -148,7 +153,7 @@ func (n *Agent) reconcile(host engine) (report *domain.Report, err error) {
 	return r, nil
 }
 
-func (n *Agent) finishRosterDeletes(blocked []domain.Resource, byID map[string]domain.Resource, failed map[string]bool, r *domain.Report) error {
+func (n *Agent) finishRosterDeletes(blocked []domain.Resource, byID map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, r *domain.Report) error {
 	// Addressless profiles are removed by updating or stopping their Xray
 	// instance. Keep the cleanup record until that operation succeeds.
 	for _, v := range blocked {
@@ -200,12 +205,12 @@ func (n *Agent) localResources(pending bool) ([]domain.Resource, error) {
 	return n.Inventory(pending)
 }
 
-func pendingRosterDelete(v domain.Resource, byID map[string]domain.Resource) bool {
+func pendingRosterDelete(v domain.Resource, byID map[uuid.UUID]domain.Resource) bool {
 	_, desired := byID[v.ID]
 	return !desired && v.Kind == domain.KindProfile && v.Address == ""
 }
 
-func (n *Agent) forget(id string) error {
+func (n *Agent) forget(id uuid.UUID) error {
 	delete(n.timers, id)
 	return n.ForgetResource(id)
 }
@@ -220,7 +225,7 @@ func (n *Agent) retireListener(old, target domain.Resource) error {
 	return n.RetireListener(old.ID, target)
 }
 
-func fenceAndFinalize(host engine, byID map[string]domain.Resource, blocked []domain.Resource) error {
+func fenceAndFinalize(host engine, byID map[uuid.UUID]domain.Resource, blocked []domain.Resource) error {
 	if len(blocked) > 0 {
 		if err := host.fence(byID, blocked); err != nil {
 			return err
@@ -234,7 +239,7 @@ func fenceAndFinalize(host engine, byID map[string]domain.Resource, blocked []do
 	return nil
 }
 
-func (n *Agent) retire(host engine, byID map[string]domain.Resource, blocked []domain.Resource, failed map[string]bool, r *domain.Report) error {
+func (n *Agent) retire(host engine, byID map[uuid.UUID]domain.Resource, blocked []domain.Resource, failed map[uuid.UUID]bool, r *domain.Report) error {
 	if err := fenceAndFinalize(host, byID, blocked); err != nil {
 		return err
 	}
@@ -244,7 +249,7 @@ func (n *Agent) retire(host engine, byID map[string]domain.Resource, blocked []d
 	})
 
 	// A failed client cleanup needs the parent kind on its next attempt.
-	retain := map[string]bool{}
+	retain := map[uuid.UUID]bool{}
 
 	for _, v := range blocked {
 		if v.Kind == domain.KindProfile {
@@ -293,7 +298,7 @@ func (n *Agent) retire(host engine, byID map[string]domain.Resource, blocked []d
 	return nil
 }
 
-func dependencyProblem(v domain.Resource, byID map[string]domain.Resource, failed map[string]bool) string {
+func dependencyProblem(v domain.Resource, byID map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) string {
 	// A stopped tunnel peer has no remaining policy bindings after route().
 	// Peer removal and instance failures still prevent confirmation.
 	retired := v.Kind == domain.KindProfile && v.Disabled && byID[v.Instance].IsTunnel()
@@ -312,7 +317,7 @@ func dependencyProblem(v domain.Resource, byID map[string]domain.Resource, faile
 	return "dependency blocked"
 }
 
-func (n *Agent) applyResource(host engine, v domain.Resource, byID map[string]domain.Resource, failed map[string]bool, allowedGeneration int) (domain.Status, error) {
+func (n *Agent) applyResource(host engine, v domain.Resource, byID map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, allowedGeneration int) (domain.Status, error) {
 	st := domain.Status{ID: v.ID, Generation: v.Generation}
 
 	st.Problem = dependencyProblem(v, byID, failed)
@@ -373,7 +378,7 @@ func (n *Agent) applyResource(host engine, v domain.Resource, byID map[string]do
 	return st, nil
 }
 
-func routingIndex(byID map[string]domain.Resource, blocked []domain.Resource, failed map[string]bool, residual bool) map[string]domain.Resource {
+func routingIndex(byID map[uuid.UUID]domain.Resource, blocked []domain.Resource, failed map[uuid.UUID]bool, residual bool) map[uuid.UUID]domain.Resource {
 	// Residual resources still need forwarding guards, never new credentials.
 	routing := byID
 	if residual {
@@ -395,8 +400,8 @@ func routingIndex(byID map[string]domain.Resource, blocked []domain.Resource, fa
 	return routing
 }
 
-func recordRouting(r *domain.Report, host engine, routing map[string]domain.Resource, failed map[string]bool) {
-	if g, ok := host.(*gateway); ok {
+func recordRouting(r *domain.Report, host engine, routing map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, includeDiagnostics bool) {
+	if g, ok := host.(*gateway); ok && includeDiagnostics {
 		i := &g.inspection
 		i.mu.Lock()
 		if i.cacheLimit > 0 {
@@ -419,8 +424,12 @@ func recordRouting(r *domain.Report, host engine, routing map[string]domain.Reso
 		}
 	}
 
+	if !includeDiagnostics {
+		return
+	}
+
 	if source, ok := host.(interface {
-		routeAnswers(map[string]domain.Resource) map[string]domain.DNSAnswer
+		routeAnswers(map[uuid.UUID]domain.Resource) map[domain.DNSAnswerKey]domain.DNSAnswer
 	}); ok {
 		r.Answers = source.routeAnswers(routing)
 	}

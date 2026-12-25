@@ -81,7 +81,7 @@ func TestPasskeyLifecycle(t *testing.T) {
 	if err != nil || len(k.Keys) != 1 {
 		t.Fatal("key persistence")
 	}
-	call(passkeyPath, url.Values{"action": {"remove"}, "id": {k.Keys[0].ID}}, 204)
+	call(passkeyPath, url.Values{"action": {"remove"}, "id": {k.Keys[0].ID.String()}}, 204)
 	call(loginPath, pwd, 204)
 }
 

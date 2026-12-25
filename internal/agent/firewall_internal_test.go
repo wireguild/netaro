@@ -143,7 +143,7 @@ func TestFirewallRecoversFromDriftAndFailedConfirmation(t *testing.T) {
 }
 
 func TestAutomaticVPNPortsFollowSnapshots(t *testing.T) {
-	n := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	n := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	s := example()
 	s.Items = s.Items[:1]
 	check(t, n.accept(domain.Pack(s)))
@@ -181,7 +181,7 @@ func TestAutomaticVPNPortsFollowSnapshots(t *testing.T) {
 			t.Fatal(table)
 		}
 	}
-	s.Items = append(s.Items, domain.Resource{ID: "late", Kind: domain.KindAWG31, Address: "10.78.0.1/24", Generation: 1, Port: 51820})
+	s.Items = append(s.Items, domain.Resource{ID: fixtureLateID, Kind: domain.KindAWG31, Address: "10.78.0.1/24", Generation: 1, Port: 51820})
 	update("51820")
 	if i := strings.Index(table, "udp dport 51820 counter drop"); i < strings.Index(table, "udp dport 51820 accept") {
 		t.Fatal(table)

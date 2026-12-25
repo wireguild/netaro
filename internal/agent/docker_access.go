@@ -8,13 +8,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 // Only leased direct peers can reach the publication chain. A DNAT verdict
 // alone is insufficient: unrelated redirects may also point at a bridge.
-func (w *router) dockerAccess(chains *strings.Builder, index map[string]domain.Resource, failed map[string]bool) string {
+func (w *router) dockerAccess(chains *strings.Builder, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) string {
 	var peers, direct strings.Builder
 
 	for _, id := range sortedIDs(index) {
@@ -40,12 +42,15 @@ func (w *router) dockerAccess(chains *strings.Builder, index map[string]domain.R
 		}
 	}
 
-	if peers.Len() == 0 {
+	if peers.Len() == 0 || time.Now().Before(w.dockerRetry) {
 		return ""
 	}
 
 	raw, err := w.local("", "docker", "network", "ls", "--filter", "driver=bridge", "--format", "{{.ID}} {{.Name}}")
 	if err != nil {
+		// A host with only the Docker CLI should not fork it for each DNS reply.
+		// Never reuse a previous publication or access grant after a failed probe.
+		w.dockerRetry = time.Now().Add(time.Second)
 		return ""
 	}
 

@@ -44,7 +44,7 @@ func TestCleanMasterCLI(t *testing.T) {
 func TestRestoreMasterCLI(t *testing.T) {
 	base := t.TempDir()
 	dir, key := filepath.Join(base, "source"), filepath.Join(base, "key")
-	archive, out := filepath.Join(base, "master.bin"), filepath.Join(base, "out")
+	archive, out := filepath.Join(base, "master.bin"), filepath.Join(base, fixtureOutID.String())
 	run := func(args ...string) {
 		t.Helper()
 		if err := Run(t.Context(), args); err != nil {
@@ -57,7 +57,7 @@ func TestRestoreMasterCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.DB.Close()
-	if _, err := m.DB.ExecContext(t.Context(), "INSERT INTO totals(owner,gateway,month,seq,bytes,seen,fault,reading) VALUES('alice','gw','2026-01',7,120,0,1,80)"); err != nil {
+	if _, err := m.DB.ExecContext(t.Context(), "INSERT INTO totals(owner,gateway,month,seq,bytes,seen,fault,reading) VALUES(x'018f0000000070008000616c69636500',x'018f0000000070008000677700000000','2026-01',7,120,0,1,80)"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.DB.ExecContext(t.Context(), "INSERT INTO web_auto VALUES(1,'panel.example.org','cloudflare','pending',0); INSERT INTO web_dns VALUES(1,x'CAFE')"); err != nil {
@@ -98,18 +98,18 @@ func TestRestoreMasterCLI(t *testing.T) {
 	checkFault := func(store *nodestore.Store, want int) {
 		t.Helper()
 		var fault int
-		err := store.DB.QueryRowContext(t.Context(), "SELECT fault FROM totals WHERE owner='alice' AND gateway='gw' AND seq=7 AND bytes=120 AND reading=80").Scan(&fault)
+		err := store.DB.QueryRowContext(t.Context(), "SELECT fault FROM totals WHERE owner=x'018f0000000070008000616c69636500' AND gateway=x'018f0000000070008000677700000000' AND seq=7 AND bytes=120 AND reading=80").Scan(&fault)
 		if err != nil || fault != want {
 			t.Fatalf("fault = %d, want %d, err = %v", fault, want, err)
 		}
 	}
 	for _, values := range [][2]string{{"6", "120"}, {"7", "80"}, {"bad", "120"}, {"7", "bad"}} {
-		if Run(t.Context(), []string{"settle-total", target, "alice", "gw", "2026-01", values[0], values[1]}) == nil {
+		if Run(t.Context(), []string{"settle-total", target, fixtureAliceID.String(), fixtureGwID.String(), "2026-01", values[0], values[1]}) == nil {
 			t.Fatalf("accepted stale or invalid values %q", values)
 		}
 		checkFault(restored, 1)
 	}
-	run("settle-total", target, "alice", "gw", "2026-01", "7", "120")
+	run("settle-total", target, fixtureAliceID.String(), fixtureGwID.String(), "2026-01", "7", "120")
 	checkFault(restored, 0)
 	checkFault(m, 1)
 }

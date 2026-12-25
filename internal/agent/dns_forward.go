@@ -10,16 +10,19 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 type dnsRouteVersion struct {
-	policy             string
+	identity           dnsIdentity
+	dynamic            bool
+	policy             uuid.UUID
 	profileGeneration  int
 	policyGeneration   int
 	instanceGeneration int
-	exits              [2]string
+	exits              [2]domain.RouteTarget
 	exitGenerations    [2]int
 }
 
@@ -27,24 +30,31 @@ type dnsRoute struct {
 	hideIPv6 func(netip.Addr) bool
 	version  dnsRouteVersion
 	deadline time.Time
-	profile  string
+	profile  uuid.UUID
 	servers  []resolverEndpoint
 	timeout  time.Duration
 }
 type (
 	dnsClients  map[netip.Addr]dnsRoute
 	dnsListener struct {
-		udp     *net.UDPConn
-		tcp     *net.TCPListener
-		routes  atomic.Pointer[dnsClients]
-		offline atomic.Bool
-		slots   chan struct{}
-		inspect *inspection
-		cancel  context.CancelFunc
-		workers sync.WaitGroup
+		pools    map[resolverKey]*resolverPool
+		udp      *net.UDPConn
+		tcp      *net.TCPListener
+		routes   atomic.Pointer[dnsClients]
+		offline  atomic.Bool
+		slots    chan struct{}
+		smallUDP chan struct{}
+		inspect  *inspection
+		cancel   context.CancelFunc
+		workers  sync.WaitGroup
 	}
 )
-type dnsListeners map[string]*dnsListener
+
+type dnsListenerKey struct {
+	server uuid.UUID
+	ip     netip.Addr
+}
+type dnsListeners map[dnsListenerKey]*dnsListener
 
 func (ls dnsListeners) close() {
 	for k, l := range ls {
@@ -53,12 +63,13 @@ func (ls dnsListeners) close() {
 		_ = l.udp.Close()
 		_ = l.tcp.Close()
 		l.workers.Wait()
+		l.bindPools(nil)
 
 		delete(ls, k)
 	}
 }
 
-func listenDNS(id, addr string, i *inspection) (*dnsListener, error) {
+func listenDNS(id uuid.UUID, addr string, i *inspection) (*dnsListener, error) {
 	config := dnsBind(id)
 	ctx := context.Background()
 
@@ -83,7 +94,12 @@ func listenDNS(id, addr string, i *inspection) (*dnsListener, error) {
 		return nil, domain.ErrInvalid
 	}
 
-	l := &dnsListener{udp: u, tcp: t, slots: make(chan struct{}, 64), inspect: i}
+	// Keep the original cap on TCP and large datagrams. Short UDP
+	// requests also wait for their firewall verdict during TTL bursts.
+	capacity := int(inspectionCapacity())
+	_ = u.SetReadBuffer(capacity << 19)
+	_ = u.SetWriteBuffer(capacity << 19)
+	l := &dnsListener{udp: u, tcp: t, slots: make(chan struct{}, 64), smallUDP: make(chan struct{}, 256*capacity), inspect: i}
 	l.start()
 
 	return l, nil
@@ -106,19 +122,55 @@ func (l *dnsListener) serveUDP(ctx context.Context) {
 			return
 		}
 
-		select {
-		case l.slots <- struct{}{}:
-			q := append([]byte(nil), buf[:n]...)
-
-			l.workers.Go(func() {
-				defer func() { <-l.slots }()
-
-				if reply := l.forward(ctx, src, q); reply != nil {
-					_, _ = l.udp.WriteToUDPAddrPort(reply, src)
-				}
-			})
-		default:
+		routes := l.routes.Load()
+		if routes == nil {
+			continue
 		}
+
+		r, ok := (*routes)[src.Addr()]
+		if !ok {
+			continue
+		}
+
+		slots := l.udpSlot(ctx, n)
+		if slots == nil {
+			if ctx.Err() != nil {
+				return
+			}
+
+			continue
+		}
+
+		q := append([]byte(nil), buf[:n]...)
+
+		l.workers.Go(func() {
+			defer func() { <-slots }()
+
+			if reply := l.forwardRoute(ctx, src, q, r); reply != nil {
+				_, _ = l.udp.WriteToUDPAddrPort(reply, src)
+			}
+		})
+	}
+}
+
+// A short burst during an nft commit can fill all workers. Let the bounded
+// socket buffer absorb it instead of reading and discarding every packet.
+// Keep large datagrams nonblocking so they cannot stall normal questions.
+func (l *dnsListener) udpSlot(ctx context.Context, n int) chan struct{} {
+	if n <= 1500 && l.smallUDP != nil {
+		select {
+		case l.smallUDP <- struct{}{}:
+			return l.smallUDP
+		case <-ctx.Done():
+			return nil
+		}
+	}
+
+	select {
+	case l.slots <- struct{}{}:
+		return l.slots
+	default:
+		return nil
 	}
 }
 
@@ -188,7 +240,11 @@ func (l *dnsListener) forward(parent context.Context, src netip.AddrPort, q []by
 		return nil
 	}
 
-	r := (*routes)[src.Addr()]
+	return l.forwardRoute(parent, src, q, (*routes)[src.Addr()])
+}
+
+// Revalidate the route captured at receipt after waiting for a worker.
+func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q []byte, r dnsRoute) []byte {
 	for index, e := range r.servers {
 		if parent.Err() != nil || !l.current(src.Addr(), r) {
 			return nil
@@ -209,7 +265,7 @@ func (l *dnsListener) forward(parent context.Context, src netip.AddrPort, q []by
 			return nil
 		}
 
-		if l.inspect.recordSecureDNS(parent, r.profile, key, reply) {
+		if l.inspect.recordSecureDNS(parent, &r, key, reply) {
 			// Learning may have just installed a more specific domain route.
 			if current, ok := l.activeRoute(src.Addr(), r); ok {
 				return filterClientDNS(reply, current.hideIPv6)
@@ -224,7 +280,7 @@ func (l *dnsListener) forward(parent context.Context, src netip.AddrPort, q []by
 
 // Record the client question even if the resolver never replies. A retry
 // needs its own matching key but is not a second client request.
-func (i *inspection) observeSecureQuery(profile string, key connection, q []byte, first bool) {
+func (i *inspection) observeSecureQuery(profile uuid.UUID, key connection, q []byte, first bool) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
@@ -234,13 +290,13 @@ func (i *inspection) observeSecureQuery(profile string, key connection, q []byte
 	}
 }
 
-func (i *inspection) recordSecureDNS(ctx context.Context, profile string, key connection, reply []byte) bool {
+func (i *inspection) recordSecureDNS(ctx context.Context, route *dnsRoute, key connection, reply []byte) bool {
 	i.publication.RLock()
 
 	c, ok := i.clients[key.src.Addr()]
-	if !ok || c.id != profile {
+	if !ok || c.id != route.profile || route.version.dynamic && (c.dynamic == nil || c.identity == nil || *c.identity != route.version.identity) {
 		i.publication.RUnlock()
-		return !ok
+		return !ok && !route.version.dynamic
 	}
 
 	if c.dynamic == nil {
@@ -263,17 +319,24 @@ func (i *inspection) recordSecureDNS(ctx context.Context, profile string, key co
 }
 
 type dnsDecisions struct {
+	live    *liveDNS
 	key     string
 	hide    func(netip.Addr) bool
-	resolve [2]func(string) domain.TraceDecision
+	resolve [2]func(uuid.UUID) domain.TraceDecision
 }
 
 // A TraceResolver closes over its index. Retain only exit state and refresh
 // on changes to resolved addresses, policy, availability or exit families.
-func (w *router) dnsDecisions(id string, index map[string]domain.Resource, failed map[string]bool) dnsDecisions {
+func (w *router) dnsDecisions(id uuid.UUID, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) dnsDecisions {
 	p := index[id]
-	exits := map[string]domain.Resource{}
-	down := map[string]bool{}
+
+	l := w.live[id]
+	if l != nil {
+		l.bindResolvers(&p)
+	}
+
+	exits := map[uuid.UUID]domain.Resource{}
+	down := map[uuid.UUID]bool{}
 
 	for k, v := range index {
 		if v.IsExit() {
@@ -284,16 +347,21 @@ func (w *router) dnsDecisions(id string, index map[string]domain.Resource, faile
 
 	raw, err := json.Marshal(struct {
 		Policy domain.PolicyConfig
-		Exits  map[string]domain.Resource
-		Down   map[string]bool
+		Exits  map[uuid.UUID]domain.Resource
+		Down   map[uuid.UUID]bool
 	}{p.PolicyConfig, exits, down})
 
 	key := string(domain.Digest(raw))
-	if d, ok := w.dnsCache[id]; ok && err == nil && key == d.key {
+	if d, ok := w.dnsCache[id]; ok && err == nil && key == d.key && l == d.live {
 		return d
 	}
 
-	d := dnsDecisions{key: key, hide: p.DNSIPv6Filter(exits)}
+	var lookup func(netip.Addr) (int, bool)
+	if l != nil {
+		lookup = func(ip netip.Addr) (int, bool) { return w.livePosition(l, ip) }
+	}
+
+	d := dnsDecisions{key: key, live: l, hide: p.DNSIPv6FilterWithHosts(exits, lookup)}
 	for pos, ip := range []string{p.DNS, p.DNSFallback} {
 		if ip != "" {
 			d.resolve[pos] = p.TraceResolver(netip.MustParseAddr(ip), exits, down)
@@ -307,11 +375,11 @@ func (w *router) dnsDecisions(id string, index map[string]domain.Resource, faile
 	return d
 }
 
-func clientDNSRoute(v domain.Resource, index map[string]domain.Resource, failed map[string]bool) dnsRoute {
+func clientDNSRoute(v domain.Resource, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) dnsRoute {
 	return new(router).dnsDecisions(v.Policy, index, failed).route(v, index)
 }
 
-func (dns dnsDecisions) route(v domain.Resource, index map[string]domain.Resource) dnsRoute {
+func (dns dnsDecisions) route(v domain.Resource, index map[uuid.UUID]domain.Resource) dnsRoute {
 	p := index[v.Policy]
 
 	r := dnsRoute{profile: v.ID, timeout: time.Duration(p.DNSTimeout) * time.Millisecond}
@@ -319,7 +387,7 @@ func (dns dnsDecisions) route(v domain.Resource, index map[string]domain.Resourc
 		r.timeout = time.Second
 	}
 
-	r.version = dnsRouteVersion{policy: v.Policy, profileGeneration: v.Generation, policyGeneration: p.Generation, instanceGeneration: index[v.Instance].Generation}
+	r.version = dnsRouteVersion{identity: identityForDNS(v, index), dynamic: p.HasPatterns(), policy: v.Policy, profileGeneration: v.Generation, policyGeneration: p.Generation, instanceGeneration: index[v.Instance].Generation}
 	for pos, ip := range []string{p.DNS, p.DNSFallback} {
 		if ip == "" {
 			continue
@@ -328,11 +396,11 @@ func (dns dnsDecisions) route(v domain.Resource, index map[string]domain.Resourc
 		rule := dns.resolve[pos](v.ID).Rule
 
 		r.version.exits[pos] = rule.Exit
-		r.version.exitGenerations[pos] = index[rule.Exit].Generation
+		r.version.exitGenerations[pos] = index[rule.Exit.ID].Generation
 
 		var d *net.Dialer
 
-		switch rule.Exit {
+		switch rule.Exit.Name {
 		case domain.RouteDeny:
 			continue
 		case domain.RouteDirect:
@@ -343,19 +411,23 @@ func (dns dnsDecisions) route(v domain.Resource, index map[string]domain.Resourc
 		default:
 			var err error
 
-			d, err = exitDialer(rule.Exit)
+			d, err = exitDialer(rule.Exit.ID)
 			if err != nil {
 				continue
 			}
 		}
 
-		r.servers = append(r.servers, endpoint(ip, p.PolicyConfig, d))
+		e := endpoint(ip, p.PolicyConfig, d)
+		e.direct = rule.Exit.Name == domain.RouteDirect
+		e.exit = rule.Exit.ID
+		e.exitGeneration = r.version.exitGenerations[pos]
+		r.servers = append(r.servers, e)
 	}
 
 	return r
 }
 
-func (w *router) secureClients(dst *strings.Builder, index map[string]domain.Resource, failed map[string]bool, measured time.Time, listen func(string, string, *inspection) (*dnsListener, error)) (string, error) {
+func (w *router) secureClients(dst *strings.Builder, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, measured time.Time, listen func(uuid.UUID, string, *inspection) (*dnsListener, error)) (string, error) {
 	var nat, allow strings.Builder
 
 	// Keep new listeners separate until the entire configuration succeeds.
@@ -363,14 +435,14 @@ func (w *router) secureClients(dst *strings.Builder, index map[string]domain.Res
 	defer created.close()
 
 	next := dnsListeners{}
-	routes := map[string]dnsClients{}
-	decisions := map[string]dnsDecisions{}
+	routes := map[dnsListenerKey]dnsClients{}
+	decisions := map[uuid.UUID]dnsDecisions{}
 
 	for _, id := range sortedIDs(index) {
 		v := index[id]
 
 		server, p := index[v.Instance], index[v.Policy]
-		if !p.EncryptedDNS() || !v.Enabled(index) || !server.IsTunnel() || failed[id] || failed[v.Instance] || failed[v.Policy] {
+		if !p.EncryptedDNS() || (!v.Enabled(index) && !w.keepPolicySlot(v, index)) || !server.IsTunnel() || failed[id] || failed[v.Instance] || failed[v.Policy] {
 			continue
 		}
 
@@ -387,7 +459,7 @@ func (w *router) secureClients(dst *strings.Builder, index map[string]domain.Res
 
 			ip := prefix.Addr().String()
 
-			key := server.ID + "/" + ip
+			key := dnsListenerKey{server.ID, prefix.Addr()}
 			if next[key] == nil {
 				l := w.dns[key]
 				if l == nil || l.offline.Load() {
@@ -406,7 +478,7 @@ func (w *router) secureClients(dst *strings.Builder, index map[string]domain.Res
 			now := time.Now()
 
 			ttl, valid := w.n.permissionTTL(v, measured, now)
-			if valid && w.usage[id].Blocked == "" {
+			if !v.Disabled && valid && w.usage[id].Blocked == "" {
 				d, ok := decisions[v.Policy]
 				if !ok {
 					d = w.dnsDecisions(v.Policy, index, failed)
@@ -438,9 +510,10 @@ func (w *router) secureClients(dst *strings.Builder, index map[string]domain.Res
 }
 
 // Transfer ownership only after every listener and route is ready.
-func (w *router) publishDNSListeners(next, created dnsListeners, routes map[string]dnsClients) {
+func (w *router) publishDNSListeners(next, created dnsListeners, routes map[dnsListenerKey]dnsClients) {
 	for k, l := range next {
 		clients := routes[k]
+		l.bindPools(clients)
 		l.routes.Store(&clients)
 		// Keep replaced listeners in the old map for shutdown, including
 		// replacements that use the same interface and address.
@@ -455,7 +528,7 @@ func (w *router) publishDNSListeners(next, created dnsListeners, routes map[stri
 	w.dns = next
 }
 
-func (l *dnsListener) rules(nat, allow *strings.Builder, id, src, ip string, p domain.Resource) {
+func (l *dnsListener) rules(nat, allow *strings.Builder, id uuid.UUID, src, ip string, p domain.Resource) {
 	family, set := "ip", "direct"
 	if domain.IsIPv6(src) {
 		family, set = "ip6", "direct6"

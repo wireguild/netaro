@@ -3,23 +3,27 @@ package master
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"math"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
 type hostPoint struct {
+	_  struct{} `cbor:",toarray"`
 	At int64
 	syncwire.HostMetrics
 }
 
-func saveMetrics(tx *sql.Tx, gateway string, m *syncwire.HostMetrics, now int64) error {
-	if len(m.EngineStatus) > 512 || len(m.AWGLog) > 512 || len(m.Release) > 128 || m.CPU != nil && (*m.CPU < 0 || *m.CPU > 100) || m.Used < 0 || m.Used > m.Total || m.Uptime < 0 || m.SyncMicros < 0 {
+func saveMetrics(tx *sql.Tx, gateway uuid.UUID, m *syncwire.HostMetrics, now int64) error {
+	if len(m.EngineStatus) > 512 || len(m.AWGLog) > 512 || len(m.Release) > 128 || m.CPU != nil && (math.IsNaN(*m.CPU) || *m.CPU < 0 || *m.CPU > 100) || m.Used < 0 || m.Used > m.Total || m.Uptime < 0 || m.SyncMicros < 0 {
 		return nil
 	}
 
-	body, err := json.Marshal(m)
+	body, err := cbor.Marshal(&hostPoint{At: now, HostMetrics: *m})
 	if err != nil {
 		return nil
 	}
@@ -27,7 +31,7 @@ func saveMetrics(tx *sql.Tx, gateway string, m *syncwire.HostMetrics, now int64)
 	ctx := context.Background()
 	bucket := now / 60
 
-	_, err = nodestore.SaveHostMetrics(ctx, tx, gateway, bucket, now, body)
+	_, err = nodestore.SaveHostMetrics(ctx, tx, gateway, bucket, now, body, m.SyncMicros, m.Release, m.Candidate)
 	if err != nil {
 		return err
 	}
@@ -58,7 +62,7 @@ func chartWindow(period string) (int, int) {
 	}
 }
 
-func (n *Master) metrics(ctx context.Context, gateway, period string) ([]hostPoint, error) {
+func (n *Master) metrics(ctx context.Context, gateway uuid.UUID, period string) ([]hostPoint, error) {
 	minutes, step := chartWindow(period)
 
 	var (
@@ -75,8 +79,25 @@ func (n *Master) metrics(ctx context.Context, gateway, period string) ([]hostPoi
 		return nil, err
 	}
 
-	return readList(rows, func(v *hostPoint, row nodestore.MetricRecord) error {
-		v.At = row.At
-		return json.Unmarshal(row.Body, &v.HostMetrics)
-	})
+	defer rows.Close()
+	// The window includes both endpoints and may straddle a sample boundary.
+	points := []hostPoint{}
+
+	for rows.Next() {
+		row, e := rows.Read()
+		if e != nil {
+			return nil, e
+		}
+
+		if len(points) == 0 {
+			points = make([]hostPoint, 0, minutes/step+2)
+		}
+
+		points = append(points, hostPoint{})
+		if e = cbor.Unmarshal(row.Body, &points[len(points)-1]); e != nil {
+			return nil, e
+		}
+	}
+
+	return points, rows.Err()
 }

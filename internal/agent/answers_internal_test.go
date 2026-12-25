@@ -3,6 +3,7 @@ package agent
 import (
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -22,8 +23,8 @@ func TestRouteAnswers(t *testing.T) {
 	p.DNS = "1.1.1.1"
 	p.Domains = map[string][]string{"current.example": nil, "static.example": {"8.8.4.4"}, "stale.example": nil}
 	r := new(domain.Report)
-	recordRouting(r, &w, map[string]domain.Resource{"rule": p}, nil)
-	if len(r.Answers) != 1 || r.Answers["1.1.1.1/current.example"].Until != a.until.Unix() {
+	recordRouting(r, &w, map[uuid.UUID]domain.Resource{uuid.MustParse("018f0000-0000-7000-8000-7cd9f8ae2569"): p}, nil, true)
+	if len(r.Answers) != 1 || r.Answers[domain.DNSAnswerKey{Name: "1.1.1.1/current.example"}].Until != a.until.Unix() {
 		t.Fatal(r.Answers)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -37,7 +38,7 @@ func TestDNSCloseJoinsActiveQueries(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for len(l.slots) == 0 {
 		if time.Now().After(deadline) {
-			dnsListeners{"test": l}.close()
+			dnsListeners{{}: l}.close()
 			t.Fatal("query not accepted")
 		}
 		time.Sleep(time.Millisecond)
@@ -52,7 +53,7 @@ func TestDNSCloseCancelsResolver(t *testing.T) {
 	l := newTestDNSListener(t)
 	server := endpoint("1.1.1.1", domain.PolicyConfig{}, &net.Dialer{})
 	server.addr = upstream.Addr().String()
-	clients := dnsClients{netip.MustParseAddr("127.0.0.1"): {profile: "test", servers: []resolverEndpoint{server}, timeout: 10 * time.Second}}
+	clients := dnsClients{netip.MustParseAddr("127.0.0.1"): {profile: uuid.MustParse("018f0000-0000-7000-8000-4d967a30111b"), servers: []resolverEndpoint{server}, timeout: 10 * time.Second}}
 	l.routes.Store(&clients)
 	msg := dnsmessage.Message{Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("example.org."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
 	query, err := msg.Pack()
@@ -73,7 +74,7 @@ func TestDNSCloseCancelsResolver(t *testing.T) {
 func checkDNSShutdown(t *testing.T, l *dnsListener) {
 	t.Helper()
 	done := make(chan struct{})
-	go func() { dnsListeners{"test": l}.close(); close(done) }()
+	go func() { dnsListeners{{}: l}.close(); close(done) }()
 	select {
 	case <-done:
 		if len(l.slots) != 0 {
@@ -88,13 +89,13 @@ func TestReplaceStoppedDNSListener(t *testing.T) {
 	for _, network := range []string{"udp", "tcp"} {
 		t.Run(network, func(t *testing.T) {
 			idx := example().ByID()
-			policy := idx["allow"]
+			policy := idx[fixtureAllowID]
 			policy.DNSTLS = true
 			policy.DNS = "1.1.1.1"
 			idx[policy.ID] = policy
 			old := newTestDNSListener(t)
 			old.routes.Store(&dnsClients{})
-			const key = "wg/10.77.0.1"
+			key := dnsListenerKey{fixtureWgID, netip.MustParseAddr("10.77.0.1")}
 			w := router{hostRuntime: &hostRuntime{n: &Agent{}}, dns: dnsListeners{key: old}}
 			defer func() { w.dns.close() }()
 			// Simulate a terminal accept/read error without closing the
@@ -106,7 +107,7 @@ func TestReplaceStoppedDNSListener(t *testing.T) {
 			}
 			var rules strings.Builder
 			var next *dnsListener
-			listen := func(_, _ string, _ *inspection) (*dnsListener, error) {
+			listen := func(_ uuid.UUID, _ string, _ *inspection) (*dnsListener, error) {
 				next = newTestDNSListener(t)
 				return next, nil
 			}

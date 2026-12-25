@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -14,9 +15,9 @@ func TestGuestIKE(t *testing.T) {
 	if os.Getenv("XFRM_GUEST") != "1" {
 		t.Skip("requires disposable guest")
 	}
-	n := freshAgent(t, nodestore.Invitation{ID: "guest", Epoch: 1})
-	server := domain.Resource{ID: "ike", Kind: "ikev2", Address: "10.80.0.1/24", Endpoint: "198.18.11.1", Port: 500}
-	profiles := []domain.Resource{{ID: "alice", Address: "10.80.0.2", KeyGeneration: 1}, {ID: "bob", Address: "10.80.0.3", KeyGeneration: 1}}
+	n := freshAgent(t, nodestore.Invitation{ID: uuid.MustParse("018f0000-0000-7000-8000-874a9ce4bb06"), Epoch: 1})
+	server := domain.Resource{ID: fixtureIkeID, Kind: "ikev2", Address: "10.80.0.1/24", Endpoint: "198.18.11.1", Port: 500}
+	profiles := []domain.Resource{{ID: fixtureAliceID, Address: "10.80.0.2", KeyGeneration: 1}, {ID: fixtureBobID, Address: "10.80.0.3", KeyGeneration: 1}}
 	write := func(name string, ps []domain.Resource, client bool) {
 		list := make([]domain.PeerSpec, 0, len(ps))
 		for _, p := range ps {
@@ -34,19 +35,21 @@ func TestGuestIKE(t *testing.T) {
 	profiles[0].Address6, profiles[1].Address6 = "fd80::2", "fd80::3"
 	write("server", profiles, false)
 	write("paused", profiles[:1], false)
-	for _, p := range profiles {
-		write(p.ID, []domain.Resource{p}, true)
-		check(t, os.WriteFile("/tmp/"+p.ID+"/child", []byte(iface(p.ID)), 0600))
+	for i, p := range profiles {
+		label := []string{"alice", "bob"}[i]
+		write(label, []domain.Resource{p}, true)
+		check(t, os.WriteFile("/tmp/"+label+"/identity", []byte(p.Email()), 0600))
+		check(t, os.WriteFile("/tmp/"+label+"/child", []byte(iface(p.ID)), 0600))
 	}
 	check(t, os.WriteFile("/tmp/ifid", []byte(domain.TableID(server.ID)), 0600))
-	server.ID, server.Endpoint = "ike6", "2001:db8:11::1"
+	server.ID, server.Endpoint = domain.NewID(), "2001:db8:11::1"
 	write("server6", profiles[:1], false)
 	write("client6", profiles[:1], true)
 	check(t, os.WriteFile("/tmp/ifid6", []byte(domain.TableID(server.ID)), 0600))
 }
 
 func TestIkePorts(t *testing.T) {
-	server := domain.Resource{ID: "ike", Kind: "ikev2", Generation: 1, Address: "10.80.0.1/24", Endpoint: "198.18.11.1", Port: 500}
+	server := domain.Resource{ID: fixtureIkeID, Kind: "ikev2", Generation: 1, Address: "10.80.0.1/24", Endpoint: "198.18.11.1", Port: 500}
 	s := example()
 	s.Items = append(s.Items, server)
 	check(t, s.Validate())
@@ -63,7 +66,7 @@ func TestDockerIKE(t *testing.T) {
 		t.Skip("requires disposable Linux guest with XFRM and Docker")
 	}
 	pinFixture(t, domain.PkiImage, "netaro-pki")
-	n := freshAgent(t, nodestore.Invitation{ID: "ikeguest", Epoch: 1})
+	n := freshAgent(t, nodestore.Invitation{ID: fixtureIkeguestID, Epoch: 1})
 	w := newGateway(hostRuntime{n: n})
 	s := example()
 	s.ID = n.Link.ID

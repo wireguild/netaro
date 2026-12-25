@@ -24,7 +24,7 @@ func prepareArchiveAgent(t *testing.T, a *Agent) int {
 	host := hostRuntime{n: a}
 	for _, v := range target.Items {
 		if v.IsTunnel() || v.Kind == domain.KindProfile {
-			_, err = host.key(v.ID, max(1, v.KeyGeneration), true)
+			_, err = host.key(entityKey(v.ID), max(1, v.KeyGeneration), true)
 			check(t, err)
 		}
 	}

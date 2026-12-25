@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -113,13 +114,24 @@ var errAccessChanged = errors.New("access snapshot changed")
 func (c *Change) readForm(r *http.Request) error {
 	f := r.PostForm.Get
 	c.Action = f("action")
-	c.RequestID = f("request")
-	c.Owner = f("owner")
+	c.RequestID = domain.LookupID(f("request"))
+	c.Owner = domain.LookupID(f("owner"))
 
-	c.Gateway = f("gateway")
+	c.Gateway = domain.LookupID(f("gateway"))
 	if raw := f("accessRevisions"); raw != "" {
-		if json.Unmarshal([]byte(raw), &c.accessRevisions) != nil || c.accessRevisions == nil {
+		var revisions map[string]int
+		if json.Unmarshal([]byte(raw), &revisions) != nil || revisions == nil {
 			return domain.ErrInvalid
+		}
+
+		c.accessRevisions = make(map[uuid.UUID]int, len(revisions))
+		for key, rev := range revisions {
+			id, ok := domain.ParseID(key)
+			if !ok {
+				return domain.ErrInvalid
+			}
+
+			c.accessRevisions[id] = rev
 		}
 	}
 
@@ -133,7 +145,7 @@ func (c *Change) readForm(r *http.Request) error {
 		return errors.New("проверьте порты и JSON Fallbacks. Для автоподбора оставьте внешний порт пустым")
 	}
 
-	if (c.Action == domain.UserField || c.Action == deviceAction || c.Action == domain.ActionCreate) && c.Resource.ID == "" {
+	if (c.Action == domain.UserField || c.Action == deviceAction || c.Action == domain.ActionCreate) && c.Resource.ID == uuid.Nil() {
 		name := strings.TrimSpace(f("name"))
 		if name == "" && c.Action == domain.ActionCreate && c.Resource.Kind == domain.KindPolicy {
 			name = defaultPolicyName
@@ -216,8 +228,8 @@ func (n *Master) submitChange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Path == apiPath || r.Header.Get("Accept") == jsonType {
-		if c.createdID != "" {
-			w.Header().Set("Netaro-Created", c.createdID)
+		if c.createdID != uuid.Nil() {
+			w.Header().Set("Netaro-Created", c.createdID.String())
 		}
 
 		w.WriteHeader(204)

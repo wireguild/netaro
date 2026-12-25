@@ -6,6 +6,7 @@ import { Notice } from "./ui"
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { TemplatePolicyEditor, type Policy } from "./protection"
+import { uuidV7 } from "./api"
 import { post, useMonitor } from "./monitor-api"
 import { protocolNames, type Gateway } from "./master"
 import type { DialogSpec } from "./ui"
@@ -197,7 +198,7 @@ export function HostProtection({
   )
 }
 
-type Template = { Name: string; Revision: number; Policy: Policy }
+type Template = { ID: string; Name: string; Revision: number; Policy: Policy }
 export function HostTemplates({
   open,
   gateways,
@@ -212,12 +213,12 @@ export function HostTemplates({
   const now = useClock()
   const [revision, bump] = useState(0)
   const { data, error } = useMonitor<Template[]>("/console/templates", revision)
-  const [name, select] = useState("")
+  const [templateID, select] = useState("")
   const [draft, edit] = useState<Template>()
   const [targets, choose] = useState<string[]>([])
   const [section, goSection] = useState("rules")
   if (!data) return error ? <Notice error={error} /> : null
-  const current = data.find((t) => t.Name === name) ?? data[0]
+  const current = data.find((t) => t.ID === templateID) ?? data[0]
   const available = gateways.filter((g) => !g.Stale && g.Summary?.Firewall)
   const update = () => {
     bump((v) => v + 1)
@@ -227,26 +228,26 @@ export function HostTemplates({
     show({
       title: remove ? tr("Удалить шаблон") : tr("Сохранить шаблон"),
       description: t.Name,
-      fields: [
-        ...(!t.Revision
-          ? [{ key: "name", label: tr("Имя шаблона"), required: true }]
-          : []),
-      ],
+      values: { name: t.Name },
+      fields: remove
+        ? []
+        : [{ key: "name", label: tr("Имя шаблона"), required: true }],
       danger: remove,
       action: remove ? tr("Удалить шаблон") : tr("Сохранить шаблон"),
       submit: async (v, signal) => {
-        const title = t.Name || String(v.name).trim()
+        const title = remove ? t.Name : String(v.name).trim()
         await post(
           "templates",
           {
             action: remove ? "remove" : "save",
+            id: t.ID,
             name: title,
             revision: String(t.Revision),
             policy: JSON.stringify(t.Policy),
           },
           signal
         )
-        select(title)
+        select(remove ? "" : t.ID)
         edit(undefined)
         choose([])
         update()
@@ -360,14 +361,16 @@ export function HostTemplates({
             <select
               className="min-w-0 flex-1 rounded-md border bg-background p-2"
               aria-label={tr("Имя шаблона")}
-              value={current.Name}
+              value={current.ID}
               onChange={(e) => {
                 select(e.target.value)
                 choose([])
               }}
             >
               {data.map((t) => (
-                <option key={t.Name}>{t.Name}</option>
+                <option key={t.ID} value={t.ID}>
+                  {t.Name}
+                </option>
               ))}
             </select>
             <Button variant="outline" onClick={() => edit(current)}>
@@ -387,6 +390,7 @@ export function HostTemplates({
           onClick={() => {
             goSection("rules")
             edit({
+              ID: uuidV7(),
               Name: "",
               Revision: 0,
               Policy: available[0].Summary!.Firewall!.Current,

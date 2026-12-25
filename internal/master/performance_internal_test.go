@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -27,7 +28,7 @@ func performanceGateway(t testing.TB, count int) (*Master, syncwire.Hello) {
 	db.Admin = password
 	n := &Master{Store: db}
 	ctx := t.Context()
-	const gateway = "gateway"
+	gateway := fixtureGatewayID
 	if _, err = n.CreateDemoGateway(ctx, gateway); err != nil {
 		t.Fatal(err)
 	}
@@ -37,8 +38,8 @@ func performanceGateway(t testing.TB, count int) (*Master, syncwire.Hello) {
 	}
 	defer tx.Rollback()
 	s := domain.Snapshot{ID: gateway, Epoch: 1, Items: []domain.Resource{
-		{ID: "wg", Kind: domain.KindWireGuard, Generation: 1, Address: "10.77.0.1/16", Endpoint: "198.18.1.1", Port: 51820},
-		{ID: "allow", Kind: domain.KindPolicy, Generation: 1, Direct: true},
+		{ID: fixtureWgID, Kind: domain.KindWireGuard, Generation: 1, Address: "10.77.0.1/16", Endpoint: "198.18.1.1", Port: 51820},
+		{ID: fixtureAllowID, Kind: domain.KindPolicy, Generation: 1, Direct: true},
 	}}
 	for i := range count {
 		user, device := domain.NewID(), domain.NewID()
@@ -51,20 +52,20 @@ func performanceGateway(t testing.TB, count int) (*Master, syncwire.Hello) {
 		if err = nodestore.CreateDevice(tx, device, user); err != nil {
 			t.Fatal(err)
 		}
-		s.Items = append(s.Items, domain.Resource{ID: domain.NewID(), Kind: domain.KindProfile, Generation: 1, Address: fmt.Sprintf("10.77.%d.%d", i/250, i%250+2), Global: 1 << 30, Device: device, Owner: user, Policy: "allow", Instance: "wg", KeyGeneration: 1})
+		s.Items = append(s.Items, domain.Resource{ID: domain.NewID(), Kind: domain.KindProfile, Generation: 1, Address: fmt.Sprintf("10.77.%d.%d", i/250, i%250+2), Global: 1 << 30, Device: device, Owner: user, Policy: fixtureAllowID, Instance: fixtureWgID, KeyGeneration: 1})
 	}
 	if err = s.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	var totals []syncwire.Total
 	now := time.Now().UTC()
-	report := &domain.Report{FailedDeletes: []string{}}
+	report := &domain.Report{FailedDeletes: []uuid.UUID{}}
 	for _, v := range s.Items {
 		if err = nodestore.InsertResource(tx, gateway, v); err != nil {
 			t.Fatal(err)
 		}
 		if v.Kind == domain.KindProfile {
-			totals = append(totals, syncwire.Total{Owner: v.Owner, Month: now.Format("2006-01"), At: now.Unix()})
+			totals = append(totals, syncwire.Total{Owner: syncwire.OwnerID(v.Owner), Month: now.Format("2006-01"), At: now.Unix()})
 		}
 		report.Status = append(report.Status, domain.Status{ID: v.ID, Generation: 1, Applied: 1, State: domain.StateRunning, Measured: time.Now().Unix(), RX: 1024, TX: 2048})
 	}
@@ -84,7 +85,7 @@ func BenchmarkGateway(b *testing.B) {
 			b.Run("Views", func(b *testing.B) {
 				for b.Loop() {
 					views, err := n.loadViews(b.Context(), viewOptions{accounts: true, names: true})
-					if err != nil || len(views) != 1 || len(views[0].Accounts) != count || len(views[0].Items) != count+2 || views[0].index["wg"].Address != "10.77.0.1/16" {
+					if err != nil || len(views) != 1 || len(views[0].Accounts) != count || len(views[0].Items) != count+2 || views[0].index[fixtureWgID].Address != "10.77.0.1/16" {
 						b.Fatal("invalid view", err)
 					}
 				}
@@ -153,7 +154,7 @@ func BenchmarkParallelViews(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			views, err := n.loadViews(b.Context(), viewOptions{accounts: true, names: true})
-			if err != nil || len(views) != 1 || len(views[0].Accounts) != 256 || views[0].index["allow"].Kind != domain.KindPolicy {
+			if err != nil || len(views) != 1 || len(views[0].Accounts) != 256 || views[0].index[fixtureAllowID].Kind != domain.KindPolicy {
 				b.Error("invalid parallel view", err)
 				return
 			}
@@ -167,8 +168,8 @@ func BenchmarkTrafficHistory(b *testing.B) {
 	const bucket = 10000
 	_, err := n.DB.ExecContext(b.Context(), `WITH RECURSIVE minutes(t) AS (
  VALUES(?1-239) UNION ALL SELECT t+1 FROM minutes WHERE t<?1)
- INSERT INTO traffic(gateway,id,bucket,measured,generation,rx,tx)
- SELECT gateway,id,t,t*60,generation,'1','2' FROM resources CROSS JOIN minutes WHERE gateway=?2`, bucket, h.ID)
+ INSERT INTO traffic(gateway,id,bucket,measured,generation,rx,tx,checkpoint)
+ SELECT gateway,id,t,t*60,generation,1,2,(t%30=0) FROM resources CROSS JOIN minutes WHERE gateway=?2`, bucket, nodestore.IDKey(h.ID))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -185,4 +186,46 @@ func BenchmarkTrafficHistory(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func BenchmarkHostHistory(b *testing.B) {
+	n, h := performanceGateway(b, 8)
+	ctx := b.Context()
+	now := time.Now().Unix()
+	cpu := 43.75
+	m := syncwire.HostMetrics{GatewayIP: "192.0.2.1", CPU: &cpu, Used: 1 << 32, Total: 1 << 34, SyncMicros: 1523, Release: "1.2.3", EngineAvailable: map[string]string{"wg": "1.0", "awg": "2.0"}}
+	tx, err := n.DB.BeginTx(ctx, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer tx.Rollback()
+	for i := range 360 {
+		if err = saveMetrics(tx, h.ID, &m, now-int64(i)*60); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	b.Run("Read", func(b *testing.B) {
+		for b.Loop() {
+			points, e := n.metrics(b.Context(), h.ID, "6h")
+			if e != nil || len(points) != 360 || points[0].SyncMicros != m.SyncMicros {
+				b.Fatal(e, len(points))
+			}
+		}
+	})
+	b.Run("Write", func(b *testing.B) {
+		tx, e := n.DB.BeginTx(b.Context(), nil)
+		if e != nil {
+			b.Fatal(e)
+		}
+		defer tx.Rollback()
+		for b.Loop() {
+			m.Uptime++
+			if e = saveMetrics(tx, h.ID, &m, now); e != nil {
+				b.Fatal(e)
+			}
+		}
+	})
 }

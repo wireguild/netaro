@@ -3,6 +3,7 @@ package master
 import (
 	"context"
 	"errors"
+	"github.com/wireguild/netaro/internal/nodestore"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +36,7 @@ func TestInstalledPanelUsesPrivatePath(t *testing.T) {
 		t.Fatal("panel root did not redirect to its private login")
 	}
 
-	if _, err := m.DB.ExecContext(t.Context(), "INSERT INTO read_tokens(name,digest,expires) VALUES(?,?,unixepoch()+60)", "review", domain.Digest([]byte("test-key"))); err != nil {
+	if _, err := m.DB.ExecContext(t.Context(), "INSERT INTO read_tokens(name,digest,expires) VALUES(?,?,unixepoch()+60)", nodestore.IDKey(domain.NewID()), domain.Digest([]byte("test-key"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -94,8 +95,8 @@ func TestPanelPortReservedOnlyForLocalGateway(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	for id, want := range map[string]int{local.ID: 443, remote.ID: 0} {
-		if port, err := m.gatewayPanelPort(tx, id); err != nil || port != want {
+	for id, want := range map[string]int{local.ID.String(): 443, remote.ID.String(): 0} {
+		if port, err := m.gatewayPanelPort(tx, domain.LookupID(id)); err != nil || port != want {
 			t.Fatalf("gateway %s port %d, want %d: %v", id, port, want, err)
 		}
 	}

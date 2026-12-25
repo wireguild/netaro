@@ -2,7 +2,6 @@ package agent
 
 import (
 	"encoding/json"
-	"strconv"
 	"testing"
 
 	"github.com/wireguild/netaro/internal/domain"
@@ -18,17 +17,17 @@ func TestDevice(t *testing.T) {
 		i, e := m.Invite()
 		check(t, e)
 		links = append(links, i)
-		_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=? WHERE id=?", []byte(i.ID), i.ID)
+		_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=? WHERE id=?", []byte(i.ID.String()), nodestore.IDKey(i.ID))
 		check(t, e)
-		advertiseFeatures(t, m, i.ID)
-		id := strconv.Itoa(j)
-		c := master.Change{Gateway: i.ID, Action: "create", Resource: domain.Resource{ID: "allow" + id, Kind: "policy", PolicyConfig: domain.PolicyConfig{Direct: true}}}
+		advertiseFeatures(t, m, i.ID.String())
+		id := domain.NewID()
+		c := master.Change{Gateway: i.ID, Action: "create", Resource: domain.Resource{ID: id, Kind: "policy", PolicyConfig: domain.PolicyConfig{Direct: true}}}
 		if j == 0 {
-			c.Batch = []master.Change{{Action: "user", Resource: domain.Resource{ID: "u"}}, {Action: "device", Owner: "u", Resource: domain.Resource{ID: "tablet"}}}
+			c.Batch = []master.Change{{Action: "user", Resource: domain.Resource{ID: fixtureUID}}, {Action: "device", Owner: fixtureUID, Resource: domain.Resource{ID: fixtureTabletID}}}
 		}
 		for k, kind := range []string{"wireguard", "shadowsocks"} {
-			server := domain.Resource{ID: kind + id, Kind: kind, Endpoint: "198.18.6.2", Port: 51000 + k}
-			p := domain.Resource{ID: "p" + server.ID, Kind: "profile", Instance: server.ID, Policy: "allow" + id, Device: "tablet"}
+			server := domain.Resource{ID: domain.NewID(), Kind: kind, Endpoint: "198.18.6.2", Port: 51000 + k}
+			p := domain.Resource{ID: domain.NewID(), Kind: "profile", Instance: server.ID, Policy: id, Device: fixtureTabletID}
 			if k == 0 {
 				server.Address = "10.77.0.1/24"
 				p.Address = "10.77.0.2"
@@ -37,7 +36,7 @@ func TestDevice(t *testing.T) {
 		}
 		check(t, m.Change(c))
 	}
-	check(t, m.Change(master.Change{Gateway: links[0].ID, Revision: 1, Action: "disable-device", Resource: domain.Resource{ID: "tablet"}}))
+	check(t, m.Change(master.Change{Gateway: links[0].ID, Revision: 1, Action: "disable-device", Resource: domain.Resource{ID: fixtureTabletID}}))
 	for _, i := range links {
 		h := syncwire.Hello{ID: i.ID, Epoch: 1, Features: syncwire.Features(syncwire.AgentFeatures)}
 		env, e := m.delivery(h)
@@ -53,7 +52,7 @@ func TestDevice(t *testing.T) {
 				if !p.Disabled || !p.Suspended || p.KeyGeneration != 1 || p.Generation != 2 {
 					t.Fatal(p.ID)
 				}
-				if _, e = m.eligible(i.ID, p.ID); e == nil {
+				if _, e = m.eligible(i.ID.String(), p.ID.String()); e == nil {
 					t.Fatal("export remained available")
 				}
 				count++
@@ -69,11 +68,11 @@ func TestExcluded(t *testing.T) {
 	m, a := pair(t, 100)
 	gw := a[0].Link.ID
 	check(t, m.Change(master.Change{Gateway: gw, Action: "exclude", Revision: 2, Resource: domain.Resource{ID: gw}}))
-	if _, e := m.eligible(gw, "p0"); e == nil {
+	if _, e := m.eligible(gw.String(), fixtureP0ID.String()); e == nil {
 		t.Fatal("excluded gateway")
 	}
-	check(t, m.Change(master.Change{Gateway: a[1].Link.ID, Action: "disable-user", Revision: 2, Resource: domain.Resource{ID: "alice"}}))
-	if _, e := m.eligible(a[1].Link.ID, "p1"); e == nil {
+	check(t, m.Change(master.Change{Gateway: a[1].Link.ID, Action: "disable-user", Revision: 2, Resource: domain.Resource{ID: fixtureAliceID}}))
+	if _, e := m.eligible(a[1].Link.ID.String(), fixtureP1ID.String()); e == nil {
 		t.Fatal("disabled user")
 	}
 }
@@ -83,11 +82,11 @@ func TestResumePreservesRevocation(t *testing.T) {
 	g := agents[0].Link.ID
 	apply := func(rev int, act, id string) {
 		t.Helper()
-		check(t, m.Change(master.Change{Gateway: g, Revision: rev, Action: act, Resource: domain.Resource{ID: id}}))
+		check(t, m.Change(master.Change{Gateway: g, Revision: rev, Action: act, Resource: domain.Resource{ID: domain.LookupID(id)}}))
 	}
-	apply(2, "revoke", "p0")
-	apply(3, "disable-user", "alice")
-	apply(4, "enable-user", "alice")
+	apply(2, "revoke", fixtureP0ID.String())
+	apply(3, "disable-user", fixtureAliceID.String())
+	apply(4, "enable-user", fixtureAliceID.String())
 	for j, a := range agents {
 		env, e := m.delivery(syncwire.Hello{ID: a.Link.ID, Epoch: 1})
 		check(t, e)

@@ -3,6 +3,7 @@ package nodestore
 import (
 	"context"
 	"database/sql"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -10,7 +11,7 @@ import (
 // RestoreReports replays totals missing from an older master and
 // advances each sender past any sequence already seen by a newer master.
 func RestoreReports(master *sql.Tx, a *Store) error {
-	rows, err := master.QueryContext(context.Background(), "SELECT owner,month,seq,reading FROM totals WHERE gateway=?", a.Link.ID)
+	rows, err := master.QueryContext(context.Background(), "SELECT owner,month,seq,reading FROM totals WHERE gateway=?", IDKey(a.Link.ID))
 	if err != nil {
 		return err
 	}
@@ -28,12 +29,12 @@ func RestoreReports(master *sql.Tx, a *Store) error {
 
 	for rows.Next() {
 		var v UsageTotal
-		if err = rows.Scan(&v.Owner, &v.Month, &v.Seq, &v.Bytes); err != nil {
+		if err = rows.Scan(ScanUUID(&v.Owner), &v.Month, &v.Seq, &v.Bytes); err != nil {
 			return err
 		}
 
 		if _, err = tx.ExecContext(context.Background(), `INSERT INTO outgoing(owner,month,seq,acked) VALUES(?,?,?,?) ON CONFLICT(owner,month)
- DO UPDATE SET seq=max(seq,excluded.seq),acked=excluded.acked`, v.Owner, v.Month, v.Seq, v.Bytes); err != nil {
+ DO UPDATE SET seq=max(seq,excluded.seq),acked=excluded.acked`, v.Owner[:], v.Month, v.Seq, v.Bytes); err != nil {
 			return err
 		}
 	}
@@ -57,7 +58,7 @@ func (a *Store) RestorePeer(tx *sql.Tx, s domain.Snapshot) error {
 		return err
 	}
 
-	res, err = tx.ExecContext(context.Background(), "UPDATE gateways SET peer=? WHERE id=? AND epoch=?", domain.Digest(a.Cert), s.ID, s.Epoch)
+	res, err = tx.ExecContext(context.Background(), "UPDATE gateways SET peer=? WHERE id=? AND epoch=?", domain.Digest(a.Cert), IDKey(s.ID), s.Epoch)
 	if err != nil {
 		return err
 	}
@@ -65,7 +66,7 @@ func (a *Store) RestorePeer(tx *sql.Tx, s domain.Snapshot) error {
 	return requireOne(res)
 }
 
-func PrepareRecovery(tx *sql.Tx, digest []byte, pending, unknown string) (map[string]RecoveryNode, error) {
+func PrepareRecovery(tx *sql.Tx, digest []byte, pending, unknown string) (map[uuid.UUID]RecoveryNode, error) {
 	var e error
 	if _, e = tx.ExecContext(context.Background(), "DELETE FROM login_policy; DELETE FROM passkeys; DELETE FROM web_address; DELETE FROM web_identity; DELETE FROM web_auto; DELETE FROM web_dns; DELETE FROM bot_schedule; DELETE FROM bot_settings; DELETE FROM admin_password; DELETE FROM second_factor; DELETE FROM read_tokens; DELETE FROM telegram_users"); e != nil {
 		return nil, e
@@ -91,8 +92,8 @@ func PrepareRecovery(tx *sql.Tx, digest []byte, pending, unknown string) (map[st
 	return wanted, nil
 }
 
-func expectedNodes(tx *sql.Tx) (map[string]RecoveryNode, error) {
-	wanted := map[string]RecoveryNode{}
+func expectedNodes(tx *sql.Tx) (map[uuid.UUID]RecoveryNode, error) {
+	wanted := map[uuid.UUID]RecoveryNode{}
 
 	rows, e := tx.QueryContext(context.Background(), "SELECT id,peer,epoch,revision FROM gateways WHERE peer IS NOT NULL")
 	if e != nil {
@@ -103,10 +104,10 @@ func expectedNodes(tx *sql.Tx) (map[string]RecoveryNode, error) {
 
 	for rows.Next() {
 		var (
-			id string
+			id uuid.UUID
 			v  RecoveryNode
 		)
-		if e = rows.Scan(&id, &v.Pin, &v.Epoch, &v.Revision); e != nil {
+		if e = rows.Scan(ScanUUID(&id), &v.Pin, &v.Epoch, &v.Revision); e != nil {
 			return nil, e
 		}
 

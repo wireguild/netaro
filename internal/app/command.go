@@ -175,7 +175,7 @@ func runRole(ctx context.Context, args []string) error {
 		}
 		defer db.DB.Close()
 
-		return (&agent.Agent{Store: db}).ImportWarpContext(ctx, args[2], stdin(ctx))
+		return (&agent.Agent{Store: db}).ImportWarpContext(ctx, domain.LookupID(args[2]), stdin(ctx))
 	}
 
 	store, err := nodestore.Open(dir, nodestore.RoleMaster)
@@ -227,7 +227,7 @@ func settleCommand(ctx context.Context, args []string) error {
 	defer store.DB.Close()
 
 	if role == nodestore.RoleMaster {
-		return (&master.Master{Store: store}).SettleTotalContext(ctx, args[2], args[3], args[4], first, second)
+		return (&master.Master{Store: store}).SettleTotalContext(ctx, domain.LookupID(args[2]), domain.LookupID(args[3]), args[4], first, second)
 	}
 
 	return (&agent.Agent{Store: store}).SettleContext(ctx, args[2], first, second)

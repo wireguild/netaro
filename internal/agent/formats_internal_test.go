@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
@@ -26,15 +27,15 @@ func TestFormats(t *testing.T) {
 	check(t, e)
 	a := freshAgent(t, i)
 	w := newGateway(hostRuntime{n: a, labTarget: "198.18.14.2"})
-	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=?,capabilities='[]',seen=1", domain.Digest(a.Cert))
+	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=?,capabilities=x'80',seen=1", domain.Digest(a.Cert))
 	check(t, e)
-	advertiseFeatures(t, m, i.ID)
-	c := master.Change{Gateway: i.ID, Action: "user", Resource: domain.Resource{ID: "owner"}, Batch: []master.Change{{Action: "device", Owner: "owner", Resource: domain.Resource{ID: "phone"}}, {Action: "create", Resource: domain.Resource{ID: "allow", Kind: "policy", PolicyConfig: domain.PolicyConfig{Direct: true}}}}}
+	advertiseFeatures(t, m, i.ID.String())
+	c := master.Change{Gateway: i.ID, Action: "user", Resource: domain.Resource{ID: fixtureOwnerID}, Batch: []master.Change{{Action: "device", Owner: fixtureOwnerID, Resource: domain.Resource{ID: fixturePhoneID}}, {Action: "create", Resource: domain.Resource{ID: fixtureAllowID, Kind: "policy", PolicyConfig: domain.PolicyConfig{Direct: true}}}}}
 	servers := make([]domain.Resource, 0, 6)
 	profiles := make([]domain.Resource, 0, 6)
 	for j, kind := range []string{"wireguard", "awg3.1", "openvpn-udp", "vless", "shadowsocks", "ikev2"} {
-		v := domain.Resource{ID: fmt.Sprintf("srv%d", j), Kind: kind, Address: fmt.Sprintf("10.%d.0.1/24", 90+j), Generation: 1, Port: 51000 + j, Endpoint: "198.18.13.1"}
-		p := domain.Resource{ID: fmt.Sprintf("peer%d", j), Kind: "profile", Address: fmt.Sprintf("10.%d.0.2", 90+j), Generation: 1, Instance: v.ID, KeyGeneration: 1, Device: "phone", Policy: "allow"}
+		v := domain.Resource{ID: domain.LookupID(fmt.Sprintf("018f0001-0000-7000-8000-%012x", j)), Kind: kind, Address: fmt.Sprintf("10.%d.0.1/24", 90+j), Generation: 1, Port: 51000 + j, Endpoint: "198.18.13.1"}
+		p := domain.Resource{ID: guestProfileID(j), Kind: "profile", Address: fmt.Sprintf("10.%d.0.2", 90+j), Generation: 1, Instance: v.ID, KeyGeneration: 1, Device: fixturePhoneID, Policy: fixtureAllowID}
 		if v.IsIKE() {
 			v.Port = 500
 		}
@@ -64,40 +65,41 @@ func TestFormats(t *testing.T) {
 	for j, v := range servers {
 		p := profiles[j]
 		report.Status = append(report.Status, domain.Status{ID: p.ID, Generation: 1, Applied: 1, State: domain.StateRunning})
-		write(v.ID+".name", iface(v.ID))
+		write(fmt.Sprintf("srv%d", j)+".name", iface(v.ID))
 		switch {
 		case v.IsProxy():
 			cfg, e := w.xray.proxyConfig(v.XraySettings(), []domain.PeerSpec{p.Peer()})
 			check(t, e)
 			b, _ := json.Marshal(cfg)
-			write(v.ID+".json", string(b))
+			write(fmt.Sprintf("srv%d", j)+".json", string(b))
 		case v.IsOpenVPN():
-			ca, e := a.issue(v.Link(), "@ca", 1)
+			ca, e := a.issue(v.Link(), namedKey("@ca"), 1)
 			check(t, e)
-			server, e := a.issue(v.Link(), "@server", 1)
+			server, e := a.issue(v.Link(), namedKey("@server"), 1)
 			check(t, e)
+			write("peer2.cn", p.Email())
 			write("server.ovpn", openConfig(v.Link(), ca, server, "10.92.0.0", "255.255.255.0"))
 			crl, e := a.crl(v.Link())
 			check(t, e)
 			write("crl.pem", crl)
-			_, e = a.issue(v.Link(), p.ID, 1)
+			_, e = a.issue(v.Link(), entityKey(p.ID), 1)
 			check(t, e)
 		case v.IsIKE():
 			_, e := a.ikeFiles(v.Link(), []domain.PeerSpec{p.Peer()}, false)
 			check(t, e)
-			_, e = a.issue(v.Link(), p.ID, 1)
+			_, e = a.issue(v.Link(), entityKey(p.ID), 1)
 			check(t, e)
 		default:
-			server, e := w.key(v.ID, 1, true)
+			server, e := w.key(entityKey(v.ID), 1, true)
 			check(t, e)
-			client, e := w.key(p.ID, 1, true)
+			client, e := w.key(entityKey(p.ID), 1, true)
 			check(t, e)
 			params := ""
 			if v.Kind == "awg3.1" {
 				params, e = w.wg.params(v.Link())
 				check(t, e)
 			}
-			write(v.ID+".conf", fmt.Sprintf("[Interface]\nPrivateKey = %s\nListenPort = %d\n%s[Peer]\nPublicKey = %s\nAllowedIPs = %s/32\n", base64.StdEncoding.EncodeToString(server.Bytes()), v.Port, params, public(client), p.Address))
+			write(fmt.Sprintf("srv%d", j)+".conf", fmt.Sprintf("[Interface]\nPrivateKey = %s\nListenPort = %d\n%s[Peer]\nPublicKey = %s\nAllowedIPs = %s/32\n", base64.StdEncoding.EncodeToString(server.Bytes()), v.Port, params, public(client), p.Address))
 		}
 	}
 	srv := m.Server("")
@@ -125,7 +127,7 @@ func TestFormats(t *testing.T) {
 	defer restored.DB.Close()
 	restored.Storage = b.Storage
 	for j, p := range profiles {
-		form := url.Values{"id": {p.ID}, "gateway": {i.ID}, "format": {"file"}}
+		form := url.Values{"id": {p.ID.String()}, "gateway": {i.ID.String()}, "format": {"file"}}
 		req := httptest.NewRequestWithContext(t.Context(), "POST", "https://netaro.internal/export", strings.NewReader(form.Encode()))
 		testsession.Authenticate(t, m.ServeAdmin, m.Admin, req)
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -159,7 +161,7 @@ func TestFormats(t *testing.T) {
 				t.Fatal("incomplete IKE bundle")
 			}
 		}
-		write(p.ID, res.Body.String())
+		write(fmt.Sprintf("peer%d", j), res.Body.String())
 	}
 }
 
@@ -170,22 +172,22 @@ func TestGuestPolicy(t *testing.T) {
 	dir := "/tmp/account"
 	first := os.Getenv("INITIAL") == "1"
 	if first {
-		check(t, nodestore.Init(dir, "agent", nodestore.Invitation{ID: "guest", Epoch: 1}))
+		check(t, nodestore.Init(dir, "agent", nodestore.Invitation{ID: uuid.MustParse("018f0000-0000-7000-8000-874a9ce4bb06"), Epoch: 1}))
 	}
 	a, e := openAgent(dir)
 	check(t, e)
 	defer a.DB.Close()
 	w := newGateway(hostRuntime{n: a, localXray: true})
-	index := map[string]domain.Resource{"allow": {ID: "allow", Kind: "policy", PolicyConfig: domain.PolicyConfig{Direct: true}}}
+	index := map[uuid.UUID]domain.Resource{fixtureAllowID: {ID: fixtureAllowID, Kind: "policy", PolicyConfig: domain.PolicyConfig{Direct: true}}}
 	for j, kind := range []string{"wireguard", "awg3.1", "openvpn-udp", "vless", "shadowsocks", "ikev2"} {
-		v := domain.Resource{ID: fmt.Sprintf("srv%d", j), Kind: kind}
-		p := domain.Resource{ID: fmt.Sprintf("peer%d", j), Kind: "profile", Address: fmt.Sprintf("10.%d.0.2", 90+j), Owner: "user", Instance: v.ID, Policy: "allow", KeyGeneration: 1}
+		v := domain.Resource{ID: domain.LookupID(fmt.Sprintf("018f0001-0000-7000-8000-%012x", j)), Kind: kind}
+		p := domain.Resource{ID: guestProfileID(j), Kind: "profile", Address: fmt.Sprintf("10.%d.0.2", 90+j), Owner: fixtureOwnerID, Instance: v.ID, Policy: fixtureAllowID, KeyGeneration: 1}
 		if v.IsIKE() {
 			p.Address = "10.80.0.3"
 		}
 		if !v.IsProxy() {
 			if first {
-				_, e = runTool("", "ip", "link", "set", iface(v.ID), "alias", "netaro:guest:"+v.ID)
+				_, e = runTool("", "ip", "link", "set", iface(v.ID), "alias", "netaro:"+a.Link.ID.String()+":"+v.ID.String())
 				check(t, e)
 			}
 		} else {
@@ -198,9 +200,9 @@ func TestGuestPolicy(t *testing.T) {
 		index[v.ID] = v
 	}
 	if os.Getenv("STRICT") == "1" {
-		index["allow"] = domain.Resource{ID: "allow", Kind: "policy", Direct: true, RequireDomain: true, RateKB: 4, DNS: "198.18.14.10", Domains: map[string][]string{"known.test": {"198.18.14.10"}}, Rules: []domain.Rule{{Destination: "0.0.0.0/0", Exit: "direct"}, {Destination: "known.test", Exit: "direct"}}}
+		index[fixtureAllowID] = domain.Resource{ID: fixtureAllowID, Kind: "policy", Direct: true, RequireDomain: true, RateKB: 4, DNS: "198.18.14.10", Domains: map[string][]string{"known.test": {"198.18.14.10"}}, Rules: []domain.Rule{{Destination: "0.0.0.0/0", Exit: domain.Route("direct")}, {Destination: "known.test", Exit: domain.Route("direct")}}}
 	}
-	check(t, w.route(index, map[string]bool{}))
+	check(t, w.route(index, map[uuid.UUID]bool{}))
 	if !first {
 		for id, r := range w.usage {
 			t.Log(id, r.RX, r.TX)
@@ -212,7 +214,8 @@ func TestGuestPolicy(t *testing.T) {
 			ref, e := os.ReadFile("/tmp/reference")
 			check(t, e)
 			values := strings.NewReader(string(ref))
-			for _, id := range []string{"peer0", "peer1", "peer2", "peer5"} {
+			for _, j := range []int{0, 1, 2, 5} {
+				id := guestProfileID(j)
 				var rx, tx uint64
 				_, e = fmt.Fscan(values, &rx, &tx)
 				check(t, e)
@@ -221,7 +224,8 @@ func TestGuestPolicy(t *testing.T) {
 					t.Fatal(id, rx, tx, st.RX, st.TX)
 				}
 			}
-			for _, id := range []string{"peer3", "peer4"} {
+			for _, j := range []int{3, 4} {
+				id := guestProfileID(j)
 				st := w.usage[id]
 				if st.RX != 2*210*128+6 || st.TX != st.RX {
 					t.Fatal(id, st)
@@ -240,4 +244,8 @@ func TestGuestPolicy(t *testing.T) {
 			t.Fatal("missing counters")
 		}
 	}
+}
+
+func guestProfileID(j int) uuid.UUID {
+	return uuid.MustParse(fmt.Sprintf("018f0002-0000-7000-8000-%012x", j))
 }

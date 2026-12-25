@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -62,9 +63,9 @@ func (w *vpnEngine) ensureDaemon(v domain.LinkSpec, profiles []domain.PeerSpec) 
 	return nil
 }
 
-func (w *hostRuntime) containerFailure(id string, cause error) error {
+func (w *hostRuntime) containerFailure(id uuid.UUID, cause error) error {
 	state, err := runTool("", "docker", "inspect", "-f", `{{index .Config.Labels "netaro.owner"}} {{.State.OOMKilled}}`, w.container(id))
-	if err == nil && state == w.n.Link.ID+":"+id+" true" {
+	if err == nil && state == w.n.Link.ID.String()+":"+id.String()+" true" {
 		return errors.Join(syscall.ENOMEM, cause)
 	}
 
@@ -77,7 +78,7 @@ func (w *hostRuntime) process(v domain.LinkSpec) (string, error) {
 		return "", e
 	}
 
-	prefix := protocolImage(domain.Protocols[v.Kind]) + " " + w.n.Link.ID + ":" + v.ID + " true "
+	prefix := protocolImage(domain.Protocols[v.Kind]) + " " + w.n.Link.ID.String() + ":" + v.ID.String() + " true "
 	if !strings.HasPrefix(info, prefix) {
 		return "", domain.ErrInvalid
 	}

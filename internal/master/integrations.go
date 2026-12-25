@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -17,21 +18,25 @@ const (
 	integrationPath = "/console/integrations"
 )
 
-func (n *Master) telegramOwner(uid string) string {
+func (n *Master) telegramOwner(uid string) uuid.UUID {
 	if uid == "" {
-		return ""
+		return uuid.Nil()
 	}
 
-	var owner string
-	if n.DB == nil || n.TelegramOwner(context.Background(), uid).Scan(&owner) != nil {
-		return ""
+	if n.DB == nil {
+		return uuid.Nil()
+	}
+
+	owner, err := n.TelegramOwner(context.Background(), uid)
+	if err != nil {
+		return uuid.Nil()
 	}
 
 	return owner
 }
 
-func (n *Master) telegramUsers() (map[string]string, error) {
-	result := map[string]string{}
+func (n *Master) telegramUsers() (map[string]uuid.UUID, error) {
+	result := map[string]uuid.UUID{}
 
 	rows, err := n.TelegramUsers(context.Background())
 	if err != nil {
@@ -74,8 +79,8 @@ type binding struct {
 }
 type readKey struct {
 	Label   string
-	Gateway string
-	Name    string
+	Gateway uuid.UUID `json:",omitzero"`
+	Name    uuid.UUID
 	Expires int64
 }
 
@@ -87,8 +92,8 @@ func (n *Master) integrationStatus(r *http.Request) (any, error) {
 
 	bindings := make([]binding, 0, len(users))
 	for uid, owner := range users {
-		if domain.ValidIdentifier(owner) {
-			bindings = append(bindings, binding{uid, owner})
+		if domain.IsID(owner) {
+			bindings = append(bindings, binding{uid, owner.String()})
 		}
 	}
 
@@ -97,7 +102,14 @@ func (n *Master) integrationStatus(r *http.Request) (any, error) {
 		return nil, err
 	}
 
-	keys, err := readList(rows, func(v *readKey, row nodestore.TokenRecord) error { *v = readKey(row); return nil })
+	keys, err := readList(rows, func(v *readKey, row nodestore.TokenRecord) error {
+		*v = readKey(row)
+		if v.Label == "" {
+			v.Label = v.Name.String()
+		}
+
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +128,7 @@ func (n *Master) integrationStatus(r *http.Request) (any, error) {
 			return nil, readErr
 		}
 
-		id, endpoint := row.ID, row.Endpoint
+		id, endpoint := row.Gateway.String()+"/"+row.ID.String(), row.Endpoint
 
 		if endpoint == botTunnel || validProxy(endpoint) {
 			routes = append(routes, id)
@@ -170,15 +182,13 @@ func changeIntegration(tx *sql.Tx, r *http.Request) (string, error) {
 	f := r.PostForm.Get
 
 	id := f("id")
+
+	key := domain.LookupID(f("id"))
 	if id == "" && f("action") == "issue" && validName(f("name")) {
-		id = domain.NewID()
-		if err := saveName(tx, id, f("name")); err != nil {
+		key = domain.NewID()
+		if err := saveName(tx, key, f("name")); err != nil {
 			return "", err
 		}
-	}
-
-	if !domain.ValidIdentifier(id) {
-		return "", domain.ErrInvalid
 	}
 
 	var (
@@ -189,7 +199,7 @@ func changeIntegration(tx *sql.Tx, r *http.Request) (string, error) {
 
 	switch f("action") {
 	case "issue":
-		if !domain.ValidID(id) {
+		if !domain.IsID(key) {
 			return "", domain.ErrInvalid
 		}
 
@@ -200,23 +210,28 @@ func changeIntegration(tx *sql.Tx, r *http.Request) (string, error) {
 
 		token = rand.Text()
 
-		result, err = nodestore.IssueReadToken(ctx, tx, id, domain.Digest([]byte(token)), 86400*days)
+		result, err = nodestore.IssueReadToken(ctx, tx, key, domain.Digest([]byte(token)), 86400*days)
 		if gateway := f("gateway"); err == nil && gateway != "" {
-			result, err = nodestore.BindOperator(ctx, tx, id, gateway)
+			result, err = nodestore.BindOperator(ctx, tx, key, domain.LookupID(gateway))
 		}
 	case "withdraw":
-		result, err = nodestore.DeleteReadToken(ctx, tx, id)
-	case "bind", "unbind":
-		uid, e := strconv.ParseInt(id, 10, 64)
-
-		if e != nil || uid <= 0 || strconv.FormatInt(uid, 10) != id {
+		if !domain.IsID(key) {
 			return "", domain.ErrInvalid
 		}
 
+		result, err = nodestore.DeleteReadToken(ctx, tx, key)
+	case "bind", "unbind":
+		uid, e := strconv.ParseInt(id, 10, 64)
+
+		if !domain.ValidID(f("owner")) || e != nil || uid <= 0 || strconv.FormatInt(uid, 10) != id {
+			return "", domain.ErrInvalid
+		}
+
+		key = domain.LookupID(f("owner"))
 		if f("action") == "bind" {
-			result, err = nodestore.BindTelegram(ctx, tx, id, f("owner"))
+			result, err = nodestore.BindTelegram(ctx, tx, id, domain.LookupID(f("owner")))
 		} else {
-			result, err = nodestore.UnbindTelegram(ctx, tx, id, f("owner"))
+			result, err = nodestore.UnbindTelegram(ctx, tx, id, domain.LookupID(f("owner")))
 		}
 	default:
 		return "", domain.ErrInvalid
@@ -230,7 +245,7 @@ func changeIntegration(tx *sql.Tx, r *http.Request) (string, error) {
 		return "", domain.ErrInvalid
 	}
 
-	return token, commitChanges(tx, "", []Change{{Action: f("action"), Resource: domain.Resource{ID: id}}})
+	return token, commitChanges(tx, uuid.Nil(), []Change{{Action: f("action"), Resource: domain.Resource{ID: key}}})
 }
 
 func (n *Master) integrations(w http.ResponseWriter, r *http.Request) {

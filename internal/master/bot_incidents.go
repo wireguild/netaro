@@ -8,10 +8,13 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
+
+const releaseNotice = "release"
 
 type incident struct {
 	Since     int64
@@ -25,7 +28,7 @@ type monthlyStats struct {
 }
 
 // A persistent fault has one warning, regardless of how its diagnostics change.
-func (w *botWatch) warn(key string, now time.Time, grace time.Duration, text string) {
+func (w *botWatch) warn(key noticeKey, now time.Time, grace time.Duration, text string) {
 	v, ok := w.Incidents[key]
 	if !ok {
 		v.Since = now.Unix()
@@ -39,7 +42,7 @@ func (w *botWatch) warn(key string, now time.Time, grace time.Duration, text str
 	w.Incidents[key] = v
 }
 
-func (w *botWatch) resolve(key, text string) {
+func (w *botWatch) resolve(key noticeKey, text string) {
 	if w.Incidents[key].Announced {
 		result := "🟢 " + text
 		if pending := w.Urgent[key]; pending.Warning {
@@ -62,7 +65,7 @@ func (n *Master) monthlyReport(ctx context.Context, b botSettings, w *botWatch, 
 		"📅 Отчёт за месяц · %s UTC\nТрафик — %s ГиБ\nКлиентов с трафиком — %d\nОбрывов связи — %d\nСамый долгий завершённый обрыв — %s\nОтклонённых попыток входа — %d",
 		"📅 Monthly report · %s UTC\nTraffic — %s GiB\nClients with traffic — %d\nGateway outages — %d\nLongest completed outage — %s\nRejected sign-ins — %d",
 		"📅 月报 · %s UTC\n流量 %s GiB\n有流量的客户 %d\n网关离线 %d 次\n已结束的最长离线时间 %s\n登录被拒 %d 次"), period, scaledUsage(total, 1<<30), active, stats.Outages, b.duration(time.Duration(stats.Longest)*time.Second), stats.Denied)
-	w.Summary["month/"+period] = botNotice{Text: text}
+	w.Summary[notice("month/"+period)] = botNotice{Text: text}
 	delete(w.Reports, period)
 }
 
@@ -90,8 +93,8 @@ func (n *Master) activityMessages(ctx context.Context, b botSettings, w *botWatc
 		return
 	}
 
-	if w.Incidents["security"].Announced && now.Unix()-w.QuietSince >= 900 {
-		w.resolve("security", b.message("За 15 минут новых отказов во входе и блокировок не было.", "No further rejected sign-ins or blocks for 15 minutes.", "过去 15 分钟没有新的登录拒绝或封锁。"))
+	if w.Incidents[notice("security")].Announced && now.Unix()-w.QuietSince >= 900 {
+		w.resolve(notice("security"), b.message("За 15 минут новых отказов во входе и блокировок не было.", "No further rejected sign-ins or blocks for 15 minutes.", "过去 15 分钟没有新的登录拒绝或封锁。"))
 		w.Failures = nil
 	}
 }
@@ -118,13 +121,13 @@ func (w *botWatch) securityEvent(b botSettings, at int64, now time.Time, blockLa
 		reason = blockLabel + "."
 	}
 
-	w.warn("security", now, 0, "⚠️ "+b.message("Подозрительная активность. ", "Suspicious activity. ", "可疑活动。")+reason+b.message(" Проверьте журнал и активные сеансы.", " Review the log and active sessions.", "请检查日志和活动会话。"))
+	w.warn(notice("security"), now, 0, "⚠️ "+b.message("Подозрительная активность. ", "Suspicious activity. ", "可疑活动。")+reason+b.message(" Проверьте журнал и активные сеансы.", " Review the log and active sessions.", "请检查日志和活动会话。"))
 }
 
 func (w *botWatch) backupEvent(b botSettings, action string, at int64, now time.Time) {
 	if action == "backup.sent" {
-		if w.Incidents["backup"].Announced {
-			w.resolve("backup", b.message("Доставка резервной копии подтверждена.", "Backup delivery confirmed.", "已确认备份送达。"))
+		if w.Incidents[notice("backup")].Announced {
+			w.resolve(notice("backup"), b.message("Доставка резервной копии подтверждена.", "Backup delivery confirmed.", "已确认备份送达。"))
 		} else {
 			w.Summary.add("backup.sent", b.message("💾 Резервная копия доставлена", "💾 Backup delivered", "💾 备份已送达"))
 		}
@@ -137,11 +140,11 @@ func (w *botWatch) backupEvent(b botSettings, action string, at int64, now time.
 		text = b.message("Доставка резервной копии не подтверждена. Проверьте чат перед повторной отправкой.", "Backup delivery unconfirmed. Check the chat before retrying.", "备份送达未确认。重试前请检查聊天。")
 	}
 
-	if w.Incidents["backup"].Announced {
+	if w.Incidents[notice("backup")].Announced {
 		w.Summary.add(action, "💾 "+text)
 	}
 
-	w.warn("backup", now, 0, "⚠️ 💾 "+time.Unix(at, 0).UTC().Format("15:04 UTC")+" · "+text)
+	w.warn(notice("backup"), now, 0, "⚠️ 💾 "+time.Unix(at, 0).UTC().Format("15:04 UTC")+" · "+text)
 }
 
 func (n *Master) systemAlerts(ctx context.Context, b botSettings, w *botWatch, now time.Time) {
@@ -170,8 +173,8 @@ func (n *Master) systemAlerts(ctx context.Context, b botSettings, w *botWatch, n
 		return
 	}
 
-	if id != "" && (now.Unix()-started >= 150 || result == syncwire.JobFailed || result == syncwire.JobStale || result == syncwire.JobUnknown) {
-		w.warn("release/"+id, now, 0, "⚠️ 📦 "+shortLabel(name, id)+b.message(" · обновление не подтверждено. Проверьте версию и связь со шлюзом.", " · update unconfirmed. Check the version and gateway connection.", " · 更新未确认。请检查版本和网关连接。"))
+	if id != uuid.Nil() && (now.Unix()-started >= 150 || result == syncwire.JobFailed || result == syncwire.JobStale || result == syncwire.JobUnknown) {
+		w.warn(noticeKey{Kind: releaseNotice, Gateway: id}, now, 0, "⚠️ 📦 "+shortLabel(name, id.String())+b.message(" · обновление не подтверждено. Проверьте версию и связь со шлюзом.", " · update unconfirmed. Check the version and gateway connection.", " · 更新未确认。请检查版本和网关连接。"))
 	}
 }
 
@@ -191,24 +194,24 @@ func (w *botWatch) certificateAlert(b botSettings, now time.Time, until int64, s
 	}
 
 	if text != "" {
-		w.warn("certificate", now, 0, "⚠️ 🔒 "+text)
+		w.warn(notice("certificate"), now, 0, "⚠️ 🔒 "+text)
 		return
 	}
 
 	if until > now.Unix() && status != "running" && status != statePending {
-		if w.Incidents["certificate"].Announced {
-			delete(w.Summary, "admin.https-install")
+		if w.Incidents[notice("certificate")].Announced {
+			delete(w.Summary, notice("admin.https-install"))
 		}
 
-		w.resolve("certificate", b.message("Сертификат панели действует до ", "Panel certificate valid until ", "面板证书有效期至 ")+date)
+		w.resolve(notice("certificate"), b.message("Сертификат панели действует до ", "Panel certificate valid until ", "面板证书有效期至 ")+date)
 	} else if until == 0 && status == "" {
-		delete(w.Incidents, "certificate")
-		delete(w.Urgent, "certificate")
+		delete(w.Incidents, notice("certificate"))
+		delete(w.Urgent, notice("certificate"))
 	}
 }
 
 // Ignore short restarts and never call a deliberately stopped service healthy.
-func (w *botWatch) serviceAlert(b botSettings, key, name, value string, failed bool, now time.Time) bool {
+func (w *botWatch) serviceAlert(b botSettings, key noticeKey, name, value string, failed bool, now time.Time) bool {
 	v := w.Incidents[key]
 
 	if failed {
@@ -257,7 +260,7 @@ type botActivity struct {
 	seq     int64
 	at      int64
 	action  string
-	gateway string
+	gateway uuid.UUID
 	version string
 	name    string
 }
@@ -269,16 +272,16 @@ func (w *botWatch) activity(b botSettings, now time.Time, event botActivity) {
 		// A missing step alone is ambiguous: confirmation may have committed
 		// after this poll read activity. Only an explicit stop cancels it.
 		for key := range w.Incidents {
-			if strings.HasPrefix(key, "release/") {
+			if key.Kind == releaseNotice {
 				delete(w.Incidents, key)
 				delete(w.Urgent, key)
 			}
 		}
 	case "release.confirmed":
 		if slices.Contains(b.Events, eventUpdate) {
-			key := "release/" + event.gateway
+			key := noticeKey{Kind: releaseNotice, Gateway: event.gateway}
 
-			text := shortLabel(event.name, event.gateway) + b.message(" · обновление подтверждено", " · update confirmed", " · 更新已确认")
+			text := shortLabel(event.name, event.gateway.String()) + b.message(" · обновление подтверждено", " · update confirmed", " · 更新已确认")
 			if event.version != "" {
 				text += " · " + event.version
 			}
@@ -340,10 +343,10 @@ func (w *botWatch) activity(b botSettings, now time.Time, event botActivity) {
 			w.Urgent.add(action, "🛡️ "+label)
 		}
 
-		notice := w.Urgent[action]
-		if notice.Count > 0 {
-			notice.Security = true
-			w.Urgent[action] = notice
+		entry := w.Urgent[notice(action)]
+		if entry.Count > 0 {
+			entry.Security = true
+			w.Urgent[notice(action)] = entry
 		}
 	case eventTls:
 		w.Summary.add(action, "🔒 "+label)

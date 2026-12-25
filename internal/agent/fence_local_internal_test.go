@@ -9,7 +9,7 @@ import (
 )
 
 func TestFenceLocalResolver(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	s := example()
 	s.Items[0].Address6 = "fd00::1/64"
 	s.Items[2].Address6 = "fd00::2"
@@ -33,7 +33,7 @@ func TestFenceLocalResolver(t *testing.T) {
 		_, chain, ok := strings.Cut(script, "chain "+dir.chain+" {")
 		chain, _, _ = strings.Cut(chain, "}")
 		for family, addr := range map[string]string{"ip": s.Items[2].Address, "ip6": s.Items[2].Address6} {
-			want := fmt.Sprintf("%s %q %s %s %s drop", dir.dev, iface("wg"), family, dir.addr, addr)
+			want := fmt.Sprintf("%s %q %s %s %s drop", dir.dev, iface(fixtureWgID), family, dir.addr, addr)
 			if !ok || !strings.Contains(chain, want) {
 				t.Errorf("%s missing %s", dir.chain, want)
 			}

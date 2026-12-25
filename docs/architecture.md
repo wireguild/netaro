@@ -56,7 +56,7 @@ Only the local agent performs privileged operations. It validates typed settings
 
 ## Resources and scope
 
-`master.sqlite` stores users, devices, gateways, instances, profiles, policies and exits. Stable IDs are independent of keys, addresses and names. Foreign keys and uniqueness constraints enforce shared relationships. Typed Go code validates engine-specific JSON on save and application.
+`master.sqlite` stores users, devices, gateways, instances, profiles, policies and exits. Stable IDs are independent of keys, addresses and names. Foreign keys and uniqueness constraints enforce shared relationships. Typed Go code validates engine-specific settings on save and application.
 
 - A **user** has an access state, expiration and global monthly quota.
 - A **device** belongs to a user. It can be disabled or expire earlier. Parent restrictions apply to its children.
@@ -87,6 +87,12 @@ A revision identifies a complete gateway snapshot. A resource generation changes
 4. The agent reports received and last fully applied revisions plus instance, profile, policy and exit results. Each result includes ID, target and applied generations, outcome and error reason. Full application requires confirmation of every target and deletion. Later failures appear in current resource status.
 5. The master accepts results only for the matching gateway, management generation and target. Late results cannot reverse newer decisions. Multi-profile revocation shows confirmations per gateway.
 
+**Storage format.** The master and agent encode ordinary profiles with five fixed-width 16-byte UUIDs (profile, instance, policy, device and owner), variable-length integers and length-prefixed strings. Other configurations, including profiles with extra fields, use CBOR. SQLite stores search and filter fields in separate columns. The CBOR schema fixes the field order for status and host metric arrays. The agent preserves the exact snapshot bytes for checksum verification. Route section keys occupy 32 bytes.
+
+Each firewall template has a permanent UUIDv7 and a separate unique name. Renaming a template preserves its ID. Both databases store UUIDv7 identifiers and foreign keys as 16-byte SQLite BLOBs. Entity IDs must be canonical UUIDv7s. Names are display labels. Operational values such as certificate roles, secret paths, version tags and generation-qualified counters are separate from entity IDs. This schema requires a fresh installation. Backups from the previous schema are incompatible.
+
+The primary key of `traffic` groups rows by gateway, half-hour checkpoint flag, minute and resource. Cleanup can remove minute samples while retaining checkpoints. The signed SQLite `INTEGER` columns preserve all 64 bits of RX and TX. The application converts them back to `uint64` before doing arithmetic. Summing those columns directly in SQL can give incorrect results.
+
 **One exchange.** In one SQLite transaction the master verifies registration, accepts the report, selects a job, records usage and determines denials. Jobs require an accepted report for the current snapshot. If the snapshot needs resending, the job stays queued. An accounting error rolls usage changes back to a savepoint and signals failure to the agent. The response follows commit.
 
 **Freshness.** Report and receipt time are stored atomically. Incorrect resources or generations invalidate prior status. A revocation needs an error-free `stopped` result with the current revision and applied generation.
@@ -113,7 +119,7 @@ The master tracks explicit revocation separately from temporary user and device 
 
 The [feature registry](../internal/syncwire/features.go) defines the extension IDs and the settings each extension covers. The agent advertises these IDs in the `Netaro-Features` header. The master returns their intersection and saves it for the current gateway epoch. With no header, the master recognizes only remote activation and only when the current report includes a valid candidate digest. An explicit header always takes precedence, even when empty. Engine and kernel module availability are checked separately.
 
-The master compares each resource’s old and new settings and records requirements in `resource_features` in the same transaction. Migration preserves existing settings. Suspended profiles still require `profile-suspension-v1`, which was already mandatory. The master checks all affected gateways when saving and rechecks the published revision against the live connection on sync. When support is missing, accounting continues, but the master withholds the snapshot and jobs and does not accept a report as confirmation of that revision. Remote updates require `remote-update-v1` at both queue and dispatch time.
+The master compares each resource’s old and new settings and records requirements in `resource_features` in the same transaction. Suspended profiles require `profile-suspension-v1`. The master checks all affected gateways when saving and rechecks the published revision against the live connection on sync. When support is missing, accounting continues, but the master withholds the snapshot and jobs and does not accept a report as confirmation of that revision. Remote updates require `remote-update-v1` at both queue and dispatch time.
 
 Rolling back a configuration preserves denials. Lifting a block requires a newer explicit grant with verified dependencies or a policy condition such as a new quota period. Revoked keys never reactivate. Untrustworthy local state keeps access closed until recovery.
 
@@ -151,7 +157,7 @@ On Linux the agent reads named counters via Netlink between audits. It falls bac
 
 In steady state the next audit is due in eight seconds, or within five seconds for metered profiles with quotas. DNS and access expiry times and exit probes can bring it forward. During trial switches or clock uncertainty the agent reconciles on every tick.
 
-During reconciliation the agent checks dependencies and chain presence and refreshes changed or temporary access sets. Full rule installation repeats on change and every 30 seconds.
+During reconciliation the agent checks dependencies and chain presence and refreshes changed or temporary access sets. The agent normally reinstalls rules every 30 seconds. For large sets without rule timers, it can reuse the table for up to five minutes while the kernel confirms the expected nftables generation. The agent tracks its own atomic updates to DNS entries, access permissions and queue dispatch.
 
 - WG/AWG check peer addresses and interface state. WireGuard writes keys and ports only on creation or drift. Exits compare public key, endpoint, allowed networks and keepalive before writing peer settings.
 - Proxy deletions require a successful client list update or stopped instance. Failures retain the record and return its ID in `FailedDeletes`. Xray removes the prior generation's user, rule and outbound by tag on deletion or reissue. After successful measurement it checks the process and reuses the saved client list until change, restart or five minutes elapse.

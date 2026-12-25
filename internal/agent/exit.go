@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -20,7 +21,7 @@ func field(line, key string) string {
 	return ""
 }
 
-func (w *router) exitReservation(id, family string) (bool, bool, error) {
+func (w *router) exitReservation(id uuid.UUID, family string) (bool, bool, error) {
 	table := domain.TableID(id)
 	mark, _ := strconv.ParseUint(table, 10, 32)
 
@@ -140,7 +141,7 @@ func (w *router) deleteExit(v domain.Resource, exists bool) error {
 	return e
 }
 
-func compileRules(index map[string]domain.Resource, failed map[string]bool, limits *strings.Builder, targets *policyTargets) (string, string) {
+func compileRules(index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, limits *strings.Builder, targets *policyTargets) (string, string) {
 	var pre, guard strings.Builder
 	// Evaluate the translated resolver even when Docker registered the NAT hook first.
 	fmt.Fprintln(&pre, "chain policy_in { type filter hook prerouting priority -90;")

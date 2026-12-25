@@ -67,8 +67,8 @@ func TestSyncConnectionTimeouts(t *testing.T) {
 func TestReleaseReceiptAfterRestart(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
 	digest := strings.Repeat("a", 64)
-	job := syncwire.Job{ID: "activate", Kind: rollout.Action, Target: "gateway", Generation: 1, Input: []byte(digest)}
-	_, err := a.DB.ExecContext(t.Context(), "INSERT INTO receipts(id,kind,target,generation,result) VALUES(?,?,?,?,?)", job.ID, job.Kind, job.Target, job.Generation, syncwire.JobDone)
+	job := syncwire.Job{ID: fixtureActivateID, Kind: rollout.Action, Target: fixtureGatewayID, Generation: 1, Input: []byte(digest)}
+	_, err := a.DB.ExecContext(t.Context(), "INSERT INTO receipts(id,kind,target,generation,result) VALUES(?,?,?,?,?)", nodestore.IDKey(job.ID), job.Kind, nodestore.IDKey(job.Target), job.Generation, syncwire.JobDone)
 	check(t, err)
 	marker := filepath.Join(a.Dir, "activate-"+digest)
 	check(t, os.Mkdir(marker, 0700))

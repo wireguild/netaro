@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/syncwire"
@@ -51,7 +52,7 @@ func (n *Master) syncTrace(h syncwire.Hello, supported bool) *syncwire.TraceQuer
 	return nil
 }
 
-func (n *Master) requestTrace(ctx context.Context, v View, policy, name string) *syncwire.TraceResult {
+func (n *Master) requestTrace(ctx context.Context, v View, policy uuid.UUID, name string) *syncwire.TraceResult {
 	pending := &pendingTrace{
 		query: syncwire.TraceQuery{ID: domain.NewID(), Revision: v.Revision, Policy: policy, Name: name},
 		done:  make(chan *syncwire.TraceResult, 1),
@@ -83,18 +84,23 @@ func (n *Master) traceView(w http.ResponseWriter, r *http.Request) (View, domain
 	q := r.URL.Query()
 
 	for _, v := range views {
-		if v.ID != q.Get("gateway") || v.Stale {
+		if v.ID != domain.LookupID(q.Get("gateway")) || v.Stale {
 			continue
 		}
 
-		p := v.index[q.Get("id")]
+		p := v.index[domain.LookupID(q.Get("id"))]
 		if p.Kind != domain.KindPolicy || p.Disabled || !p.ValidPolicy(v.index) {
 			http.Error(w, "policy_changed", http.StatusConflict)
 			return View{}, domain.Resource{}, false
 		}
 
-		if profile := q.Get("profile"); profile != "" && (v.index[profile].Kind != domain.KindProfile || v.index[profile].Policy != p.ID) {
+		if profile := q.Get("profile"); profile != "" && (v.index[domain.LookupID(profile)].Kind != domain.KindProfile || v.index[domain.LookupID(profile)].Policy != p.ID) {
 			http.Error(w, "profile", http.StatusConflict)
+			return View{}, domain.Resource{}, false
+		}
+
+		if err := n.AttachSections(domain.Snapshot{Items: []domain.Resource{p}}, nil); err != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return View{}, domain.Resource{}, false
 		}
 
@@ -181,7 +187,7 @@ func (n *Master) trace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	failed := map[string]bool{}
+	failed := map[uuid.UUID]bool{}
 
 	for _, item := range v.Items {
 		if item.IsExit() {
@@ -193,7 +199,7 @@ func (n *Master) trace(w http.ResponseWriter, r *http.Request) {
 
 	if ip.IsValid() {
 		w.Header().Set("Content-Type", jsonType)
-		_ = json.NewEncoder(w).Encode(resolved.TraceResolver(ip, v.index, failed)(profile))
+		_ = json.NewEncoder(w).Encode(resolved.TraceResolver(ip, v.index, failed)(domain.LookupID(profile)))
 
 		return
 	}
@@ -208,7 +214,7 @@ func (n *Master) trace(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if _, exists := routes[addr.String()]; !exists {
-			routes[addr.String()] = resolved.TraceResolver(addr, v.index, failed)(profile)
+			routes[addr.String()] = resolved.TraceResolver(addr, v.index, failed)(domain.LookupID(profile))
 		}
 	}
 

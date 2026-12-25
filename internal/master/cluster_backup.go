@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -35,16 +36,16 @@ type gatewayArchive struct {
 type archiveCache struct {
 	sync.Mutex
 	upload sync.Mutex
-	items  map[string]gatewayArchive
+	items  map[uuid.UUID]gatewayArchive
 }
 
 // Only accept encrypted snapshots from the currently pinned peer. The cache
 // never stores decrypted databases or writes client-controlled paths.
 func (n *Master) receiveArchive(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("gateway")
+	id, valid := domain.ParseID(r.PathValue("gateway"))
 
 	key := os.Getenv(nodestore.BackupKeyEnv)
-	if key == "" || !domain.ValidIdentifier(id) || !agentTLS(r) {
+	if key == "" || !valid || !agentTLS(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -90,7 +91,7 @@ func (n *Master) receiveArchive(w http.ResponseWriter, r *http.Request) {
 	defer n.archives.Unlock()
 
 	if n.archives.items == nil {
-		n.archives.items = map[string]gatewayArchive{}
+		n.archives.items = map[uuid.UUID]gatewayArchive{}
 	}
 
 	// Usage and receipts can advance without a configuration change.
@@ -141,11 +142,11 @@ func (n *Master) members(ctx context.Context) (map[string][]byte, error) {
 		id, epoch, revision := row.ID, row.Epoch, row.Revision
 
 		a, ok := n.archives.items[id]
-		if !ok || epoch != a.epoch || revision != a.revision || time.Since(a.at) > gatewayArchiveLifetime || !domain.ValidIdentifier(id) || len(files) >= maxGatewayArchives {
+		if !ok || epoch != a.epoch || revision != a.revision || time.Since(a.at) > gatewayArchiveLifetime || !domain.IsID(id) || len(files) >= maxGatewayArchives {
 			return nil, errors.New("incomplete gateway backups")
 		}
 
-		files["gateway-"+id+".bin"] = a.raw
+		files["gateway-"+id.String()+".bin"] = a.raw
 	}
 
 	return files, rows.Err()
@@ -263,7 +264,7 @@ func unpackCluster(work, path string) ([]string, error) {
 			files[0] = dest
 		} else {
 			id := strings.TrimSuffix(strings.TrimPrefix(f.Name, "gateway-"), ".bin")
-			if !domain.ValidIdentifier(id) || f.Name != "gateway-"+id+".bin" {
+			if !domain.ValidID(id) || f.Name != "gateway-"+id+".bin" {
 				return nil, domain.ErrInvalid
 			}
 

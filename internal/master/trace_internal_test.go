@@ -15,7 +15,7 @@ func TestGatewayTrace(t *testing.T) {
 	n, h := performanceGateway(t, 0)
 	check := func(address string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		n.trace(w, httptest.NewRequestWithContext(t.Context(), "GET", "/console/trace?gateway=gateway&id=allow&address="+address, nil))
+		n.trace(w, httptest.NewRequestWithContext(t.Context(), "GET", "/console/trace?gateway="+fixtureGatewayID.String()+"&id="+fixtureAllowID.String()+"&address="+address, nil))
 		return w
 	}
 	if w := check("bad/name"); w.Code != 400 || strings.TrimSpace(w.Body.String()) != "invalid" {
@@ -42,16 +42,16 @@ func TestGatewayTrace(t *testing.T) {
 			}
 			time.Sleep(time.Millisecond)
 		}
-		if n.syncTrace(syncwire.Hello{ID: "other"}, true) != nil {
+		if n.syncTrace(syncwire.Hello{ID: fixtureOtherID}, true) != nil {
 			t.Fatal("wrong gateway")
 		}
 		query := n.syncTrace(h, code != "unsupported")
 		if code != "unsupported" {
-			if query == nil || query.Name != "unknown.example" || query.Policy != "allow" {
+			if query == nil || query.Name != "unknown.example" || query.Policy != fixtureAllowID {
 				t.Fatal(query)
 			}
 			reply := h
-			reply.Trace = &syncwire.TraceResult{ID: "wrong", Error: "dns_failed"}
+			reply.Trace = &syncwire.TraceResult{ID: fixtureGwID, Error: "dns_failed"}
 			if n.syncTrace(reply, true) != nil {
 				t.Fatal("duplicate dispatch")
 			}
@@ -76,7 +76,7 @@ func TestGatewayTrace(t *testing.T) {
 				Reason string
 			}
 		}
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Routes) != 3 || body.Routes["8.8.8.8"].Rule != direct || body.Routes["127.0.0.1"].Reason != "restricted_address" || body.Routes["127.0.0.1"].Exit != domain.RouteDeny || body.Routes["2606:4700:4700::1111"].Exit == "" {
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Routes) != 3 || body.Routes["8.8.8.8"].Rule != direct || body.Routes["127.0.0.1"].Reason != "restricted_address" || body.Routes["127.0.0.1"].Exit != domain.Route(domain.RouteDeny) || body.Routes["2606:4700:4700::1111"].Exit == domain.Route("") {
 			t.Fatal(w.Body.String())
 		}
 	}

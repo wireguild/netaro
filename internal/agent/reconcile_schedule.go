@@ -3,6 +3,7 @@ package agent
 import (
 	"slices"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -98,7 +99,7 @@ func (n *Agent) auditWindow(r *domain.Report, now time.Time) reconcileWindow {
 }
 
 type usagePoller interface {
-	pollUsage(time.Time) (map[string]domain.Status, bool)
+	pollUsage(time.Time) (map[uuid.UUID]domain.Status, bool)
 }
 
 func (c reconcileWindow) sample(host engine, now time.Time) (*domain.Report, bool) {

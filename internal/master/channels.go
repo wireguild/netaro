@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/boundedjson"
 	"github.com/wireguild/netaro/internal/domain"
@@ -22,28 +23,28 @@ const (
 )
 
 type profileRow struct {
-	Gateway     string
-	Instance    string
-	Profile     string
+	Gateway     uuid.UUID
+	Instance    uuid.UUID
+	Profile     uuid.UUID
 	Status      string
 	display     string
 	CanRevoke   bool
 	CanDownload bool
 }
 
-func (n *Master) OwnedProfiles(owner string) ([]profileRow, error) {
+func (n *Master) OwnedProfiles(owner uuid.UUID) ([]profileRow, error) {
 	rows, e := n.profilesByOwner()
 	return rows[owner], e
 }
 
-func (n *Master) profilesByOwner() (map[string][]profileRow, error) {
+func (n *Master) profilesByOwner() (map[uuid.UUID][]profileRow, error) {
 	views, e := n.loadViews(context.Background(), viewOptions{names: true})
 	if e != nil {
 		return nil, e
 	}
 
 	b := n.botConfig(context.Background())
-	rows := map[string][]profileRow{}
+	rows := map[uuid.UUID][]profileRow{}
 	now := time.Now().Unix()
 
 	for _, g := range views {
@@ -83,7 +84,7 @@ func (n *Master) profilesByOwner() (map[string][]profileRow, error) {
 			}
 
 			rows[p.Owner] = append(rows[p.Owner], profileRow{
-				display: strings.Join([]string{shortLabel(g.name, g.ID), shortLabel(g.Names[p.Instance], p.Instance), shortLabel(g.Names[p.ID], p.ID)}, " / "),
+				display: strings.Join([]string{shortLabel(g.name, g.ID.String()), shortLabel(g.Names[p.Instance], p.Instance.String()), shortLabel(g.Names[p.ID], p.ID.String())}, " / "),
 				Gateway: g.ID, Instance: p.Instance, Profile: p.ID, Status: state,
 				CanRevoke: p.CurrentProfile(now), CanDownload: p.Exportable(g.index, now),
 			})
@@ -93,7 +94,7 @@ func (n *Master) profilesByOwner() (map[string][]profileRow, error) {
 	return rows, nil
 }
 
-func (n *Master) OwnedStatus(owner string) (string, error) {
+func (n *Master) OwnedStatus(owner uuid.UUID) (string, error) {
 	rows, e := n.OwnedProfiles(owner)
 	if e != nil {
 		return "", e
@@ -107,7 +108,7 @@ func (n *Master) OwnedStatus(owner string) (string, error) {
 	return usage + "\n" + n.botConfig(context.Background()).profileText(rows), nil
 }
 
-func (n *Master) monthlyUsage(owner string) (string, error) {
+func (n *Master) monthlyUsage(owner uuid.UUID) (string, error) {
 	month := time.Now().UTC().Format("2006-01")
 
 	bytes, err := n.OwnerUsage(context.Background(), owner, month)
@@ -151,7 +152,7 @@ func (b botSettings) formatProfiles(rows []profileRow, notification bool) string
 	return out.String()
 }
 
-func (n *Master) ownerActive(owner string) bool {
+func (n *Master) ownerActive(owner uuid.UUID) bool {
 	var enabled bool
 
 	err := n.OwnerEnabled(context.Background(), time.Now().Unix(), owner).Scan(&enabled)
@@ -170,7 +171,7 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	token := settings.Token
-	uid, command, owner := "", "", ""
+	uid, command, owner := "", "", uuid.Nil()
 
 	bot := r.URL.Path == "/telegram"
 	if bot {
@@ -194,7 +195,7 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 		owner = n.telegramOwner(uid)
 	}
 
-	if uid == "" || settings.DisableClients || !domain.ValidIdentifier(owner) || !n.ownerActive(owner) {
+	if uid == "" || settings.DisableClients || !domain.IsID(owner) || !n.ownerActive(owner) {
 		http.Error(w, "denied", http.StatusForbidden)
 		return
 	}
@@ -242,7 +243,7 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	gateway, instance, id := args[1], args[2], args[3]
+	gateway, instance, id := domain.LookupID(args[1]), domain.LookupID(args[2]), domain.LookupID(args[3])
 
 	v, source, e := n.ExportProfile(gateway, id)
 	if e != nil || v.Owner != owner || v.Instance != instance {
@@ -269,8 +270,8 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		r.PostForm.Set("id", id)
-		r.PostForm.Set("gateway", gateway)
+		r.PostForm.Set("id", id.String())
+		r.PostForm.Set("gateway", gateway.String())
 		n.serveProfile(w, r, &share{uid, gateway, v, time.Now().Add(time.Minute)})
 	case "/revoke":
 		var rev int

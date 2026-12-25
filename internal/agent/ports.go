@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -56,7 +57,7 @@ func (w *hostRuntime) freeSubnet(v domain.LinkSpec) error {
 	return nil
 }
 
-func (w *hostRuntime) freePrefix(id, cidr string) error {
+func (w *hostRuntime) freePrefix(id uuid.UUID, cidr string) error {
 	prefix, err := netip.ParsePrefix(cidr)
 	if err != nil {
 		return domain.ErrInvalid

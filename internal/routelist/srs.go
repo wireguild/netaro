@@ -97,7 +97,9 @@ func readSRS(input io.Reader, add func(string) error) error {
 	}
 	defer func() { _ = z.Close() }()
 
-	r := srsReader{in: bufio.NewReader(z)}
+	limited := &io.LimitedReader{R: z, N: 64<<20 + 1}
+	r := srsReader{in: bufio.NewReader(limited)}
+
 	for range r.size() {
 		if r.bad || r.octet() != 0 {
 			return errFormat
@@ -108,7 +110,7 @@ func readSRS(input io.Reader, add func(string) error) error {
 		}
 	}
 	// Reading to EOF verifies the zlib checksum and catches trailing data.
-	if _, err := r.in.ReadByte(); r.bad || err != io.EOF {
+	if _, err := r.in.ReadByte(); r.bad || err != io.EOF || limited.N == 0 {
 		return errFormat
 	}
 

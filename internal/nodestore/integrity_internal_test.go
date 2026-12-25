@@ -18,7 +18,7 @@ func TestOpenRollsBackIncompleteUpgrade(t *testing.T) {
 	}
 	defer db.Close()
 	// Simulate an older schema and a failure after the upgrade statements.
-	if _, err = db.ExecContext(t.Context(), "PRAGMA user_version=1; DROP TRIGGER queue_delta; DELETE FROM clock"); err != nil {
+	if _, err = db.ExecContext(t.Context(), "PRAGMA user_version=1; DROP TRIGGER queue_delta; DROP TRIGGER queue_sample; DROP TRIGGER queue_report; DROP TRIGGER recheck_report; DROP TABLE pending_usage; DELETE FROM clock"); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := Open(dir, RoleAgent); err == nil {
@@ -53,7 +53,7 @@ func TestUnpackRejectsBrokenReferences(t *testing.T) {
 	}
 	defer s.DB.Close()
 	// Create an inconsistent fixture on the single connection, then re-enable checks.
-	if _, err = s.DB.ExecContext(t.Context(), "PRAGMA foreign_keys=OFF; INSERT INTO devices(id,owner) VALUES('device','absent'); PRAGMA foreign_keys=ON"); err != nil {
+	if _, err = s.DB.ExecContext(t.Context(), "PRAGMA foreign_keys=OFF; INSERT INTO devices(id,owner) VALUES(x'018f0000000070008000646576696365',x'018f0000000070008000616273656e74'); PRAGMA foreign_keys=ON"); err != nil {
 		t.Fatal(err)
 	}
 	key, file := filepath.Join(dir, "key"), filepath.Join(dir, "archive")

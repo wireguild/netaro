@@ -108,3 +108,10 @@ func TestGeoKeywordEncoding(t *testing.T) {
 		t.Errorf("invalid UTF-8 would change in the JSON list response: %q, err=%v", got, err)
 	}
 }
+
+func TestGeoLateCategory(t *testing.T) {
+	const raw = "\x0a\x15\x12\x0f\x08\x03\x12\x0bexample.org\x0a\x02US"
+	if got, err := Decode(raw, "geosite", "us"); err != nil || got != "example.org\n" {
+		t.Fatal(got, err)
+	}
+}

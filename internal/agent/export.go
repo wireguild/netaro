@@ -72,12 +72,12 @@ func (n *Agent) renderProfile(t *syncwire.Ticket, p, server domain.Resource, pol
 
 	wg := newGateway(hostRuntime{n: n})
 
-	key, e := wg.key(p.ID, p.KeyGeneration, false)
+	key, e := wg.key(entityKey(p.ID), p.KeyGeneration, false)
 	if e != nil {
 		return out
 	}
 
-	sk, e := wg.key(server.ID, 1, false)
+	sk, e := wg.key(entityKey(server.ID), 1, false)
 	if e != nil {
 		return out
 	}
@@ -87,10 +87,10 @@ func (n *Agent) renderProfile(t *syncwire.Ticket, p, server domain.Resource, pol
 			host := server.EndpointPort()
 			if server.Kind == domain.KindVLESS {
 				q := url.Values{typeField: {domain.TransportTCP}, "encryption": {noEncryption}, domain.SecurityField: {realitySecurity}, "fp": {"chrome"}, "sni": {server.SNI}, "pbk": {base64.RawURLEncoding.EncodeToString(sk.PublicKey().Bytes())}, "sid": {hex.EncodeToString(domain.Digest(sk.Bytes())[:8])}}
-				out.File = "vless://" + uuid(key.Bytes()) + "@" + host + "?" + q.Encode() + "#" + p.ID
+				out.File = "vless://" + proxyUUID(key.Bytes()) + "@" + host + "?" + q.Encode() + "#" + p.ID.String()
 			} else {
 				password := base64.StdEncoding.EncodeToString(sk.Bytes()) + ":" + base64.StdEncoding.EncodeToString(key.Bytes())
-				out.File = "ss://" + method + ":" + url.QueryEscape(password) + "@" + host + "#" + p.ID
+				out.File = "ss://" + method + ":" + url.QueryEscape(password) + "@" + host + "#" + p.ID.String()
 			}
 		} else {
 			remote, err := wg.xray.outbound(server.XraySettings(), p.Peer())

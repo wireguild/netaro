@@ -13,7 +13,7 @@ type Binding struct {
 }
 
 func (v LinkSpec) APIPort() int {
-	return 20000 + int(binary.BigEndian.Uint16(Digest([]byte(v.ID))[:2])%10000)
+	return 20000 + int(binary.BigEndian.Uint16(Digest(v.ID[:])[:2])%10000)
 }
 
 func (v LinkSpec) Bindings() []Binding {

@@ -3,14 +3,16 @@ package nodestore
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 )
 
-func (n *Store) LoadLifecycle(id string, dst any) error {
+func (n *Store) LoadLifecycle(id uuid.UUID, dst any) error {
 	var raw []byte
 
-	err := n.DB.QueryRowContext(context.Background(), "SELECT state FROM lifecycle WHERE id=?", id).Scan(&raw)
+	err := n.DB.QueryRowContext(context.Background(), "SELECT state FROM lifecycle WHERE id=?", IDKey(id)).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -19,16 +21,16 @@ func (n *Store) LoadLifecycle(id string, dst any) error {
 		return err
 	}
 
-	return json.Unmarshal(raw, dst)
+	return cbor.Unmarshal(raw, dst)
 }
 
-func (n *Store) SaveLifecycle(id string, state any) error {
-	raw, err := json.Marshal(state)
+func (n *Store) SaveLifecycle(id uuid.UUID, state any) error {
+	raw, err := cbor.Marshal(state)
 	if err != nil {
 		return err
 	}
 
-	_, err = n.DB.ExecContext(context.Background(), "INSERT OR REPLACE INTO lifecycle(id,state) VALUES(?,?)", id, raw)
+	_, err = n.DB.ExecContext(context.Background(), "INSERT OR REPLACE INTO lifecycle(id,state) VALUES(?,?)", IDKey(id), raw)
 
 	return err
 }

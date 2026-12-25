@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/netip"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -24,8 +24,8 @@ const (
 )
 
 type Change struct {
-	createdID       string
-	accessRevisions map[string]int
+	createdID       uuid.UUID
+	accessRevisions map[uuid.UUID]int
 	awgForm         func(string) string
 	keepCheckURL    bool
 	displayName     string
@@ -33,11 +33,11 @@ type Change struct {
 	protected       bool
 	operatorDigest  []byte
 	AutoPort        bool `json:",omitempty"`
-	RequestID       string
+	RequestID       uuid.UUID
 	Batch           []Change
-	Gateway         string
+	Gateway         uuid.UUID
 	Action          string
-	Owner           string
+	Owner           uuid.UUID
 	Revision        int
 	Resource        domain.Resource
 }
@@ -55,29 +55,68 @@ func (c Change) numbersPresent(global, quota, expires bool) bool {
 	return true
 }
 
+// A new policy can have an empty ID. For supplied IDs the API accepts only
+// the canonical UUIDv7 spelling, including inside nested batch operations.
+type changeID uuid.UUID
+
+func (id *changeID) UnmarshalText(text []byte) error {
+	if len(text) == 0 || string(text) == "00000000-0000-0000-0000-000000000000" {
+		*id = changeID{}
+		return nil
+	}
+
+	key, ok := domain.ParseID(text)
+	if !ok {
+		return domain.ErrInvalid
+	}
+
+	*id = changeID(key)
+
+	return nil
+}
+
 func (c *Change) UnmarshalJSON(raw []byte) error {
 	type wire Change
 
 	var fields struct {
-		Resource struct {
-			Global  *int64
-			Quota   *int64
-			Expires *int64
+		wire
+		RequestID, Gateway, Owner changeID
+		Resource                  struct {
+			domain.Resource
+			ID, Instance, Policy, Device, Owner changeID
+			Global, Quota, Expires              *int64
 		}
 	}
-
-	if err := domain.DecodeMessage(bytes.NewReader(raw), (*wire)(c)); err != nil {
+	if err := domain.DecodeMessage(bytes.NewReader(raw), &fields); err != nil {
 		return err
 	}
 
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return err
-	}
+	op := Change(fields.wire)
 
-	f := fields.Resource
-	if !c.numbersPresent(f.Global != nil, f.Quota != nil, f.Expires != nil) {
+	f := &fields.Resource
+	if !op.numbersPresent(f.Global != nil, f.Quota != nil, f.Expires != nil) {
 		return domain.ErrInvalid
 	}
+
+	op.RequestID, op.Gateway, op.Owner = uuid.UUID(fields.RequestID), uuid.UUID(fields.Gateway), uuid.UUID(fields.Owner)
+	v := &f.Resource
+	v.ID, v.Instance, v.Policy = uuid.UUID(f.ID), uuid.UUID(f.Instance), uuid.UUID(f.Policy)
+
+	v.Device, v.Owner = uuid.UUID(f.Device), uuid.UUID(f.Owner)
+	if f.Global != nil {
+		v.Global = *f.Global
+	}
+
+	if f.Quota != nil {
+		v.Quota = *f.Quota
+	}
+
+	if f.Expires != nil {
+		v.Expires = *f.Expires
+	}
+
+	op.Resource = *v
+	*c = op
 
 	return nil
 }
@@ -88,7 +127,7 @@ func (c Change) operatorAction() bool {
 
 func (c Change) ValidBatch() bool {
 	for _, op := range c.Batch {
-		if op.Batch != nil || op.Gateway != "" && op.Gateway != c.Gateway || op.Revision != 0 && op.Revision != c.Revision {
+		if op.Batch != nil || op.Gateway != uuid.Nil() && op.Gateway != c.Gateway || op.Revision != 0 && op.Revision != c.Revision {
 			return false
 		}
 	}
@@ -99,7 +138,7 @@ func (c Change) ValidBatch() bool {
 const defaultPolicyName = "По умолчанию"
 
 func (c *Change) ensurePolicyID() {
-	if c.Action == domain.ActionCreate && c.Resource.Kind == domain.KindPolicy && c.Resource.ID == "" && c.Resource.DNS != "" {
+	if c.Action == domain.ActionCreate && c.Resource.Kind == domain.KindPolicy && c.Resource.ID == uuid.Nil() && c.Resource.DNS != "" {
 		c.Resource.ID = domain.NewID()
 		c.displayName = defaultPolicyName
 	}
@@ -187,7 +226,15 @@ func (n *Master) change(tx *sql.Tx, c Change) error {
 		return e
 	}
 
+	if e = nodestore.CheckSections(tx, s); e != nil {
+		return e
+	}
+
 	if e = nodestore.AdvanceRevision(context.Background(), tx, c.Gateway); e != nil {
+		return e
+	}
+
+	if e = nodestore.PruneSections(tx); e != nil {
 		return e
 	}
 
@@ -204,7 +251,7 @@ func (n *Master) applyChange(tx *sql.Tx, c Change, rev int) error {
 	}
 
 	v := c.Resource
-	if !domain.ValidIdentifier(v.ID) || c.AutoPort && c.Action != domain.ActionCreate && c.Action != ActionListener {
+	if !domain.IsID(v.ID) || c.AutoPort && c.Action != domain.ActionCreate && c.Action != ActionListener {
 		return domain.ErrInvalid
 	}
 
@@ -273,17 +320,22 @@ func updateAccess(tx *sql.Tx, c Change) error {
 
 // Compare the stored representation so omitted empty lists do not advance a generation.
 func sameResource(a, b domain.Resource) bool {
-	left, err := json.Marshal(a)
+	enc, err := canonicalEncoder()
 	if err != nil {
 		return false
 	}
 
-	right, err := json.Marshal(b)
+	left, err := enc.Marshal(a)
+	if err != nil {
+		return false
+	}
+
+	right, err := enc.Marshal(b)
 
 	return err == nil && bytes.Equal(left, right)
 }
 
-func switchAWG(tx *sql.Tx, gateway string, v *domain.Resource, kernel bool) error {
+func switchAWG(tx *sql.Tx, gateway uuid.UUID, v *domain.Resource, kernel bool) error {
 	// Keep the desired run state and all listener settings. The agent retires
 	// the old interface before bringing up the new generation.
 	if !v.SupportsKernelAWG() || !canSwitchAWG(tx, gateway, v.Kind, kernel) {
@@ -506,13 +558,13 @@ func (c Change) editNetwork(v *domain.Resource) error {
 }
 
 func (c Change) validNewIDs() bool {
-	if c.RequestID != "" && !domain.ValidID(c.RequestID) {
+	if c.RequestID != uuid.Nil() && !domain.IsID(c.RequestID) {
 		return false
 	}
 
 	switch c.Action {
 	case domain.ActionCreate, deviceAction, domain.UserField:
-		if !domain.ValidID(c.Resource.ID) {
+		if !domain.IsID(c.Resource.ID) {
 			return false
 		}
 	}

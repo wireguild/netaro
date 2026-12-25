@@ -3,13 +3,14 @@ package agent
 import (
 	"fmt"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 // Translate ordinary DNS before policy_in, so the real destination is subject
 // to the same exit rules and leases as an explicit query to the resolver.
-func writeDNSRedirects(dst *strings.Builder, index map[string]domain.Resource, failed map[string]bool) {
+func writeDNSRedirects(dst *strings.Builder, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) {
 	var rules strings.Builder
 
 	for _, id := range sortedIDs(index) {

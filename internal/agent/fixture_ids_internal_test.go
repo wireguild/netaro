@@ -1,0 +1,76 @@
+package agent
+
+import (
+	"crypto/sha256"
+	"strconv"
+	"uuid"
+)
+
+// Stable UUIDv7s for cross-referenced test fixtures.
+var (
+	fixtureAID            = uuid.MustParse("018f0000-0000-7000-8000-610000000000")
+	fixtureActivateID     = uuid.MustParse("018f0000-0000-7000-8000-616374617465")
+	fixtureAliceID        = uuid.MustParse("018f0000-0000-7000-8000-616c69636500")
+	fixtureAllow0ID       = uuid.MustParse("018f0000-0000-7000-8000-616c6c6f7730")
+	fixtureAllowID        = uuid.MustParse("018f0000-0000-7000-8000-616c6c6f7700")
+	fixtureAnyID          = uuid.MustParse("018f0000-0000-7000-8000-616e79000000")
+	fixtureApiID          = uuid.MustParse("018f0000-0000-7000-8000-617069000000")
+	fixtureAwgID          = uuid.MustParse("018f0000-0000-7000-8000-617767000000")
+	fixtureBID            = uuid.MustParse("018f0000-0000-7000-8000-620000000000")
+	fixtureBadID          = uuid.MustParse("018f0000-0000-7000-8000-626164000000")
+	fixtureBobID          = uuid.MustParse("018f0000-0000-7000-8000-626f62000000")
+	fixtureCID            = uuid.MustParse("018f0000-0000-7000-8000-630000000000")
+	fixtureClientID       = uuid.MustParse("018f0000-0000-7000-8000-636c69656e74")
+	fixtureCopyID         = uuid.MustParse("018f0000-0000-7000-8000-636f70790000")
+	fixtureDirectID       = uuid.MustParse("018f0000-0000-7000-8000-646972656374")
+	fixtureDirectpolicyID = uuid.MustParse("018f0000-0000-7000-8000-646972696379")
+	fixtureDualID         = uuid.MustParse("018f0000-0000-7000-8000-6475616c0000")
+	fixtureDupID          = uuid.MustParse("018f0000-0000-7000-8000-647570000000")
+	fixtureEgressID       = uuid.MustParse("018f0000-0000-7000-8000-656772657373")
+	fixtureFirstID        = uuid.MustParse("018f0000-0000-7000-8000-666972737400")
+	fixtureForeignID      = uuid.MustParse("018f0000-0000-7000-8000-666f7269676e")
+	fixtureGID            = uuid.MustParse("018f0000-0000-7000-8000-670000000000")
+	fixtureGatewayID      = uuid.MustParse("018f0000-0000-7000-8000-676174776179")
+	fixtureGlobalID       = uuid.MustParse("018f0000-0000-7000-8000-676c6f62616c")
+	fixtureGwID           = uuid.MustParse("018f0000-0000-7000-8000-677700000000")
+	fixtureIkeID          = uuid.MustParse("018f0000-0000-7000-8000-696b65000000")
+	fixtureIkeguestID     = uuid.MustParse("018f0000-0000-7000-8000-696b65657374")
+	fixtureJID            = uuid.MustParse("018f0000-0000-7000-8000-6a0000000000")
+	fixtureLaptopID       = uuid.MustParse("018f0000-0000-7000-8000-6c6170746f70")
+	fixtureLateID         = uuid.MustParse("018f0000-0000-7000-8000-6c6174650000")
+	fixtureMobileID       = uuid.MustParse("018f0000-0000-7000-8000-6d6f62696c65")
+	fixtureMyexitID       = uuid.MustParse("018f0000-0000-7000-8000-6d7965786974")
+	fixtureOldID          = uuid.MustParse("018f0000-0000-7000-8000-6f6c64000000")
+	fixtureOtherID        = uuid.MustParse("018f0000-0000-7000-8000-6f7468657200")
+	fixtureOutID          = uuid.MustParse("018f0000-0000-7000-8000-6f7574000000")
+	fixtureOvpnID         = uuid.MustParse("018f0000-0000-7000-8000-6f76706e0000")
+	fixtureOwnerID        = uuid.MustParse("018f0000-0000-7000-8000-6f776e657200")
+	fixtureP0ID           = uuid.MustParse("018f0000-0000-7000-8000-703000000000")
+	fixtureP1ID           = uuid.MustParse("018f0000-0000-7000-8000-703100000000")
+	fixturePID            = uuid.MustParse("018f0000-0000-7000-8000-700000000000")
+	fixturePhoneID        = uuid.MustParse("018f0000-0000-7000-8000-70686f6e6500")
+	fixturePolID          = uuid.MustParse("018f0000-0000-7000-8000-706f6c000000")
+	fixtureReplaceID      = uuid.MustParse("018f0000-0000-7000-8000-726570616365")
+	fixtureRouteID        = uuid.MustParse("018f0000-0000-7000-8000-726f75746500")
+	fixtureRoutedID       = uuid.MustParse("018f0000-0000-7000-8000-726f75746564")
+	fixtureSecondID       = uuid.MustParse("018f0000-0000-7000-8000-7365636f6e64")
+	fixtureSharedID       = uuid.MustParse("018f0000-0000-7000-8000-736861726564")
+	fixtureSsID           = uuid.MustParse("018f0000-0000-7000-8000-737300000000")
+	fixtureStartID        = uuid.MustParse("018f0000-0000-7000-8000-737461727400")
+	fixtureTabletID       = uuid.MustParse("018f0000-0000-7000-8000-7461626c6574")
+	fixtureUID            = uuid.MustParse("018f0000-0000-7000-8000-750000000000")
+	fixtureUnrelatedID    = uuid.MustParse("018f0000-0000-7000-8000-756e72746564")
+	fixtureVpnID          = uuid.MustParse("018f0000-0000-7000-8000-76706e000000")
+	fixtureWg0ID          = uuid.MustParse("018f0000-0000-7000-8000-776730000000")
+	fixtureWg1ID          = uuid.MustParse("018f0000-0000-7000-8000-776731000000")
+	fixtureWgID           = uuid.MustParse("018f0000-0000-7000-8000-776700000000")
+)
+var fixtureNewID = uuid.MustParse("018f0000-0000-7000-8000-6e6577000000")
+
+// testResourceID gives synthetic load-test labels stable UUIDv7 keys.
+func testResourceID(label string) uuid.UUID {
+	sum := sha256.Sum256([]byte(strconv.Quote(label)))
+	id := uuid.MustParse("018f0000-0000-7000-8000-000000000000")
+	copy(id[10:], sum[:6])
+	return id
+}

@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -26,12 +29,13 @@ func (w *router) readRuleUsage(table, month string) (map[string]int64, error) {
 	}
 
 	if found {
-		if err = json.Unmarshal(raw, &saved); err != nil {
+		if err = cbor.Unmarshal(raw, &saved); err != nil {
 			return nil, err
 		}
 	}
 
-	if saved.Month != month || saved.Used == nil {
+	changed := saved.Month != month || saved.Used == nil
+	if changed {
 		saved = monthlyUsage{month, map[string]int64{}}
 	}
 
@@ -55,30 +59,35 @@ func (w *router) readRuleUsage(table, month string) (map[string]int64, error) {
 	for _, item := range data.Nftables {
 		q := item.Quota
 		if q != nil && q.Family == "inet" && q.Table == table && strings.HasPrefix(q.Name, "qr") && strings.HasSuffix(q.Name, month) {
-			saved.Used[q.Name] = max(saved.Used[q.Name], q.Used)
+			if old, exists := saved.Used[q.Name]; !exists || q.Used > old {
+				saved.Used[q.Name] = max(old, q.Used)
+				changed = true
+			}
 		}
 	}
 
-	body, err := json.Marshal(saved)
+	if !changed {
+		return saved.Used, nil
+	}
+
+	body, err := cbor.Marshal(saved)
 	if err != nil {
 		return nil, err
 	}
 
-	if string(body) != string(raw) {
-		err = w.n.SaveHostState("routing-month", body)
-	}
+	err = w.n.SaveHostState("routing-month", body)
 
 	return saved.Used, err
 }
 
 // Share each named bucket across all profiles, destinations and IP families.
 // Seed only at install time so changing usage never invalidates the rules hash.
-func (w *router) ruleLimits(b *strings.Builder, index map[string]domain.Resource, table string, now time.Time, timers []string) ([]string, error) {
+func (w *router) ruleLimits(b *strings.Builder, index map[uuid.UUID]domain.Resource, table string, now time.Time, timers []string) ([]string, error) {
 	month := now.UTC().Format("200601")
 
 	var used map[string]int64
 
-	var usage map[string]int64
+	var usage map[domain.RuleUsageKey]int64
 
 	for _, id := range sortedIDs(index) {
 		p := index[id]
@@ -114,7 +123,7 @@ func (w *router) ruleLimits(b *strings.Builder, index map[string]domain.Resource
 					return nil, err
 				}
 
-				usage = map[string]int64{}
+				usage = map[domain.RuleUsageKey]int64{}
 			}
 
 			s.Month = month
@@ -129,7 +138,7 @@ func (w *router) ruleLimits(b *strings.Builder, index map[string]domain.Resource
 
 			fmt.Fprintf(b, "quota %s { over %d bytes used %s bytes; }\n", name, limit, token)
 			timers = append(timers, token, strconv.FormatInt(min(used[name], limit), 10))
-			usage[id+key] = used[name]
+			usage[domain.RuleUsageKey{Policy: id, Rule: key}] = used[name]
 		}
 
 		index[id] = p

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 )
 
 const (
@@ -35,9 +36,10 @@ const (
 type Job struct {
 	Output     *Diagnostics `json:",omitempty"`
 	Input      []byte       `json:",omitempty"`
-	ID         string
+	ID         uuid.UUID
 	Kind       string
-	Target     string
+	Target     uuid.UUID
+	Source     string `json:",omitempty"`
 	Generation int
 	Result     string
 }

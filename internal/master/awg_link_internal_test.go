@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -55,13 +56,13 @@ func TestAWGLinkImportAndReplacement(t *testing.T) {
 		t.Fatal("decode", e)
 	}
 	n := testPanel(t)
-	if _, e = n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES('gw',0,X'01',unixepoch(),'[]')"); e != nil {
+	if _, e = n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES(x'018f0000000070008000677700000000',0,X'01',unixepoch(),x'80')"); e != nil {
 		t.Fatal(e)
 	}
 	modernGateways(t, n)
 	var id string
 	for i, action := range []string{"import-awg", "replace-exit-profile"} {
-		form := url.Values{"action": {action}, "kind": {domain.ExitAWG}, "name": {"test"}, "gateway": {"gw"}, "revision": {strconv.Itoa(i)}, "id": {id}, "config": {raw}}
+		form := url.Values{"action": {action}, "kind": {domain.ExitAWG}, "name": {"test"}, "gateway": {fixtureGwID.String()}, "revision": {strconv.Itoa(i)}, "id": {id}, "config": {raw}}
 		send := func() *httptest.ResponseRecorder {
 			req := httptest.NewRequestWithContext(t.Context(), "POST", maintenancePath, strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -87,27 +88,27 @@ func TestAWGLinkImportAndReplacement(t *testing.T) {
 			t.Fatal(e)
 		}
 		defer func() { _ = tx.Rollback() }()
-		s, e := nodestore.ReadResources(tx, "gw")
+		s, e := nodestore.ReadResources(tx, fixtureGwID)
 		if e != nil || len(s.Items) != 1 || s.Validate() != nil {
 			t.Fatal("snapshot")
 		}
 		v := s.Items[0]
-		if v.Endpoint != p.Exit.Endpoint || !v.ImportedAWG || v.Generation != i+1 || i == 1 && (v.ID != id || v.PreviousExit == nil) {
+		if v.Endpoint != p.Exit.Endpoint || !v.ImportedAWG || v.Generation != i+1 || i == 1 && (v.ID.String() != id || v.PreviousExit == nil) {
 			t.Fatal("wrong settings")
 		}
 		if i == 1 {
-			policy := domain.PolicyConfig{Rules: []domain.Rule{{Destination: domain.DefaultIPv6, Exit: id}}}
-			if got := policy.Trace(netip.MustParseAddr("2a00:1450:4017:823::200e"), "", map[string]domain.Resource{id: v}, nil); got.Exit != id {
+			policy := domain.PolicyConfig{Rules: []domain.Rule{{Destination: domain.DefaultIPv6, Exit: domain.Route(id)}}}
+			if got := policy.Trace(netip.MustParseAddr("2a00:1450:4017:823::200e"), uuid.Nil(), map[uuid.UUID]domain.Resource{domain.LookupID(id): v}, nil); got.Exit != domain.Route(id) {
 				t.Fatal("IPv6 still blocked after profile replacement", got)
 			}
 		}
-		id = v.ID
-		jobs, e := operations(tx, "gw", true)
+		id = v.ID.String()
+		jobs, e := operations(tx, fixtureGwID, true)
 		if e != nil || len(jobs) != 1 {
-			t.Fatal("job")
+			t.Fatal(fixtureJobID)
 		}
 		j := jobs[0]
-		n.attachInput("gw", &j)
+		n.attachInput(fixtureGwID, &j)
 		if string(j.Input) != config || strings.Contains(config, "not for the agent") || strings.Contains(config, "vpn://") {
 			t.Fatal("delivery")
 		}
@@ -116,7 +117,7 @@ func TestAWGLinkImportAndReplacement(t *testing.T) {
 		}
 		j.Input = nil
 		j.Result = syncwire.JobDone
-		if _, e = acceptReceipt(tx, "gw", &j); e != nil {
+		if _, e = acceptReceipt(tx, fixtureGwID, &j); e != nil {
 			t.Fatal(e)
 		}
 		if e = tx.Commit(); e != nil {

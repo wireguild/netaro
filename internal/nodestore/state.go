@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"uuid"
 
 	"github.com/liustack/sqlite"
 
@@ -28,7 +29,7 @@ import (
 const ClusterHost = "netaro.internal"
 
 type Invitation struct {
-	ID     string
+	ID     uuid.UUID
 	Token  string
 	Server []byte
 	Epoch  int

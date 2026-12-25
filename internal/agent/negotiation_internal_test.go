@@ -7,6 +7,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
@@ -51,11 +55,11 @@ func TestSuspensionNegotiation(t *testing.T) {
 	if legacy().Snapshot == nil {
 		t.Fatal("compatible snapshot withheld")
 	}
-	update := master.Change{Gateway: agents[0].Link.ID, Revision: 2, Action: "disable-user", Resource: domain.Resource{ID: "alice"}}
+	update := master.Change{Gateway: agents[0].Link.ID, Revision: 2, Action: "disable-user", Resource: domain.Resource{ID: fixtureAliceID}}
 	for _, op := range []master.Change{
 		update,
-		{Gateway: update.Gateway, Revision: 2, Action: "disable-device", Resource: domain.Resource{ID: "phone"}},
-		{Gateway: h.ID, Revision: 2, Action: "disable-profile", Resource: domain.Resource{ID: "p1"}},
+		{Gateway: update.Gateway, Revision: 2, Action: "disable-device", Resource: domain.Resource{ID: fixturePhoneID}},
+		{Gateway: h.ID, Revision: 2, Action: "disable-profile", Resource: domain.Resource{ID: fixtureP1ID}},
 	} {
 		if err = m.Change(op); err == nil || !strings.Contains(err.Error(), "agent update required") {
 			t.Fatal(op.Action, err)
@@ -128,7 +132,12 @@ func TestRolloutOverAuthenticatedSync(t *testing.T) {
 	h.Report, err = a.reconcile(recorded{})
 	check(t, err)
 	id, hash := domain.NewID(), strings.Repeat("a", 64)
-	_, err = m.DB.ExecContext(t.Context(), `INSERT INTO agent_rollout VALUES(1,json_object('ID',?,'Tag','v1.1','Phase','waiting','Order',json_array(?),'Hashes',json_object('amd64',?),'Deadline',unixepoch()+600))`, id, h.ID, hash)
+	plan, err := cbor.Marshal(map[string]any{
+		"ID": id, "Tag": "v1.1", "Phase": "waiting", "Order": []uuid.UUID{h.ID},
+		"Hashes": map[string]string{"amd64": hash}, "Deadline": time.Now().Unix() + 600,
+	})
+	check(t, err)
+	_, err = m.DB.ExecContext(t.Context(), "INSERT INTO agent_rollout VALUES(1,?)", plan)
 	check(t, err)
 	expect := func(phase string) {
 		t.Helper()
@@ -147,9 +156,10 @@ func TestRolloutOverAuthenticatedSync(t *testing.T) {
 	if poll().Update != nil {
 		t.Fatal("replayed confirmed activation")
 	}
-	var phase string
-	check(t, m.DB.QueryRowContext(t.Context(), "SELECT json_extract(plan,'$.Phase') FROM agent_rollout").Scan(&phase))
-	if phase != "done" {
-		t.Fatal(phase)
+	var result struct{ Phase string }
+	check(t, m.DB.QueryRowContext(t.Context(), "SELECT plan FROM agent_rollout").Scan(&plan))
+	check(t, cbor.Unmarshal(plan, &result))
+	if result.Phase != "done" {
+		t.Fatal(result.Phase)
 	}
 }

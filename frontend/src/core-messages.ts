@@ -1,4 +1,8 @@
 export const coreMessages = {
+  "Правило сохранено. Обновляем список…": [
+    "Rule saved. Refreshing the list…",
+    "规则已保存。正在刷新列表…",
+  ],
   "Изменено повторно": ["Changed again", "已再次更改"],
   "Будут включены": ["Will be enabled", "将启用"],
   "По последнему отчёту — {0}": ["Last report — {0}", "上次报告 — {0}"],

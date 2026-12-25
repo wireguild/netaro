@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/syncwire"
@@ -15,17 +16,17 @@ import (
 func TestPullPlan(t *testing.T) {
 	n := testPanel(t)
 	ctx := t.Context()
-	if _, err := n.DB.ExecContext(ctx, "INSERT INTO gateways(id,expires,peer,seen) VALUES('a',0,X'01',unixepoch()),('b',0,X'02',unixepoch())"); err != nil {
+	if _, err := n.DB.ExecContext(ctx, "INSERT INTO gateways(id,expires,peer,seen) VALUES(x'018f0000000070008000610000000000',0,X'01',unixepoch()),(x'018f0000000070008000620000000000',0,X'02',unixepoch())"); err != nil {
 		t.Fatal(err)
 	}
 	modernGateways(t, n)
 	now := time.Now().Unix()
 	hash := strings.Repeat("a", 64)
-	plan := rolloutPlan{ID: domain.NewID(), Phase: "waiting", Tag: "v1.2", Pause: true, Order: []string{"a", "b"}, Hashes: map[string]string{"arm64": hash}}
+	plan := rolloutPlan{ID: domain.NewID(), Phase: "waiting", Tag: "v1.2", Pause: true, Order: []uuid.UUID{fixtureAID, fixtureBID}, Hashes: map[string]string{"arm64": hash}}
 	if err := n.withTx(ctx, func(tx *sql.Tx) error { return plan.start(ctx, tx, now) }); err != nil {
 		t.Fatal(err)
 	}
-	h := syncwire.Hello{ID: "b", Features: syncwire.Features(syncwire.AgentFeatures), Metrics: &syncwire.HostMetrics{Release: "v1.1"}, Report: &domain.Report{}, Update: syncwire.UpdateStatus{Arch: "arm64"}}
+	h := syncwire.Hello{ID: fixtureBID, Features: syncwire.Features(syncwire.AgentFeatures), Metrics: &syncwire.HostMetrics{Release: "v1.1"}, Report: &domain.Report{}, Update: syncwire.UpdateStatus{Arch: "arm64"}}
 	poll := func(want string) {
 		t.Helper()
 		var reply syncwire.Reply
@@ -43,7 +44,7 @@ func TestPullPlan(t *testing.T) {
 		}
 	}
 	poll("")
-	h.ID = "a"
+	h.ID = fixtureAID
 	poll("download")
 	h.Update.ID = plan.ID
 	h.Update.Phase = "ready"
@@ -52,13 +53,13 @@ func TestPullPlan(t *testing.T) {
 	h.Update.Phase = "trial"
 	h.Metrics.Release = plan.Tag
 	h.Metrics.Installed = hash
-	h.Report.FailedDeletes = []string{"old"}
+	h.Report.FailedDeletes = []uuid.UUID{fixtureOldID}
 	poll("")
 	h.Report.FailedDeletes = nil
 	poll("commit")
 	h.Update.Phase = "healthy"
 	poll("")
-	h.ID = "b"
+	h.ID = fixtureBID
 	h.Update = syncwire.UpdateStatus{Arch: "arm64"}
 	h.Metrics = &syncwire.HostMetrics{Release: "v1.1"}
 	poll("")
@@ -67,7 +68,7 @@ func TestPullPlan(t *testing.T) {
 		t.Fatal(state, err)
 	}
 	r := httptest.NewRequestWithContext(ctx, "POST", maintenancePath, nil)
-	r.PostForm = url.Values{"action": {"resume-rollout"}, "id": {plan.ID}}
+	r.PostForm = url.Values{"action": {"resume-rollout"}, "id": {plan.ID.String()}}
 	w := httptest.NewRecorder()
 	n.managePlan(w, r)
 	if w.Code != 204 {
@@ -94,7 +95,7 @@ func TestPullPlan(t *testing.T) {
 
 func TestPlanConfirmation(t *testing.T) {
 	digest := strings.Repeat("a", 64)
-	p := rolloutPlan{ID: domain.NewID(), Phase: "commit", Tag: "v1.2", Order: []string{"a"}, Hashes: map[string]string{"amd64": digest}}
+	p := rolloutPlan{ID: domain.NewID(), Phase: "commit", Tag: "v1.2", Order: []uuid.UUID{fixtureAID}, Hashes: map[string]string{"amd64": digest}}
 	h := syncwire.Hello{Features: syncwire.Features(syncwire.AgentFeatures), Metrics: &syncwire.HostMetrics{Release: p.Tag}, Report: &domain.Report{}, Update: syncwire.UpdateStatus{Arch: "amd64", ID: p.ID, Digest: digest, Phase: "healthy"}}
 	p.next(h, &syncwire.Reply{}, 123)
 	if p.Phase != "commit" {

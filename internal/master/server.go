@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fxamacker/cbor/v2"
+
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/protection"
@@ -48,7 +50,12 @@ func (n *Master) syncHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	capabilities, _ := json.Marshal(h.Capabilities)
+	capabilities, encodeErr := cbor.Marshal(h.Capabilities)
+	if encodeErr != nil {
+		http.Error(w, "invalid capabilities", http.StatusBadRequest)
+		return
+	}
+
 	pin := domain.Digest(peer.Raw)
 
 	var token []byte
@@ -132,6 +139,14 @@ func (n *Master) syncHTTP(w http.ResponseWriter, r *http.Request) {
 		ans.Telegram = n.pendingBot(h, pin)
 	}
 
+	if ans.Snapshot != nil && len(ans.Snapshot.Sections) > 0 {
+		w.Header().Set(syncwire.SectionHeader, "1")
+
+		if err := syncwire.WriteSections(syncWriter{w}, ans.Snapshot.Sections); err != nil {
+			return
+		}
+	}
+
 	_ = json.NewEncoder(syncWriter{w}).Encode(ans)
 }
 
@@ -194,7 +209,11 @@ func syncReply(tx *sql.Tx, h syncwire.Hello, now time.Time) (syncwire.Reply, *sy
 			return syncwire.Reply{}, nil, domain.ErrInvalid
 		}
 
-		body, _ := json.Marshal(h.Firewall)
+		body, encodeErr := encodeFirewall(h.Firewall)
+		if encodeErr != nil {
+			return syncwire.Reply{}, nil, encodeErr
+		}
+
 		if _, err = nodestore.StoreHostPolicy(context.Background(), tx, h.ID, body); err != nil {
 			return syncwire.Reply{}, nil, err
 		}
@@ -237,7 +256,7 @@ func syncReply(tx *sql.Tx, h syncwire.Hello, now time.Time) (syncwire.Reply, *sy
 			// Leave the release step under supervision, but do not replay this
 			// request after a later upgrade or hold up subsequent jobs.
 			ans.Job.Result = syncwire.JobStale
-			if _, err = nodestore.CompleteJob(tx, jobRecord(h.ID, *ans.Job), syncwire.JobPending); err != nil {
+			if _, err = completeJob(tx, h.ID, *ans.Job); err != nil {
 				return syncwire.Reply{}, nil, err
 			}
 
@@ -435,4 +454,21 @@ func (n *Master) serveTLS(parent context.Context, s *http.Server, jobs ...func(c
 	}
 
 	return err
+}
+
+// StoreHostPolicy compares the encoded bytes to suppress unchanged writes.
+// Map iteration order must not turn a heartbeat into a database update.
+//
+//nolint:gochecknoglobals // Immutable encoding mode shared by sync handlers.
+var canonicalEncoder = sync.OnceValues(func() (cbor.EncMode, error) {
+	return cbor.CanonicalEncOptions().EncMode()
+})
+
+func encodeFirewall(state *protection.State) ([]byte, error) {
+	enc, err := canonicalEncoder()
+	if err != nil {
+		return nil, err
+	}
+
+	return enc.Marshal(state)
 }

@@ -3,9 +3,11 @@ package agent
 import (
 	"crypto/rand"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
@@ -18,7 +20,7 @@ func TestResources(t *testing.T) {
 	m.PanelPort = 443
 	i, e := m.InviteLocal()
 	check(t, e)
-	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=1")
+	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=X'01'")
 	check(t, e)
 	server := example().Items[0]
 	server.Endpoint = "198.18.5.2"
@@ -31,17 +33,17 @@ func TestResources(t *testing.T) {
 
 	remote, e := m.Invite()
 	check(t, e)
-	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=2 WHERE id=?", remote.ID)
+	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=X'02' WHERE id=?", nodestore.IDKey(remote.ID))
 	check(t, e)
 	remoteChange := c
 	remoteChange.Gateway = remote.ID
-	remoteChange.Resource.ID = "remote-ovpn"
+	remoteChange.Resource.ID = domain.NewID()
 	check(t, m.Change(remoteChange))
 
 	c.Resource = server
 	results := make(chan error, 2)
 	// Competing distinct changes must not both commit. Identical creates are idempotent.
-	for _, name := range []string{"wg", "wg-alt"} {
+	for _, name := range []uuid.UUID{fixtureWgID, domain.NewID()} {
 		op := c
 		op.Resource.ID = name
 		go func() { results <- m.Change(op) }()
@@ -51,7 +53,7 @@ func TestResources(t *testing.T) {
 		t.Fatal("concurrent write")
 	}
 	c.Revision++
-	c.Resource.ID = "another"
+	c.Resource.ID = domain.NewID()
 	c.Resource.Address = "10.77.1.1/24"
 	if m.Change(c) == nil {
 		t.Fatal("duplicate port")
@@ -92,33 +94,33 @@ func managedPair(t *testing.T, kind string) {
 	_, e = runTool("", "docker", "run", "-d", "--rm", "--network", name, "--ip6", "2001:db8:6::2", "--sysctl", "net.ipv6.conf.all.forwarding=1", "--ip", "198.18.6.2", "--sysctl", "net.ipv4.ip_forward=1", "--name", name, "--cap-add", "NET_ADMIN", "netaro-phase0", "sleep", "600")
 	check(t, e)
 	defer removeManagedFixture(t, "rm", "-f", name)
-	a := freshAgent(t, nodestore.Invitation{ID: rand.Text(), Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 	w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
 		return runTool(input, "docker", append([]string{"exec", "-i", name, tool}, args...)...)
 	}})
-	defer w.stopContainer("awg")
+	defer w.stopContainer(fixtureAwgID)
 	s := example()
 	s.ID = a.Link.ID
 	s.Items[0].Endpoint = "198.18.6.2"
-	s.Items[2].Owner = "alice"
+	s.Items[2].Owner = fixtureAliceID
 	s.Items[2].Quota = 700
 	s.Items[1].RateKB = 100
 	s.Items[1].Direct = false
 	s.Items[1].DNS = "2001:db8:6::5"
 	s.Items[1].Domains = map[string][]string{"lab.test": {"198.18.6.5", "2001:db8:6::5"}}
-	s.Items[1].Rules = []domain.Rule{{Destination: "lab.test", Exit: domain.RouteDirect}, {Destination: domain.DefaultIPv6, Exit: domain.RouteDeny}, {Destination: domain.DefaultIPv4, Exit: domain.RouteDeny}}
+	s.Items[1].Rules = []domain.Rule{{Destination: "lab.test", Exit: domain.Route(domain.RouteDirect)}, {Destination: domain.DefaultIPv6, Exit: domain.Route(domain.RouteDeny)}, {Destination: domain.DefaultIPv4, Exit: domain.Route(domain.RouteDeny)}}
 	v := s.Items[0]
-	v.ID = "wg2"
+	v.ID = fixtureWg1ID
 	v.Port++
 	v.Address = "10.78.0.1/24"
 	s.Items = append(s.Items, v)
-	v.ID = "awg"
+	v.ID = fixtureAwgID
 	v.Kind = kind
 	v.Port++
 	v.Address = "10.79.0.1/24"
 	p := s.Items[2]
-	p.Instance = "awg"
-	p.ID = "mobile2"
+	p.Instance = fixtureAwgID
+	p.ID = fixtureTabletID
 	p.Address = "10.79.0.2"
 	s.Items = append(s.Items, v, p)
 	s.Items[0].Address6, s.Items[2].Address6 = "fd77::1/64", "fd77::2"
@@ -140,19 +142,19 @@ func managedPair(t *testing.T, kind string) {
 	// The first pass creates nft counters. A metered peer is admitted
 	// only after their first successful reading.
 	apply()
-	for _, id := range []string{"wg", "wg2", "awg"} {
+	for _, id := range []uuid.UUID{fixtureWgID, fixtureWg1ID, fixtureAwgID} {
 		out, e := w.wg.control(id, "show", iface(id), "listen-port")
 		check(t, e)
 		t.Log(id, out)
 	}
-	key, e := w.wg.control("wg", "show", iface("wg"), "peers")
+	key, e := w.wg.control(fixtureWgID, "show", iface(fixtureWgID), "peers")
 	check(t, e)
-	if key == "" || w.usage["client"].Measured == 0 {
+	if key == "" || w.usage[fixtureClientID].Measured == 0 {
 		t.Fatal("WireGuard peer not ready before AWG restart")
 	}
-	check(t, w.stopContainer("awg"))
+	check(t, w.stopContainer(fixtureAwgID))
 	apply()
-	after, e := w.wg.control("wg", "show", iface("wg"), "peers")
+	after, e := w.wg.control(fixtureWgID, "show", iface(fixtureWgID), "peers")
 	check(t, e)
 	if key != after {
 		t.Fatal("WG changed on AWG restart")
@@ -177,7 +179,7 @@ func managedPair(t *testing.T, kind string) {
 	if result.Applied == s.Revision {
 		t.Fatal("unexpected success")
 	}
-	port, e := w.wg.control("awg", "show", iface("awg"), "listen-port")
+	port, e := w.wg.control(fixtureAwgID, "show", iface(fixtureAwgID), "listen-port")
 	check(t, e)
 	if port != "51113" {
 		t.Fatal("rollback failed", port)
@@ -197,22 +199,23 @@ func managedPair(t *testing.T, kind string) {
 	apply()
 	testTwoTunnels(t, w, s, name)
 	s.Revision += 2
+	s.Items[5].Generation += 2
 	s.Items[4].Generation++
 	apply()
-	if w.usage["mobile2"].RX+w.usage["mobile2"].TX != 376 {
-		t.Fatal("usage lost on retry")
+	if w.usage[fixtureTabletID].RX+w.usage[fixtureTabletID].TX != 376 {
+		t.Fatalf("usage lost on retry: %+v", w.usage[fixtureTabletID])
 	}
 	s.Revision++
 	s.Items[2].Quota = 0
 	s.Items[2].Generation++
 	s.Items = s.Items[:4]
 	apply()
-	next, e := w.wg.control("wg", "show", iface("wg"), "peers")
+	next, e := w.wg.control(fixtureWgID, "show", iface(fixtureWgID), "peers")
 	check(t, e)
 	if key == "" || key != next {
 		t.Fatal("sibling disrupted")
 	}
-	if ok, e := w.owned("awg"); e != nil || ok {
+	if ok, e := w.owned(fixtureAwgID); e != nil || ok {
 		t.Fatal("AWG retained")
 	}
 }
@@ -223,8 +226,8 @@ func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
 	defer removeManagedFixture(t, "rm", "-f", name+"-target")
 	r, e := w.n.reconcile(w)
 	check(t, e)
-	for i, id := range []string{"client", "mobile2"} {
-		client := name + id
+	for i, id := range []uuid.UUID{fixtureClientID, fixtureTabletID} {
+		client := name + id.String()
 		image, tool := "netaro-phase0", "wg"
 		if i == 1 {
 			image, tool = os.Getenv("NETARO_AWG_IMAGE"), "awg"
@@ -253,11 +256,11 @@ func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
 		check(t, e)
 	}
 	done := make(chan error, 2)
-	for _, id := range []string{"client", "mobile2"} {
+	for _, id := range []uuid.UUID{fixtureClientID, fixtureTabletID} {
 		go func() {
-			_, e := runTool("", "docker", "exec", name+id, "ping", "-c", "1", "-W", "2", "198.18.6.5")
+			_, e := runTool("", "docker", "exec", name+id.String(), "ping", "-c", "1", "-W", "2", "198.18.6.5")
 			if e == nil {
-				_, e = runTool("", "docker", "exec", name+id, "ping", "-6", "-c", "1", "-W", "3", "2001:db8:6::5")
+				_, e = runTool("", "docker", "exec", name+id.String(), "ping", "-6", "-c", "1", "-W", "3", "2001:db8:6::5")
 				if e != nil {
 					t.Log("IPv6 ping", id, e)
 				}
@@ -274,7 +277,7 @@ func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
 	check(t, e)
 	var total uint64
 	for _, st := range r.Status {
-		if st.ID == "client" || st.ID == "mobile2" {
+		if st.ID == fixtureClientID || st.ID == fixtureTabletID {
 			if st.RX == 0 || st.TX == 0 || st.Blocked != "monthly limit" {
 				t.Fatalf("bad sample %+v", st)
 			}
@@ -283,21 +286,23 @@ func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
 	}
 	t.Log("quota", total, "after", time.Since(start))
 	s.Revision++
+	// Revoke for this revision only. The caller retries with the profile enabled.
+	s.Items = slices.Clone(s.Items)
 	s.Items[5].Disabled = true
 	s.Items[5].Generation++
 	check(t, w.n.accept(domain.Pack(s)))
 	_, e = w.n.reconcile(w)
 	check(t, e)
-	peers, e := w.wg.control("awg", "show", iface("awg"), "peers")
+	peers, e := w.wg.control(fixtureAwgID, "show", iface(fixtureAwgID), "peers")
 	check(t, e)
 	if peers != "" {
 		t.Fatal("revocation failed")
 	}
-	for _, id := range []string{"client", "mobile2"} {
-		if _, e = runTool("", "docker", "exec", name+id, "ping", "-c", "1", "-W", "1", "198.18.6.5"); e == nil {
+	for _, id := range []uuid.UUID{fixtureClientID, fixtureTabletID} {
+		if _, e = runTool("", "docker", "exec", name+id.String(), "ping", "-c", "1", "-W", "1", "198.18.6.5"); e == nil {
 			t.Fatal("quota bypass")
 		}
-		if _, e = runTool("", "docker", "exec", name+id, "ping", "-6", "-c", "1", "-W", "1", "2001:db8:6::5"); e == nil {
+		if _, e = runTool("", "docker", "exec", name+id.String(), "ping", "-6", "-c", "1", "-W", "1", "2001:db8:6::5"); e == nil {
 			t.Fatal("IPv6 quota bypass")
 		}
 	}

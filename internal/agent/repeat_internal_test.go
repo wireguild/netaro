@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
@@ -51,7 +52,7 @@ func TestRepeatGrantAndSnapshot(t *testing.T) {
 	if len(a.leases) == 0 {
 		t.Fatal("precondition")
 	}
-	check(t, m.Change(master.Change{Gateway: a.Link.ID, Revision: 2, Action: "create", Resource: domain.Resource{Kind: "policy", ID: "unrelated", PolicyConfig: domain.PolicyConfig{Direct: true}}}))
+	check(t, m.Change(master.Change{Gateway: a.Link.ID, Revision: 2, Action: "create", Resource: domain.Resource{Kind: "policy", ID: fixtureUnrelatedID, PolicyConfig: domain.PolicyConfig{Direct: true}}}))
 	a.nextReport = time.Time{}
 	send()
 	if len(a.leases) == 0 {
@@ -62,25 +63,25 @@ func TestRepeatGrantAndSnapshot(t *testing.T) {
 func TestRepeatColdRollback(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
 	now := time.Now()
-	_, e := a.charge(map[string]domain.Resource{"old": {ProfileConfig: domain.ProfileConfig{Owner: "a"}}}, map[string]reading{"old": {}}, now)
+	_, e := a.charge(map[uuid.UUID]domain.Resource{fixtureOldID: {ProfileConfig: domain.ProfileConfig{Owner: fixtureAID}}}, map[uuid.UUID]reading{fixtureOldID: {}}, now)
 	check(t, e)
 	check(t, a.DB.Close())
 	b, e := openAgent(a.Dir)
 	check(t, e)
 	defer b.DB.Close()
-	st, e := b.charge(map[string]domain.Resource{"new": {ProfileConfig: domain.ProfileConfig{Owner: "b", Expires: now.Unix() - 10}}}, map[string]reading{"new": {}}, now.Add(-time.Hour))
+	st, e := b.charge(map[uuid.UUID]domain.Resource{fixtureNewID: {ProfileConfig: domain.ProfileConfig{Owner: fixtureBID, Expires: now.Unix() - 10}}}, map[uuid.UUID]reading{fixtureNewID: {}}, now.Add(-time.Hour))
 	check(t, e)
-	if st["new"].Blocked == "" {
+	if st[fixtureNewID].Blocked == "" {
 		t.Error("new source allowed after cold clock rollback")
 	}
 }
 
 func TestRepeatIdleBackoff(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
-	v := domain.Resource{Kind: "shadowsocks", ID: "ss", Generation: 1}
+	v := domain.Resource{Kind: "shadowsocks", ID: fixtureSsID, Generation: 1}
 	h := &broken{recorded: recorded{}}
 	now := time.Now()
-	_, e := a.start(h, v, map[string]domain.Resource{"p": {Kind: "profile", ProfileConfig: domain.ProfileConfig{Instance: v.ID}}}, now)
+	_, e := a.start(h, v, map[uuid.UUID]domain.Resource{fixturePID: {Kind: "profile", ProfileConfig: domain.ProfileConfig{Instance: v.ID}}}, now)
 	check(t, e)
 	spy := &occupiedHost{recorded: recorded{}}
 	st, e := a.start(spy, v, nil, now.Add(time.Second))
@@ -91,11 +92,11 @@ func TestRepeatIdleBackoff(t *testing.T) {
 }
 
 func TestRepeatCatchAll(t *testing.T) {
-	p := domain.PolicyConfig{Direct: true, Groups: map[string][]string{"pool": {"out"}}, Rules: []domain.Rule{{Destination: "0.0.0.0/0", Exit: "pool"}}}
-	idx := map[string]domain.Resource{"out": {Kind: "wg-exit", ID: "out"}}
-	down := map[string]bool{"out": true}
+	p := domain.PolicyConfig{Direct: true, Groups: map[string][]uuid.UUID{"pool": {uuid.MustParse("018f0000-0000-7000-8000-1f3055ba62bd")}}, Rules: []domain.Rule{{Destination: "0.0.0.0/0", Exit: domain.Route("pool")}}}
+	idx := map[uuid.UUID]domain.Resource{uuid.MustParse("018f0000-0000-7000-8000-1f3055ba62bd"): {Kind: "wg-exit", ID: uuid.MustParse("018f0000-0000-7000-8000-1f3055ba62bd")}}
+	down := map[uuid.UUID]bool{uuid.MustParse("018f0000-0000-7000-8000-1f3055ba62bd"): true}
 	var b strings.Builder
-	p.WriteRules(&b, "match", "p", idx, down, false, nil)
+	p.WriteRules(&b, "match", fixtureClientID, idx, down, false, nil)
 	if !strings.Contains(b.String(), "0.0.0.0/0 counter drop") || !p.Unavailable(idx, down) {
 		t.Error("available despite", b.String())
 	}
@@ -119,16 +120,16 @@ func TestRepeatInvalidReport(t *testing.T) {
 		return err
 	}
 	check(t, send())
-	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET seen=1 WHERE id=?", a.Link.ID)
+	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET seen=1 WHERE id=?", nodestore.IDKey(a.Link.ID))
 	check(t, e)
 	r.Status[0].Generation++
 	if send() == nil {
 		t.Fatal("precondition")
 	}
-	rows, e := m.OwnedProfiles("alice")
+	rows, e := m.OwnedProfiles(fixtureAliceID)
 	check(t, e)
 	for _, p := range rows {
-		if p.Profile == "p0" && p.Status == "running" {
+		if p.Profile.String() == fixtureP0ID.String() && p.Status == "running" {
 			t.Error("old report refreshed on validation error")
 		}
 	}
@@ -139,9 +140,9 @@ type repeatFence struct {
 	holds int
 }
 
-func (h *repeatFence) fence(_ map[string]domain.Resource, p []domain.Resource) error {
+func (h *repeatFence) fence(_ map[uuid.UUID]domain.Resource, p []domain.Resource) error {
 	for _, v := range p {
-		if v.ID == "wg" {
+		if v.ID == fixtureWgID {
 			h.holds++
 		}
 	}
@@ -150,7 +151,7 @@ func (h *repeatFence) fence(_ map[string]domain.Resource, p []domain.Resource) e
 
 func TestRepeatFallbackFence(t *testing.T) {
 	s := example()
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	h := &repeatFence{recorded: recorded{}}
 	check(t, a.accept(domain.Pack(s)))
 	_, e := a.reconcile(h)
@@ -176,13 +177,13 @@ func TestRepeatFallbackFence(t *testing.T) {
 
 func TestRepeatAPI(t *testing.T) {
 	m, aa := pair(t, 100)
-	r := httptest.NewRequestWithContext(t.Context(), "POST", "/api", strings.NewReader(`{"Action":"global","Gateway":"`+aa[0].Link.ID+`","Revision":2,"Resource":{"ID":"alice"}}`))
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/api", strings.NewReader(`{"Action":"global","Gateway":"`+aa[0].Link.ID.String()+`","Revision":2,"Resource":{"ID":"alice"}}`))
 	testsession.Authenticate(t, m.ServeAdmin, m.Admin, r)
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	m.ServeAdmin(w, r)
 	var limit int
-	check(t, m.DB.QueryRowContext(t.Context(), "SELECT global_limit FROM users WHERE id='alice'").Scan(&limit))
+	check(t, m.DB.QueryRowContext(t.Context(), "SELECT global_limit FROM users WHERE id=x'018f0000000070008000616c69636500'").Scan(&limit))
 	if limit == 0 {
 		t.Error("omitted global limit cleared via API", w.Code)
 	}
@@ -190,11 +191,11 @@ func TestRepeatAPI(t *testing.T) {
 
 func TestRepeatOfflineRevoke(t *testing.T) {
 	m, aa := pair(t, 100)
-	check(t, m.Change(master.Change{Gateway: aa[0].Link.ID, Revision: 2, Action: "revoke", Resource: domain.Resource{ID: "p0"}}))
-	rows, e := m.OwnedProfiles("alice")
+	check(t, m.Change(master.Change{Gateway: aa[0].Link.ID, Revision: 2, Action: "revoke", Resource: domain.Resource{ID: fixtureP0ID}}))
+	rows, e := m.OwnedProfiles(fixtureAliceID)
 	check(t, e)
 	for _, p := range rows {
-		if p.Profile == "p0" && strings.HasPrefix(p.Status, "отозван") {
+		if p.Profile.String() == fixtureP0ID.String() && strings.HasPrefix(p.Status, "отозван") {
 			t.Error(p.Status)
 		}
 	}
@@ -208,9 +209,9 @@ type repeatExit struct {
 func (h *repeatExit) remove(domain.Resource) error { h.cleanup++; return nil }
 
 func TestRepeatExit(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
-	v := domain.Resource{Kind: "socks5-exit", ID: "out", Generation: 1, Address: "10.88.0.1/24", Endpoint: "198.18.6.1:1234"}
-	check(t, a.accept(domain.Pack(domain.Snapshot{ID: "gw", Epoch: 1, Revision: 1, Items: []domain.Resource{v}})))
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
+	v := domain.Resource{Kind: "socks5-exit", ID: fixtureOutID, Generation: 1, Address: "10.88.0.1/24", Endpoint: "198.18.6.1:1234"}
+	check(t, a.accept(domain.Pack(domain.Snapshot{ID: fixtureGwID, Epoch: 1, Revision: 1, Items: []domain.Resource{v}})))
 	h := &repeatExit{recorded: recorded{}}
 	for range 3 {
 		_, err := a.reconcile(h)
@@ -234,8 +235,8 @@ func TestExplicitLimits(t *testing.T) {
 }
 
 func TestConfirmedStop(t *testing.T) {
-	v := domain.Resource{Kind: "profile", ID: "p", Generation: 2, Disabled: true}
-	g := master.View{States: map[string]domain.Status{"p": {Generation: 2, Applied: 2, State: "stopped"}}}
+	v := domain.Resource{Kind: "profile", ID: uuid.MustParse("018f0000-0000-7000-8000-1fb680aa1ed9"), Generation: 2, Disabled: true}
+	g := master.View{States: map[uuid.UUID]domain.Status{uuid.MustParse("018f0000-0000-7000-8000-1fb680aa1ed9"): {Generation: 2, Applied: 2, State: "stopped"}}}
 	if g.DisabledState(v) != "отозван" {
 		t.Fatal(g.DisabledState(v))
 	}
@@ -253,7 +254,7 @@ func TestRepeatHandshake(t *testing.T) {
 	w := newGateway(hostRuntime{})
 	calls := 0
 	now := time.Unix(100, 0)
-	w.linkCommand = func(string, ...string) (string, error) {
+	w.linkCommand = func(uuid.UUID, ...string) (string, error) {
 		calls++
 		time.Sleep(1010 * time.Millisecond)
 		return "key 101", nil
@@ -264,10 +265,10 @@ func TestRepeatHandshake(t *testing.T) {
 		}
 		return []netip.Addr{netip.MustParseAddr("198.18.11.3")}, nil
 	}
-	idx := map[string]domain.Resource{"x": {Kind: "wg-exit", ID: "x", ExitConfig: domain.ExitConfig{PublicKey: "key"}}}
+	idx := map[uuid.UUID]domain.Resource{uuid.MustParse("018f0000-0000-7000-8000-ba2df4903a2c"): {Kind: "wg-exit", ID: uuid.MustParse("018f0000-0000-7000-8000-ba2df4903a2c"), ExitConfig: domain.ExitConfig{PublicKey: "key"}}}
 	for i := range 2 {
 		id := fmt.Sprint("p", i)
-		idx[id] = domain.Resource{ID: id, Kind: "policy", Groups: map[string][]string{"pool": {"x"}}, Domains: map[string][]string{"test.example": nil}}
+		idx[testResourceID(id)] = domain.Resource{ID: testResourceID(id), Kind: "policy", Groups: map[string][]uuid.UUID{"pool": {uuid.MustParse("018f0000-0000-7000-8000-ba2df4903a2c")}}, Domains: map[string][]string{"test.example": nil}}
 	}
 	_, down := w.prepare(idx, nil, now)
 	if calls != 1 || len(down) != 0 {
@@ -276,7 +277,7 @@ func TestRepeatHandshake(t *testing.T) {
 }
 
 func TestShadowedDirect(t *testing.T) {
-	p := domain.PolicyConfig{Direct: true, Rules: []domain.Rule{{Destination: "0.0.0.0/1", Exit: "out"}, {Destination: "128.0.0.0/1", Exit: "deny"}, {Destination: "0.0.0.0/0", Exit: "direct"}}}
+	p := domain.PolicyConfig{Direct: true, Rules: []domain.Rule{{Destination: "0.0.0.0/1", Exit: domain.Route("018f0000-0000-7000-8000-1f3055ba62bd")}, {Destination: "128.0.0.0/1", Exit: domain.Route("deny")}, {Destination: "0.0.0.0/0", Exit: domain.Route("direct")}}}
 	if !p.Unavailable(nil, nil) {
 		t.Fatal("unreachable direct route")
 	}
@@ -292,14 +293,14 @@ func TestRepeatReplies(t *testing.T) {
 	}
 	idx := example().ByID()
 	var rules strings.Builder
-	policy := idx["allow"]
-	policy.Rules = []domain.Rule{{Destination: "198.18.11.2/32", Exit: "deny"}}
-	idx["allow"] = policy
+	policy := idx[fixtureAllowID]
+	policy.Rules = []domain.Rule{{Destination: "198.18.11.2/32", Exit: domain.Route("deny")}}
+	idx[fixtureAllowID] = policy
 	replyRules(&rules, idx, nil, &rules, nil)
 	if !strings.Contains(rules.String(), "ip daddr 10.77.0.2 ip saddr 198.18.11.2/32 counter drop") {
 		t.Fatal(rules.String())
 	}
-	idx["wg"] = domain.Resource{ID: "wg", Kind: "shadowsocks"}
+	idx[fixtureWgID] = domain.Resource{ID: fixtureWgID, Kind: "shadowsocks"}
 	_, err := runTool("", "ip", "addr", "add", "198.18.11.2/32", "dev", "lo")
 	check(t, err)
 	defer runTool("", "ip", "addr", "del", "198.18.11.2/32", "dev", "lo")
@@ -318,9 +319,9 @@ func TestRepeatReplies(t *testing.T) {
 		if !deny {
 			p.Rules = nil
 		}
-		idx["allow"] = p
+		idx[fixtureAllowID] = p
 		rules.Reset()
-		fmt.Fprintf(&rules, "add table inet proof\ndelete table inet proof\ntable inet proof {\nchain tag { type filter hook output priority -150; udp dport %d ct mark set %d\n}\n", endpoint.Port, idx["client"].Mark())
+		fmt.Fprintf(&rules, "add table inet proof\ndelete table inet proof\ntable inet proof {\nchain tag { type filter hook output priority -150; udp dport %d ct mark set %d\n}\n", endpoint.Port, idx[fixtureClientID].Mark())
 		writeDestinationSets(&rules, idx)
 		replyRules(&rules, idx, nil, &rules, nil)
 		rules.WriteString("}\n")

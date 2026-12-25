@@ -7,14 +7,19 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/netip"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
+	"uuid"
+
+	"github.com/wireguild/netaro/internal/nodestore"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -26,7 +31,7 @@ type hostRuntime struct {
 	localXray bool
 	labTarget string
 	n         *Agent
-	usage     map[string]domain.Status
+	usage     map[uuid.UUID]domain.Status
 	execute   func(string, string, ...string) (string, error)
 }
 
@@ -57,7 +62,7 @@ func runTool(input, tool string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func (w *hostRuntime) key(id string, generation int, create bool) (*ecdh.PrivateKey, error) {
+func (w *hostRuntime) key(id storageKey, generation int, create bool) (*ecdh.PrivateKey, error) {
 	old, b, e := w.n.Secret(id)
 	if e != nil {
 		return nil, e
@@ -66,7 +71,7 @@ func (w *hostRuntime) key(id string, generation int, create bool) (*ecdh.Private
 	return w.loadKey(id, generation, create, old, b)
 }
 
-func (w *hostRuntime) loadKey(id string, generation int, create bool, old int, b []byte) (*ecdh.PrivateKey, error) {
+func (w *hostRuntime) loadKey(id storageKey, generation int, create bool, old int, b []byte) (*ecdh.PrivateKey, error) {
 	block, e := aes.NewCipher(w.n.Storage)
 	if e != nil {
 		return nil, e
@@ -77,7 +82,7 @@ func (w *hostRuntime) loadKey(id string, generation int, create bool, old int, b
 		return nil, e
 	}
 
-	aad := []byte(fmt.Sprintf("%s/%d", id, generation))
+	aad := keyAAD(id, generation)
 
 	if old == generation {
 		raw, e := aead.Open(nil, nil, b, aad)
@@ -106,13 +111,13 @@ func public(k *ecdh.PrivateKey) string {
 	return base64.StdEncoding.EncodeToString(k.PublicKey().Bytes())
 }
 
-func iface(id string) string { return fmt.Sprintf("nt%x", domain.Digest([]byte(id))[:6]) }
+func iface(id uuid.UUID) string { return fmt.Sprintf("nt%x", domain.Digest(id[:])[:6]) }
 
 var errMissingKey = errors.New("missing key generation")
 
 var errForeignInterface = errors.New("foreign interface")
 
-func (w *hostRuntime) owned(id string) (bool, error) {
+func (w *hostRuntime) owned(id uuid.UUID) (bool, error) {
 	name := iface(id)
 
 	out, e := w.local("", "ip", "-j", "link", "show")
@@ -130,7 +135,7 @@ func (w *hostRuntime) owned(id string) (bool, error) {
 
 	for _, i := range all {
 		if i.Ifname == name {
-			if i.Ifalias != "netaro:"+w.n.Link.ID+":"+id {
+			if i.Ifalias != "netaro:"+w.n.Link.ID.String()+":"+id.String() {
 				return false, errForeignInterface
 			}
 
@@ -139,4 +144,30 @@ func (w *hostRuntime) owned(id string) (bool, error) {
 	}
 
 	return false, nil
+}
+
+type storageKey = nodestore.Key
+
+func entityKey(id uuid.UUID) storageKey { return storageKey{ID: id} }
+func namedKey(name string) storageKey   { return storageKey{Name: name} }
+
+func scopedKey(id uuid.UUID, scope string) storageKey { return storageKey{ID: id, Scope: scope} }
+func certificateKey(issuer uuid.UUID, subject storageKey, generation int) storageKey {
+	subject.Issuer = issuer
+	subject.Scope = "cert:" + strconv.Itoa(generation)
+
+	return subject
+}
+
+// Authenticate the full SQLite key. UUIDs are fixed width and the
+// variable-length name is length-prefixed to separate it from the scope.
+func keyAAD(key storageKey, generation int) []byte {
+	data := make([]byte, 0, 50+len(key.Name)+len(key.Scope))
+	data = append(data, key.ID[:]...)
+	data = append(data, key.Issuer[:]...)
+	data = binary.AppendVarint(data, int64(generation))
+	data = binary.AppendUvarint(data, uint64(len(key.Name)))
+	data = append(data, key.Name...)
+
+	return append(data, key.Scope...)
 }

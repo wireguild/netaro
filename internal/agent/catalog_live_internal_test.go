@@ -2,6 +2,8 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
+	"github.com/wireguild/netaro/internal/nodestore"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -31,8 +34,12 @@ func TestLiveCatalogGateway(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatal("missing fixtures", err)
 	}
-	_, err = runTool("", "ip", "addr", "add", "198.18.5.2/32", "dev", "lo")
-	check(t, err)
+	vpn := os.Getenv("NETARO_CATALOG_VPN") == "yes"
+	if !vpn {
+		_, err = runTool("", "ip", "addr", "add", "198.18.5.2/32", "dev", "lo")
+		check(t, err)
+	}
+	measure := catalogMeter(t)
 	m := freshMaster(t)
 	inv, err := m.Invite()
 	check(t, err)
@@ -60,11 +67,11 @@ func TestLiveCatalogGateway(t *testing.T) {
 	revision := 0
 	change := func(action string, resource domain.Resource) {
 		t.Helper()
-		check(t, m.Change(master.Change{Gateway: inv.ID, Action: action, Revision: revision, Owner: "alice", Resource: resource}))
+		check(t, m.Change(master.Change{Gateway: inv.ID, Action: action, Revision: revision, Owner: fixtureAliceID, Resource: resource}))
 		revision++
 	}
-	change("user", domain.Resource{ID: "alice"})
-	change("device", domain.Resource{ID: "mobile"})
+	change("user", domain.Resource{ID: fixtureAliceID})
+	change("device", domain.Resource{ID: fixtureMobileID})
 	for _, v := range example().Items {
 		if v.IsInstance() {
 			v.Address6 = "fd77::1/64"
@@ -98,11 +105,11 @@ func TestLiveCatalogGateway(t *testing.T) {
 				raw, err := os.ReadFile(file)
 				check(t, err)
 				id := domain.NewID()
-				form := url.Values{"action": {"save"}, "updated": {"0"}, "id": {id}, "name": {name}, "entries": {string(raw)}}
+				form := url.Values{"action": {"save"}, "updated": {"0"}, "id": {id.String()}, "name": {name}, "entries": {string(raw)}}
 				post(t, "/console/lists", "application/x-www-form-urlencoded", form.Encode())
 				var version int64
-				check(t, m.DB.QueryRowContext(t.Context(), "SELECT updated FROM route_lists WHERE id=?", id).Scan(&version))
-				selected = []domain.RuleList{{ID: id, Updated: version, Name: name}}
+				check(t, m.DB.QueryRowContext(t.Context(), "SELECT updated FROM route_lists WHERE id=?", nodestore.IDKey(id)).Scan(&version))
+				selected = []domain.RuleList{{ID: id.String(), Updated: version, Name: name}}
 				refs = append(refs, selected...)
 				expected = strings.Split(string(raw), "\n")
 				for _, entry := range expected {
@@ -116,10 +123,10 @@ func TestLiveCatalogGateway(t *testing.T) {
 					}
 				}
 			}
-			key := "@" + domain.NewID()
+			key := "@" + domain.NewID().String()
 			p := example().Items[1]
 			p.DNS = "1.1.1.1"
-			p.Rules = []domain.Rule{{Destination: key, Exit: "deny"}}
+			p.Rules = []domain.Rule{{Destination: key, Exit: domain.Route("deny")}}
 			p.RuleSets = map[string]domain.RuleSet{key: {Lists: selected}}
 			body, err := json.Marshal(master.Change{Gateway: inv.ID, Action: "policy", Revision: revision, Resource: p})
 			check(t, err)
@@ -132,22 +139,30 @@ func TestLiveCatalogGateway(t *testing.T) {
 			check(t, a.accept(reply.Snapshot))
 			target, _, err := a.loopTarget()
 			check(t, err)
-			saved := target.ByID()["allow"]
-			got := saved.RuleSets[key].Targets
+			saved := target.ByID()[fixtureAllowID]
+			set := saved.RuleSets[key]
 
-			if len(got) != len(expected) {
-				t.Fatalf("received %d/%d", len(got), len(expected))
+			networks := map[netip.Prefix]bool{}
+			for prefix := range set.NetworkTargets {
+				networks[prefix] = true
 			}
+			if len(reply.Snapshot.Body) > 1<<20 {
+				t.Fatal("catalog leaked into snapshot")
+			}
+			hello.RouteSections = target.RouteHashes()
 			matcher := saved.NameRules()
 			ips := 0
 			for j, entry := range expected {
-				if _, err := netip.ParsePrefix(entry); err == nil {
+				if prefix, err := netip.ParsePrefix(entry); err == nil {
+					if !networks[prefix] {
+						t.Fatal("missing network", entry)
+					}
 					ips++
 				} else if !domain.IsPattern(entry) {
 					entry = "exact:" + entry
 				}
-				if got[j] != entry {
-					t.Fatalf("target mismatch at %d", j)
+				if !strings.Contains(entry, "/") && !set.HasSelector(entry) && !slices.Contains(set.Targets, entry) {
+					t.Fatalf("missing selector at %d", j)
 				}
 				if kind, value, _ := strings.Cut(entry, ":"); (kind == "domain" || kind == "exact") && !matcher.Matches(value) {
 					t.Fatalf("missing domain at %d", j)
@@ -175,7 +190,10 @@ func TestLiveCatalogGateway(t *testing.T) {
 				if c.dynamic == nil {
 					t.Fatal("missing installed DNS matcher")
 				}
-				for _, entry := range got {
+				for _, entry := range expected {
+					if !domain.IsPattern(entry) && !strings.Contains(entry, "/") {
+						entry = "exact:" + entry
+					}
 					if kind, value, _ := strings.Cut(entry, ":"); (kind == "domain" || kind == "exact") && !c.dynamic.rules.Matches(value) {
 						t.Fatalf("missing installed DNS rule %s", entry)
 					}
@@ -193,10 +211,12 @@ func TestLiveCatalogGateway(t *testing.T) {
 					filter, err := runTool("", "nft", "-nn", "list", "table", "inet", "catalog_filter")
 					check(t, err)
 					verifyCatalogNetworks(t, filter, expected, " saddr ")
+					_, err = runTool("", "nft", "delete", "table", "inet", "catalog_filter")
+					check(t, err)
 				}
 			}
 			if name == "blocked" || name == "russia" {
-				for _, line := range got {
+				for _, line := range expected {
 					if !strings.HasPrefix(line, "domain:") {
 						continue
 					}
@@ -212,10 +232,10 @@ func TestLiveCatalogGateway(t *testing.T) {
 					ins.mu.Lock()
 					binding, ok := ins.learn(c, flow, data, time.Now().Unix())
 					ins.mu.Unlock()
-					if !ok || binding.name != domainName {
+					if !ok || binding.key.Name != domainName {
 						t.Fatal("DNS learning failed")
 					}
-					check(t, w.route(target.ByID(), map[string]bool{}))
+					check(t, w.route(target.ByID(), map[uuid.UUID]bool{}))
 					after, err := runTool("", "nft", "-nn", "list", "table", "inet", iface(inv.ID))
 					check(t, err)
 					if !strings.Contains(after, "198.18.25.77") {
@@ -224,10 +244,134 @@ func TestLiveCatalogGateway(t *testing.T) {
 					break
 				}
 			}
-			t.Logf("applied=%d targets=%d prefixes=%d nft=%d", revision, len(got), ips, len(rules))
+			t.Logf("applied=%d targets=%d prefixes=%d nft=%d", revision, len(expected), ips, len(rules))
 		}) {
 			return
 		}
+	}
+	measure("import+combined")
+	if os.Getenv("NETARO_CATALOG_SPLIT") == "yes" {
+		t.Run("separate-rules", func(t *testing.T) {
+			p := example().Items[1]
+			p.DNS = "1.1.1.1"
+			if vpn {
+				p.DNS = "198.18.5.4"
+			}
+			p.RuleSets = map[string]domain.RuleSet{}
+			for i, ref := range refs {
+				key := "@" + domain.NewID().String()
+				exit := domain.RouteDeny
+				if i%2 != 0 && (!vpn || ref.Name != "russia") {
+					exit = domain.RouteDirect
+				}
+				p.Rules = append(p.Rules, domain.Rule{Destination: key, Exit: domain.Route(exit)})
+				p.RuleSets[key] = domain.RuleSet{Lists: []domain.RuleList{ref}}
+			}
+			body, err := json.Marshal(master.Change{Gateway: inv.ID, Action: "policy", Revision: revision, Resource: p})
+			check(t, err)
+			post(t, "/api", "application/json", string(body))
+			revision++
+			reply := syncState()
+			check(t, a.accept(reply.Snapshot))
+			target, _, err := a.loopTarget()
+			check(t, err)
+			saved := target.ByID()[fixtureAllowID]
+			if len(reply.Snapshot.Sections) != 0 {
+				t.Fatal("unchanged sections retransmitted")
+			}
+			if !slices.Equal(saved.Rules, p.Rules) {
+				t.Fatal("rule order or actions changed")
+			}
+			for _, rule := range saved.Rules {
+				if len(saved.RuleSets[rule.Destination].Targets) == 0 && len(saved.RuleSets[rule.Destination].Parts) == 0 {
+					t.Fatal("empty published list")
+				}
+			}
+			for range 2 {
+				hello.Report, err = a.reconcile(w)
+				check(t, err)
+				if hello.Report.Applied != revision {
+					t.Fatal("separate rules not applied")
+				}
+			}
+			t.Logf("applied=%d rules=%d snapshot=%d", revision, len(saved.Rules), len(reply.Snapshot.Body))
+			measure("split")
+			if vpn {
+				cfg := a.renderProfile(&syncwire.Ticket{}, target.index[fixtureClientID], target.index[fixtureWgID], saved.PolicyConfig, &syncwire.Transfer{})
+				if cfg.File == "" {
+					t.Fatal("empty test profile")
+				}
+				check(t, os.WriteFile(filepath.Join(a.Dir, "test-wg.conf"), []byte(cfg.File), 0o600))
+			}
+			if os.Getenv("NETARO_CATALOG_LOAD") == "yes" {
+				ins := &w.inspection
+				flow := connection{netip.MustParseAddrPort("1.1.1.1:53"), netip.MustParseAddrPort("10.77.0.2:40001")}
+				for j := range 200 {
+					start := time.Now()
+					name := fmt.Sprintf("load%d.ru", j%100)
+					q := dnsmessage.Question{Name: dnsmessage.MustNewName(name + "."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}
+					msg := dnsmessage.Message{ID: uint16(j), Response: true, Questions: []dnsmessage.Question{q}, Answers: []dnsmessage.Resource{
+						{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{198, 19, 1, byte(j + 1)}}},
+					}}
+					data, err := msg.Pack()
+					check(t, err)
+					ins.mu.Lock()
+					client := ins.clients[flow.dst.Addr()]
+					ins.mu.Unlock()
+					if client.dynamic == nil {
+						t.Fatal("missing dynamic client")
+					}
+					ins.rememberQuestion(client, connection{flow.dst, flow.src}, msg.ID, name, q.Type)
+					ins.mu.Lock()
+					binding, ok := ins.learn(client, flow, data, start.Unix())
+					ins.mu.Unlock()
+					if !ok || binding.key.Name != name {
+						t.Fatal("DNS learning failed", name)
+					}
+					check(t, w.route(target.index, map[uuid.UUID]bool{}))
+					if j%20 == 0 {
+						hello.Report, err = a.reconcile(w)
+						check(t, err)
+						syncState()
+					}
+					time.Sleep(50*time.Millisecond - time.Since(start))
+				}
+				measure("dns")
+				rules, err := runTool("", "nft", "-nn", "list", "table", "inet", iface(inv.ID))
+				check(t, err)
+				if !strings.Contains(rules, "198.19.1.200") || strings.Contains(rules, "198.19.1.1,") {
+					t.Fatal("DNS rotation failed")
+				}
+			}
+		})
+	}
+
+	if dest := os.Getenv("NETARO_CATALOG_EXPORT"); dest != "" && !t.Failed() {
+		ts.Close()
+		check(t, m.DB.Close())
+		check(t, a.DB.Close())
+		check(t, os.Rename(m.Dir, filepath.Join(dest, "master")))
+		check(t, os.Rename(a.Dir, filepath.Join(dest, "agent")))
+	}
+}
+
+func catalogMeter(t *testing.T) func(string) {
+	read := func(name, format string) int64 {
+		b, err := os.ReadFile("/sys/fs/cgroup/" + name)
+		if err != nil {
+			return 0
+		}
+		var n int64
+		fmt.Sscanf(string(b), format, &n)
+		return n
+	}
+	cpu := func() int64 { return read("cpu.stat", "usage_usec %d") }
+	start, prev := time.Now(), cpu()
+	return func(label string) {
+		now, total := time.Now(), cpu()
+		elapsed := now.Sub(start).Seconds()
+		t.Logf("phase=%s wall=%.3fs cpu=%.1f%% cpu_s=%.3f current=%d peak=%d", label, elapsed, float64(total-prev)/1e4/elapsed, float64(total-prev)/1e6, read("memory.current", "%d"), read("memory.peak", "%d"))
+		start, prev = now, total
 	}
 }
 
@@ -244,6 +388,17 @@ func verifyCatalogNetworks(t *testing.T, rules string, expected []string, direct
 		_, values, ok := strings.Cut(line, direction)
 		if !ok {
 			continue
+		}
+		// Large policies use named nftables sets. Inspect only a set
+		// referenced by a drop rule in the requested direction.
+		if strings.HasPrefix(values, "@policy_addr_") {
+			name, _, _ := strings.Cut(values[1:], " ")
+			_, body, found := strings.Cut(rules, "set "+name+" {")
+			body, _, _ = strings.Cut(body, "}")
+			_, values, ok = strings.Cut(body, "elements = {")
+			if !found || !ok {
+				t.Fatalf("missing elements for %s", name)
+			}
 		}
 		for tok := range strings.FieldsSeq(values) {
 			token := strings.Trim(tok, "{},")

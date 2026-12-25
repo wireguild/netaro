@@ -3,12 +3,14 @@ package master
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -50,7 +52,7 @@ func missingFeature(features syncwire.Features, required []string) error {
 	return nil
 }
 
-func requireFeatures(tx *sql.Tx, gateway string, required ...string) error {
+func requireFeatures(tx *sql.Tx, gateway uuid.UUID, required ...string) error {
 	features, registered, err := nodestore.GatewayFeatures(tx, gateway)
 	// Excluded gateways retain their historical profile rows but cannot sync.
 	if err != nil || !registered {
@@ -62,7 +64,7 @@ func requireFeatures(tx *sql.Tx, gateway string, required ...string) error {
 
 // Record only extensions introduced or modified after negotiation became
 // available. Unrelated edits do not change the requirements of older rows.
-func saveResource(tx *sql.Tx, gateway string, before, after domain.Resource) error {
+func saveResource(tx *sql.Tx, gateway uuid.UUID, before, after domain.Resource) error {
 	required, removed := syncwire.FeatureChanges(&before, &after)
 	if len(required) > 0 {
 		if err := requireFeatures(tx, gateway, required...); err != nil {
@@ -71,7 +73,7 @@ func saveResource(tx *sql.Tx, gateway string, before, after domain.Resource) err
 	}
 
 	var err error
-	if before.ID == "" {
+	if before.ID == uuid.Nil() {
 		err = nodestore.InsertResource(tx, gateway, after)
 	} else {
 		err = nodestore.UpdateResource(tx, gateway, after)
@@ -85,7 +87,7 @@ func saveResource(tx *sql.Tx, gateway string, before, after domain.Resource) err
 }
 
 // Old observations are advisory. The agent still checks resources locally.
-func gatewayCapabilities(tx *sql.Tx, gateway string) ([]syncwire.Capability, bool) {
+func gatewayCapabilities(tx *sql.Tx, gateway uuid.UUID) ([]syncwire.Capability, bool) {
 	record, readErr := nodestore.Capabilities(context.Background(), tx, gateway)
 	if readErr != nil {
 		return nil, false
@@ -98,7 +100,7 @@ func gatewayCapabilities(tx *sql.Tx, gateway string) ([]syncwire.Capability, boo
 	}
 
 	var caps []syncwire.Capability
-	if json.Unmarshal(raw, &caps) != nil {
+	if cbor.Unmarshal(raw, &caps) != nil {
 		return nil, false
 	}
 
@@ -107,7 +109,7 @@ func gatewayCapabilities(tx *sql.Tx, gateway string) ([]syncwire.Capability, boo
 
 // Unlike provisioning, switching a live interface requires positive evidence
 // for the target engine, including when switching back to userspace.
-func canSwitchAWG(tx *sql.Tx, gateway, kind string, kernel bool) bool {
+func canSwitchAWG(tx *sql.Tx, gateway uuid.UUID, kind string, kernel bool) bool {
 	caps, ok := gatewayCapabilities(tx, gateway)
 	if !ok {
 		return false
@@ -126,7 +128,7 @@ func canSwitchAWG(tx *sql.Tx, gateway, kind string, kernel bool) bool {
 	return false
 }
 
-func engineSupported(tx *sql.Tx, gateway, kind string, kernel bool) bool {
+func engineSupported(tx *sql.Tx, gateway uuid.UUID, kind string, kernel bool) bool {
 	caps, ok := gatewayCapabilities(tx, gateway)
 	if !ok {
 		return false

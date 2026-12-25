@@ -43,7 +43,7 @@ func (w *wgEngine) ensureLink(v domain.LinkSpec) (domain.Status, error) {
 				return st, e
 			}
 
-			if _, e = w.local("", "ip", "link", "set", name, "alias", "netaro:"+w.n.Link.ID+":"+v.ID); e != nil {
+			if _, e = w.local("", "ip", "link", "set", name, "alias", "netaro:"+w.n.Link.ID.String()+":"+v.ID.String()); e != nil {
 				_, _ = w.local("", "ip", "link", "del", name)
 				return st, e
 			}
@@ -91,7 +91,7 @@ type peerPublicKey struct {
 }
 
 func (w *wgEngine) peerKey(v domain.PeerSpec) (string, error) {
-	gen, sealed, err := w.n.Secret(v.ID)
+	gen, sealed, err := w.n.Secret(entityKey(v.ID))
 	if err != nil {
 		return "", err
 	}
@@ -103,7 +103,7 @@ func (w *wgEngine) peerKey(v domain.PeerSpec) (string, error) {
 
 	delete(w.publicKeys, v.ID)
 
-	key, err := w.loadKey(v.ID, v.KeyGeneration, true, gen, sealed)
+	key, err := w.loadKey(entityKey(v.ID), v.KeyGeneration, true, gen, sealed)
 	if err != nil {
 		return "", err
 	}
@@ -171,7 +171,7 @@ func (w *wgEngine) removePeer(v domain.PeerSpec) error {
 
 	delete(w.peers, id)
 
-	key, e := w.key(v.ID, v.KeyGeneration, false)
+	key, e := w.key(entityKey(v.ID), v.KeyGeneration, false)
 	if errors.Is(e, errMissingKey) {
 		lost, err := w.n.Issued(v.ID, v.KeyGeneration)
 		if err != nil {

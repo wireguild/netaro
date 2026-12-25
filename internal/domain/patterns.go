@@ -2,10 +2,9 @@ package domain
 
 import (
 	"iter"
+	"maps"
 	"net/netip"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -32,6 +31,16 @@ func IsPattern(line string) bool {
 }
 
 func (p PolicyConfig) HasPatterns() bool {
+	for _, set := range p.RuleSets {
+		if !set.Disabled {
+			for _, part := range set.Parts {
+				if part.Names {
+					return true
+				}
+			}
+		}
+	}
+
 	for name := range p.Domains {
 		if IsPattern(name) {
 			return true
@@ -52,12 +61,7 @@ func CompilePattern(line string) (func(string) bool, error) {
 	}
 
 	if kind == regexpPattern {
-		re, err := regexp.Compile(value)
-		if err != nil {
-			return nil, err
-		}
-
-		return re.MatchString, nil
+		return compileNameExpression(value)
 	}
 
 	value = strings.ToLower(value)
@@ -69,16 +73,8 @@ func CompilePattern(line string) (func(string) bool, error) {
 		return func(s string) bool { return strings.HasSuffix(s, value) }, nil
 	}
 
-	for label := range strings.SplitSeq(value, ".") {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return nil, ErrInvalid
-		}
-
-		for _, r := range label {
-			if r != '-' && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
-				return nil, ErrInvalid
-			}
-		}
+	if !validDomainLabels(value) {
+		return nil, ErrInvalid
 	}
 
 	return func(s string) bool {
@@ -92,6 +88,32 @@ func CompilePattern(line string) (func(string) bool, error) {
 	}, nil
 }
 
+func validDomainLabels(value string) bool {
+	// DNS labels here are canonical ASCII. Validate bytes in one pass.
+	start := 0
+
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case c == '-':
+			if i == start {
+				return false
+			}
+		case c == '.':
+			if i == start || i-start > 63 || value[i-1] == '-' {
+				return false
+			}
+
+			start = i + 1
+		default:
+			return false
+		}
+	}
+
+	return start < len(value) && len(value)-start <= 63 && value[len(value)-1] != '-'
+}
+
 type nameRule struct {
 	pattern string
 	matches func(string) bool
@@ -100,6 +122,8 @@ type nameRule struct {
 // NameRules indexes labels for parent suffix lookups without allocating substrings.
 // Retain original selectors so overlapping and mixed-case rules get their own bindings.
 type NameRules struct {
+	probe                                 bool // Enabled only on the local copy in Matches.
+	indexes                               []*RouteIndex
 	domains, exact, sub, suffix, keywords map[string][]string
 	exclude                               map[string]bool
 	regex                                 []nameRule
@@ -107,6 +131,20 @@ type NameRules struct {
 
 func (p PolicyConfig) NameRules() NameRules {
 	m := NameRules{exclude: map[string]bool{}}
+	seen := map[string]bool{}
+
+	for _, set := range p.RuleSets {
+		if set.Disabled {
+			continue
+		}
+
+		for _, part := range set.Parts {
+			if part.Names && part.Index != nil && !seen[part.Hash] {
+				m.indexes = append(m.indexes, part.Index)
+				seen[part.Hash] = true
+			}
+		}
+	}
 
 	for key := range p.Domains {
 		kind, value, _ := strings.Cut(key, ":")
@@ -192,21 +230,9 @@ func (m NameRules) Matching(name string) iter.Seq[string] {
 
 			return true
 		}
-		if !emit(m.exact[name]) {
+
+		if !m.matchLabels(name, yield, emit) {
 			return
-		}
-
-		for part := name; ; {
-			if !emit(m.domains[part]) || (part != name && !emit(m.sub[part])) {
-				return
-			}
-
-			rest, ok := parentName(part)
-			if !ok {
-				break
-			}
-
-			part = rest
 		}
 
 		if len(m.suffix) > 0 {
@@ -229,6 +255,57 @@ func (m NameRules) Matching(name string) iter.Seq[string] {
 	}
 }
 
+func (m NameRules) matchLabels(name string, yield func(string) bool, emit func([]string) bool) bool {
+	for _, idx := range m.indexes {
+		if idx.exact.contains(name) {
+			if m.probe {
+				yield("")
+				return false
+			}
+
+			if !yield("exact:" + name) {
+				return false
+			}
+
+			break
+		}
+	}
+
+	if !emit(m.exact[name]) {
+		return false
+	}
+
+	for part := name; ; {
+		for _, idx := range m.indexes {
+			if idx.suffix.contains(part) {
+				if m.probe {
+					yield("")
+					return false
+				}
+
+				if !yield("domain:" + part) {
+					return false
+				}
+
+				break
+			}
+		}
+
+		if !emit(m.domains[part]) || (part != name && !emit(m.sub[part])) {
+			return false
+		}
+
+		rest, ok := parentName(part)
+		if !ok {
+			break
+		}
+
+		part = rest
+	}
+
+	return true
+}
+
 func (m NameRules) matchKeywords(name string, emit func([]string) bool) bool {
 	if len(m.keywords) > 0 {
 		for i := range name {
@@ -245,6 +322,7 @@ func (m NameRules) matchKeywords(name string, emit func([]string) bool) bool {
 }
 
 func (m NameRules) Matches(name string) bool {
+	m.probe = true
 	for range m.Matching(name) {
 		return true
 	}
@@ -253,47 +331,64 @@ func (m NameRules) Matches(name string) bool {
 }
 
 // LearnedPrefix isolates observed answers by policy, generation and resolver.
-func (p Resource) LearnedPrefix() string {
-	return p.DNSKey("learn:" + p.ID + ":" + strconv.Itoa(p.Generation) + ":")
+func (p Resource) LearnedPrefix() LearnedScope {
+	return LearnedScope{Policy: p.ID, Resolver: p.DNSKey(""), Generation: p.Generation}
 }
 
-func (p Resource) ResolveForTrace(answers map[string]DNSAnswer, now int64) (PolicyConfig, bool) {
+func (p Resource) ResolveForTrace(answers map[DNSAnswerKey]DNSAnswer, now int64) (PolicyConfig, bool) {
 	config, ok := p.PolicyConfig.ResolveForTrace(answers, now)
 	if !ok {
 		return config, false
 	}
 
 	p.PolicyConfig = config
+
+	if p.Domains == nil && p.HasPatterns() {
+		p.Domains = map[string][]string{}
+	}
+
 	p.ApplyLearned(answers, now)
+	p.RuleSets = maps.Clone(p.RuleSets)
+
+	for key, set := range p.RuleSets {
+		if len(set.Parts) != 0 && !set.Disabled {
+			set.Targets = append(slices.Clone(set.Targets), set.BoundSelectors(p.Domains)...)
+			p.RuleSets[key] = set
+		}
+	}
 
 	return p.PolicyConfig, p.DomainsReady()
 }
 
-func (p Resource) ApplyLearned(answers map[string]DNSAnswer, now int64) {
+func (p Resource) ApplyLearned(answers map[DNSAnswerKey]DNSAnswer, now int64) {
 	if len(answers) == 0 || !p.HasPatterns() {
 		return
 	}
 
-	m := p.NameRules()
+	p.ApplyLearnedWithRules(answers, now, p.NameRules())
+}
 
-	var patterns []string
-
+// ApplyLearnedWithRules binds answers using the active selectors compiled
+// before unobserved list patterns were omitted from the writable domain map.
+func (p Resource) ApplyLearnedWithRules(answers map[DNSAnswerKey]DNSAnswer, now int64, m NameRules) {
 	prefix := p.LearnedPrefix()
+	limit := now + int64(p.DNSLifetime())
+
+	var (
+		selectors [4]string
+		singles   []string
+	)
+
 	for key, a := range answers {
-		rest, ok := strings.CutPrefix(key, prefix)
+		ok := key.Scope == prefix
 
-		_, name, _ := strings.Cut(rest, ":")
+		name := key.Name
 
-		if !ok || a.Until <= now || a.Until > now+int64(p.DNSLifetime()) {
+		if !ok || a.Until <= now || a.Until > limit {
 			continue
 		}
 
-		patterns = patterns[:0]
-
-		for key := range m.Matching(name) {
-			patterns = append(patterns, key)
-		}
-
+		patterns := slices.AppendSeq(selectors[:0], m.Matching(name))
 		if len(patterns) == 0 {
 			continue
 		}
@@ -307,14 +402,26 @@ func (p Resource) ApplyLearned(answers map[string]DNSAnswer, now int64) {
 			}
 
 			if ips := p.Domains[name]; !slices.Contains(ips, raw) {
-				if !detached {
-					dst := make([]string, len(ips), len(ips)+min(16, len(a.Addresses)))
-					copy(dst, ips)
-					ips = dst
-					detached = true
-				}
+				if len(ips) == 0 && len(a.Addresses) == 1 {
+					// Pack single-host answers without aliasing the resolver
+					// cache or allocating one backing array per name.
+					if len(singles) == 0 {
+						singles = make([]string, min(len(answers), 256))
+					}
 
-				p.Domains[name] = append(ips, raw)
+					singles[0] = raw
+					p.Domains[name] = singles[:1:1]
+					singles = singles[1:]
+				} else {
+					if !detached {
+						dst := make([]string, len(ips), len(ips)+min(16, len(a.Addresses)))
+						copy(dst, ips)
+						ips = dst
+						detached = true
+					}
+
+					p.Domains[name] = append(ips, raw)
+				}
 			}
 
 			for _, pattern := range patterns {

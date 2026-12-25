@@ -181,18 +181,18 @@ func TestHostMetricsHistory(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for i := range 10082 {
-		if err = saveMetrics(tx, "gateway", &syncwire.HostMetrics{Total: 100, Used: int64(i % 100)}, now-int64(i)*60); err != nil {
+		if err = saveMetrics(tx, fixtureGatewayID, &syncwire.HostMetrics{Total: 100, Used: int64(i % 100)}, now-int64(i)*60); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err = saveMetrics(tx, "gateway", &syncwire.HostMetrics{Total: 100, Used: 99}, now); err != nil {
+	if err = saveMetrics(tx, fixtureGatewayID, &syncwire.HostMetrics{Total: 100, Used: 99}, now); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	for period, limit := range map[string]int{"1h": 61, "24h": 289, "7d": 337} {
-		points, e := n.metrics(t.Context(), "gateway", period)
+		points, e := n.metrics(t.Context(), fixtureGatewayID, period)
 		if e != nil || len(points) > limit || len(points) < limit-1 || points[len(points)-1].Used != 99 {
 			t.Fatalf("%s %d %v", period, len(points), e)
 		}

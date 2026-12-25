@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/nodestore"
 
@@ -29,7 +30,7 @@ const (
 )
 
 type passkey struct {
-	ID         string
+	ID         uuid.UUID
 	Name       string
 	Origin     string
 	Credential webauthn.Credential
@@ -116,7 +117,7 @@ func (n *Master) keyOrigin(r *http.Request) string {
 
 func (k keyRing) status(origin string, active bool) any {
 	type info struct {
-		ID     string
+		ID     uuid.UUID
 		Name   string
 		Origin string
 	}
@@ -166,7 +167,7 @@ func (n *Master) passkeys(w http.ResponseWriter, r *http.Request, k keyRing, own
 	login := action == beginLogin || action == finishLogin
 	if login {
 		owner = "browser:" + string(browser)
-	} else if !active || (k.Required && current.KeyID == "") {
+	} else if !active || (k.Required && current.KeyID == uuid.Nil()) {
 		a.failures++
 
 		http.Error(w, "denied", http.StatusForbidden)
@@ -185,8 +186,8 @@ func (n *Master) passkeys(w http.ResponseWriter, r *http.Request, k keyRing, own
 	}
 
 	if action == finishLogin {
-		id, ok := result.(string)
-		if !ok || id == "" {
+		id, ok := result.(uuid.UUID)
+		if !ok || id == uuid.Nil() {
 			http.Error(w, "denied", http.StatusForbidden)
 			return
 		}
@@ -205,7 +206,7 @@ func (n *Master) passkeys(w http.ResponseWriter, r *http.Request, k keyRing, own
 	w.WriteHeader(204)
 }
 
-func (n *Master) keyAction(r *http.Request, k *keyRing, action, origin, owner string, now int64) (any, error) {
+func (n *Master) keyAction(r *http.Request, k *keyRing, action, origin string, owner string, now int64) (any, error) {
 	if action == "enable" || action == "disable" {
 		return nil, n.toggleKeys(r, k, owner, action == "disable")
 	}
@@ -269,7 +270,7 @@ func (n *Master) keyAction(r *http.Request, k *keyRing, action, origin, owner st
 	return nil, domain.ErrInvalid
 }
 
-func (n *Master) beginCeremony(r *http.Request, k keyRing, rp *webauthn.WebAuthn, action, origin, owner string, now int64) (any, error) {
+func (n *Master) beginCeremony(r *http.Request, k keyRing, rp *webauthn.WebAuthn, action, origin string, owner string, now int64) (any, error) {
 	a := &n.auth
 	if a.ceremonies == nil {
 		a.ceremonies = make(map[string]ceremony)
@@ -357,18 +358,18 @@ func (n *Master) addKey(r *http.Request, k *keyRing, rp *webauthn.WebAuthn, c ce
 	return n.saveKeys(r, *k)
 }
 
-func (n *Master) changeKeys(r *http.Request, k *keyRing, origin, owner string) error {
+func (n *Master) changeKeys(r *http.Request, k *keyRing, origin string, owner string) error {
 	current := n.auth.sessions[owner].KeyID
 
 	if r.PostForm.Get("action") == policyField {
 		required := r.PostForm.Get("required")
-		if required != "true" && required != "false" || current == "" {
+		if required != "true" && required != "false" || current == uuid.Nil() {
 			return domain.ErrInvalid
 		}
 
 		k.Required = required == "true"
 	} else {
-		id := r.PostForm.Get("id")
+		id := domain.LookupID(r.PostForm.Get("id"))
 		count := len(k.Keys)
 
 		k.Keys = slices.DeleteFunc(k.Keys, func(v passkey) bool { return v.ID == id })
@@ -386,7 +387,7 @@ func (n *Master) changeKeys(r *http.Request, k *keyRing, origin, owner string) e
 	}
 
 	for id := range n.auth.sessions {
-		if id != owner || current == r.PostForm.Get("id") && current != "" {
+		if id != owner || current == domain.LookupID(r.PostForm.Get("id")) && current != uuid.Nil() {
 			delete(n.auth.sessions, id)
 		}
 	}

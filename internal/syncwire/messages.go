@@ -3,13 +3,14 @@ package syncwire
 
 import (
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/protection"
 )
 
 const (
-	Contract            = 1
+	Contract            = 2
 	SyncPath            = "/sync"
 	GatewayBackupPrefix = "/gateway-backup/"
 )
@@ -46,20 +47,21 @@ type HostMetrics struct {
 }
 
 type Hello struct {
-	Update       UpdateStatus      `json:"-"`
-	Features     Features          `json:"-"`
-	Trace        *TraceResult      `json:",omitempty"`
-	Firewall     *protection.State `json:",omitempty"`
-	Metrics      *HostMetrics      `json:",omitempty"`
-	Receipt      *Job
-	Totals       []Total
-	Transfer     *Transfer
-	Report       *domain.Report
-	Version      int
-	Epoch        int
-	ID           string
-	Token        string
-	Capabilities []Capability
+	RouteSections map[string]bool   `json:",omitempty"`
+	Update        UpdateStatus      `json:"-"`
+	Features      Features          `json:"-"`
+	Trace         *TraceResult      `json:",omitempty"`
+	Firewall      *protection.State `json:",omitempty"`
+	Metrics       *HostMetrics      `json:",omitempty"`
+	Receipt       *Job
+	Totals        []Total
+	Transfer      *Transfer
+	Report        *domain.Report
+	Version       int
+	Epoch         int
+	ID            uuid.UUID
+	Token         string
+	Capabilities  []Capability
 }
 
 // Both ends of the HTTP upgrade use the same ticket and stream lifetime.
@@ -71,8 +73,8 @@ const (
 )
 
 type BotDial struct {
-	ID       string
-	Exit     string
+	ID       uuid.UUID
+	Exit     uuid.UUID
 	Revision int
 }
 
@@ -84,7 +86,7 @@ type Reply struct {
 	Ticket           *Ticket
 	Snapshot         *domain.Envelope
 	Accepted         []Total
-	Denied           []string
+	Denied           []OwnerID
 	Grants           []Grant
 	ServerTime       int64
 	Version          int
@@ -96,11 +98,13 @@ type Reply struct {
 const TraceHeader = "Netaro-Trace-DNS"
 
 type TraceQuery struct {
-	ID, Policy, Name string
-	Revision         int
+	ID, Policy uuid.UUID
+	Name       string
+	Revision   int
 }
 
 type TraceResult struct {
-	ID, Error string
+	ID        uuid.UUID
+	Error     string
 	Addresses []string
 }

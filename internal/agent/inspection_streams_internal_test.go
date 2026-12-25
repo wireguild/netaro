@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 )
 
 func TestInspectionConcurrentStreams(t *testing.T) {
@@ -68,9 +69,9 @@ func TestInspectionBusyWebQueues(t *testing.T) {
 	original := i.currentDispatch()
 	var sample queueSample
 	step := func(sec int, packets uint64, tcp bool) {
-		i.activeDNS = make(map[string]struct{})
+		i.activeDNS = make(map[uuid.UUID]struct{})
 		for j := range maxActiveDNS {
-			i.activeDNS[string(rune('a'+j))] = struct{}{}
+			i.activeDNS[groupPeerID(j)] = struct{}{}
 		}
 		i.webPackets.Add(packets)
 		i.dnsStream.Store(tcp)

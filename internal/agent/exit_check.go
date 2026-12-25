@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/syncwire"
@@ -13,7 +14,7 @@ import (
 
 type checkProvider struct{ ip, name string }
 
-func checkDestinations(id, custom string, probe func(string, string, checkProvider) bool) bool {
+func checkDestinations(id uuid.UUID, custom string, probe func(uuid.UUID, string, checkProvider) bool) bool {
 	providers := [...]checkProvider{{"1.1.1.1", "cloudflare-dns.com"}, {"8.8.8.8", "dns.google"}, {"9.9.9.9", "dns.quad9.net"}}
 	for i, provider := range providers {
 		if i > 0 {
@@ -28,7 +29,7 @@ func checkDestinations(id, custom string, probe func(string, string, checkProvid
 	return false
 }
 
-func probeDestination(id, custom string, provider checkProvider) bool {
+func probeDestination(id uuid.UUID, custom string, provider checkProvider) bool {
 	if custom == "" && provider.ip == "1.1.1.1" {
 		return probeExit(id) != syncwire.JobFailed
 	}

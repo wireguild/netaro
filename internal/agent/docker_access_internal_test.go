@@ -10,9 +10,9 @@ import (
 
 func TestDockerAccess(t *testing.T) {
 	index := example().ByID()
-	client := index["client"]
+	client := index[fixtureClientID]
 	client.Address6 = "fd00::2"
-	index["client"] = client
+	index[fixtureClientID] = client
 	id := strings.Repeat("a", 64)
 	inspect := fmt.Sprintf(`{"Networks":{"demo":{"NetworkID":"%s","IPAddress":"172.18.0.2","GlobalIPv6Address":"fd01::2"}},"Ports":{"80/tcp":[{"HostIp":"0.0.0.0","HostPort":"8080"},{"HostIp":"127.0.0.1","HostPort":"8081"}],"53/udp":[{"HostIp":"192.0.2.1","HostPort":"5353"},{"HostIp":"::","HostPort":"5354"}],"22/tcp":null,"443/tcp":[{"HostIp":"::1","HostPort":"8443"},{"HostIp":"::","HostPort":""}]}}`, id)
 	w := router{hostRuntime: &hostRuntime{execute: func(_ string, tool string, args ...string) (string, error) {
@@ -61,14 +61,14 @@ func TestDockerAccess(t *testing.T) {
 	if rules = render(); strings.Contains(rules, "accept") || !strings.Contains(rules, "drop") {
 		t.Fatal(rules)
 	}
-	policy := index["allow"]
+	policy := index[fixtureAllowID]
 	policy.DockerClients = true
-	index["allow"] = policy
+	index[fixtureAllowID] = policy
 	if rules = render(); !strings.Contains(rules, "@direct accept") || !strings.Contains(rules, "@direct6 accept") {
 		t.Fatal(rules)
 	}
 	policy.RequireDomain = true
-	index["allow"] = policy
+	index[fixtureAllowID] = policy
 	if rules = render(); strings.Contains(rules, "accept") {
 		t.Fatal(rules)
 	}

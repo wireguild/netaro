@@ -153,12 +153,13 @@ ip -n alice route replace default via 198.18.12.1 dev mobile
 ip -n alice route replace 10.80.0.1/32 via 198.18.12.1 src 10.80.0.2
 ip -n alice addr del 10.10.1.2/24 dev uplink
 ip -n alice link set uplink down
+alice_identity=$(cat /tmp/alice/identity)
 for _ in {1..20}; do
     state=$(ctl server --list-sas)
-    if grep -q "remote 'CN=alice.g1' @ 198.18.12.2" <<<"$state"; then break; fi
+    if grep -Fq "remote 'CN=$alice_identity' @ 198.18.12.2" <<<"$state"; then break; fi
     sleep .25
 done
-grep -q "remote 'CN=alice.g1' @ 198.18.12.2" <<<"$state"
+grep -Fq "remote 'CN=$alice_identity' @ 198.18.12.2" <<<"$state"
 ip netns exec alice ping -c 1 -W 2 10.80.0.1
 ip netns exec bob ping -c 1 -W 2 10.80.0.1
 # Withdraw only Bob's connection and retry with his original credentials.

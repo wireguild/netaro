@@ -52,11 +52,17 @@ func availableBudget(root fs.FS, cpus int) inspectionBudget {
 	return budget
 }
 
-func learnedCapacity() int {
-	// Allow about 2% of available memory for DNS bindings, including the
+func learnedCapacity() int { n, _ := learnedLimits(); return n }
+func learnedLimits() (int, int) {
+	// Allow about 2.5% of available memory for DNS bindings, including the
 	// working copy for routing and sync. Keep room in the shared report.
 	available := availableBudget(os.DirFS("/"), 1).bytes
-	return int(max(1024, min(65536, available/50/2048)))
+	generic := int(max(1024, min(65536, available/40/2048)))
+	// Compact entries include both indexes, the committed copy and a kernel element.
+	// Limit the estimate to a third of available RAM, charging extra IPs separately.
+	compact := int(min(524288, available/3/960))
+
+	return generic, max(generic, compact)
 }
 
 func queueCapacity(root fs.FS, cpus int) uint16 {

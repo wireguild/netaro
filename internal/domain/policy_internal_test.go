@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"uuid"
 )
 
 func TestDistinctDNSResolvers(t *testing.T) {
@@ -18,24 +19,24 @@ func TestDistinctDNSResolvers(t *testing.T) {
 }
 
 func TestBalancedExitHighBit(t *testing.T) {
-	p := PolicyConfig{Balance: true, Groups: map[string][]string{"pair": {"first", "second"}}}
-	index := map[string]Resource{"first": {Kind: ExitAWG}, "second": {Kind: ExitAWG}}
-	r := Rule{Exit: "pair", Destination: "192.0.2.0/24"}
-	// The first four digest bytes are 0xe95f2f63, an odd value above MaxInt32.
-	if got := p.selectExit(r, "b", index, nil, false); got != "second" {
+	p := PolicyConfig{Balance: true, Groups: map[string][]uuid.UUID{"pair": {uuid.MustParse("018f0000-0000-7000-8000-de5f2cbf4c10"), uuid.MustParse("018f0000-0000-7000-8000-38e452b56a63")}}}
+	index := map[uuid.UUID]Resource{uuid.MustParse("018f0000-0000-7000-8000-de5f2cbf4c10"): {Kind: ExitAWG}, uuid.MustParse("018f0000-0000-7000-8000-38e452b56a63"): {Kind: ExitAWG}}
+	r := Rule{Exit: Route("pair"), Destination: "192.0.2.0/24"}
+	// The first four digest bytes are 0xd31cd8ad, an odd value above MaxInt32.
+	if got := p.selectExit(r, uuid.MustParse("018f0000-0000-7000-8000-000000000002"), index, nil, false); got != Route("018f0000-0000-7000-8000-38e452b56a63") {
 		t.Errorf("selected %q, want second", got)
 	}
 }
 
 func TestExitSelectionByAddressFamily(t *testing.T) {
-	index := map[string]Resource{
-		"v4":   {Kind: ExitAWG, ID: "v4"},
-		"dual": {Kind: ExitAWG, ID: "dual", Address6: "fd77::1/64"},
+	index := map[uuid.UUID]Resource{
+		uuid.MustParse("018f0000-0000-7000-8000-ab36ee4ec689"): {Kind: ExitAWG, ID: uuid.MustParse("018f0000-0000-7000-8000-ab36ee4ec689")},
+		uuid.MustParse("018f0000-0000-7000-8000-e9e1f0074adf"): {Kind: ExitAWG, ID: uuid.MustParse("018f0000-0000-7000-8000-e9e1f0074adf"), Address6: "fd77::1/64"},
 	}
 	p := PolicyConfig{
-		Groups:  map[string][]string{"pool": {"v4", "dual"}},
+		Groups:  map[string][]uuid.UUID{"pool": {uuid.MustParse("018f0000-0000-7000-8000-ab36ee4ec689"), uuid.MustParse("018f0000-0000-7000-8000-e9e1f0074adf")}},
 		Domains: map[string][]string{"example.org": {"192.0.2.1", "2001:db8::1"}},
-		Rules:   []Rule{{"example.org", "pool"}, {DefaultIPv6, "pool"}},
+		Rules:   []Rule{{"example.org", Route("pool")}, {DefaultIPv6, Route("pool")}},
 	}
 	if !p.ValidPolicy(index) {
 		t.Fatal("invalid mixed group")
@@ -44,21 +45,21 @@ func TestExitSelectionByAddressFamily(t *testing.T) {
 		address string
 		want    string
 	}{
-		{"192.0.2.1", "v4"}, {"2001:db8::1", "dual"}, {"2001:db8::2", "dual"},
+		{"192.0.2.1", "018f0000-0000-7000-8000-ab36ee4ec689"}, {"2001:db8::1", "018f0000-0000-7000-8000-e9e1f0074adf"}, {"2001:db8::2", "018f0000-0000-7000-8000-e9e1f0074adf"},
 	} {
 		ip := netip.MustParseAddr(tc.address)
-		if got := p.Trace(ip, "client", index, nil); got.Exit != tc.want {
+		if got := p.Trace(ip, uuid.Nil(), index, nil); got.Exit != Route(tc.want) {
 			t.Errorf("%s: selected %s, want %s", ip, got.Exit, tc.want)
 		}
 	}
 	var b strings.Builder
-	p.WriteRules(&b, "iifname wg ip6 saddr fd77::2", "client", index, nil, false, nil)
-	if strings.Count(b.String(), "meta mark set "+TableID("dual")+" accept") != 2 {
+	p.WriteRules(&b, "iifname wg ip6 saddr fd77::2", uuid.Nil(), index, nil, false, nil)
+	if strings.Count(b.String(), "meta mark set "+TableID(uuid.MustParse("018f0000-0000-7000-8000-e9e1f0074adf"))+" accept") != 2 {
 		t.Errorf("IPv6 policy: %s", b.String())
 	}
 	p.Rules = p.Rules[1:]
-	down := map[string]bool{"dual": true}
-	if !p.Unavailable(index, down) || p.Trace(netip.MustParseAddr("2001:db8::2"), "client", index, down).Exit != RouteDeny {
+	down := map[uuid.UUID]bool{uuid.MustParse("018f0000-0000-7000-8000-e9e1f0074adf"): true}
+	if !p.Unavailable(index, down) || p.Trace(netip.MustParseAddr("2001:db8::2"), uuid.Nil(), index, down).Exit != Route(RouteDeny) {
 		t.Fatal("IPv6-only policy used an IPv4 exit after losing its dual-stack exit")
 	}
 }

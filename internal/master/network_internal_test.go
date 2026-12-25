@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -71,12 +72,12 @@ func TestProxyFailover(t *testing.T) {
 	}
 }
 func TestPolicyDiff(t *testing.T) {
-	p := domain.Resource{ID: "p", Kind: "policy", Direct: true}
-	v := View{Items: []domain.Resource{p, {ID: "w", Kind: "wireguard"}, {ID: "c", Kind: "profile", Policy: "p", Instance: "w"}}}
+	p := domain.Resource{ID: uuid.MustParse("018f0000-0000-7000-8000-1fb680aa1ed9"), Kind: "policy", Direct: true}
+	v := View{Items: []domain.Resource{p, {ID: uuid.MustParse("018f0000-0000-7000-8000-7265b875feb0"), Kind: "wireguard"}, {ID: uuid.MustParse("018f0000-0000-7000-8000-879923da020d"), Kind: "profile", Policy: uuid.MustParse("018f0000-0000-7000-8000-1fb680aa1ed9"), Instance: uuid.MustParse("018f0000-0000-7000-8000-7265b875feb0")}}}
 	v.index = domain.Snapshot{Items: v.Items}.ByID()
-	p.Rules = []domain.Rule{{Destination: "8.8.8.8/32", Exit: "deny"}}
+	p.Rules = []domain.Rule{{Destination: "8.8.8.8/32", Exit: domain.Route("deny")}}
 	rows, ok := policyDiff(v, p, netip.MustParseAddr("8.8.8.8"), 1)
-	if !ok || len(rows) != 1 || rows[0] != (routeDelta{"c", "direct", "deny"}) {
+	if !ok || len(rows) != 1 || rows[0] != (routeDelta{v.Items[2].ID, domain.Route("direct"), domain.Route("deny")}) {
 		t.Fatal(rows)
 	}
 }
@@ -261,9 +262,9 @@ func TestUpdateBranch(t *testing.T) {
 }
 
 func TestDefaultBalanceForm(t *testing.T) {
-	form := url.Values{"balancefallbacks": {`{"pool":"direct"}`}, "defaultbalance": {"pool"}, "groups": {`{"pool":["a","b"]}`}, "rules": {`[{"Destination":"0.0.0.0/0","Exit":"pool"},{"Destination":"::/0","Exit":"pool"}]`}}
+	form := url.Values{"balancefallbacks": {`{"pool":"direct"}`}, "defaultbalance": {"pool"}, "groups": {`{"pool":["018f0000-0000-7000-8000-000000000001","018f0000-0000-7000-8000-000000000002"]}`}, "rules": {`[{"Destination":"0.0.0.0/0","Exit":"pool"},{"Destination":"::/0","Exit":"pool"}]`}}
 	var p domain.Resource
-	if err := readPolicy(&p, form.Get); err != nil || p.DefaultBalance != "pool" || p.BalanceFallbacks["pool"] != "direct" || p.Balance || len(p.Groups["pool"]) != 2 {
+	if err := readPolicy(&p, form.Get); err != nil || p.DefaultBalance != "pool" || p.BalanceFallbacks["pool"] != domain.Route("direct") || p.Balance || len(p.Groups["pool"]) != 2 {
 		t.Fatal(p, err)
 	}
 }

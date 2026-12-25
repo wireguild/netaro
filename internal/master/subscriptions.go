@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -66,7 +69,7 @@ func (n *Master) providers(ctx context.Context) (providers, error) {
 	}
 
 	if err == nil {
-		err = json.Unmarshal([]byte(raw), &p.Addresses)
+		err = cbor.Unmarshal(raw, &p.Addresses)
 	}
 
 	return p, err
@@ -126,7 +129,12 @@ func (n *Master) updateProviders(ctx context.Context, rev int64, raw string) err
 
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := nodestore.ChangeListProviders(ctx, tx, rev+1, raw, rev)
+	data, err := cbor.Marshal(next)
+	if err != nil {
+		return err
+	}
+
+	res, err := nodestore.ChangeListProviders(ctx, tx, rev+1, data, rev)
 	if err != nil {
 		return err
 	}
@@ -140,7 +148,7 @@ func (n *Master) updateProviders(ctx context.Context, rev int64, raw string) err
 		return err
 	}
 
-	lists, err := readList(rows, func(v *routeList, row nodestore.ListRecord) error { *v = routeList(row); return nil })
+	lists, err := readList(rows, listForAPI)
 	if err != nil {
 		return err
 	}
@@ -164,7 +172,7 @@ func (n *Master) updateProviders(ctx context.Context, rev int64, raw string) err
 		}
 	}
 
-	return commitChanges(tx, "", []Change{{Action: "list.providers"}})
+	return commitChanges(tx, uuid.Nil(), []Change{{Action: "list.providers"}})
 }
 
 func (n *Master) subscriptionInfo(w http.ResponseWriter, r *http.Request) {
@@ -180,16 +188,16 @@ func (n *Master) subscriptionInfo(w http.ResponseWriter, r *http.Request) {
 
 		var rows *nodestore.Rows[nodestore.ListRecord]
 
-		rows, err = n.ListHistory(r.Context(), id)
+		rows, err = n.ListHistory(r.Context(), domain.LookupID(id))
 		if err == nil {
-			result, err = readList(rows, func(v *routeList, row nodestore.ListRecord) error { *v = routeList(row); return nil })
+			result, err = readList(rows, listForAPI)
 		}
 	case q.Get("entries") != "":
 		id := q.Get("entries")
 
 		var entries string
 
-		err = n.ListEntries(r.Context(), id, r.URL.Query().Get("updated")).Scan(&entries)
+		err = n.ListEntries(r.Context(), domain.LookupID(id), r.URL.Query().Get("updated")).Scan(&entries)
 		result = entries
 	case q.Has("summary"):
 		result, err = n.listSummaries(r.Context())
@@ -215,5 +223,5 @@ func (n *Master) listSummaries(ctx context.Context) ([]routeList, error) {
 		return nil, err
 	}
 
-	return readList(rows, func(v *routeList, row nodestore.ListRecord) error { *v = routeList(row); return nil })
+	return readList(rows, listForAPI)
 }

@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -11,53 +12,61 @@ import (
 // reads protocol counters and link state without owning engine lifecycles.
 type wgEngine struct {
 	*hostRuntime
-	peers      map[string]map[string]string
-	publicKeys map[string]peerPublicKey
+	peers      map[uuid.UUID]map[string]string
+	publicKeys map[uuid.UUID]peerPublicKey
 }
 
 type vpnEngine struct {
 	*hostRuntime
-	configs map[string]daemonState
+	configs map[uuid.UUID]daemonState
 }
 
 type xrayEngine struct {
 	*hostRuntime
-	configs  map[string]daemonState
-	measured map[string]bool
+	configs  map[uuid.UUID]daemonState
+	measured map[uuid.UUID]bool
 }
 
 type router struct {
+	live                map[uuid.UUID]*liveDNS
+	installedLive       map[int]*dnsSet
+	hookSchema          string
+	learnedCounts       map[uuid.UUID]int
+	spareConfirmed      map[domain.DNSAnswerKey]domain.DNSAnswer
+	dockerRetry         time.Time
+	dynamicLists        map[uuid.UUID]dynamicList
 	installedGeneration uint32
 	installedAt         time.Time
-	dnsCache            map[string]dnsDecisions
+	dnsCache            map[uuid.UUID]dnsDecisions
 	trafficDigest       string
-	writers             map[string]cachedWriter
+	writers             map[uuid.UUID]cachedWriter
 	accountingDigest    []byte
 	sources             meterSources
-	ruleUsage           map[string]int64
+	ruleUsage           map[domain.RuleUsageKey]int64
 	dns                 dnsListeners
 	destinations        []domain.DestinationTraffic
 	traffic             []domain.RuleTraffic
 	trafficAt           time.Time
 	trafficHash         string
-	learned             map[string]domain.DNSAnswer
-	checks              map[string]exitCheck
+	learned             map[domain.DNSAnswerKey]domain.DNSAnswer
+	checks              map[uuid.UUID]exitCheck
 	inspection          inspection
 	*hostRuntime
-	measureRules   int
-	rulesHash      string
-	lastLeases     string
-	structureHash  string
-	policyTemplate string
-	hookLayout     string
-	refresh        time.Time
-	mapped         map[string]checkedMapping
-	readProxy      func(domain.Resource) (map[string]reading, error)
-	linkCommand    func(string, ...string) (string, error)
+	measureRules     int
+	rulesHash        string
+	lastLeases       string
+	structureHash    string
+	policyTemplate   string
+	installedTargets []string
+	hookLayout       string
+	refresh          time.Time
+	mapped           map[uuid.UUID]checkedMapping
+	readProxy        func(domain.Resource) (map[string]reading, error)
+	linkCommand      func(uuid.UUID, ...string) (string, error)
 }
 
 type gateway struct {
-	awgExits map[string]verifiedExit
+	awgExits map[uuid.UUID]verifiedExit
 	wg       wgEngine
 	vpn      vpnEngine
 	xray     xrayEngine
@@ -67,7 +76,7 @@ type gateway struct {
 const envYes = "yes"
 
 func newGateway(env hostRuntime) *gateway {
-	g := &gateway{wg: wgEngine{hostRuntime: &env, peers: map[string]map[string]string{}, publicKeys: map[string]peerPublicKey{}}, vpn: vpnEngine{&env, map[string]daemonState{}}, xray: xrayEngine{&env, map[string]daemonState{}, map[string]bool{}}}
+	g := &gateway{wg: wgEngine{hostRuntime: &env, peers: map[uuid.UUID]map[string]string{}, publicKeys: map[uuid.UUID]peerPublicKey{}}, vpn: vpnEngine{&env, map[uuid.UUID]daemonState{}}, xray: xrayEngine{&env, map[uuid.UUID]daemonState{}, map[uuid.UUID]bool{}}}
 	g.router = router{inspection: inspection{wake: make(chan struct{}, 1)}, hostRuntime: &env, readProxy: func(v domain.Resource) (map[string]reading, error) { return g.xray.proxyStats(v.XraySettings()) }, linkCommand: g.wg.control}
 
 	// Keep explicit settings from older installations. With neither set,
@@ -151,7 +160,7 @@ func (w *gateway) remove(v domain.Resource) error {
 	return domain.ErrInvalid
 }
 
-func (w *gateway) ensure(v domain.Resource, index map[string]domain.Resource) (st domain.Status, err error) {
+func (w *gateway) ensure(v domain.Resource, index map[uuid.UUID]domain.Resource) (st domain.Status, err error) {
 	// AWG must inspect its failed process before its own startup cleanup.
 	if v.ImageVar() != "" && !v.IsAWG() {
 		defer func() {

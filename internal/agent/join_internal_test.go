@@ -87,7 +87,7 @@ func TestJoinPersistsSnapshot(t *testing.T) {
 	defer a.DB.Close()
 	target, _, err := a.Target()
 	check(t, err)
-	if target.ID != link.ID || target.Epoch != link.Epoch {
+	if target.ID.String() != link.ID.String() || target.Epoch != link.Epoch {
 		t.Fatalf("unexpected snapshot %q epoch %d", target.ID, target.Epoch)
 	}
 }
@@ -172,7 +172,7 @@ func TestJoinRetryPreservesIdentity(t *testing.T) {
 			defer a.DB.Close()
 			target, _, err := a.Target()
 			check(t, err)
-			if target.ID != link.ID {
+			if target.ID.String() != link.ID.String() {
 				t.Fatal("missing initial snapshot")
 			}
 		})

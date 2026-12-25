@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/netip"
 
+	"github.com/fxamacker/cbor/v2"
+
 	"github.com/wireguild/netaro/internal/nodestore"
 )
 
@@ -44,7 +46,7 @@ func (n *Master) loginRules(r *http.Request) (loginPolicy, error) {
 	}
 
 	if err == nil {
-		err = json.Unmarshal(raw, &p)
+		err = cbor.Unmarshal(raw, &p)
 	}
 
 	return p, err
@@ -178,7 +180,7 @@ func (n *Master) accessSettings(w http.ResponseWriter, r *http.Request, p loginP
 
 	next.Revision++
 
-	raw, err := json.Marshal(next)
+	raw, err := cbor.Marshal(next)
 	if err == nil {
 		err = n.applyAdminChange(r, "access", nodestore.LoginPolicy(raw))
 	}

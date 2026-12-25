@@ -117,20 +117,20 @@ func TestStrictDomainUsesCanonicalAddressAndName(t *testing.T) {
 	dst := netip.MustParseAddr(raw)
 	for _, name := range []string{"good.example", "Good.Example."} {
 		idx := example().ByID()
-		p := idx["allow"]
+		p := idx[fixtureAllowID]
 		p.Strict = true
 		p.Direct = false
 		p.Domains = map[string][]string{name: {raw}}
-		p.Rules = []domain.Rule{{Destination: name, Exit: domain.RouteDirect}}
+		p.Rules = []domain.Rule{{Destination: name, Exit: domain.Route(domain.RouteDirect)}}
 		idx[p.ID] = p
-		if !p.ValidPolicy(idx) || p.Trace(dst, "client", idx, nil).Exit != domain.RouteDirect {
+		if !p.ValidPolicy(idx) || p.Trace(dst, fixtureClientID, idx, nil).Exit != domain.Route(domain.RouteDirect) {
 			t.Fatal("configured route not available")
 		}
 
 		w := newGateway(hostRuntime{})
 		w.inspection.stop = func() {} // No kernel queue in this test.
 		check(t, w.inspectClients(new(strings.Builder), idx, nil))
-		c := w.inspection.clients[netip.MustParseAddr(idx["client"].Address)]
+		c := w.inspection.clients[netip.MustParseAddr(idx[fixtureClientID].Address)]
 		if !c.allows("good.example", dst) {
 			t.Errorf("%s: rejected equivalent name and IPv6 address", name)
 		}

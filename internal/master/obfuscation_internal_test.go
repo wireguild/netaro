@@ -16,7 +16,7 @@ func TestEditObfuscationForm(t *testing.T) {
 	for _, kind := range []string{domain.KindAWG31, domain.ExitAWG, domain.KindWireGuard} {
 		t.Run(kind, func(t *testing.T) {
 			n := testPanel(t)
-			if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES('gw',0,X'01',unixepoch(),'[]')"); err != nil {
+			if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES(x'018f0000000070008000677700000000',0,X'01',unixepoch(),x'80')"); err != nil {
 				t.Fatal(err)
 			}
 			modernGateways(t, n)
@@ -25,10 +25,10 @@ func TestEditObfuscationForm(t *testing.T) {
 				v.Endpoint += ":51820"
 				v.PublicKey = base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32)))
 			}
-			if err := n.Change(Change{Action: domain.ActionCreate, Resource: v, Gateway: "gw", displayName: "VPN"}); err != nil {
+			if err := n.Change(Change{Action: domain.ActionCreate, Resource: v, Gateway: fixtureGwID, displayName: "VPN"}); err != nil {
 				t.Fatal(err)
 			}
-			form := url.Values{"action": {"obfuscation"}, "replace": {"obfuscation"}, "id": {v.ID}, "gateway": {"gw"}, "revision": {"1"}, "jc": {"4"}, "jmin": {"12"}, "jmax": {"64"}, "h1": {"17"}, "i1": {"<r 12>"}, "randomtrailers": {"off"}, "rotateheader": {"on"}}
+			form := url.Values{"action": {"obfuscation"}, "replace": {"obfuscation"}, "id": {v.ID.String()}, "gateway": {fixtureGwID.String()}, "revision": {"1"}, "jc": {"4"}, "jmin": {"12"}, "jmax": {"64"}, "h1": {"17"}, "i1": {"<r 12>"}, "randomtrailers": {"off"}, "rotateheader": {"on"}}
 			send := func(code int) {
 				t.Helper()
 				req := httptest.NewRequestWithContext(t.Context(), "POST", "/change", strings.NewReader(form.Encode()))
@@ -43,7 +43,7 @@ func TestEditObfuscationForm(t *testing.T) {
 			}
 			if !v.IsExit() {
 				send(409)
-				if err := n.Change(Change{Action: ActionStop, Resource: v, Revision: 1, Gateway: "gw"}); err != nil {
+				if err := n.Change(Change{Action: ActionStop, Resource: v, Revision: 1, Gateway: fixtureGwID}); err != nil {
 					t.Fatal(err)
 				}
 				form.Set("revision", "2")
@@ -65,7 +65,7 @@ func TestEditObfuscationForm(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = tx.Rollback() }()
-			saved, found, err := nodestore.FindResource(tx, "gw", v.ID)
+			saved, found, err := nodestore.FindResource(tx, fixtureGwID, v.ID)
 			if v.IsInstance() && (saved.ClientMTU != 1376 || saved.ClientKeepalive != 25 || saved.ClientKeepaliveMax != 35) {
 				t.Fatal("missing profile settings")
 			}
@@ -94,15 +94,15 @@ func TestClientKeepaliveRange(t *testing.T) {
 
 func TestGeneratedAWGListener(t *testing.T) {
 	n := testPanel(t)
-	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES('gw',0,X'01',unixepoch(),'[]')"); err != nil {
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES(x'018f0000000070008000677700000000',0,X'01',unixepoch(),x'80')"); err != nil {
 		t.Fatal(err)
 	}
 	modernGateways(t, n)
 	id := domain.NewID()
-	f := url.Values{"kind": {domain.KindAWG31}, "id": {id}, "awgsettings": {"on"}, "endpoint": {"192.0.2.1"}, "port": {"51115"}, "address": {"10.7.0.1/24"}, "jc": {"4"}, "jmin": {"10"}, "jmax": {"50"}, "s1": {"12"}, "s2": {"12"}, "s3": {"12"}, "s4": {"12"}, "h1": {"1"}, "h2": {"2"}, "h3": {"3"}, "h4": {"4"}, "i1": {"<r 12>"}, "rekeytimeout": {"7-9"}}
+	f := url.Values{"kind": {domain.KindAWG31}, "id": {id.String()}, "awgsettings": {"on"}, "endpoint": {"192.0.2.1"}, "port": {"51115"}, "address": {"10.7.0.1/24"}, "jc": {"4"}, "jmin": {"10"}, "jmax": {"50"}, "s1": {"12"}, "s2": {"12"}, "s3": {"12"}, "s4": {"12"}, "h1": {"1"}, "h2": {"2"}, "h3": {"3"}, "h4": {"4"}, "i1": {"<r 12>"}, "rekeytimeout": {"7-9"}}
 	submit := func(action string, rev int) {
 		t.Helper()
-		c := Change{Action: action, Revision: rev, Gateway: "gw", displayName: "AWG"}
+		c := Change{Action: action, Revision: rev, Gateway: fixtureGwID, displayName: "AWG"}
 		if err := c.ReadListenerForm(f.Get); err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +117,7 @@ func TestGeneratedAWGListener(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback() }()
-		v, found, err := nodestore.FindResource(tx, "gw", id)
+		v, found, err := nodestore.FindResource(tx, fixtureGwID, id)
 		if !found || err != nil {
 			t.Fatal("missing server", err)
 		}

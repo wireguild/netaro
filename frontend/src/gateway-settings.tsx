@@ -1155,8 +1155,20 @@ function RuleList({
       .toLowerCase()
       .includes(query.trim().toLowerCase())
   )
-  const [editor, open] = useState<{ index?: number; generation?: number }>()
-  const [busy, mark] = useState(false)
+  const [draft, open] = useState<{
+    index?: number
+    generation?: number
+    savedAt?: number
+  }>()
+  // A successful POST starts the console refresh. Keep the form in its row
+  // until that refresh actually replaces the old gateway configuration.
+  const editor =
+    draft?.savedAt !== undefined && g.Revision > draft.savedAt
+      ? undefined
+      : draft
+  const [posting, mark] = useState(false)
+  const refreshing = editor?.savedAt !== undefined
+  const busy = posting || refreshing
   const [error, report] = useState("")
   const [page, goPage] = useState(0)
   const [drag, grab] = useState<number>()
@@ -1184,7 +1196,7 @@ function RuleList({
     report("")
     try {
       await saveRule(index, v, new AbortController().signal)
-      cancel()
+      if (editor) open({ ...editor, savedAt: g.Revision })
     } catch (e) {
       const message =
         e instanceof Error
@@ -1207,6 +1219,11 @@ function RuleList({
         </div>
       ) : (
         ruleForm(editor.index, cancel, (v) => commit(editor.index, v), busy)
+      )}
+      {refreshing && (
+        <p role="status" className="mt-2 text-muted-foreground">
+          {tr("Правило сохранено. Обновляем список…")}
+        </p>
       )}
       {error && (
         <p role="alert" className="mt-2 text-destructive">

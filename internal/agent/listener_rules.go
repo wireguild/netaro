@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -37,7 +38,7 @@ func (w *router) checkMapping(v domain.Resource, owned bool) error {
 	}
 
 	if w.mapped == nil {
-		w.mapped = make(map[string]checkedMapping)
+		w.mapped = make(map[uuid.UUID]checkedMapping)
 	}
 
 	w.mapped[v.ID] = checkedMapping{v.ListenerConfig, time.Now().Add(30 * time.Second)}
@@ -52,7 +53,7 @@ func (w *router) checkMapping(v domain.Resource, owned bool) error {
 // when the client targets a secondary address.
 // Conntrack reverses inbound translations. SNAT also covers a server packet
 // sent after the original conntrack entry has expired.
-func writeListenerRules(dst *strings.Builder, index map[string]domain.Resource, failed, owned map[string]bool) {
+func writeListenerRules(dst *strings.Builder, index map[uuid.UUID]domain.Resource, failed, owned map[uuid.UUID]bool) {
 	var mappings, guard, source strings.Builder
 
 	for _, id := range sortedIDs(index) {
@@ -95,7 +96,7 @@ func writeListenerRules(dst *strings.Builder, index map[string]domain.Resource, 
 
 // Filter the public listener before REDIRECT. Do not match management,
 // loopback control sockets, or unrelated traffic that transits the host.
-func writeSourceFilters(dst *strings.Builder, index map[string]domain.Resource) []string {
+func writeSourceFilters(dst *strings.Builder, index map[uuid.UUID]domain.Resource) []string {
 	var (
 		timers []string
 		rules  strings.Builder

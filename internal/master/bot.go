@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -228,7 +229,7 @@ func (n *Master) setBot(tx *sql.Tx, r *http.Request) error {
 		}
 	}
 
-	return commitChanges(tx, "", []Change{{Action: "admin.notify"}})
+	return commitChanges(tx, uuid.Nil(), []Change{{Action: "admin.notify"}})
 }
 
 func (b botSettings) active() bool { return !b.Paused && telegram.ValidToken(b.Token) }

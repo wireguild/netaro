@@ -24,6 +24,17 @@ test("profile creation requires routing, assigns the sole policy and respects ex
     };
     const { quotaBytes,expandDirectory, creationFields, changeDialog, incompatibleGateways, compatibilityState, featureError } =
       await import("../frontend/src/master.ts");
+    await t.test("compact gateway preserves download permissions and status", () => {
+      const status = { ID: "ok", State: "running" };
+      const formats = [{ID:"zip", Label:"Download"}];
+      const [g, old] = expandDirectory([
+        {Report:{Status:[status]}, DownloadKinds:{ok:"wg"}, FormatsByKind:{wg:formats}},
+        {States:{ok:status}, Downloads:{ok:formats}},
+      ]);
+      assert.deepEqual(g.States, old.States);
+      assert.deepEqual(g.Downloads, old.Downloads);
+      assert.equal(g.Downloads.denied, undefined);
+    });
     await t.test("shared directory keeps device names and isolates gateway quotas", () => {
       const alice = {User:"a",Device:"phone",Quota:42,Until:101};
       const bob = {User:"b",Device:"",Quota:0,Until:0};

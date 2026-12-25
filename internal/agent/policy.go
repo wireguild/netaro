@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -32,9 +33,9 @@ func resolvePlain(ctx context.Context, address, name string, config domain.Polic
 	return resolver.LookupNetIP(ctx, "ip", strings.TrimSuffix(name, ".")+".")
 }
 
-func (w *router) prepare(index map[string]domain.Resource, failed map[string]bool, now time.Time) (map[string]domain.Resource, map[string]bool) {
+func (w *router) prepare(index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, now time.Time) (map[uuid.UUID]domain.Resource, map[uuid.UUID]bool) {
 	ready := maps.Clone(index)
-	down := map[string]bool{}
+	down := map[uuid.UUID]bool{}
 	maps.Copy(down, failed)
 
 	if w.answers == nil {
@@ -47,12 +48,7 @@ func (w *router) prepare(index map[string]domain.Resource, failed map[string]boo
 		}
 	}
 
-	for id, p := range ready {
-		if p.Kind == domain.KindPolicy && !p.Disabled {
-			p.Domains = p.ActiveDomains()
-			ready[id] = p
-		}
-	}
+	w.prepareLists(ready)
 
 	w.checkGroupedExits(ready, down, now)
 	w.history = slices.DeleteFunc(w.history, func(o domain.DNSObservation) bool {
@@ -91,9 +87,25 @@ func (w *router) prepare(index map[string]domain.Resource, failed map[string]boo
 			p.Domains[name] = a.ips
 		}
 
-		p.ApplyLearned(w.learned, now.Unix())
+		if l := w.live[id]; l != nil {
+			l.stageStatic(p.Domains)
 
-		if !p.DomainsReady() {
+			if p.Strict {
+				l.checkConflicts()
+			}
+		} else {
+			if list, ok := w.dynamicLists[id]; ok && len(p.RuleSets) == 0 {
+				p.ApplyLearnedWithRules(w.learned, now.Unix(), list.matcher.rules)
+			} else if ok {
+				list.bind(p, w.learned, now.Unix())
+				p.RuleSets = list.resolve(p)
+				w.dynamicLists[id] = list
+			} else {
+				p.ApplyLearned(w.learned, now.Unix())
+			}
+		}
+
+		if !p.DomainsReady() || (p.Strict && w.live[id] != nil && len(w.live[id].conflicts) > 0) {
 			down[id] = true
 			p.Disabled = true
 			p.Rules = nil
@@ -114,7 +126,7 @@ type exitCheck struct {
 
 func (w *router) exitReady(v domain.Resource, now time.Time) bool {
 	if w.checks == nil {
-		w.checks = map[string]exitCheck{}
+		w.checks = map[uuid.UUID]exitCheck{}
 	}
 
 	c := w.checks[v.ID]
@@ -154,9 +166,9 @@ func (w *router) exitReady(v domain.Resource, now time.Time) bool {
 	return c.ready
 }
 
-func (w *router) checkGroupedExits(index map[string]domain.Resource, down map[string]bool, now time.Time) {
+func (w *router) checkGroupedExits(index map[uuid.UUID]domain.Resource, down map[uuid.UUID]bool, now time.Time) {
 	started := time.Now()
-	checked := map[string]bool{}
+	checked := map[uuid.UUID]bool{}
 
 	defer func() {
 		for id := range w.checks {
@@ -171,15 +183,15 @@ func (w *router) checkGroupedExits(index map[string]domain.Resource, down map[st
 			continue
 		}
 
-		check := func(x string) {
-			v := index[x]
-			if checked[x] || v.Disabled || v.Kind != domain.ExitWG && v.Kind != domain.ExitAWG {
+		check := func(id uuid.UUID) {
+			v := index[id]
+			if checked[id] || v.Disabled || v.Kind != domain.ExitWG && v.Kind != domain.ExitAWG {
 				return
 			}
 
-			checked[x] = true
+			checked[id] = true
 			if !w.exitReady(v, now.Add(time.Since(started))) {
-				down[x] = true
+				down[id] = true
 			}
 		}
 
@@ -187,8 +199,8 @@ func (w *router) checkGroupedExits(index map[string]domain.Resource, down map[st
 		// are explicitly disabled. A shared active rule still needs probes.
 		inactive := map[string]bool{}
 		for _, rule := range p.Rules {
-			if _, seen := inactive[rule.Exit]; !seen || inactive[rule.Exit] {
-				inactive[rule.Exit] = p.RuleSets[rule.Destination].Disabled
+			if _, seen := inactive[rule.Exit.Name]; !seen || inactive[rule.Exit.Name] {
+				inactive[rule.Exit.Name] = p.RuleSets[rule.Destination].Disabled
 			}
 		}
 
@@ -201,7 +213,7 @@ func (w *router) checkGroupedExits(index map[string]domain.Resource, down map[st
 				check(x)
 			}
 
-			check(p.BalanceFallbacks[group])
+			check(p.BalanceFallbacks[group].ID)
 		}
 	}
 }
@@ -227,12 +239,12 @@ func dnsAnswer(addrs []netip.Addr, err error, now time.Time) answer {
 
 // Bound the whole refresh, so independent leases do not wait for a timeout
 // per name. Only the reconciliation goroutine updates the shared cache.
-func (w *router) refreshDomains(index map[string]domain.Resource, now time.Time) {
+func (w *router) refreshDomains(index map[uuid.UUID]domain.Resource, now time.Time) {
 	pending := w.pendingQueries(index)
 	w.runQueries(pending, now)
 }
 
-func (w *router) pendingQueries(index map[string]domain.Resource) map[string]*dnsQuery {
+func (w *router) pendingQueries(index map[uuid.UUID]domain.Resource) map[string]*dnsQuery {
 	pending := map[string]*dnsQuery{}
 
 	for _, p := range index {
@@ -305,9 +317,26 @@ func (w *router) runQueries(pending map[string]*dnsQuery, now time.Time) {
 }
 
 // Export only lookups referenced by this revision, never the entire resolver cache.
-func (w *router) routeAnswers(index map[string]domain.Resource) map[string]domain.DNSAnswer {
-	out := map[string]domain.DNSAnswer{}
+func (w *router) routeAnswers(index map[uuid.UUID]domain.Resource) map[domain.DNSAnswerKey]domain.DNSAnswer {
+	out := map[domain.DNSAnswerKey]domain.DNSAnswer{}
 	maps.Copy(out, w.learned)
+	// Keep the diagnostic report bounded independently of local forwarding.
+	// The full index can be much larger than the wire message limit.
+	for _, l := range w.live {
+		for h := range l.sample {
+			a := l.records[h].read()
+
+			if len(out) >= 65536 {
+				break
+			}
+
+			out[l.scope.Question(h.typ, h.name)] = a.export()
+		}
+	}
+
+	if len(w.answers) == 0 {
+		return out
+	}
 
 	now := time.Now()
 
@@ -316,8 +345,15 @@ func (w *router) routeAnswers(index map[string]domain.Resource) map[string]domai
 			continue
 		}
 
-		for name, ips := range p.Domains {
-			if len(ips) != 0 {
+		// The dynamic entries are already in learned. Only static lookups
+		// can contribute additional resolver answers.
+		names := p.Domains
+		if list, ok := w.dynamicLists[p.ID]; ok && list.matcher.prefix == p.LearnedPrefix() {
+			names = list.base
+		}
+
+		for name, ips := range names {
+			if len(ips) != 0 || domain.IsPattern(name) {
 				continue
 			}
 
@@ -325,7 +361,7 @@ func (w *router) routeAnswers(index map[string]domain.Resource) map[string]domai
 
 			a := w.answers[key]
 			if len(a.ips) > 0 && now.Before(a.until) {
-				out[key] = domain.DNSAnswer{Addresses: a.ips, Until: a.until.Unix()}
+				out[domain.DNSAnswerKey{Name: key}] = domain.DNSAnswer{Addresses: a.ips, Until: a.until.Unix()}
 			}
 		}
 	}
@@ -336,7 +372,7 @@ func (w *router) routeAnswers(index map[string]domain.Resource) map[string]domai
 type dnsQuery struct {
 	diagnostic bool
 	err        error
-	policies   []string
+	policies   []uuid.UUID
 	resolver   string
 	config     domain.PolicyConfig
 	name       string

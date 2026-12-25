@@ -24,16 +24,16 @@ func TestSettleTotalCLI(t *testing.T) {
 	}
 	defer m.DB.Close()
 	if _, err = m.DB.ExecContext(ctx, `INSERT INTO totals(owner,gateway,month,seq,bytes,fault,reading) VALUES
- ('alice','gw','2026-01',7,123,1,99),('alice','gw2','2026-01',7,123,1,99)`); err != nil {
+ (x'018f0000000070008000616c69636500',x'018f0000000070008000677700000000','2026-01',7,123,1,99),(x'018f0000000070008000616c69636500',x'018f0000000070008000677732000000','2026-01',7,123,1,99)`); err != nil {
 		t.Fatal(err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := (&master.Master{Store: m}).SettleTotalContext(canceled, "alice", "gw", "2026-01", 7, 123); !errors.Is(err, context.Canceled) {
+	if err := (&master.Master{Store: m}).SettleTotalContext(canceled, fixtureAliceID, fixtureGwID, "2026-01", 7, 123); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled settlement: %v", err)
 	}
 	settle := func(seq, total string) error {
-		return Run(ctx, []string{"settle-total", dir, "alice", "gw", "2026-01", seq, total})
+		return Run(ctx, []string{"settle-total", dir, fixtureAliceID.String(), fixtureGwID.String(), "2026-01", seq, total})
 	}
 	for _, tc := range [][2]string{{"oops", "123"}, {"7", "9223372036854775808"}, {"6", "123"}, {"7", "99"}} {
 		if err := settle(tc[0], tc[1]); !errors.Is(err, domain.ErrInvalid) {
@@ -46,9 +46,9 @@ func TestSettleTotalCLI(t *testing.T) {
 	if err := settle("7", "123"); !errors.Is(err, domain.ErrInvalid) {
 		t.Errorf("repeated settlement: %v", err)
 	}
-	for gateway, want := range map[string]int{"gw": 0, "gw2": 1} {
+	for gateway, want := range map[string]int{fixtureGwID.String(): 0, fixtureGw2ID.String(): 1} {
 		var fault int
-		if err := m.DB.QueryRowContext(ctx, "SELECT fault FROM totals WHERE gateway=? AND seq=7 AND bytes=123 AND reading=99", gateway).Scan(&fault); err != nil {
+		if err := m.DB.QueryRowContext(ctx, "SELECT fault FROM totals WHERE gateway=? AND seq=7 AND bytes=123 AND reading=99", nodestore.IDKey(domain.LookupID(gateway))).Scan(&fault); err != nil {
 			t.Fatal(err)
 		}
 		if fault != want {

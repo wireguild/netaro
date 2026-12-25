@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -34,7 +35,7 @@ func (n *Store) Target() (domain.Snapshot, int, error) {
 		return domain.Snapshot{}, 0, err
 	}
 
-	return s, row.Applied, nil
+	return s, row.Applied, n.AttachSections(s, nil)
 }
 
 // TargetRow contains one integrity-checked read of the durable target.
@@ -84,18 +85,142 @@ func (row TargetRow) Decode() (domain.Snapshot, error) {
 	return s, nil
 }
 
-const restoreInventorySQL = `INSERT OR IGNORE INTO local(id,generation,config,denied)
- SELECT json_extract(value,'$.ID'),json_extract(value,'$.Generation'),CAST(value AS BLOB),1
- FROM target,json_each(target.snapshot,'$.Items')`
+const insertLocal = `INSERT INTO local(id,generation,config,kind,disabled,key_generation,kernel_awg,previous_exit)
+ VALUES(?,?,?,?,?,?,?,?)`
+
+func insertInventory(stmt *sql.Stmt, v domain.Resource) error {
+	data, err := resourceConfig(v)
+	if err != nil {
+		return err
+	}
+
+	_, err = stmt.ExecContext(context.Background(), IDKey(v.ID), v.Generation, data, v.Kind, v.Disabled, v.KeyGeneration, v.KernelAWG, v.PreviousExit != nil)
+
+	return err
+}
+
+// Only decode the snapshot when an inventory row is missing. An existing row may describe an older live
+// generation and must survive until its cleanup completes.
+func restoreInventory(tx *sql.Tx) error {
+	ctx := context.Background()
+
+	var missing bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM target_members WHERE id NOT IN (SELECT id FROM local))").Scan(&missing); err != nil || !missing {
+		return err
+	}
+
+	return recoverMissing(tx)
+}
+
+func recoverMissing(tx *sql.Tx) error {
+	ctx := context.Background()
+
+	rows, err := tx.QueryContext(ctx, "SELECT id FROM target_members WHERE id NOT IN (SELECT id FROM local)")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	missing := make(map[uuid.UUID]struct{})
+
+	for rows.Next() {
+		var id uuid.UUID
+		if err = rows.Scan(ScanUUID(&id)); err != nil {
+			return err
+		}
+
+		missing[id] = struct{}{}
+	}
+
+	if err = rows.Err(); err != nil {
+		return err
+	}
+
+	var row TargetRow
+	if err = tx.QueryRowContext(ctx, "SELECT snapshot,checksum,revision FROM target WHERE id=1").Scan(&row.raw, &row.Digest, &row.Revision); err != nil {
+		return err
+	}
+
+	if !bytes.Equal(row.Digest, domain.Digest(row.raw)) {
+		return domain.ErrInvalid
+	}
+
+	snapshot, err := row.Decode()
+	if err != nil {
+		return err
+	}
+
+	stmt, err := tx.PrepareContext(ctx, insertLocal)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for i := range snapshot.Items {
+		v := &snapshot.Items[i]
+		if _, ok := missing[v.ID]; !ok {
+			continue
+		}
+
+		delete(missing, v.ID)
+
+		if err = insertInventory(stmt, *v); err != nil {
+			return err
+		}
+	}
+
+	if len(missing) != 0 {
+		return domain.ErrInvalid
+	}
+
+	return nil
+}
 
 type TargetUpdate struct {
 	Envelope      *domain.Envelope
 	Revision      int
 	Applied       int
 	Previous      *int // nil when the agent has never accepted a snapshot.
-	RemovedOwners []string
+	RemovedOwners []uuid.UUID
+	Items         []domain.Resource // All validated resources from Envelope.
 	Changed       []domain.Resource
 	Month         string
+}
+
+// Replace the projection atomically with the checked snapshot. Neither
+// steady-state reconciliation nor quota polling has to parse its JSON.
+func replaceMembers(tx *sql.Tx, items []domain.Resource) error {
+	ctx := context.Background()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM target_members"); err != nil {
+		return err
+	}
+
+	const size = 128
+
+	args := make([]any, 0, 2*min(size, len(items)))
+	for len(items) > 0 {
+		count := min(size, len(items))
+		args = args[:0]
+
+		for i := range count {
+			v := &items[i]
+
+			var owner any
+			if v.Global > 0 {
+				owner = IDKey(v.Owner)
+			}
+
+			args = append(args, IDKey(v.ID), owner)
+		}
+		// #nosec G202 -- only static placeholders repeat. Data is bound.
+		if _, err := tx.ExecContext(ctx, "INSERT INTO target_members(id,owner) VALUES "+valuesSQL("(?,?)", count), args...); err != nil {
+			return err
+		}
+
+		items = items[count:]
+	}
+
+	return nil
 }
 
 func (n *Store) SaveTarget(update TargetUpdate) error {
@@ -118,9 +243,13 @@ func (n *Store) SaveTarget(update TargetUpdate) error {
 	if !matches {
 		return domain.ErrInvalid
 	}
+
+	if e = saveSections(tx, update); e != nil {
+		return e
+	}
 	// Recover missing cleanup records before replacing the only copy of the
 	// previous snapshot. Existing local rows may hold an older live generation.
-	if _, e = tx.ExecContext(context.Background(), restoreInventorySQL); e != nil {
+	if e = restoreInventory(tx); e != nil {
 		return e
 	}
 
@@ -128,10 +257,12 @@ func (n *Store) SaveTarget(update TargetUpdate) error {
  ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,snapshot=excluded.snapshot,checksum=excluded.checksum`, update.Revision, update.Applied, []byte(env.Body), env.Hash); e != nil {
 		return e
 	}
-	// Enabling a global limit also covers usage already recorded this month.
-	if _, e = tx.ExecContext(context.Background(), `INSERT OR IGNORE INTO outgoing(owner,month,seq,acked)
- SELECT DISTINCT json_extract(value,'$.Owner'),?,0,0
- FROM json_each(?, '$.Items') WHERE json_extract(value,'$.Global')>0`, update.Month, string(env.Body)); e != nil {
+
+	if e = replaceMembers(tx, update.Items); e != nil {
+		return e
+	}
+
+	if _, e = tx.ExecContext(context.Background(), "INSERT OR IGNORE INTO outgoing(owner,month) SELECT owner,? FROM target_members WHERE owner IS NOT NULL", update.Month); e != nil {
 		return e
 	}
 
@@ -141,23 +272,18 @@ func (n *Store) SaveTarget(update TargetUpdate) error {
 		}
 	}
 	// A missing or changed resource must be fenced before activating any new config.
-	if _, e = tx.ExecContext(context.Background(), "UPDATE local SET denied=1 WHERE id NOT IN (SELECT json_extract(value,'$.ID') FROM json_each(?,'$.Items'))", string(env.Body)); e != nil {
+	if _, e = tx.ExecContext(context.Background(), "UPDATE local SET denied=1 WHERE id NOT IN (SELECT id FROM target_members)"); e != nil {
 		return e
 	}
 
-	stmt, e := tx.PrepareContext(context.Background(), "INSERT INTO local(id,generation,config,denied) VALUES(?,?,?,1) ON CONFLICT(id) DO UPDATE SET denied=1")
+	stmt, e := tx.PrepareContext(context.Background(), insertLocal+" ON CONFLICT(id) DO UPDATE SET denied=1")
 	if e != nil {
 		return e
 	}
 	defer stmt.Close()
 
 	for _, v := range update.Changed {
-		b, err := json.Marshal(v)
-		if err != nil {
-			return err
-		}
-
-		if _, e = stmt.ExecContext(context.Background(), v.ID, v.Generation, b); e != nil {
+		if e = insertInventory(stmt, v); e != nil {
 			return e
 		}
 	}
@@ -170,8 +296,17 @@ func (n *Store) SaveTarget(update TargetUpdate) error {
 }
 
 func (n *Store) RestoreInventory() error {
-	_, err := n.DB.ExecContext(context.Background(), restoreInventorySQL)
-	return err
+	tx, err := n.DB.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err = restoreInventory(tx); err != nil {
+		return err
+	}
+
+	return tx.Commit()
 }
 
 func (n *Store) SaveApplication(applied, revision int, info string) error {
@@ -195,7 +330,7 @@ func (n *Store) CheckRevision(revision int) error {
 }
 
 func (n *Store) Inventory(pending bool) ([]domain.Resource, error) {
-	rows, e := n.DB.QueryContext(context.Background(), "SELECT config FROM local WHERE denied=1 OR NOT ? ORDER BY id", pending)
+	rows, e := n.DB.QueryContext(context.Background(), "SELECT "+configColumn+" FROM local WHERE denied=1 OR NOT ? ORDER BY id", pending)
 	if e != nil {
 		return nil, e
 	}
@@ -205,10 +340,10 @@ func (n *Store) Inventory(pending bool) ([]domain.Resource, error) {
 
 	for rows.Next() {
 		var (
-			raw []byte
+			raw string
 			v   domain.Resource
 		)
-		if rows.Scan(&raw) != nil || json.Unmarshal(raw, &v) != nil {
+		if rows.Scan(&raw) != nil || DecodeConfig(raw, &v) != nil {
 			return nil, domain.ErrInvalid
 		}
 
@@ -218,23 +353,23 @@ func (n *Store) Inventory(pending bool) ([]domain.Resource, error) {
 	return blocked, rows.Err()
 }
 
-func (n *Store) ForgetResource(id string) error {
-	_, err := n.DB.ExecContext(context.Background(), "DELETE FROM local WHERE id=?", id)
+func (n *Store) ForgetResource(id uuid.UUID) error {
+	_, err := n.DB.ExecContext(context.Background(), "DELETE FROM local WHERE id=?", IDKey(id))
 	return err
 }
 
-func (n *Store) RetireListener(id string, target domain.Resource) error {
+func (n *Store) RetireListener(id uuid.UUID, target domain.Resource) error {
 	tx, e := n.DB.BeginTx(context.Background(), nil)
 	if e != nil {
 		return e
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(context.Background(), "DELETE FROM lifecycle WHERE id=?", id); err != nil {
+	if _, err := tx.ExecContext(context.Background(), "DELETE FROM lifecycle WHERE id=?", IDKey(id)); err != nil {
 		return err
 	}
 
-	if target.ID == "" || target.Disabled {
+	if target.ID == uuid.Nil() || target.Disabled {
 		return tx.Commit()
 	}
 
@@ -256,12 +391,12 @@ func stageListener(tx interface {
 ) error {
 	// Track the replacement as pending, just like a new listener. Retiring
 	// the old one again would discard the replacement's retry state.
-	raw, e := json.Marshal(target)
+	raw, e := resourceConfig(target)
 	if e != nil {
 		return e
 	}
 
-	result, err := tx.ExecContext(context.Background(), "UPDATE local SET generation=?,config=? WHERE id=? AND denied=1", target.Generation, raw, target.ID)
+	result, err := tx.ExecContext(context.Background(), "UPDATE local SET generation=?,config=?,kind=?,disabled=?,key_generation=?,kernel_awg=?,previous_exit=? WHERE id=? AND denied=1", target.Generation, raw, target.Kind, target.Disabled, target.KeyGeneration, target.KernelAWG, target.PreviousExit != nil, IDKey(target.ID))
 	if err != nil {
 		return err
 	}
@@ -269,77 +404,62 @@ func stageListener(tx interface {
 	return requireOne(result)
 }
 
-func (n *Store) AllowGeneration(id string, generation int) error {
-	_, err := n.DB.ExecContext(context.Background(), "UPDATE local SET denied=0 WHERE id=? AND generation=? AND denied=1", id, generation)
+func (n *Store) AllowGeneration(id uuid.UUID, generation int) error {
+	_, err := n.DB.ExecContext(context.Background(), "UPDATE local SET denied=0 WHERE id=? AND generation=? AND denied=1", IDKey(id), generation)
 	return err
 }
 
 // AllowedGenerations is a per-reconciliation snapshot of already persisted
 // generations. A denied resource must be written even if its generation matches.
-func (n *Store) AllowedGenerations() (map[string]int, error) {
-	rows, err := n.DB.QueryContext(context.Background(), "SELECT id,generation FROM local WHERE denied=0")
+func (n *Store) AllowedGenerations(capacity int) (map[uuid.UUID]int, error) {
+	rows, err := n.DB.QueryContext(context.Background(), localGenerations)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
-	allowed := make(map[string]int)
-
-	var (
-		id         string
-		generation int
-	)
-	for rows.Next() {
-		if err := rows.Scan(&id, &generation); err != nil {
-			return nil, err
-		}
-
-		allowed[id] = generation
-	}
-
-	return allowed, rows.Err()
+	return readGenerations(rows, capacity)
 }
 
 func (n *Store) ApplyGeneration(v domain.Resource) error {
-	raw, err := json.Marshal(v)
+	raw, err := resourceConfig(v)
 	if err != nil {
 		return err
 	}
 
-	_, err = n.DB.ExecContext(context.Background(), "UPDATE local SET generation=?,config=?,denied=0 WHERE id=? AND (generation<>? OR denied=1)", v.Generation, raw, v.ID, v.Generation)
+	_, err = n.DB.ExecContext(context.Background(), "UPDATE local SET generation=?,config=?,kind=?,disabled=?,key_generation=?,kernel_awg=?,previous_exit=?,denied=0 WHERE id=? AND (generation<>? OR denied=1)", v.Generation, raw, v.Kind, v.Disabled, v.KeyGeneration, v.KernelAWG, v.PreviousExit != nil, IDKey(v.ID), v.Generation)
 
 	return err
 }
 
-func (n *Store) LocalKind(id string) (string, error) {
+func (n *Store) LocalKind(id uuid.UUID) (string, error) {
 	var kind string
 
-	err := n.DB.QueryRowContext(context.Background(), "SELECT json_extract(config,'$.Kind') FROM local WHERE id=?", id).Scan(&kind)
+	err := n.DB.QueryRowContext(context.Background(), "SELECT kind FROM local WHERE id=?", IDKey(id)).Scan(&kind)
 
 	return kind, err
 }
 
 // BeginExitTrial keeps cleanup recoverable even when the previous configuration
 // was already allowed while waiting for the replacement credentials.
-func (n *Store) BeginExitTrial(id string) (domain.Resource, error) {
+func (n *Store) BeginExitTrial(id uuid.UUID) (domain.Resource, error) {
 	var (
 		raw []byte
 		v   domain.Resource
 	)
 
-	err := n.DB.QueryRowContext(context.Background(), "UPDATE local SET denied=1 WHERE id=? RETURNING config", id).Scan(&raw)
+	err := n.DB.QueryRowContext(context.Background(), "UPDATE local SET denied=1 WHERE id=? RETURNING config", IDKey(id)).Scan(&raw)
 	if err != nil {
 		return v, err
 	}
 
-	err = json.Unmarshal(raw, &v)
+	err = DecodeResource(raw, &v)
 
 	return v, err
 }
 
 // BlockExitTrial fences a candidate accepted locally before a crash or routing
 // failure. A restored exit has no PreviousExit and must not be retired again.
-func (n *Store) BlockExitTrial(id string) error {
-	_, err := n.DB.ExecContext(context.Background(), "UPDATE local SET denied=1 WHERE id=? AND denied=0 AND json_extract(config,'$.PreviousExit') IS NOT NULL", id)
+func (n *Store) BlockExitTrial(id uuid.UUID) error {
+	_, err := n.DB.ExecContext(context.Background(), "UPDATE local SET denied=1 WHERE id=? AND denied=0 AND previous_exit", IDKey(id))
 	return err
 }

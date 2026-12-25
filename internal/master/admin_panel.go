@@ -45,7 +45,7 @@ func (c *Change) PanelOptions(f func(string) string) error {
 		return errors.New("проверьте массив дополнительных операций Batch")
 	}
 
-	if c.Action == domain.ActionCreate && c.Resource.Kind == domain.KindProfile && c.Resource.Device == "+" {
+	if c.Action == domain.ActionCreate && c.Resource.Kind == domain.KindProfile && f("device") == "+" {
 		return c.addClientParents(f)
 	}
 
@@ -84,7 +84,7 @@ func (c *Change) PanelOptions(f func(string) string) error {
 // The console uses "+" for a new record. Keep the profile last so it
 // inherits access from its device within the same revision and transaction.
 func (c *Change) addClientParents(f func(string) string) error {
-	if c.Batch != nil || c.displayName == "" || c.Owner != "+" && !domain.ValidIdentifier(c.Owner) {
+	if c.Batch != nil || c.displayName == "" || f("owner") != "+" && !domain.IsID(c.Owner) {
 		return domain.ErrInvalid
 	}
 
@@ -108,7 +108,7 @@ func (c *Change) addClientParents(f func(string) string) error {
 	first := device
 	rest := []Change{*c}
 
-	if c.Owner == "+" {
+	if f("owner") == "+" {
 		first = parent(domain.UserField, "username")
 		if !validName(first.displayName) {
 			return domain.ErrInvalid
@@ -193,7 +193,7 @@ func readPolicy(v *domain.Resource, f func(string) string) error {
 			return errors.New("укажите либо одну пару назначения и выхода, либо массив Rules")
 		}
 
-		v.Rules = []domain.Rule{{Destination: f("prefix"), Exit: f("exit")}}
+		v.Rules = []domain.Rule{{Destination: f("prefix"), Exit: domain.Route(f("exit"))}}
 	}
 
 	return nil

@@ -93,7 +93,7 @@ func TestRegistration(t *testing.T) {
 	send(true)
 	var raw []byte
 	var seen int64
-	check(t, m.DB.QueryRowContext(t.Context(), "SELECT capabilities,seen FROM gateways WHERE id=?", i.ID).Scan(&raw, &seen))
+	check(t, m.DB.QueryRowContext(t.Context(), "SELECT capabilities,seen FROM gateways WHERE id=?", nodestore.IDKey(i.ID)).Scan(&raw, &seen))
 	if !strings.Contains(string(raw), "unavailable") || seen == 0 {
 		t.Fatal(string(raw))
 	}

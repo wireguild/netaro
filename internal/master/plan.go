@@ -3,11 +3,13 @@ package master
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/buildinfo"
 	"github.com/wireguild/netaro/internal/domain"
@@ -20,12 +22,13 @@ import (
 const startRollout = "start-rollout"
 
 type rolloutPlan struct {
-	ID, Tag, Phase string
-	Order          []string
-	Hashes         map[string]string
-	Index          int
-	Pause          bool
-	Deadline       int64
+	ID         uuid.UUID
+	Tag, Phase string
+	Order      []uuid.UUID
+	Hashes     map[string]string
+	Index      int
+	Pause      bool
+	Deadline   int64
 }
 
 func (p *rolloutPlan) active() bool {
@@ -54,7 +57,7 @@ func readPlan(ctx context.Context, db nodestore.RowReader, now int64) (*rolloutP
 	}
 
 	var p rolloutPlan
-	if json.Unmarshal(raw, &p) != nil || p.Index < 0 || p.Index >= len(p.Order) {
+	if cbor.Unmarshal(raw, &p) != nil || p.Index < 0 || p.Index >= len(p.Order) {
 		return nil, domain.ErrInvalid
 	}
 
@@ -65,8 +68,8 @@ func readPlan(ctx context.Context, db nodestore.RowReader, now int64) (*rolloutP
 	return &p, nil
 }
 
-func (p *rolloutPlan) save(ctx context.Context, tx *sql.Tx, gateway string) error {
-	raw, err := json.Marshal(p)
+func (p *rolloutPlan) save(ctx context.Context, tx *sql.Tx, gateway uuid.UUID) error {
+	raw, err := cbor.Marshal(p)
 	if err != nil {
 		return err
 	}
@@ -82,7 +85,11 @@ func (n *Master) managePlan(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	f := r.PostForm.Get
 	action := f("action")
-	p := rolloutPlan{ID: domain.NewID(), Tag: f("tag"), Order: strings.Split(f("order"), ","), Pause: f("pause") == "1", Phase: syncwire.UpdateWaiting}
+
+	p := rolloutPlan{ID: domain.NewID(), Tag: f("tag"), Pause: f("pause") == "1", Phase: syncwire.UpdateWaiting}
+	for id := range strings.SplitSeq(f("order"), ",") {
+		p.Order = append(p.Order, domain.LookupID(id))
+	}
 
 	if action == startRollout {
 		net, err := nodestore.ReadNetwork(ctx, n.DB)
@@ -117,7 +124,7 @@ func (n *Master) managePlan(w http.ResponseWriter, r *http.Request) {
 			return p.start(ctx, tx, now)
 		}
 
-		if !old.active() || old.ID != f("id") {
+		if !old.active() || old.ID != domain.LookupID(f("id")) {
 			return domain.ErrInvalid
 		}
 
@@ -162,9 +169,9 @@ func (p *rolloutPlan) start(ctx context.Context, tx *sql.Tx, now int64) error {
 		return domain.ErrInvalid
 	}
 
-	seen := map[string]bool{}
+	seen := map[uuid.UUID]bool{}
 	for _, id := range p.Order {
-		if !domain.ValidIdentifier(id) || seen[id] {
+		if !domain.IsID(id) || seen[id] {
 			return domain.ErrInvalid
 		}
 

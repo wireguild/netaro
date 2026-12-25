@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
@@ -35,7 +36,7 @@ type rejectAWGLaunch struct {
 	rejected bool
 }
 
-func (h *rejectAWGLaunch) ensure(v domain.Resource, index map[string]domain.Resource) (domain.Status, error) {
+func (h *rejectAWGLaunch) ensure(v domain.Resource, index map[uuid.UUID]domain.Resource) (domain.Status, error) {
 	st, err := h.engine.ensure(v, index)
 	if err == nil && v.SupportsKernelAWG() && v.KernelAWG == h.kernel {
 		h.rejected = true
@@ -71,7 +72,7 @@ func guestSwitch(t *testing.T, kind string) {
 	revision := 0
 	change := func(action string, resource domain.Resource) {
 		t.Helper()
-		check(t, m.Change(master.Change{Gateway: inv.ID, Owner: "alice", Action: action, Revision: revision, Resource: resource}))
+		check(t, m.Change(master.Change{Gateway: inv.ID, Owner: fixtureAliceID, Action: action, Revision: revision, Resource: resource}))
 		revision++
 	}
 	apply := func() {
@@ -90,8 +91,8 @@ func guestSwitch(t *testing.T, kind string) {
 		}
 		syncState()
 	}
-	change("user", domain.Resource{ID: "alice"})
-	change("device", domain.Resource{ID: "mobile"})
+	change("user", domain.Resource{ID: fixtureAliceID})
+	change("device", domain.Resource{ID: fixtureMobileID})
 	s := example()
 	server := s.Items[0]
 	server.Kind = kind
@@ -143,7 +144,7 @@ func guestSwitch(t *testing.T, kind string) {
 		check(t, err)
 		if round == 0 {
 			pk = out
-			profile = a.export(&syncwire.Ticket{ID: "client", Generation: 1}, hello.Report).File
+			profile = a.export(&syncwire.Ticket{ID: fixtureClientID, Generation: 1}, hello.Report).File
 			for _, want := range []string{"S1 = 18\n", "H4 = 7654321\n", "Jc = 3\n", "Jmin = 16\n", "Jmax = 64\n", "MTU = 1360\n", "PersistentKeepalive = 25\n"} {
 				if !strings.Contains(profile, want) {
 					t.Fatalf("missing client option %s", want)

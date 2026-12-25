@@ -1,11 +1,12 @@
 package agent
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/protection"
@@ -29,7 +30,7 @@ func (n *Agent) policyState() (protection.State, error) {
 	}
 
 	if err == nil {
-		err = json.Unmarshal(raw, &s)
+		err = cbor.Unmarshal(raw, &s)
 	}
 
 	return s, err
@@ -122,8 +123,12 @@ func (n *Agent) configureFirewall(snapshot domain.Snapshot, raw []byte, run fire
 
 	s.Failed = journalErr != nil
 	if s.Record(previous, raw, now) || raw != nil || previous.Trial != nil && s.Trial == nil {
-		body, _ := json.Marshal(s)
-		if err = n.SaveHostState("local", body); err != nil {
+		body, saveErr := cbor.Marshal(s)
+		if saveErr == nil {
+			saveErr = n.SaveHostState("local", body)
+		}
+
+		if saveErr != nil {
 			f.next = time.Time{}
 			f.last = ""
 
@@ -135,7 +140,7 @@ func (n *Agent) configureFirewall(snapshot domain.Snapshot, raw []byte, run fire
 				_, restoreErr = run(rollback, "nft", "-f", "-")
 			}
 
-			return errors.Join(err, restoreErr)
+			return errors.Join(saveErr, restoreErr)
 		}
 	}
 

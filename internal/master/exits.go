@@ -3,6 +3,7 @@ package master
 import (
 	"database/sql"
 	"slices"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -25,7 +26,7 @@ func (n *Master) replaceExitReferences(tx *sql.Tx, c Change, rev int) error {
 
 	index := snapshot.ByID()
 
-	from, to := c.Resource.ID, c.Resource.Target
+	from, to := c.Resource.ID, domain.LookupID(c.Resource.Target)
 	if from == to || !index[from].IsExit() || !index[to].IsExit() || index[to].Disabled {
 		return domain.ErrInvalid
 	}
@@ -51,19 +52,19 @@ func (n *Master) replaceExitReferences(tx *sql.Tx, c Change, rev int) error {
 	return nil
 }
 
-func replaceRoutes(p *domain.PolicyConfig, from, to string) bool {
+func replaceRoutes(p *domain.PolicyConfig, from, to uuid.UUID) bool {
 	changed := false
 
 	for i, r := range p.Rules {
-		if r.Exit == from {
-			p.Rules[i].Exit = to
+		if r.Exit.ID == from {
+			p.Rules[i].Exit = domain.RouteTarget{ID: to}
 			changed = true
 		}
 	}
 
 	for group, fallback := range p.BalanceFallbacks {
-		if fallback == from {
-			p.BalanceFallbacks[group] = to
+		if fallback.ID == from {
+			p.BalanceFallbacks[group] = domain.RouteTarget{ID: to}
 			changed = true
 		}
 	}
@@ -75,7 +76,7 @@ func replaceRoutes(p *domain.PolicyConfig, from, to string) bool {
 
 		changed = true
 
-		members := make([]string, 0, len(ids))
+		members := make([]uuid.UUID, 0, len(ids))
 		for _, id := range ids {
 			if id == from {
 				id = to

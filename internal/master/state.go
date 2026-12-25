@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -51,7 +52,7 @@ func (n *Master) withTx(ctx context.Context, apply func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-func commitChanges(tx *sql.Tx, gateway string, ops []Change) error {
+func commitChanges(tx *sql.Tx, gateway uuid.UUID, ops []Change) error {
 	if err := logChanges(tx, gateway, ops); err != nil {
 		return err
 	}
@@ -59,7 +60,7 @@ func commitChanges(tx *sql.Tx, gateway string, ops []Change) error {
 	return tx.Commit()
 }
 
-func logChanges(tx *sql.Tx, gateway string, ops []Change) error {
+func logChanges(tx *sql.Tx, gateway uuid.UUID, ops []Change) error {
 	for _, op := range ops {
 		if err := nodestore.AppendActivity(context.Background(), tx, gateway, op.Action, op.Resource.ID); err != nil {
 			return err

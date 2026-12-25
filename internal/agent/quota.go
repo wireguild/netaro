@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -53,14 +54,14 @@ func (n *Agent) accountingTime(tx *nodestore.Accounting, now time.Time) (time.Ti
 	return now, nil
 }
 
-func (n *Agent) charge(index map[string]domain.Resource, samples map[string]reading, now time.Time) (map[string]domain.Status, error) {
+func (n *Agent) charge(index map[uuid.UUID]domain.Resource, samples map[uuid.UUID]reading, now time.Time) (map[uuid.UUID]domain.Status, error) {
 	tx, e := n.BeginAccounting()
 	if e != nil {
 		return nil, e
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	result := make(map[string]domain.Status, len(samples))
+	result := make(map[uuid.UUID]domain.Status, len(samples))
 
 	stamp, e := n.accountingTime(tx, now)
 	if e != nil {
@@ -73,12 +74,15 @@ func (n *Agent) charge(index map[string]domain.Resource, samples map[string]read
 	for id := range samples {
 		p := index[id]
 
-		source := id
+		source := ""
 		if index[p.Instance].IsProxy() {
 			source = p.Email()
 		}
 
-		batch = append(batch, nodestore.AccountingRecord{Source: source, ID: id, Owner: p.Owner})
+		batch = batch[:len(batch)+1]
+		if err := batch[len(batch)-1].Bind(source, id, p.Owner); err != nil {
+			return nil, err
+		}
 	}
 
 	if e = tx.ReadBaselines(batch); e != nil {
@@ -94,7 +98,7 @@ func (n *Agent) charge(index map[string]domain.Resource, samples map[string]read
 		return nil, e
 	}
 
-	if e = tx.ReadUsage(month, result); e != nil {
+	if e = tx.ReadUsage(month, batch, result); e != nil {
 		return nil, e
 	}
 
@@ -103,22 +107,24 @@ func (n *Agent) charge(index map[string]domain.Resource, samples map[string]read
 		return nil, e
 	}
 	// All readings are persisted before this loop. Each owner shares one monthly total.
-	totals := map[string]int64{}
+	totals := map[uuid.UUID]int64{}
 
-	for id, st := range result {
-		p := index[id]
-		if faults[p.Owner] && (p.Quota > 0 || p.Global > 0) {
+	for i := range batch {
+		id, owner := batch[i].ID, batch[i].Owner
+
+		st, p := result[id], index[id]
+		if faults[owner] && (p.Quota > 0 || p.Global > 0) {
 			st.Blocked = domain.BlockedAccountingUncertain
 		}
 
 		if p.Quota > 0 {
-			total, ok := totals[p.Owner]
+			total, ok := totals[owner]
 			if !ok {
-				if total, e = tx.Total(p.Owner, month); e != nil {
+				if total, e = tx.Total(owner, month); e != nil {
 					return nil, e
 				}
 
-				totals[p.Owner] = total
+				totals[owner] = total
 			}
 
 			if total >= p.Quota {
@@ -126,7 +132,7 @@ func (n *Agent) charge(index map[string]domain.Resource, samples map[string]read
 			}
 		}
 
-		if p.Global > 0 && st.Blocked == "" && n.remaining(p, now) <= 0 {
+		if p.Global > 0 && st.Blocked == "" && n.remainingFor(owner, p.Global, now) <= 0 {
 			st.Blocked = domain.BlockedGlobalConfirmation
 		}
 
@@ -182,7 +188,7 @@ func writeMeters(b *strings.Builder, table, family string, keys []meterKey) {
 // Named counters outlive changes to the routing table and key rotation.
 type meterPlan struct{ create, rules string }
 
-func (w *router) meter(index map[string]domain.Resource, now time.Time) (meterPlan, error) {
+func (w *router) meter(index map[uuid.UUID]domain.Resource, now time.Time) (meterPlan, error) {
 	table := iface(w.n.Link.ID) + "acct"
 
 	var generation uint32
@@ -190,26 +196,40 @@ func (w *router) meter(index map[string]domain.Resource, now time.Time) (meterPl
 		generation = nftGeneration()
 	}
 
-	raw, e := w.local("", "nft", "-j", "list", "table", "inet", table)
-	if e != nil {
-		w.rulesHash = ""
-		if _, e = w.local("", "nft", "add", "table", "inet", table); e != nil {
-			return meterPlan{}, e
+	// Only reuse the chain validation, never a previous traffic reading.
+	// A concurrent ruleset update invalidates the dump inside namedCounters.
+	var (
+		raw     string
+		current map[string]int64
+		gap     bool
+		e       error
+	)
+
+	if len(w.live) > 0 && generation != 0 && generation == w.sources.generation && w.measureRules > 0 {
+		current = namedCounters(table, generation)
+	}
+
+	if current == nil {
+		raw, e = w.local("", "nft", "-j", "list", "table", "inet", table)
+		if e != nil {
+			w.rulesHash = ""
+			if _, e = w.local("", "nft", "add", "table", "inet", table); e != nil {
+				return meterPlan{}, e
+			}
+
+			raw, e = w.local("", "nft", "-j", "list", "table", "inet", table)
+			if e != nil {
+				return meterPlan{}, e
+			}
 		}
 
-		raw, e = w.local("", "nft", "-j", "list", "table", "inet", table)
+		current, gap, e = w.decodeCounters(raw)
 		if e != nil {
 			return meterPlan{}, e
 		}
 	}
 
 	sources := newMeterSources(index)
-
-	current, gap, e := w.decodeCounters(raw)
-	if e != nil {
-		return meterPlan{}, e
-	}
-
 	values := w.readSources(sources, current, gap)
 
 	var v4, v6 []meterKey
@@ -248,7 +268,11 @@ func (w *router) meter(index map[string]domain.Resource, now time.Time) (meterPl
 
 		sources.last = values
 		w.sources = sources
-		w.accountingDigest = domain.Digest([]byte(raw))
+
+		w.accountingDigest = nil
+		if raw != "" {
+			w.accountingDigest = domain.Digest([]byte(raw))
+		}
 	}
 
 	return meterPlan{create.String(), b.String()}, e
@@ -290,13 +314,18 @@ func (n *Agent) Settle(source string, rx, tx int64) error {
 }
 
 func (n *Agent) SettleContext(ctx context.Context, source string, rx, tx int64) error {
-	return n.SettleSample(ctx, source, rx, tx)
+	base, generation, qualified := strings.Cut(source, ".g")
+	if !qualified {
+		source = ""
+	}
+
+	return n.SettleSample(ctx, domain.LookupID(base), source, generation, rx, tx)
 }
 
 // Include the previous instance when deletion and rotation share a snapshot.
-func retiring(next map[string]domain.Resource, pending []domain.Resource) map[string]domain.Resource {
-	last := map[string]domain.Resource{}
-	instances := map[string]domain.Resource{}
+func retiring(next map[uuid.UUID]domain.Resource, pending []domain.Resource) map[uuid.UUID]domain.Resource {
+	last := map[uuid.UUID]domain.Resource{}
+	instances := map[uuid.UUID]domain.Resource{}
 
 	for _, v := range pending {
 		if v.IsInstance() {
@@ -341,7 +370,7 @@ func retiring(next map[string]domain.Resource, pending []domain.Resource) map[st
 	return last
 }
 
-func (w *router) finalize(last map[string]domain.Resource) error {
+func (w *router) finalize(last map[uuid.UUID]domain.Resource) error {
 	_, e := w.meter(last, time.Now())
 	return e
 }

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 )
 
@@ -77,7 +78,7 @@ func TestInspectionRefresh(t *testing.T) {
 
 	t.Setenv("NETARO_PARALLEL_INSPECTION", "")
 	t.Setenv("NETARO_SEPARATE_DNS_QUEUE", "")
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	defer cleanupGuest(a)
 	w := newGateway(hostRuntime{n: a, localXray: true})
 	defer w.inspection.close()
@@ -86,7 +87,7 @@ func TestInspectionRefresh(t *testing.T) {
 	idx := s.ByID()
 	table := iface(a.Link.ID)
 	for range 3 {
-		check(t, w.route(idx, map[string]bool{}))
+		check(t, w.route(idx, nil))
 	}
 
 	initial := w.hookLayout
@@ -94,10 +95,19 @@ func TestInspectionRefresh(t *testing.T) {
 		t.Fatal("no hook baseline")
 	}
 
+	peer := idx[fixtureClientID]
+	check(t, w.fence(idx, []domain.Resource{peer}))
+	peer.KeyGeneration++
+	idx[peer.ID] = peer
+	check(t, w.route(idx, nil))
+	if w.hookLayout != initial {
+		t.Fatal("key rotation replaced queue hooks")
+	}
+
 	_, err := runTool(fmt.Sprintf("add rule inet %s transit counter comment \"stale_rule\"\nadd element inet %s gateways { \"stale_iface\" }\n", table, table), "nft", "-f", "-")
 	check(t, err)
 	w.refresh = time.Time{}
-	check(t, w.route(idx, map[string]bool{}))
+	check(t, w.route(idx, nil))
 	out, err := runTool("", "nft", "list", "table", "inet", table)
 	check(t, err)
 	if w.hookLayout != initial || strings.Contains(out, "stale_") || !strings.Contains(out, "goto inspect_history") {
@@ -107,7 +117,7 @@ func TestInspectionRefresh(t *testing.T) {
 	_, err = runTool("", "nft", "add", "chain", "inet", table, "unexpected")
 	check(t, err)
 	w.refresh = time.Time{}
-	check(t, w.route(idx, map[string]bool{}))
+	check(t, w.route(idx, nil))
 	out, err = runTool("", "nft", "list", "table", "inet", table)
 	check(t, err)
 	if w.hookLayout == initial || strings.Contains(out, "unexpected") || !strings.Contains(out, "goto inspect_history") {

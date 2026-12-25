@@ -2,13 +2,14 @@ package agent
 
 import (
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 )
 
 func TestReconcileRequiresCommit(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	check(t, a.accept(domain.Pack(example())))
 	_, err := a.DB.ExecContext(t.Context(), "CREATE TRIGGER reject_result BEFORE UPDATE OF applied ON target BEGIN SELECT RAISE(ABORT,'write failure'); END")
 	check(t, err)
@@ -27,12 +28,12 @@ func TestReconcileRequiresCommit(t *testing.T) {
 }
 
 func TestRebuildLocalAfterRestart(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	check(t, a.accept(domain.Pack(example())))
 	host := recorded{}
 	_, err := a.reconcile(host)
 	check(t, err)
-	_, err = a.DB.ExecContext(t.Context(), "DELETE FROM local WHERE id='client'")
+	_, err = a.DB.ExecContext(t.Context(), "DELETE FROM local WHERE id=x'018f0000000070008000636c69656e74'")
 	check(t, err)
 	check(t, a.DB.Close())
 	b, err := openAgent(a.Dir)
@@ -44,14 +45,14 @@ func TestRebuildLocalAfterRestart(t *testing.T) {
 		t.Fatal("restart did not converge")
 	}
 	var count int
-	check(t, b.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM local WHERE id='client' AND generation=1 AND denied=0").Scan(&count))
+	check(t, b.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM local WHERE id=x'018f0000000070008000636c69656e74' AND generation=1 AND denied=0").Scan(&count))
 	if count != 1 {
 		t.Fatal("running profile absent from cleanup inventory")
 	}
 }
 
 func TestCurrentApplicationAfterRestart(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	check(t, a.accept(domain.Pack(example())))
 	_, err := a.reconcile(recorded{})
 	check(t, err)
@@ -73,17 +74,17 @@ func TestCurrentApplicationAfterRestart(t *testing.T) {
 }
 
 func TestReconcileRepairsGenerationAndDenial(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	check(t, a.accept(domain.Pack(example())))
 	host := recorded{}
 	_, err := a.reconcile(host)
 	check(t, err)
-	_, err = a.DB.ExecContext(t.Context(), "UPDATE local SET denied=1 WHERE id='client'; UPDATE local SET generation=2 WHERE id='allow'")
+	_, err = a.DB.ExecContext(t.Context(), "UPDATE local SET denied=1 WHERE id=x'018f0000000070008000636c69656e74'; UPDATE local SET generation=2 WHERE id=x'018f0000000070008000616c6c6f7700'")
 	check(t, err)
-	delete(host, "wg")
+	delete(host, fixtureWgID)
 	report, err := a.reconcile(host)
 	check(t, err)
-	if !report.FullyApplied() || host["wg"].ID != "wg" {
+	if !report.FullyApplied() || host[fixtureWgID].ID != fixtureWgID {
 		t.Fatal("skipped engine reconciliation")
 	}
 	var count int
@@ -97,10 +98,10 @@ func TestValidatedIndexRejectsPartialSnapshot(t *testing.T) {
 	s := example()
 	idx, err := s.ValidatedIndex(0)
 	check(t, err)
-	if len(idx) != 3 || idx["client"].Device != "mobile" {
+	if len(idx) != 3 || idx[fixtureClientID].Device != fixtureMobileID {
 		t.Fatal("missing client")
 	}
-	s.Items[2].Policy = "missing"
+	s.Items[2].Policy = uuid.MustParse("018f0000-0000-7000-8000-4b62d186290a")
 	if idx, err = s.ValidatedIndex(0); err == nil || idx != nil {
 		t.Fatal("returned an invalid index")
 	}

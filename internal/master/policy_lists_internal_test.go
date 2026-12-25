@@ -12,7 +12,7 @@ import (
 
 func TestPublishedListVersion(t *testing.T) {
 	n := testPanel(t)
-	id, key := domain.NewID(), "@"+domain.NewID()
+	id, key := domain.NewID(), "@"+domain.NewID().String()
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
@@ -20,38 +20,44 @@ func TestPublishedListVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, err := n.DB.ExecContext(ctx, "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES('gw',0,X'01',unixepoch(),'[]')")
+	_, err := n.DB.ExecContext(ctx, "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES(x'018f0000000070008000677700000000',0,X'01',unixepoch(),x'80')")
 	must(err)
 	modernGateways(t, n)
-	_, err = n.DB.ExecContext(ctx, "INSERT INTO route_lists VALUES(?,?,?,1,0)", id, "", "site.example\ndomain:example.org\n8.8.8.0/24")
+	_, err = n.DB.ExecContext(ctx, "INSERT INTO route_lists VALUES(?,?,?,1,0)", nodestore.IDKey(id), "", "site.example\ndomain:example.org\n8.8.8.0/24")
 	must(err)
-	p := domain.Resource{ID: "p", Kind: domain.KindPolicy, Direct: true, DNS: "1.1.1.1", Rules: []domain.Rule{{Destination: key, Exit: "deny"}}, RuleSets: map[string]domain.RuleSet{key: {Lists: []domain.RuleList{{ID: id, Updated: 1}}}}}
-	must(n.Change(Change{Gateway: "gw", Action: domain.ActionCreate, Resource: p}))
+	p := domain.Resource{ID: fixturePID, Kind: domain.KindPolicy, Direct: true, DNS: "1.1.1.1", Rules: []domain.Rule{{Destination: key, Exit: domain.Route("deny")}}, RuleSets: map[string]domain.RuleSet{key: {Lists: []domain.RuleList{{ID: id.String(), Updated: 1}}}}}
+	must(n.Change(Change{Gateway: fixtureGwID, Action: domain.ActionCreate, Resource: p}))
 	read := func() domain.Resource {
 		var stored domain.Resource
-		must(n.withTx(ctx, func(tx *sql.Tx) error { var e error; stored, _, e = nodestore.FindResource(tx, "gw", "p"); return e }))
+		must(n.withTx(ctx, func(tx *sql.Tx) error {
+			var e error
+			stored, _, e = nodestore.FindResource(tx, fixtureGwID, fixturePID)
+			return e
+		}))
 		return stored
 	}
 	p = read()
-	if strings.Join(p.RuleSets[key].Targets, ",") != "exact:site.example,domain:example.org,8.8.8.0/24" {
+	must(n.AttachSections(domain.Snapshot{Items: []domain.Resource{p}}, nil))
+	first := p.RuleSets[key]
+	if len(first.Parts) != 2 || len(first.Targets) != 0 || !first.HasSelector("exact:site.example") || !first.HasSelector("domain:example.org") || p.NameRules().Matches("www.site.example") {
 		t.Fatal(p.RuleSets)
 	}
 	compactPolicyLists(&p)
 	if len(p.Domains) != 0 || len(p.RuleSets[key].Targets) != 0 {
 		t.Fatal("uncompacted policy")
 	}
-	_, err = n.DB.ExecContext(ctx, "UPDATE route_lists SET entries='domain:new.example',updated=2 WHERE id=?", id)
+	_, err = n.DB.ExecContext(ctx, "UPDATE route_lists SET entries='domain:new.example',updated=2 WHERE id=?", nodestore.IDKey(id))
 	must(err)
 	// A replay of the compact create request retains the original publication.
-	must(n.Change(Change{Gateway: "gw", Action: domain.ActionCreate, Resource: p}))
+	must(n.Change(Change{Gateway: fixtureGwID, Action: domain.ActionCreate, Resource: p}))
 	compactPolicyLists(&p)
 	change := func(rev int) error {
-		return n.Change(Change{Gateway: "gw", Revision: rev, Action: domain.KindPolicy, Resource: p})
+		return n.Change(Change{Gateway: fixtureGwID, Revision: rev, Action: domain.KindPolicy, Resource: p})
 	}
 	p.Direct = false
 	must(change(1))
 	p = read()
-	if len(p.RuleSets[key].Targets) != 3 {
+	if len(p.RuleSets[key].Parts) != 2 || p.RuleSets[key].Parts[0].Hash != first.Parts[0].Hash {
 		t.Fatal("implicit refresh")
 	}
 	compactPolicyLists(&p)
@@ -65,10 +71,12 @@ func TestPublishedListVersion(t *testing.T) {
 	set.Lists[0].Updated = 2
 	must(change(2))
 	p = read()
-	if len(p.Domains) != 1 || p.RuleSets[key].Targets[0] != "domain:new.example" {
+	must(n.AttachSections(domain.Snapshot{Items: []domain.Resource{p}}, nil))
+	if len(p.Domains) != 0 || !p.RuleSets[key].HasSelector("domain:new.example") {
 		t.Fatal(p)
 	}
-	p.Rules = append(p.Rules, domain.Rule{Destination: "domain:new.example", Exit: "deny"})
+	p.Domains = map[string][]string{"domain:new.example": {}}
+	p.Rules = append(p.Rules, domain.Rule{Destination: "domain:new.example", Exit: domain.Route("deny")})
 	compactPolicyLists(&p)
 	if _, ok := p.Domains["domain:new.example"]; !ok {
 		t.Fatal("shared domain removed")
@@ -87,7 +95,7 @@ func TestListHistoryAndExpansion(t *testing.T) {
 	if e = nodestore.WritePreferences(ctx, n.DB, prefs, nil); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = n.DB.ExecContext(ctx, "INSERT INTO route_lists VALUES('test','','a.example',1,0)"); e != nil {
+	if _, e = n.DB.ExecContext(ctx, "INSERT INTO route_lists VALUES(x'018f0000000070008000746573740000','','a.example',1,0)"); e != nil {
 		t.Fatal(e)
 	}
 	var names strings.Builder
@@ -97,7 +105,7 @@ func TestListHistoryAndExpansion(t *testing.T) {
 		}
 	}
 	var count int
-	if e = n.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM list_history WHERE id='test'").Scan(&count); e != nil || count != 7 {
+	if e = n.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM list_history WHERE id=x'018f0000000070008000746573740000'").Scan(&count); e != nil || count != 7 {
 		t.Fatal(count, e)
 	}
 	for i := range 2000 {
@@ -106,5 +114,37 @@ func TestListHistoryAndExpansion(t *testing.T) {
 	got, e := expand("subdomain:example", names.String())
 	if e != nil || got != strings.TrimSpace(names.String()) {
 		t.Fatal(e, len(got))
+	}
+}
+
+func TestPublishedLineBoundaries(t *testing.T) {
+	n := testPanel(t)
+	id := domain.NewID()
+	// Split a multibyte rune between two SQLite reads, including a final
+	// unterminated record and an exact multiple of the read size.
+	for i, raw := range []string{strings.Repeat("x\n", (1<<20)-1) + "aя\nz", strings.Repeat("a", 2<<20)} {
+		_, err := n.DB.ExecContext(t.Context(), "INSERT OR REPLACE INTO route_lists VALUES(?,?,?,1,0)", nodestore.IDKey(id), "", raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = n.withTx(t.Context(), func(tx *sql.Tx) error {
+			var result strings.Builder
+			for line, e := range nodestore.PublishedLines(tx, id, 1) {
+				if e != nil {
+					return e
+				}
+				if result.Len() > 0 {
+					result.WriteByte('\n')
+				}
+				result.WriteString(line)
+			}
+			if result.String() != raw {
+				t.Errorf("chunk boundary %d", i)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

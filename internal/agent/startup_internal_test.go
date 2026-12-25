@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/nodestore"
 )
@@ -18,7 +19,7 @@ func TestServeSuspendsOnDatabaseFailure(t *testing.T) {
 			dir := t.TempDir()
 			log := filepath.Join(tools, failure)
 			t.Setenv("NFT_LOG", log)
-			check(t, nodestore.Init(dir, nodestore.RoleAgent, nodestore.Invitation{ID: "gw", Epoch: 1}))
+			check(t, nodestore.Init(dir, nodestore.RoleAgent, nodestore.Invitation{ID: uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916"), Epoch: 1}))
 			if failure == "missing" {
 				check(t, os.Remove(filepath.Join(dir, "gateway.sqlite")))
 			} else {
@@ -38,7 +39,7 @@ func TestServeSuspendsOnDatabaseFailure(t *testing.T) {
 			raw, err := os.ReadFile(log)
 			check(t, err)
 			for _, set := range []string{"direct", "direct6", "active_proxies"} {
-				if !strings.Contains(string(raw), "flush set inet "+iface("gw")+" "+set+"\n") {
+				if !strings.Contains(string(raw), "flush set inet "+iface(uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916"))+" "+set+"\n") {
 					t.Errorf("missing flush of %s in %q", set, raw)
 				}
 			}

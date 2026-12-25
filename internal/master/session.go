@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/frontend"
 	"github.com/wireguild/netaro/internal/browserproof"
@@ -39,8 +40,8 @@ const (
 
 type session struct {
 	browser ed25519.PublicKey
-	KeyID   string
-	ID      string
+	KeyID   uuid.UUID
+	ID      uuid.UUID
 	Client  string
 	IP      string
 	Issued  int64
@@ -378,10 +379,10 @@ func (n *Master) login(w http.ResponseWriter, r *http.Request, secret []byte, st
 		}
 	}
 
-	n.startSession(w, r, now, "", browser)
+	n.startSession(w, r, now, uuid.Nil(), browser)
 }
 
-func (n *Master) startSession(w http.ResponseWriter, r *http.Request, now int64, id string, browser ed25519.PublicKey) {
+func (n *Master) startSession(w http.ResponseWriter, r *http.Request, now int64, id uuid.UUID, browser ed25519.PublicKey) {
 	a := &n.auth
 
 	a.failures = 0
@@ -409,7 +410,7 @@ func (n *Master) startSession(w http.ResponseWriter, r *http.Request, now int64,
 		return
 	}
 
-	if id == "" {
+	if id == uuid.Nil() {
 		n.accountEvent(r, "login")
 	} else {
 		n.accountEvent(r, "passkey-"+finishLogin)
@@ -417,7 +418,7 @@ func (n *Master) startSession(w http.ResponseWriter, r *http.Request, now int64,
 
 	lifetime := p.Minutes * 60
 	token := rand.Text()
-	a.sessions[string(domain.Digest([]byte(token)))] = session{browser: browser, KeyID: id, ID: domain.NewID(), Client: r.UserAgent(), IP: remoteIP(r).String(), Issued: now, Expires: now + int64(lifetime)}
+	a.sessions[string(domain.Digest([]byte(token)))] = session{browser: browser, KeyID: id, ID: uuid.NewV7(), Client: r.UserAgent(), IP: remoteIP(r).String(), Issued: now, Expires: now + int64(lifetime)}
 	http.SetCookie(w, &http.Cookie{Name: sessionName, Value: token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: lifetime})
 	w.WriteHeader(204)
 }
@@ -463,8 +464,9 @@ func (n *Master) security(w http.ResponseWriter, r *http.Request, key string, se
 			}
 		}
 	case "terminate":
+		id, valid := domain.ParseID(r.PostForm.Get("id"))
 		for k, s := range a.sessions {
-			if s.ID == r.PostForm.Get("id") {
+			if valid && s.ID == id {
 				delete(a.sessions, k)
 			}
 		}

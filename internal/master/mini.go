@@ -8,13 +8,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 type launch struct {
 	uid     string
-	owner   string
+	owner   uuid.UUID
 	expires time.Time
 }
 
@@ -22,7 +23,7 @@ func (n *Master) IssueCode(uid string) string {
 	return n.issueCode(uid, n.telegramOwner(uid))
 }
 
-func (n *Master) issueCode(uid, owner string) string {
+func (n *Master) issueCode(uid string, owner uuid.UUID) string {
 	now := time.Now()
 
 	n.launches.Range(func(k, v any) bool {
@@ -39,19 +40,19 @@ func (n *Master) issueCode(uid, owner string) string {
 	return code
 }
 
-func (n *Master) consumeLaunch(code string) (string, string) {
+func (n *Master) consumeLaunch(code string) (string, uuid.UUID) {
 	x, ok := n.launches.LoadAndDelete(string(domain.Digest([]byte(code))))
 	if !ok {
-		return "", ""
+		return "", uuid.Nil()
 	}
 
 	v, ok := x.(launch)
 	if !ok {
-		return "", ""
+		return "", uuid.Nil()
 	}
 
 	if !time.Now().Before(v.expires) || v.owner != n.telegramOwner(v.uid) {
-		return "", ""
+		return "", uuid.Nil()
 	}
 
 	return v.uid, v.owner
@@ -101,7 +102,7 @@ func (n *Master) app(w http.ResponseWriter, r *http.Request) {
 	n.channel(w, r)
 }
 
-func (n *Master) Menu(w http.ResponseWriter, uid, owner string) {
+func (n *Master) Menu(w http.ResponseWriter, uid string, owner uuid.UUID) {
 	rows, e := n.OwnedProfiles(owner)
 	if e != nil {
 		http.Error(w, "offline", http.StatusServiceUnavailable)
@@ -126,7 +127,7 @@ func (n *Master) NotifyChanges(last map[string]string, send func(string, string)
 func (n *Master) notifyOwners(ctx context.Context, last map[string]string, send func(string, string) error, now time.Time, only string) {
 	b := n.botConfig(ctx)
 
-	var profiles map[string][]profileRow
+	var profiles map[uuid.UUID][]profileRow
 
 	users, err := n.telegramUsers()
 	if err != nil {
@@ -138,7 +139,7 @@ func (n *Master) notifyOwners(ctx context.Context, last map[string]string, send 
 			return
 		}
 
-		if (only != "" && only != uid) || !domain.ValidIdentifier(owner) {
+		if (only != "" && only != uid) || !domain.IsID(owner) {
 			continue
 		}
 

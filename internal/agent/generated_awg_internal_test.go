@@ -59,7 +59,7 @@ func generatedAWGPair(t *testing.T, kind string) {
 	}
 	start := func(id string) *gateway {
 		t.Setenv("NETARO_GATEWAY_CONTAINER", id)
-		a := freshAgent(t, nodestore.Invitation{ID: rand.Text(), Epoch: 1})
+		a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 		return newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
 			return runTool(input, "docker", append([]string{"exec", "-i", id, tool}, args...)...)
 		}})
@@ -78,7 +78,7 @@ func generatedAWGPair(t *testing.T, kind string) {
 	if report.Applied != s.Revision {
 		t.Fatal("server not applied", report.Status)
 	}
-	file := srv.n.export(&syncwire.Ticket{ID: "client", Generation: 1}, report).File
+	file := srv.n.export(&syncwire.Ticket{ID: fixtureClientID, Generation: 1}, report).File
 	if file == "" {
 		t.Fatal("empty export")
 	}
@@ -96,10 +96,10 @@ func generatedAWGPair(t *testing.T, kind string) {
 	check(t, err)
 	out := start(exit)
 	x := profile.Exit
-	x.ID, x.Generation, x.Port = "out", 1, 10000
+	x.ID, x.Generation, x.Port = fixtureOutID, 1, 10000
 	defer out.stopContainer(x.ID)
 	check(t, out.n.accept(domain.Pack(domain.Snapshot{ID: out.n.Link.ID, Revision: 1, Epoch: 1, Items: []domain.Resource{x}})))
-	receipt, err := out.n.perform(syncwire.Job{ID: "import", Kind: syncwire.ActionAWG, Target: x.ID, Generation: 1, Input: []byte(config)}, out)
+	receipt, err := out.n.perform(syncwire.Job{ID: domain.NewID(), Kind: syncwire.ActionAWG, Target: x.ID, Generation: 1, Input: []byte(config)}, out)
 	check(t, err)
 	if receipt.Result != syncwire.JobDone {
 		t.Fatal("import failed")

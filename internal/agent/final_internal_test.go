@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -16,7 +17,7 @@ import (
 
 func fakeTools(t *testing.T) *gateway {
 	d := t.TempDir()
-	check(t, os.WriteFile(d+"/docker", []byte("#!/bin/bash\ncase $1 in ps) exit 0;; inspect) if [[ -n $STARTED ]]; then echo \"$FAKE_IMAGE gw:wg true $STARTED\"; else exit 1; fi;; exec) echo \"$REPLY_STATS\";; esac\n"), 0o700))
+	check(t, os.WriteFile(d+"/docker", []byte("#!/bin/bash\ncase $1 in ps) exit 0;; inspect) if [[ -n $STARTED ]]; then echo \"$FAKE_IMAGE 018f0000-0000-7000-8000-677700000000:018f0000-0000-7000-8000-776700000000 true $STARTED\"; else exit 1; fi;; exec) echo \"$REPLY_STATS\";; esac\n"), 0o700))
 	t.Setenv("PATH", d)
 	t.Setenv("STARTED", "run1")
 	_, ok := domain.ReleaseImages[runtime.GOARCH]
@@ -26,12 +27,12 @@ func fakeTools(t *testing.T) *gateway {
 	}
 	t.Setenv(domain.ProxyImage, domain.ReleaseImages[runtime.GOARCH][domain.ProxyImage].Config)
 	t.Setenv("FAKE_IMAGE", os.Getenv(domain.ProxyImage))
-	return newGateway(hostRuntime{n: freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1}), execute: func(string, string, ...string) (string, error) { return "{}", nil }})
+	return newGateway(hostRuntime{n: freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1}), execute: func(string, string, ...string) (string, error) { return "{}", nil }})
 }
 
 func TestFinalIdle(t *testing.T) {
 	g := fakeTools(t)
-	v := domain.Resource{Kind: "ikev2", ID: "ike", Generation: 1}
+	v := domain.Resource{Kind: "ikev2", ID: fixtureIkeID, Generation: 1}
 	for _, i := range []int64{0, 5, 20, 80} {
 		st, e := g.n.start(g, v, nil, time.Unix(10000+i, 0))
 		check(t, e)
@@ -52,14 +53,14 @@ func TestFinalPartial(t *testing.T) {
 	s := example()
 	v, p := s.Items[0], s.Items[2]
 	v.Kind = "shadowsocks"
-	p.Owner = "alice"
+	p.Owner = fixtureAliceID
 	for _, n := range []int{100, 0, 110} {
 		stats := fmt.Sprintf(`{"stat":[{"name":"user>>>%s>>>traffic>>>uplink","value":10}`, p.Email())
 		if n != 0 {
 			stats += fmt.Sprintf(`,{"name":"user>>>%s>>>traffic>>>downlink","value":%d}`, p.Email(), n)
 		}
 		t.Setenv("REPLY_STATS", stats+"]}")
-		_, e := g.meter(map[string]domain.Resource{v.ID: v, p.ID: p}, time.Now())
+		_, e := g.meter(map[uuid.UUID]domain.Resource{v.ID: v, p.ID: p}, time.Now())
 		check(t, e)
 		if n == 0 && (g.usage[p.ID].Measured != 0 || g.usage[p.ID].TX != 100) {
 			t.Fatal(g.usage[p.ID])
@@ -73,10 +74,10 @@ func TestFinalPartial(t *testing.T) {
 func TestFinalClock(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
 	p := example().Items[2]
-	p.Owner = "a"
+	p.Owner = fixtureAID
 	p.Quota = 100
 	for _, m := range []time.Month{1, 3} {
-		st, e := a.charge(map[string]domain.Resource{p.ID: p}, map[string]reading{p.ID: {rx: 120}}, time.Date(2026, m, 1, 1, 0, 0, 0, time.UTC))
+		st, e := a.charge(map[uuid.UUID]domain.Resource{p.ID: p}, map[uuid.UUID]reading{p.ID: {rx: 120}}, time.Date(2026, m, 1, 1, 0, 0, 0, time.UTC))
 		check(t, e)
 		if st[p.ID].Blocked == "" {
 			t.Error("local quota opened without time check", m)
@@ -87,10 +88,10 @@ func TestFinalClock(t *testing.T) {
 func TestFinalClockCold(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
 	p := example().Items[2]
-	p.Owner = "alice"
+	p.Owner = fixtureAliceID
 	p.Quota = 100
-	idx := map[string]domain.Resource{p.ID: p}
-	samples := map[string]reading{p.ID: {rx: 20}}
+	idx := map[uuid.UUID]domain.Resource{p.ID: p}
+	samples := map[uuid.UUID]reading{p.ID: {rx: 20}}
 	now := time.Date(2026, 1, 31, 23, 59, 0, 0, time.UTC)
 	_, err := a.charge(idx, samples, now)
 	check(t, err)
@@ -108,11 +109,11 @@ func TestFinalClockCold(t *testing.T) {
 func TestFinalClockSync(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
 	p := example().Items[2]
-	p.Owner = "a"
+	p.Owner = fixtureAID
 	p.Quota = 100
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	charge := func(want string) {
-		st, err := a.charge(map[string]domain.Resource{p.ID: p}, map[string]reading{p.ID: {rx: 20}}, now)
+		st, err := a.charge(map[uuid.UUID]domain.Resource{p.ID: p}, map[uuid.UUID]reading{p.ID: {rx: 20}}, now)
 		check(t, err)
 		if st[p.ID].Blocked != want {
 			t.Fatal(st)
@@ -133,8 +134,8 @@ type failedDelete struct {
 	guarded bool
 }
 
-func (h *failedDelete) route(index map[string]domain.Resource, failed map[string]bool) error {
-	h.guarded = failed["client"] && index["client"].ID == "client"
+func (h *failedDelete) route(index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) error {
+	h.guarded = failed[fixtureClientID] && index[fixtureClientID].ID == fixtureClientID
 	return nil
 }
 
@@ -145,7 +146,7 @@ func (h *failedDelete) remove(v domain.Resource) error {
 	return h.recorded.remove(v)
 }
 
-func (h *failedDelete) ensure(v domain.Resource, index map[string]domain.Resource) (domain.Status, error) {
+func (h *failedDelete) ensure(v domain.Resource, index map[uuid.UUID]domain.Resource) (domain.Status, error) {
 	if v.IsInstance() {
 		h.roster = v.Clients(index)
 	}
@@ -153,7 +154,7 @@ func (h *failedDelete) ensure(v domain.Resource, index map[string]domain.Resourc
 }
 
 func TestFinalRoster(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	s := example()
 	s.Items[0].Kind = "ikev2"
 	s.Items[0].Port = 500
@@ -178,7 +179,7 @@ func TestFinalCleanup(t *testing.T) {
 	g.execute = func(string, string, ...string) (string, error) { return "[]", nil }
 	t.Setenv("PATH", t.TempDir())
 	for _, kind := range []string{"awg3.1", "ikev2"} {
-		if e := g.remove(domain.Resource{ID: "server", Kind: kind}); e == nil {
+		if e := g.remove(domain.Resource{ID: uuid.MustParse("018f0000-0000-7000-8000-c0f0ad2c21d3"), Kind: kind}); e == nil {
 			t.Error(kind, "success despite no Docker to confirm removal")
 		}
 	}
@@ -210,8 +211,8 @@ func checkRestoredSeq(t *testing.T, amount int64) {
 	info, e := recoverSet(dir+"/out", key, dir+"/master", []string{dir + "/one", dir + "/two"})
 	check(t, e)
 	t.Log(info)
-	path := dir + "/out/" + a.Link.ID
-	check(t, recovery.Confirm(path, a.Link.ID+"/2"))
+	path := dir + "/out/" + a.Link.ID.String()
+	check(t, recovery.Confirm(path, a.Link.ID.String()+"/2"))
 	m2, e := openMaster(dir + "/out/master")
 	check(t, e)
 	defer m2.DB.Close()
@@ -223,7 +224,7 @@ func checkRestoredSeq(t *testing.T, amount int64) {
 	g, ack, e := m2.aggregate(syncwire.Hello{ID: a2.Link.ID, Epoch: a2.Link.Epoch, Totals: out}, now)
 	check(t, e)
 	var high int
-	check(t, m2.DB.QueryRowContext(t.Context(), "SELECT bytes FROM totals WHERE gateway=?", a2.Link.ID).Scan(&high))
+	check(t, m2.DB.QueryRowContext(t.Context(), "SELECT bytes FROM totals WHERE gateway=?", nodestore.IDKey(a2.Link.ID)).Scan(&high))
 	if len(ack) != 1 || (len(g) == 1) != (amount == 0) || out[0].Seq != 5762 || int64(high) != amount {
 		t.Error("restored agent seq", out[0].Seq, "incorrect resync or unsafe grant")
 	}
@@ -234,10 +235,10 @@ func TestFinalProcess(t *testing.T) {
 	s := example()
 	v, p := s.Items[0], s.Items[2]
 	v.Kind = "shadowsocks"
-	p.Owner = "alice"
+	p.Owner = fixtureAliceID
 	p.Quota = 1000
 
-	idx := map[string]domain.Resource{v.ID: v, p.ID: p}
+	idx := map[uuid.UUID]domain.Resource{v.ID: v, p.ID: p}
 	for j, run := range []string{"run1", "run2", "run2"} {
 		if j == 1 {
 			// Reopen the store to prove the process identity survives an agent restart.
@@ -269,7 +270,7 @@ func TestFinalOlderMaster(t *testing.T) {
 	a := aa[0]
 	now := time.Now()
 	month := now.UTC().Format("2006-01")
-	_, e := a.DB.ExecContext(t.Context(), "INSERT INTO usage VALUES('p0','alice',?,60,0)", month)
+	_, e := a.DB.ExecContext(t.Context(), "INSERT INTO usage VALUES(x'018f0000000070008000703000000000',x'018f0000000070008000616c69636500',?,60,0)", month)
 	check(t, e)
 	_, e = a.DB.ExecContext(t.Context(), "UPDATE outgoing SET seq=90,acked=60 WHERE month=?", month)
 	check(t, e)
@@ -299,9 +300,9 @@ func TestFinalFormats(t *testing.T) {
 
 func TestFinalExit(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
-	_, err := a.DB.ExecContext(t.Context(), `INSERT INTO local VALUES('out',1,'{"Kind":"wg-exit"}',0)`)
+	_, err := a.DB.ExecContext(t.Context(), `INSERT INTO local VALUES(x'018f00000000700080006f7574000000',1,x'a0',0,'wg-exit',0,0,0,0)`)
 	check(t, err)
-	v := domain.EgressSpec{ID: "out", Kind: "wg-exit", Endpoint: "198.18.11.3:51001", PublicKey: "peer"}
+	v := domain.EgressSpec{ID: fixtureOutID, Kind: "wg-exit", Endpoint: "198.18.11.3:51001", PublicKey: "peer"}
 	writes := 0
 	endpoint := v.Endpoint
 	g := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
@@ -328,7 +329,7 @@ func TestFinalExit(t *testing.T) {
 }
 
 func TestFinalParentCleanup(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	s := example()
 	check(t, a.accept(domain.Pack(s)))
 	h := recorded{}

@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/go-webauthn/webauthn v0.18.2
-	github.com/liustack/sqlite v0.15.0
+	github.com/liustack/sqlite v0.16.0
 	github.com/mdlayher/netlink v1.11.2
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	golang.org/x/crypto v0.62.0

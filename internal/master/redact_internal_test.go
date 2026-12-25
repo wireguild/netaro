@@ -3,6 +3,7 @@ package master
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/wireguild/netaro/internal/domain"
 	"strings"
 	"testing"
 
@@ -12,13 +13,13 @@ import (
 )
 
 func TestRedactedDiagnosticsPreserveJSON(t *testing.T) {
-	const secret = "synthetic-private-value"
+	const secret = "018f0000-0000-7000-8000-0123456789ab"
 	for _, value := range []any{
 		botSettings{Token: secret, Secret: secret, BackupPassword: secret},
 		nodestore.Invitation{Token: secret},
 		nodestore.Archive{Link: nodestore.Invitation{Token: secret}},
 		syncwire.Hello{Token: secret}, syncwire.Reply{Ticket: &syncwire.Ticket{Nonce: secret}},
-		syncwire.Ticket{Nonce: secret}, syncwire.BotDial{ID: secret}, syncwire.Transfer{Nonce: secret, File: secret},
+		syncwire.Ticket{Nonce: secret}, syncwire.BotDial{ID: domain.LookupID(secret)}, syncwire.Transfer{Nonce: secret, File: secret},
 		syncwire.Job{Result: secret}, telegram.Request{Token: secret},
 	} {
 		for _, format := range []string{"%v", "%+v", "%#v"} {

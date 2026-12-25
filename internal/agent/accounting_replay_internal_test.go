@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"github.com/wireguild/netaro/internal/nodestore"
 	"testing"
 	"time"
 
@@ -13,9 +14,9 @@ func TestFinalReadingAfterLostReplyAndRestart(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC()
 	month := now.AddDate(0, 0, -40).Format("2006-01")
-	_, err := a.DB.ExecContext(ctx, "INSERT INTO outgoing VALUES('alice',?,0,0)", month)
+	_, err := a.DB.ExecContext(ctx, "INSERT INTO outgoing VALUES(x'018f0000000070008000616c69636500',?,0,0)", month)
 	check(t, err)
-	_, err = a.DB.ExecContext(ctx, "INSERT INTO usage VALUES('p0','alice',?,10,0)", month)
+	_, err = a.DB.ExecContext(ctx, "INSERT INTO usage VALUES(x'018f0000000070008000703000000000',x'018f0000000070008000616c69636500',?,10,0)", month)
 	check(t, err)
 	send := func() syncwire.Total {
 		t.Helper()
@@ -63,7 +64,7 @@ func TestFinalReadingAfterLostReplyAndRestart(t *testing.T) {
 		}
 	}
 	var total, fault int64
-	check(t, m.DB.QueryRowContext(ctx, "SELECT bytes,fault FROM totals WHERE owner='alice' AND gateway=? AND month=?", a.Link.ID, month).Scan(&total, &fault))
+	check(t, m.DB.QueryRowContext(ctx, "SELECT bytes,fault FROM totals WHERE owner=x'018f0000000070008000616c69636500' AND gateway=? AND month=?", nodestore.IDKey(a.Link.ID), month).Scan(&total, &fault))
 	if total != 15 || fault != 0 {
 		t.Fatalf("bytes=%d fault=%d", total, fault)
 	}

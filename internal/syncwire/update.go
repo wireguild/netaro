@@ -1,13 +1,18 @@
 package syncwire
 
+import "uuid"
+
 const UpdateHeader = "Netaro-Update"
 
 type Update struct {
-	ID, Tag, Digest, Phase string
+	ID                 uuid.UUID
+	Tag, Digest, Phase string
 }
 
 type UpdateStatus struct {
-	Arch, ID, Digest, Phase string
+	Arch          string
+	ID            uuid.UUID
+	Digest, Phase string
 }
 
 const (

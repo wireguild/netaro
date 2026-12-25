@@ -7,19 +7,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 )
 
 func TestSharedRuleLimit(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916"), Epoch: 1})
 	w := newGateway(hostRuntime{n: a})
-	key := "@" + domain.NewID()
-	p := domain.Resource{ID: "policy", Kind: domain.KindPolicy,
-		Rules:    []domain.Rule{{Destination: key, Exit: domain.RouteDirect}},
+	key := "@" + domain.NewID().String()
+	p := domain.Resource{ID: uuid.MustParse("018f0000-0000-7000-8000-17ad92e63c96"), Kind: domain.KindPolicy,
+		Rules:    []domain.Rule{{Destination: key, Exit: domain.Route(domain.RouteDirect)}},
 		RuleSets: map[string]domain.RuleSet{key: {Targets: []string{"198.18.6.1/32", "198.18.6.2/32"}, Upload: 125000, Download: 250000, MonthlyBytes: 300, Block: true}}}
-	index := map[string]domain.Resource{p.ID: p, "a": {ID: "a", Policy: p.ID}, "b": {ID: "b", Policy: p.ID}}
+	index := map[uuid.UUID]domain.Resource{p.ID: p, uuid.MustParse("018f0000-0000-7000-8000-ac8d8342bbb2"): {ID: uuid.MustParse("018f0000-0000-7000-8000-ac8d8342bbb2"), Policy: p.ID}, uuid.MustParse("018f0000-0000-7000-8000-c100f95c1913"): {ID: uuid.MustParse("018f0000-0000-7000-8000-c100f95c1913"), Policy: p.ID}}
 	if !p.ValidPolicy(index) {
 		t.Fatal("invalid rule set")
 	}
@@ -46,12 +47,12 @@ func TestSharedRuleLimit(t *testing.T) {
 		timers, err := w.ruleLimits(&b, index, "rule_test", now, nil)
 		check(t, err)
 		b.WriteString("chain verify { type filter hook output priority -4;\n")
-		for i, id := range []string{"a", "b"} {
+		for i, id := range []string{"018f0000-0000-7000-8000-ac8d8342bbb2", "018f0000-0000-7000-8000-c100f95c1913"} {
 			addr, ok := clients[i].LocalAddr().(*net.UDPAddr)
 			if !ok {
 				t.Fatal("UDP address expected")
 			}
-			index[p.ID].WritePolicy(&b, fmt.Sprintf("udp sport %d", addr.Port), id, index, nil, false, false, nil)
+			index[p.ID].WritePolicy(&b, fmt.Sprintf("udp sport %d", addr.Port), uuid.MustParse(id), index, nil, false, false, nil)
 		}
 		b.WriteString("}\n}\n")
 		rules := strings.NewReplacer(timers...).Replace(b.String())
@@ -85,7 +86,7 @@ func TestSharedRuleLimit(t *testing.T) {
 	}
 	send(0, true)
 	install()
-	if w.ruleUsage[p.ID+key] != 128 {
+	if w.ruleUsage[domain.RuleUsageKey{Policy: p.ID, Rule: key}] != 128 {
 		t.Fatal(w.ruleUsage)
 	}
 	send(1, true)
@@ -104,21 +105,21 @@ func TestSharedRuleLimit(t *testing.T) {
 	send(0, true)
 	send(1, true)
 	install()
-	if w.ruleUsage[p.ID+key] != 384 {
+	if w.ruleUsage[domain.RuleUsageKey{Policy: p.ID, Rule: key}] != 384 {
 		t.Fatal("notify-only usage", w.ruleUsage)
 	}
 }
 
 func TestLastRuleQuotaReenabled(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916"), Epoch: 1})
 	w := newGateway(hostRuntime{n: a})
 	now := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
-	key := "@" + domain.NewID()
-	name := "q" + domain.RuleMeter("policy", key) + "202612"
+	key := "@" + domain.NewID().String()
+	name := "q" + domain.RuleMeter(uuid.MustParse("018f0000-0000-7000-8000-17ad92e63c96"), key) + "202612"
 	response := `{"nftables":[]}`
 	w.execute = func(string, string, ...string) (string, error) { return response, nil }
 	apply := func(disabled bool) string {
-		index := map[string]domain.Resource{"policy": {ID: "policy", Kind: domain.KindPolicy, RuleSets: map[string]domain.RuleSet{key: {MonthlyBytes: 500, Disabled: disabled, Block: true}}}}
+		index := map[uuid.UUID]domain.Resource{uuid.MustParse("018f0000-0000-7000-8000-17ad92e63c96"): {ID: uuid.MustParse("018f0000-0000-7000-8000-17ad92e63c96"), Kind: domain.KindPolicy, RuleSets: map[string]domain.RuleSet{key: {MonthlyBytes: 500, Disabled: disabled, Block: true}}}}
 		var rules strings.Builder
 		timers, err := w.ruleLimits(&rules, index, "rule_test", now, nil)
 		check(t, err)

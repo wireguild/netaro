@@ -28,7 +28,7 @@ func TestCertificates(t *testing.T) {
 		check(t, e)
 		defer runTool("", "docker", "stop", "-t", "1", id)
 	}
-	a := freshAgent(t, nodestore.Invitation{ID: name, Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 	w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
 		return runTool(input, "docker", append([]string{"exec", "-i", name, tool}, args...)...)
 	}})
@@ -106,17 +106,17 @@ func TestCertificates(t *testing.T) {
 	}
 	tcp := server
 	tcp.Kind = "openvpn-tcp"
-	tcp.ID = "tcp"
+	tcp.ID = domain.NewID()
 	tcp.Port++
 	tcp.Address = "10.78.0.1/24"
 	tcp.Address6 = "fd78::1/64"
 	defer w.stopContainer(tcp.ID)
 	tcpPeer := peer
-	tcpPeer.ID = "tcpclient"
+	tcpPeer.ID = domain.NewID()
 	tcpPeer.Address6 = "fd78::2"
 	tcpPeer.Instance = tcp.ID
 	tcpPeer.Address = "10.78.0.2"
-	s := domain.Snapshot{ID: name, Epoch: 1, Revision: 1, Items: []domain.Resource{server, peer, example().Items[1], tcp, tcpPeer}}
+	s := domain.Snapshot{ID: a.Link.ID, Epoch: 1, Revision: 1, Items: []domain.Resource{server, peer, example().Items[1], tcp, tcpPeer}}
 	check(t, a.accept(domain.Pack(s)))
 	report, e := a.reconcile(w)
 	check(t, e)

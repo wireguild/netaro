@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -20,8 +21,8 @@ import (
 const maintenancePath = "/console/maintenance"
 
 type reviewTotal struct {
-	Owner    string
-	Gateway  string
+	Owner    uuid.UUID
+	Gateway  uuid.UUID
 	Month    string
 	Sequence string
 	Bytes    string
@@ -84,7 +85,7 @@ func (n *Master) maintenance(w http.ResponseWriter, r *http.Request) {
 	if f("action") == "finish-release" {
 		// An expired command cannot start later. Ending supervision
 		// does not undo a replacement on an unreachable host.
-		n.reviewMaintenance(w, r, nodestore.ClearStalledRelease(f("id")))
+		n.reviewMaintenance(w, r, nodestore.ClearStalledRelease(domain.LookupID(f("id"))))
 		return
 	}
 
@@ -116,7 +117,7 @@ func (n *Master) maintenance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		n.reviewMaintenance(w, r, nodestore.SettleTotal(f("owner"), f("gateway"), f("month"), seq, amount))
+		n.reviewMaintenance(w, r, nodestore.SettleTotal(domain.LookupID(f("owner")), domain.LookupID(f("gateway")), f("month"), seq, amount))
 
 		return
 	}
@@ -226,7 +227,7 @@ func parseMaintenance(f func(string) string) (maintenanceCommand, error) {
 }
 
 func (c maintenanceCommand) input() ([]byte, error) {
-	if !domain.ValidIdentifier(c.gateway) {
+	if !domain.ValidID(c.gateway) {
 		return nil, domain.ErrInvalid
 	}
 
@@ -254,7 +255,7 @@ func (c maintenanceCommand) input() ([]byte, error) {
 		val, err := base64.StdEncoding.DecodeString(raw)
 		defer clear(val)
 
-		if err == nil && len(val) == 32 && domain.ValidIdentifier(c.target) {
+		if err == nil && len(val) == 32 && domain.ValidID(c.target) {
 			return []byte(raw), nil
 		}
 	case syncwire.ActionSettle:
@@ -280,7 +281,7 @@ func (n *Master) queueMaintenance(ctx context.Context, c maintenanceCommand, res
 
 	var ready bool
 
-	err = nodestore.MaintenanceReady(ctx, tx, c.gateway, c.revision, domain.GatewayFreshnessSeconds).Scan(&ready)
+	err = nodestore.MaintenanceReady(ctx, tx, domain.LookupID(c.gateway), c.revision, domain.GatewayFreshnessSeconds).Scan(&ready)
 	if err != nil {
 		return err
 	}
@@ -294,14 +295,18 @@ func (n *Master) queueMaintenance(ctx context.Context, c maintenanceCommand, res
 			return domain.ErrInvalid
 		}
 
-		if err = requireFeatures(tx, c.gateway, syncwire.RemoteUpdate); err != nil {
+		if err = requireFeatures(tx, domain.LookupID(c.gateway), syncwire.RemoteUpdate); err != nil {
 			return err
 		}
 	}
 
-	job := syncwire.Job{ID: domain.NewID(), Kind: c.action, Target: c.target, Generation: c.revision}
+	job := syncwire.Job{ID: domain.NewID(), Kind: c.action, Target: domain.LookupID(c.target), Generation: c.revision}
 
-	return n.commitInputJob(ctx, tx, job, jobInput{gateway: c.gateway, data: input, result: result})
+	if job.Target == uuid.Nil() && job.Kind == syncwire.ActionSettle {
+		job.Source = c.target
+	}
+
+	return n.commitInputJob(ctx, tx, job, jobInput{gateway: domain.LookupID(c.gateway), data: input, result: result})
 }
 
 // Commit the operator's acknowledgement and its audit entry together.

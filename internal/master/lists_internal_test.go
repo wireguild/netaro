@@ -2,12 +2,16 @@ package master
 
 import (
 	"encoding/json"
+	"fmt"
+	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestListCatalog(t *testing.T) {
@@ -23,7 +27,7 @@ func TestListCatalog(t *testing.T) {
 	}
 	n := testPanel(t)
 	ctx := t.Context()
-	v := routeList{ID: "sites", Entries: "Example.org\n8.8.8.8 # test\nexample.org\n2606:4700::1/32"}
+	v := routeList{ID: fixtureSitesID, Entries: "Example.org\n8.8.8.8 # test\nexample.org\n2606:4700::1/32"}
 	if err := n.writeList(ctx, v, "save"); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +85,7 @@ func TestCatalogSources(t *testing.T) {
 func TestSubscriptionVersions(t *testing.T) {
 	n := testPanel(t)
 	ctx := t.Context()
-	v := routeList{ID: "sites", Entries: "first.example"}
+	v := routeList{ID: fixtureSitesID, Entries: "first.example"}
 	if err := n.writeList(ctx, v, "save"); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +113,7 @@ func TestSubscriptionVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = n.DB.ExecContext(ctx, "UPDATE route_lists SET source=?,updated=updated+1 WHERE id=?", p.Addresses["runetSite"]+"#geosite:youtube", v.ID)
+	_, err = n.DB.ExecContext(ctx, "UPDATE route_lists SET source=?,updated=updated+1 WHERE id=?", p.Addresses["runetSite"]+"#geosite:youtube", nodestore.IDKey(v.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +202,7 @@ func TestUpdateProvidersCompositeSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := p.Addresses["blackbook"] + "\r\n  " + p.Addresses["runetSite"] + "#geosite:youtube\ndomain:example.org"
-	_, err = n.DB.ExecContext(ctx, "INSERT INTO route_lists VALUES('sites',?,'example.org',1,0)", original)
+	_, err = n.DB.ExecContext(ctx, "INSERT INTO route_lists VALUES(x'018f0000000070008000736974657300',?,'example.org',1,0)", original)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +225,7 @@ func TestUpdateProvidersCompositeSource(t *testing.T) {
 func TestListCatalogBeyond64(t *testing.T) {
 	n := testPanel(t)
 	for i := range 65 {
-		v := routeList{ID: "sites" + strconv.Itoa(i), Entries: "example.org"}
+		v := routeList{ID: domain.LookupID(fmt.Sprintf("018f0000-0000-7000-8000-%012x", i)), Entries: "example.org"}
 		if err := n.writeList(t.Context(), v, saveAction); err != nil {
 			t.Fatalf("save %s: %v", v.ID, err)
 		}
@@ -229,5 +233,36 @@ func TestListCatalogBeyond64(t *testing.T) {
 	rows, err := n.listSummaries(t.Context())
 	if err != nil || len(rows) != 65 {
 		t.Fatalf("got %d lists, err=%v", len(rows), err)
+	}
+}
+
+func TestLargeListOverview(t *testing.T) {
+	n := testPanel(t)
+	ctx := t.Context()
+	entries := strings.Repeat("10.0.0.0/8\n", 100000) + "::1/128"
+	for i := range 4 {
+		if _, err := n.DB.ExecContext(ctx, "INSERT INTO route_lists VALUES(?, '', ?, 1, 0)", nodestore.IDKey(domain.LookupID(fmt.Sprintf("018f0000-0000-7000-8000-%012x", i))), entries); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	for range 5 {
+		rows, err := n.listSummaries(ctx)
+		if err != nil || len(rows) != 4 {
+			t.Fatalf("rows=%d err=%v", len(rows), err)
+		}
+		for _, v := range rows {
+			if v.Count != 100001 || !v.NetworksOnly || v.Entries != "" {
+				t.Fatal("incorrect network summary")
+			}
+		}
+	}
+	t.Log("five polls", time.Since(start))
+	if _, err := n.DB.ExecContext(ctx, "UPDATE route_lists SET entries='example.org',updated=2 WHERE id=x'018f0000000070008000000000000000'"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := n.listSummaries(ctx)
+	if err != nil || len(rows) != 4 || rows[0].Count != 1 || rows[0].NetworksOnly || rows[0].Entries != "example.org" {
+		t.Fatal("stale summary", err)
 	}
 }

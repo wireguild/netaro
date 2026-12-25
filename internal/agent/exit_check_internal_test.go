@@ -4,14 +4,15 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 func TestExitCheckFallback(t *testing.T) {
 	var seen []string
-	ok := checkDestinations("out", "", func(id, custom string, p checkProvider) bool {
-		if id != "out" || custom != "" {
+	ok := checkDestinations(fixtureOutID, "", func(id uuid.UUID, custom string, p checkProvider) bool {
+		if id != fixtureOutID || custom != "" {
 			t.Fatal("unexpected override")
 		}
 		seen = append(seen, p.ip)
@@ -22,7 +23,7 @@ func TestExitCheckFallback(t *testing.T) {
 	}
 	const address = "http://10.89.0.1:8080/health"
 	attempts := 0
-	ok = checkDestinations("out", address, func(_, target string, _ checkProvider) bool {
+	ok = checkDestinations(fixtureOutID, address, func(_ uuid.UUID, target string, _ checkProvider) bool {
 		attempts++
 		if target != address {
 			t.Fatal("public fallback bypassed custom target")
@@ -39,13 +40,13 @@ func TestBoundExitCheck(t *testing.T) {
 		t.Skip("requires isolated test tunnel")
 	}
 	g := &gateway{}
-	v := domain.Resource{Kind: domain.ExitWG, ID: "out",
+	v := domain.Resource{Kind: domain.ExitWG, ID: fixtureOutID,
 		ImportedProfile: true,
 		CheckURL:        "http://198.18.12.1:8080/health"}
 	if !g.checkExit(v) {
 		t.Fatal("custom destination not reached over tunnel")
 	}
-	if probeDestination("missing", v.CheckURL, checkProvider{}) {
+	if probeDestination(uuid.MustParse("018f0000-0000-7000-8000-4b62d186290a"), v.CheckURL, checkProvider{}) {
 		t.Fatal("fell back to another interface")
 	}
 	v.CheckURL = "http://198.18.12.1:8081/health"

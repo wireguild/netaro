@@ -6,13 +6,14 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
-func (n *Master) gatewayPanelPort(tx *sql.Tx, gateway string) (int, error) {
+func (n *Master) gatewayPanelPort(tx *sql.Tx, gateway uuid.UUID) (int, error) {
 	if n.PanelPort == 0 {
 		return 0, nil
 	}
@@ -131,7 +132,11 @@ func (c *Change) ReadListenerForm(f func(string) string) error {
 		return domain.ErrInvalid
 	}
 
-	c.Resource = domain.Resource{ID: f("id"), Kind: f("kind"), Address: f(domain.AddressField), Address6: f("address6"), AssignedIP6: f("assigned6"), SNI: f("sni"), Target: f("target"), AssignedIP: f("assigned"), PublicKey: f("public"), Device: f("device"), Instance: f("instance"), Policy: f(domain.KindPolicy), Endpoint: f("endpoint"), Port: port, Direct: f(domain.RouteDirect) == "on"}
+	if raw := f("id"); raw != "" && !domain.ValidID(raw) {
+		return domain.ErrInvalid
+	}
+
+	c.Resource = domain.Resource{ID: domain.LookupID(f("id")), Kind: f("kind"), Address: f(domain.AddressField), Address6: f("address6"), AssignedIP6: f("assigned6"), SNI: f("sni"), Target: f("target"), AssignedIP: f("assigned"), PublicKey: f("public"), Device: domain.LookupID(f("device")), Instance: domain.LookupID(f("instance")), Policy: domain.LookupID(f(domain.KindPolicy)), Endpoint: f("endpoint"), Port: port, Direct: f(domain.RouteDirect) == "on"}
 	if c.Action != domain.ActionCreate && c.Action != ActionListener {
 		return nil
 	}

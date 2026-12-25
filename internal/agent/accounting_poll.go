@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -12,15 +13,15 @@ import (
 // Polling costs one read per engine, independent of the number of policies.
 type meterSources struct {
 	generation uint32
-	timed      map[string]bool
-	index      map[string]domain.Resource
-	tunnels    map[string]string
-	proxies    map[string]map[string]string
-	last       map[string]reading
+	timed      map[uuid.UUID]bool
+	index      map[uuid.UUID]domain.Resource
+	tunnels    map[uuid.UUID]string
+	proxies    map[uuid.UUID]map[uuid.UUID]string
+	last       map[uuid.UUID]reading
 }
 
-func newMeterSources(index map[string]domain.Resource) meterSources {
-	s := meterSources{timed: map[string]bool{}, index: index, tunnels: map[string]string{}, proxies: map[string]map[string]string{}}
+func newMeterSources(index map[uuid.UUID]domain.Resource) meterSources {
+	s := meterSources{timed: map[uuid.UUID]bool{}, index: index, tunnels: map[uuid.UUID]string{}, proxies: map[uuid.UUID]map[uuid.UUID]string{}}
 	for id, p := range index {
 		if p.Kind != domain.KindProfile {
 			continue
@@ -41,7 +42,7 @@ func newMeterSources(index map[string]domain.Resource) meterSources {
 		}
 
 		if s.proxies[p.Instance] == nil {
-			s.proxies[p.Instance] = map[string]string{}
+			s.proxies[p.Instance] = map[uuid.UUID]string{}
 		}
 
 		s.proxies[p.Instance][id] = p.Email()
@@ -50,8 +51,8 @@ func newMeterSources(index map[string]domain.Resource) meterSources {
 	return s
 }
 
-func (w *router) readSources(s meterSources, current map[string]int64, gap bool) map[string]reading {
-	values := make(map[string]reading, len(s.tunnels))
+func (w *router) readSources(s meterSources, current map[string]int64, gap bool) map[uuid.UUID]reading {
+	values := make(map[uuid.UUID]reading, len(s.tunnels))
 	for id, name := range s.tunnels {
 		rx, a := current[name+"rx"]
 		tx, b := current[name+"tx"]
@@ -123,7 +124,7 @@ func (w *router) decodeCounters(raw string) (map[string]int64, bool, error) {
 // Poll against the same committed baseline as a full pass. Do not refresh
 // permissions or change host state here. A changed access decision, reset,
 // missing measurement or failure requires immediate enforcement by reconcile.
-func (w *router) pollUsage(now time.Time) (map[string]domain.Status, bool) {
+func (w *router) pollUsage(now time.Time) (map[uuid.UUID]domain.Status, bool) {
 	s := &w.sources
 	if s.last == nil {
 		return nil, false
@@ -153,7 +154,7 @@ func (w *router) pollUsage(now time.Time) (map[string]domain.Status, bool) {
 
 	// Keep timed profiles in the transaction: one device can exhaust the
 	// shared allowance of an otherwise idle sibling.
-	changed := make(map[string]reading)
+	changed := make(map[uuid.UUID]reading)
 
 	for id, r := range values {
 		old := s.last[id]

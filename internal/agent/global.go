@@ -2,6 +2,7 @@ package agent
 
 import (
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -23,14 +24,18 @@ func (n *Agent) outgoing(now time.Time) ([]syncwire.Total, error) {
 		return nil, e
 	}
 
-	rows, e := n.PendingTotals(now)
+	rows, e := n.PendingTotals(now, &s.Snapshot)
 	if e != nil {
 		return nil, e
 	}
 
 	var out []syncwire.Total
-	for _, row := range rows {
-		out = append(out, syncwire.Total{Owner: row.Owner, Month: row.Month, Seq: row.Seq, Bytes: row.Bytes, At: now.Unix(), Revision: s.Revision})
+	if len(rows) > 0 {
+		out = make([]syncwire.Total, len(rows))
+	}
+
+	for i, row := range rows {
+		out[i] = syncwire.Total{Owner: syncwire.OwnerID(row.Owner), Month: row.Month, Seq: row.Seq, Bytes: row.Bytes, At: now.Unix(), Revision: s.Revision}
 	}
 
 	if len(out) > 0 {
@@ -42,7 +47,7 @@ func (n *Agent) outgoing(now time.Time) ([]syncwire.Total, error) {
 
 func (n *Agent) confirmTotals(grants []syncwire.Grant, sent, now time.Time) {
 	if n.leases == nil {
-		n.leases = map[string]lease{}
+		n.leases = map[uuid.UUID]lease{}
 	}
 
 	s, _, e := n.loopTarget()
@@ -55,15 +60,24 @@ func (n *Agent) confirmTotals(grants []syncwire.Grant, sent, now time.Time) {
 			continue
 		}
 
-		n.leases[g.Owner] = lease{g, sent.Add(time.Minute)}
+		n.leases[uuid.UUID(g.Owner)] = lease{g, sent.Add(time.Minute)}
 	}
 }
 
 func (n *Agent) remaining(p domain.Resource, now time.Time) int64 {
-	l := n.leases[p.Owner]
+	owner, ok := p.Owner, domain.IsID(p.Owner)
+	if !ok {
+		return 0
+	}
+
+	return n.remainingFor(owner, p.Global, now)
+}
+
+func (n *Agent) remainingFor(owner uuid.UUID, limit int64, now time.Time) int64 {
+	l := n.leases[owner]
 
 	utc := now.UTC()
-	if l.Limit != p.Global || l.Month != utc.Format("2006-01") || now.Unix() < l.At-syncwire.AccountingSkewSeconds {
+	if l.Limit != limit || l.Month != utc.Format("2006-01") || now.Unix() < l.At-syncwire.AccountingSkewSeconds {
 		return 0
 	}
 
@@ -75,7 +89,7 @@ func (n *Agent) remaining(p domain.Resource, now time.Time) int64 {
 func (n *Agent) acknowledgeTotals(accepted []syncwire.Total) error {
 	batch := make([]nodestore.UsageTotal, len(accepted))
 	for i, v := range accepted {
-		batch[i] = nodestore.UsageTotal{Owner: v.Owner, Month: v.Month, Seq: v.Seq, Bytes: v.Bytes}
+		batch[i] = nodestore.UsageTotal{Owner: uuid.UUID(v.Owner), Month: v.Month, Seq: v.Seq, Bytes: v.Bytes}
 	}
 
 	return n.AcknowledgeTotals(batch)
@@ -110,7 +124,7 @@ func (n *Agent) applyGrants(ans syncwire.Reply, reported bool, sent, now time.Ti
 	if reported && (len(ans.Accepted) > 0 || len(ans.Grants) > 0) {
 		for _, v := range ans.Accepted {
 			if v.Month == now.UTC().Format("2006-01") {
-				delete(n.leases, v.Owner)
+				delete(n.leases, uuid.UUID(v.Owner))
 			}
 		}
 
@@ -124,7 +138,8 @@ func (n *Agent) applyGrants(ans syncwire.Reply, reported bool, sent, now time.Ti
 		n.leases = nil
 	}
 
-	for _, owner := range ans.Denied {
+	for _, key := range ans.Denied {
+		owner := uuid.UUID(key)
 		if _, ok := n.leases[owner]; ok {
 			delete(n.leases, owner)
 

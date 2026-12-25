@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/netip"
+	"os"
 	"strings"
 )
 
@@ -71,13 +72,13 @@ func readGeo(b io.Reader, selector string, ip bool, add func(string) error) erro
 	}
 
 	found := false
-
 	r := bufio.NewReader(b)
 
-	var buf strings.Builder
+	var group bufio.Reader
 
 	for {
 		key, err := binary.ReadUvarint(r)
+
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -87,42 +88,19 @@ func readGeo(b io.Reader, selector string, ip bool, add func(string) error) erro
 		}
 
 		size, err := binary.ReadUvarint(r)
-		if err != nil || size > math.MaxInt {
+		if err != nil || size > math.MaxInt64 {
 			return errFormat
 		}
-		// Never allocate based on an untrusted protobuf length alone.
-		buf.Reset()
 
-		if _, err = io.CopyN(&buf, r, int64(size)); err != nil {
-			return err
+		limit := &io.LimitedReader{R: r, N: int64(size)}
+		group.Reset(limit)
+
+		match, err := scanGeoGroup(&group, tag, ip, attr, add)
+		if err != nil || limit.N != 0 {
+			return errFormat
 		}
 
-		group := buf.String()
-
-		var code string
-
-		err = fields(group, func(k int, val string, _ uint64, numeric bool) error {
-			if k == 1 {
-				if numeric {
-					return errFormat
-				}
-
-				code = val
-			}
-
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-
-		if strings.EqualFold(code, tag) {
-			found = true
-
-			if err = readGeoGroup(group, ip, attr, add); err != nil {
-				return err
-			}
-		}
+		found = found || match
 	}
 
 	if !found {
@@ -132,18 +110,151 @@ func readGeo(b io.Reader, selector string, ip bool, add func(string) error) erro
 	return nil
 }
 
-func readGeoGroup(group string, ip bool, attr string, add func(string) error) error {
-	return fields(group, func(k int, item string, v uint64, numeric bool) error {
-		if ip && k == 3 && (!numeric || v != 0) || k == 2 && numeric {
-			return errFormat
+// readGroupFields streams the protobuf envelope. The index pass skips every
+// record and the decoding pass consumes only records of interest.
+func readGroupFields(r *bufio.Reader, ip bool, want func() bool, visit func(int, []byte) error) (bool, error) {
+	invalid := false
+
+	var item []byte
+
+	for {
+		key, err := binary.ReadUvarint(r)
+		if errors.Is(err, io.EOF) {
+			return invalid, nil
 		}
 
-		if k != 2 {
+		if err != nil || key>>3 == 0 || key>>3 > 1<<29-1 {
+			return false, errFormat
+		}
+
+		value, err := binary.ReadUvarint(r)
+		if err != nil {
+			return false, errFormat
+		}
+
+		field := key >> 3
+		if key&7 == 0 && field != 1 {
+			invalid = invalid || field == 2 || ip && field == 3 && value != 0
+			continue
+		}
+
+		if key&7 != 2 || value > math.MaxInt {
+			return false, errFormat
+		}
+
+		invalid = invalid || ip && field == 3
+		if field != 1 && (field != 2 || !want()) {
+			if _, err = r.Discard(int(value)); err != nil {
+				return false, errFormat
+			}
+
+			continue
+		}
+
+		if value > 64<<10 || field == 1 && (value == 0 || value > 1024) {
+			return false, errFormat
+		}
+
+		if cap(item) < int(value) {
+			item = make([]byte, value)
+		}
+
+		item = item[:value]
+		if _, err = io.ReadFull(r, item); err != nil {
+			return false, errFormat
+		}
+
+		if err = visit(int(field), item); err != nil {
+			return false, err
+		}
+	}
+}
+
+// Most publishers put the category first. If records precede it, spool only
+// that prefix so an out-of-order group cannot exhaust the heap.
+func scanGeoGroup(r *bufio.Reader, tag string, ip bool, attr string, add func(string) error) (bool, error) {
+	var late *os.File
+	defer func() {
+		if late != nil {
+			_ = late.Close()
+			_ = os.Remove(late.Name())
+		}
+	}()
+
+	known, match := false, false
+	consume := func(item []byte) error { return readGeoItem(string(item), ip, attr, add) }
+
+	invalid, err := readGroupFields(r, ip, func() bool { return !known || match }, func(field int, item []byte) error {
+		if field == 1 {
+			if known {
+				return errFormat
+			}
+
+			known, match = true, strings.EqualFold(string(item), tag)
+			if match && late != nil {
+				return replayGeo(late, consume)
+			}
+
 			return nil
 		}
 
-		return readGeoItem(item, ip, attr, add)
+		if known {
+			return consume(item)
+		}
+
+		if late == nil {
+			f, e := os.CreateTemp("", "netaro-geo-*")
+			if e != nil {
+				return e
+			}
+
+			late = f
+		}
+
+		var header [10]byte
+
+		n := binary.PutUvarint(header[:], uint64(len(item)))
+		if _, e := late.Write(header[:n]); e != nil {
+			return e
+		}
+
+		_, e := late.Write(item)
+
+		return e
 	})
+	if match && invalid {
+		return false, errFormat
+	}
+
+	return match, err
+}
+
+func replayGeo(f *os.File, consume func([]byte) error) error {
+	end, err := f.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+
+	buf := bufio.NewReader(io.NewSectionReader(f, 0, end))
+	for {
+		n, e := binary.ReadUvarint(buf)
+		if errors.Is(e, io.EOF) {
+			return nil
+		}
+
+		if e != nil || n > 64<<10 {
+			return errFormat
+		}
+
+		data := make([]byte, n)
+		if _, e = io.ReadFull(buf, data); e != nil {
+			return e
+		}
+
+		if e = consume(data); e != nil {
+			return e
+		}
+	}
 }
 
 func readGeoItem(item string, ip bool, attr string, add func(string) error) error {

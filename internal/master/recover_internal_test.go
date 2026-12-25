@@ -134,7 +134,7 @@ func TestBrowserRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=randomblob(32) WHERE id=?", inv.ID); err != nil {
+	if _, err = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=randomblob(32) WHERE id=?", nodestore.IDKey(inv.ID)); err != nil {
 		t.Fatal(err)
 	}
 	path, err := m.exportBackup(t.Context(), t.TempDir(), password, false)
@@ -159,12 +159,12 @@ func TestBrowserRecovery(t *testing.T) {
 	}
 	request(partial.Bytes(), 409, password)
 	url = restorePath + "?preview=1"
-	if request(data, 200, password) != "" || restoredPassword != "" || !strings.Contains(report, inv.ID+" missing") || !strings.HasSuffix(report, "complete=false\n") {
+	if request(data, 200, password) != "" || restoredPassword != "" || !strings.Contains(report, inv.ID.String()+" missing") || !strings.HasSuffix(report, "complete=false\n") {
 		t.Fatal("missing incomplete preview", report)
 	}
 	url = restorePath
 	result := request(data, 200, password)
-	if result == "" || restoredPassword == "" || !strings.Contains(report, inv.ID+" missing") {
+	if result == "" || restoredPassword == "" || !strings.Contains(report, inv.ID.String()+" missing") {
 		t.Fatal("missing restored master", report)
 	}
 	if _, err = os.Stat(filepath.Join(result, "master", "master.sqlite")); err != nil {

@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+	"uuid"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -25,11 +26,15 @@ const (
 )
 
 type resolverEndpoint struct {
-	ip     string
-	addr   string
-	dial   *net.Dialer
-	config *tls.Config
-	https  bool
+	ip             string
+	addr           string
+	dial           *net.Dialer
+	config         *tls.Config
+	https          bool
+	direct         bool
+	exit           uuid.UUID
+	exitGeneration int
+	pool           *resolverPool
 }
 
 func endpoint(ip string, p domain.PolicyConfig, d *net.Dialer) resolverEndpoint {
@@ -49,7 +54,7 @@ func endpoint(ip string, p domain.PolicyConfig, d *net.Dialer) resolverEndpoint 
 		port = "443"
 	}
 
-	return resolverEndpoint{ip, net.JoinHostPort(ip, port), d, cfg, p.DNSHTTPS}
+	return resolverEndpoint{ip: ip, addr: net.JoinHostPort(ip, port), dial: d, config: cfg, https: p.DNSHTTPS}
 }
 
 func readDNSFrame(r io.Reader) ([]byte, error) {
@@ -85,9 +90,13 @@ func (e resolverEndpoint) exchange(ctx context.Context, data []byte) ([]byte, er
 		age   uint32
 		err   error
 	)
-	if e.https {
+
+	switch {
+	case e.https:
 		reply, age, err = e.post(ctx, data)
-	} else {
+	case e.pool != nil:
+		return e.pooledQuery(ctx, data, &q)
+	default:
 		reply, err = e.stream(ctx, data)
 	}
 
@@ -95,7 +104,7 @@ func (e resolverEndpoint) exchange(ctx context.Context, data []byte) ([]byte, er
 		return nil, err
 	}
 
-	if len(reply) > maxDNSMessage || r.Unpack(reply) != nil || !r.Response || r.OpCode != 0 || r.ID != q.ID || len(r.Questions) != 1 || r.Questions[0] != q.Questions[0] {
+	if !validDNSReply(reply, &q, &r) {
 		return nil, domain.ErrInvalid
 	}
 
@@ -106,12 +115,22 @@ func (e resolverEndpoint) exchange(ctx context.Context, data []byte) ([]byte, er
 	return reply, nil
 }
 
+func validDNSReply(reply []byte, q, r *dnsmessage.Message) bool {
+	return len(reply) <= maxDNSMessage && r.Unpack(reply) == nil && r.Response && r.OpCode == 0 && r.ID == q.ID && len(r.Questions) == 1 && r.Questions[0] == q.Questions[0]
+}
+
 func (e resolverEndpoint) stream(ctx context.Context, data []byte) ([]byte, error) {
 	c, err := (&tls.Dialer{NetDialer: e.dial, Config: e.config}).DialContext(ctx, "tcp", e.addr)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
+
+	return exchangeFrame(ctx, c, data)
+}
+
+func exchangeFrame(ctx context.Context, c net.Conn, data []byte) ([]byte, error) {
+	var err error
 
 	deadline, ok := ctx.Deadline()
 	if !ok {
@@ -124,27 +143,41 @@ func (e resolverEndpoint) stream(ctx context.Context, data []byte) ([]byte, erro
 
 	// DialContext no longer observes cancellation once the handshake completes.
 	stop := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Now()) })
-	defer stop()
 
 	var reply []byte
 	if err = writeDNSFrame(c, data); err == nil {
 		reply, err = readDNSFrame(c)
 	}
 
-	if ctx.Err() != nil {
+	if !stop() || ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 
 	return reply, err
 }
 
+func (e resolverEndpoint) transport(reuse bool) *http.Transport {
+	return &http.Transport{
+		TLSClientConfig:     e.config.Clone(),
+		DisableKeepAlives:   !reuse,
+		ForceAttemptHTTP2:   true,
+		MaxConnsPerHost:     dnsConnections,
+		MaxIdleConnsPerHost: dnsConnections,
+		IdleConnTimeout:     15 * time.Second,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return e.dial.DialContext(ctx, "tcp", e.addr)
+		},
+	}
+}
+
 func (e resolverEndpoint) post(ctx context.Context, data []byte) ([]byte, uint32, error) {
-	// Pin the destination IP. The configured name is for TLS and HTTP only.
-	// Concurrent A and AAAA requests each configure HTTP/2 on their own transport.
-	t := http.Transport{TLSClientConfig: e.config.Clone(), DisableKeepAlives: true, ForceAttemptHTTP2: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return e.dial.DialContext(ctx, "tcp", e.addr)
-	}}
-	defer t.CloseIdleConnections()
+	var t *http.Transport
+	if e.pool != nil {
+		t = e.pool.transport
+	} else {
+		t = e.transport(false)
+		defer t.CloseIdleConnections()
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+net.JoinHostPort(e.config.ServerName, "443")+"/dns-query", bytes.NewReader(data))
 	if err != nil {

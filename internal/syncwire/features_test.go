@@ -30,7 +30,7 @@ func TestFeatureRegistry(t *testing.T) {
 		syncwire.DualStack:         {Address6: "fd77::2"},
 		syncwire.AWGSettings:       {Kind: domain.KindAWG31, ListenerConfig: domain.ListenerConfig{HeaderVersion: 2}},
 		syncwire.AdvancedDNS:       {PolicyConfig: domain.PolicyConfig{DNSHTTPS: true}},
-		syncwire.Balancing:         {PolicyConfig: domain.PolicyConfig{BalanceFallbacks: map[string]string{"pool": "backup"}}},
+		syncwire.Balancing:         {PolicyConfig: domain.PolicyConfig{BalanceFallbacks: map[string]domain.RouteTarget{"pool": domain.Route("backup")}}},
 		syncwire.TrafficLimits:     {PolicyConfig: domain.PolicyConfig{DownloadKB: 100}},
 		syncwire.ClientOptions:     {ListenerConfig: domain.ListenerConfig{ClientKeepaliveMax: 40}},
 	}

@@ -2,12 +2,13 @@ package domain_test
 
 import (
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 func TestFailedReservationLeavesPortsFree(t *testing.T) {
-	v := domain.Resource{ID: "test", Kind: domain.KindVLESS, Port: 443,
+	v := domain.Resource{ID: uuid.MustParse("018f0000-0000-7000-8000-4d967a30111b"), Kind: domain.KindVLESS, Port: 443,
 		Fallbacks: []domain.XrayFallback{{Dest: "127.0.0.1:8080"}, {Path: "/", Dest: "127.0.0.1:443"}}}
 	m := domain.NewPortManager(0)
 	if m.Reserve(v) {

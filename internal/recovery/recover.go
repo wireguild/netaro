@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -135,7 +136,7 @@ type recoveryBatch struct {
 	tx           *sql.Tx
 	box          cipher.AEAD
 	out          string
-	wanted       map[string]nodestore.RecoveryNode
+	wanted       map[uuid.UUID]nodestore.RecoveryNode
 	originalCert []byte
 	newCert      []byte
 	info         strings.Builder
@@ -252,5 +253,5 @@ func Confirm(dir, revision string) error {
 }
 
 func matches(v nodestore.RecoveryNode, a nodestore.Archive, server []byte) bool {
-	return domain.ValidIdentifier(a.Link.ID) && bytes.Equal(a.Link.Server, server) && bytes.Equal(domain.Digest(a.Cert), v.Pin) && a.Link.Epoch == v.Epoch && len(a.Storage) == 32
+	return domain.IsID(a.Link.ID) && bytes.Equal(a.Link.Server, server) && bytes.Equal(domain.Digest(a.Cert), v.Pin) && a.Link.Epoch == v.Epoch && len(a.Storage) == 32
 }

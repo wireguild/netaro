@@ -35,7 +35,7 @@ func TestAdminResourceForms(t *testing.T) {
 	post := func(rev int, action, id string, f url.Values, want int) string {
 		t.Helper()
 		f.Set("revision", strconv.Itoa(rev))
-		f.Set("gateway", gateway)
+		f.Set("gateway", gateway.String())
 		f.Set("id", id)
 		f.Set("action", action)
 		return panelRequest(t, m, f, want)
@@ -54,9 +54,9 @@ func TestAdminResourceForms(t *testing.T) {
 	if !strings.Contains(post(4, domain.PortField, edge, url.Values{"port": {"443"}}, 409), "ревизия") {
 		t.Fatal("missing revision hint")
 	}
-	post(5, domain.KindPolicy, "allow0", url.Values{"kind": {domain.KindPolicy}, "replace": {domain.KindPolicy}, "direct": {"on"}, "ratekb": {"128"}, "rules": {`[{"Destination":"2001:db8::/32","Exit":"deny"}]`}}, 303)
+	post(5, domain.KindPolicy, fixtureAllow0ID.String(), url.Values{"kind": {domain.KindPolicy}, "replace": {domain.KindPolicy}, "direct": {"on"}, "ratekb": {"128"}, "rules": {`[{"Destination":"2001:db8::/32","Exit":"deny"}]`}}, 303)
 	page := panelRequest(t, m, nil, 200)
-	for _, want := range []string{"0193dfcb-4593-79a4-b738-ab683ac30322", "phone", "2001:db8:6::2", "8443", "[::1]:8080", "128", "2001:db8::/32"} {
+	for _, want := range []string{"0193dfcb-4593-79a4-b738-ab683ac30322", fixturePhoneID.String(), "2001:db8:6::2", "8443", "[::1]:8080", "128", "2001:db8::/32"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}

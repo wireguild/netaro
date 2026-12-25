@@ -5,3 +5,5 @@ package agent
 func nftGeneration() uint32 { return 0 }
 
 func namedCounters(string, uint32) map[string]int64 { return nil }
+
+func applyElements(string, []elementChange) bool { return false }

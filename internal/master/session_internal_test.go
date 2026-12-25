@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -68,8 +69,8 @@ func TestSessionLifecycle(t *testing.T) {
 	if strings.Contains(call("GET", "/console/system", nil, 200).Body.String(), i.Token) {
 		t.Fatal("token exposed")
 	}
-	call("POST", "/console/cancel", url.Values{"id": {i.ID}}, 204)
-	call("POST", "/console/cancel", url.Values{"id": {i.ID}}, 409)
+	call("POST", "/console/cancel", url.Values{"id": {i.ID.String()}}, 204)
+	call("POST", "/console/cancel", url.Values{"id": {i.ID.String()}}, 409)
 	call("POST", securityPath, url.Values{"action": {"logout"}}, 204)
 	call("GET", "/console/state", nil, 401)
 }
@@ -133,14 +134,14 @@ func TestTrafficRetention(t *testing.T) {
 	defer tx.Rollback()
 	now := time.Now().Unix()
 	for _, at := range []int64{(now/1800 - 91*48) * 1800, (now/1800 - 35*48) * 1800, (now/1800 - 3*48) * 1800, now - 90000, now - 60, now, now} {
-		if err = recordTraffic(tx, "g", []domain.Status{{ID: "p", Measured: at, RX: 100, TX: 20}}, at); err != nil {
+		if err = recordTraffic(tx, fixtureGID, []domain.Status{{ID: fixturePID, Measured: at, RX: 100, TX: 20}}, at); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := n.monitor(httptest.NewRequestWithContext(t.Context(), "GET", "/console/traffic?gateway=g&id=p", nil))
+	rows, err := n.monitor(httptest.NewRequestWithContext(t.Context(), "GET", "/console/traffic?gateway="+fixtureGID.String()+"&id="+fixturePID.String()+"", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +150,7 @@ func TestTrafficRetention(t *testing.T) {
 		t.Fatal(rows)
 	}
 	for period, age := range map[string]int64{"7d": 3, "30d": 3, "3mo": 35} {
-		rows, err = n.monitor(httptest.NewRequestWithContext(t.Context(), "GET", "/console/traffic?gateway=g&id=p&range="+period, nil))
+		rows, err = n.monitor(httptest.NewRequestWithContext(t.Context(), "GET", "/console/traffic?gateway="+fixtureGID.String()+"&id="+fixturePID.String()+"&range="+period, nil))
 		history, valid := rows.([]sample)
 		if err != nil || !valid || len(history) == 0 || history[0].Measured != (now/1800-age*48)*1800 {
 			t.Fatalf("%s: %v %v", period, rows, err)
@@ -209,18 +210,18 @@ func TestConsoleIntegrations(t *testing.T) {
 	if mixed(apiPath) != 401 {
 		t.Error("revoked token fell back to the browser session")
 	}
-	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO users(id) VALUES('alice')"); err != nil {
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO users(id) VALUES(x'018f0000000070008000616c69636500')"); err != nil {
 		t.Fatal(err)
 	}
-	binding := url.Values{"action": {"bind"}, "id": {"8374912281"}, "owner": {"alice"}}
+	binding := url.Values{"action": {"bind"}, "id": {"8374912281"}, "owner": {fixtureAliceID.String()}}
 	call("POST", integrationPath, "", binding, 200)
-	if n.telegramOwner(binding.Get("id")) != "alice" {
+	if n.telegramOwner(binding.Get("id")) != fixtureAliceID {
 		t.Fatal("wrong owner")
 	}
 	code := n.IssueCode(binding.Get("id"))
 	binding.Set("action", "unbind")
 	call("POST", integrationPath, "", binding, 200)
-	if uid, _ := n.consumeLaunch(code); uid != "" || n.telegramOwner(binding.Get("id")) != "" {
+	if uid, _ := n.consumeLaunch(code); uid != "" || n.telegramOwner(binding.Get("id")) != uuid.Nil() {
 		t.Fatal("stale authorization")
 	}
 }
@@ -404,17 +405,17 @@ func TestTrafficDetailIncludesOldestCompletedHour(t *testing.T) {
 	now := time.Now().Unix()
 	for _, age := range []int64{27 * 60, 1440 + 46, 1440 + 45, 1440 + 44} {
 		at := now - age*60
-		if err = recordTraffic(tx, "g", []domain.Status{{ID: "p", Measured: at, RX: uint64(age)}}, at); err != nil {
+		if err = recordTraffic(tx, fixtureGID, []domain.Status{{ID: fixturePID, Measured: at, RX: uint64(age)}}, at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err = recordTraffic(tx, "g", []domain.Status{{ID: "other", Measured: now}}, now); err != nil {
+	if err = recordTraffic(tx, fixtureGID, []domain.Status{{ID: fixtureOtherID, Measured: now}}, now); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequestWithContext(ctx, "GET", "/console/traffic?gateway=g&id=p&range=detail", nil)
+	req := httptest.NewRequestWithContext(ctx, "GET", "/console/traffic?gateway="+fixtureGID.String()+"&id="+fixturePID.String()+"&range=detail", nil)
 	rows, err := n.monitor(req)
 	if err != nil {
 		t.Fatal(err)
@@ -434,12 +435,16 @@ func TestTrafficPartialMinute(t *testing.T) {
 	defer tx.Rollback()
 
 	batch := make([]domain.Status, 0, 20)
-	for id := range strings.FieldsSeq("a b c d e f g h i j k l m n o p q r s t") {
+	for i := range 20 {
+		id := domain.NewID()
+		if i < 2 {
+			id = []uuid.UUID{fixtureAID, fixtureBID}[i]
+		}
 		batch = append(batch, domain.Status{ID: id, Measured: 61, RX: 1})
 	}
 	batch[0].Missing = true
 	batch[1].Measured = 0
-	if err = recordTraffic(tx, "g", batch, 61); err != nil {
+	if err = recordTraffic(tx, fixtureGID, batch, 61); err != nil {
 		t.Fatal(err)
 	}
 	for i := range batch {
@@ -448,13 +453,13 @@ func TestTrafficPartialMinute(t *testing.T) {
 		batch[i].RX = 2
 	}
 	for _, at := range []int64{62, 120} {
-		if err = recordTraffic(tx, "g", batch, at); err != nil {
+		if err = recordTraffic(tx, fixtureGID, batch, at); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var count, correct int
-	if err = tx.QueryRowContext(t.Context(), `SELECT count(*),sum(rx=CASE WHEN bucket=1 AND id NOT IN ('a','b') THEN '1' ELSE '2' END)
- FROM traffic WHERE gateway='g'`).Scan(&count, &correct); err != nil || count != 2*len(batch) || correct != count {
+	if err = tx.QueryRowContext(t.Context(), `SELECT count(*),sum(rx=CASE WHEN bucket=1 AND id NOT IN (x'018f0000000070008000610000000000',x'018f0000000070008000620000000000') THEN '1' ELSE '2' END)
+ FROM traffic WHERE gateway=x'018f0000000070008000670000000000'`).Scan(&count, &correct); err != nil || count != 2*len(batch) || correct != count {
 		t.Fatalf("got %d correct records out of %d, want 40: %v", correct, count, err)
 	}
 }

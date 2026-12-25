@@ -44,8 +44,8 @@ func (n *Agent) publishArchives(ctx context.Context, c *http.Client, addr, key s
 }
 
 func (n *Agent) publishArchive(ctx context.Context, c *http.Client, addr, key string, revision int) error {
-	endpoint, err := masterURL(addr, syncwire.GatewayBackupPrefix+n.Link.ID)
-	if err != nil || !domain.ValidIdentifier(n.Link.ID) {
+	endpoint, err := masterURL(addr, syncwire.GatewayBackupPrefix+n.Link.ID.String())
+	if err != nil || !domain.IsID(n.Link.ID) {
 		return domain.ErrInvalid
 	}
 

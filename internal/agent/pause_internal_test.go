@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"github.com/wireguild/netaro/internal/nodestore"
 	"testing"
 
 	"github.com/wireguild/netaro/internal/domain"
@@ -33,9 +34,9 @@ func testProfilePause(t *testing.T, kind string) {
 	i, err := m.Invite()
 	check(t, err)
 	a := freshAgent(t, i)
-	_, err = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=?,capabilities='[]',seen=1", domain.Digest(a.Cert))
+	_, err = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=?,capabilities=x'80',seen=1", domain.Digest(a.Cert))
 	check(t, err)
-	advertiseFeatures(t, m, i.ID)
+	advertiseFeatures(t, m, i.ID.String())
 	items := example().Items
 	server, p := items[0], items[2]
 	server.Kind, server.Endpoint = kind, "198.18.13.1"
@@ -62,7 +63,7 @@ func testProfilePause(t *testing.T, kind string) {
 	apply := func(action, id string) string {
 		t.Helper()
 		if action != "" {
-			check(t, m.Change(master.Change{Gateway: i.ID, Revision: rev, Action: action, Resource: domain.Resource{ID: id}}))
+			check(t, m.Change(master.Change{Gateway: i.ID, Revision: rev, Action: action, Resource: domain.Resource{ID: domain.LookupID(id)}}))
 			rev++
 		}
 		env, err := m.delivery(syncwire.Hello{ID: i.ID, Epoch: 1, Features: syncwire.Features(syncwire.AgentFeatures)})
@@ -81,9 +82,9 @@ func testProfilePause(t *testing.T, kind string) {
 			t.Fatal(action, "address or admission changed unexpectedly")
 		}
 		if !v.Disabled && !server.IsIKE() && !server.IsOpenVPN() {
-			_, err = w.key(server.ID, 1, true)
+			_, err = w.key(entityKey(server.ID), 1, true)
 			check(t, err)
-			_, err = w.key(v.ID, v.KeyGeneration, true)
+			_, err = w.key(entityKey(v.ID), v.KeyGeneration, true)
 			check(t, err)
 		}
 		return a.export(&syncwire.Ticket{ID: v.ID, Generation: v.Generation}, report).File
@@ -92,7 +93,7 @@ func testProfilePause(t *testing.T, kind string) {
 	if first == "" {
 		t.Fatal("empty initial configuration")
 	}
-	for scope, id := range map[string]string{"user": p.Owner, "device": p.Device, "profile": p.ID} {
+	for scope, id := range map[string]string{"user": p.Owner.String(), "device": p.Device.String(), "profile": p.ID.String()} {
 		h.removed = nil
 		if apply("disable-"+scope, id) != "" || len(h.removed) != 1 || !h.removed[0].Suspended {
 			t.Fatal(scope, "expected temporary removal without export")
@@ -102,18 +103,18 @@ func testProfilePause(t *testing.T, kind string) {
 		}
 	}
 	h.removed = nil
-	if next := apply("rotate", p.ID); next == "" || next == first || len(h.removed) != 1 || h.removed[0].Suspended {
+	if next := apply("rotate", p.ID.String()); next == "" || next == first || len(h.removed) != 1 || h.removed[0].Suspended {
 		t.Fatal("reissue did not replace credentials")
 	}
-	apply("disable-profile", p.ID)
+	apply("disable-profile", p.ID.String())
 	h.removed = nil
-	if apply("revoke", p.ID) != "" || len(h.removed) != 1 || h.removed[0].Suspended {
+	if apply("revoke", p.ID.String()) != "" || len(h.removed) != 1 || h.removed[0].Suspended {
 		t.Fatal("revocation during pause must permanently retire credentials")
 	}
 }
 
 func advertiseFeatures(t *testing.T, m *testMaster, gateway string) {
 	t.Helper()
-	_, err := m.DB.ExecContext(t.Context(), "INSERT INTO gateway_features(gateway,epoch,features) VALUES(?,1,?)", gateway, syncwire.AgentFeatures)
+	_, err := m.DB.ExecContext(t.Context(), "INSERT INTO gateway_features(gateway,epoch,features) VALUES(?,1,?)", nodestore.IDKey(domain.LookupID(gateway)), syncwire.AgentFeatures)
 	check(t, err)
 }

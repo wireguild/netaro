@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -11,23 +12,28 @@ import (
 )
 
 func Delivery(tx *sql.Tx, h syncwire.Hello) (*domain.Envelope, error) {
+	gateway, valid := h.ID, domain.IsID(h.ID)
+	if !valid {
+		return nil, domain.ErrInvalid
+	}
+
 	var e error
 
 	s := domain.Snapshot{ID: h.ID, Epoch: h.Epoch, Items: []domain.Resource{}}
-	if s.Revision, e = nodestore.SnapshotRevision(tx, h.ID, h.Epoch); e != nil {
+	if s.Revision, e = nodestore.SnapshotRevision(tx, gateway, h.Epoch); e != nil {
 		return nil, e
 	}
 
 	// Recheck the live connection even when the previous agent supported
 	// the feature. Never strip suspension flags or confirm a downgraded agent.
 	if string(h.Features) != syncwire.AgentFeatures {
-		required, err := nodestore.RequiredFeatures(tx, h.ID)
+		required, err := nodestore.RequiredFeatures(tx, gateway)
 		if err != nil {
 			return nil, err
 		}
 
 		if missingFeature(h.Features, required) != nil {
-			if err = nodestore.RecordReport(tx, h.ID, nil, time.Now().Unix()); err != nil {
+			if err = nodestore.RecordReport(tx, gateway, nil, time.Now().Unix()); err != nil {
 				return nil, err
 			}
 
@@ -36,7 +42,7 @@ func Delivery(tx *sql.Tx, h syncwire.Hello) (*domain.Envelope, error) {
 	}
 
 	if r := h.Report; r != nil && r.Revision == s.Revision && r.Applied >= 0 && r.Applied <= r.Revision && r.FailedDeletes != nil && r.Status != nil {
-		expected, err := nodestore.ActiveGenerations(tx, h.ID)
+		expected, err := nodestore.ActiveGenerations(tx, gateway, len(r.Status))
 		if err != nil {
 			return nil, err
 		}
@@ -46,11 +52,12 @@ func Delivery(tx *sql.Tx, h syncwire.Hello) (*domain.Envelope, error) {
 		}
 
 		for _, st := range r.Status {
-			if !st.Valid(expected[st.ID]) {
+			id, ok := st.ID, domain.IsID(st.ID)
+			if !ok || !st.Valid(expected[id]) {
 				return nil, domain.ErrInvalid
 			}
 
-			delete(expected, st.ID)
+			delete(expected, id)
 		}
 
 		changed, err := settleTrials(tx, h.ID, r.Status)
@@ -79,14 +86,14 @@ func Delivery(tx *sql.Tx, h syncwire.Hello) (*domain.Envelope, error) {
 		report := *r
 		report.DNSHistory = report.DNSHistory[max(0, len(report.DNSHistory)-int(prefs.DNSLimit)):]
 
-		if err = nodestore.ConfirmRevocations(tx, h.ID, &report); err != nil {
+		if err = nodestore.ConfirmRevocations(tx, gateway, &report); err != nil {
 			return nil, err
 		}
 
-		return nil, nodestore.RecordReport(tx, h.ID, &report, time.Now().Unix())
+		return nil, nodestore.RecordReport(tx, gateway, &report, time.Now().Unix())
 	}
 
-	if e = nodestore.RecordReport(tx, h.ID, nil, time.Now().Unix()); e != nil {
+	if e = nodestore.RecordReport(tx, gateway, nil, time.Now().Unix()); e != nil {
 		return nil, e
 	}
 
@@ -97,11 +104,31 @@ func Delivery(tx *sql.Tx, h syncwire.Hello) (*domain.Envelope, error) {
 
 	s.Items = resources.Items
 
-	return domain.Pack(s), nil
+	return packSections(tx, s, h)
+}
+
+func packSections(tx *sql.Tx, s domain.Snapshot, h syncwire.Hello) (*domain.Envelope, error) {
+	env := domain.Pack(s)
+
+	missing := s.RouteHashes()
+	for hash := range missing {
+		if h.RouteSections[hash] {
+			delete(missing, hash)
+		}
+	}
+
+	sections, err := nodestore.ReadSections(tx, missing)
+	if err != nil {
+		return nil, err
+	}
+
+	env.Sections = sections
+
+	return env, nil
 }
 
 // A decision only applies to the exact snapshot and generation checked above.
-func settleTrials(tx *sql.Tx, gateway string, statuses []domain.Status) (bool, error) {
+func settleTrials(tx *sql.Tx, gateway uuid.UUID, statuses []domain.Status) (bool, error) {
 	var changes []Change
 
 	for _, st := range statuses {

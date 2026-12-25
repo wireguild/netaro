@@ -1,6 +1,0 @@
-CREATE TABLE IF NOT EXISTS bot_watch(
- bot INTEGER PRIMARY KEY REFERENCES bot_settings(id) ON DELETE CASCADE,
- body BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS bot_limit_receipts(
- uid TEXT REFERENCES telegram_users(uid) ON DELETE CASCADE,
- gateway TEXT NOT NULL, month TEXT NOT NULL, PRIMARY KEY(uid,gateway));

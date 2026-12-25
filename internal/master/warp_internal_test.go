@@ -20,10 +20,10 @@ func (f warpFixture) RoundTrip(r *http.Request) (*http.Response, error) { return
 
 func TestWarpRegistration(t *testing.T) {
 	n := testPanel(t)
-	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES('gw',0,X'01',unixepoch(),'[]')"); err != nil {
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES(x'018f0000000070008000677700000000',0,X'01',unixepoch(),x'80')"); err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"revision": {"0"}, "gateway": {"gw"}, "address": {"10.11.0.1/24"}, "name": {"Warp"}, "port": {"51820"}}
+	form := url.Values{"revision": {"0"}, "gateway": {fixtureGwID.String()}, "address": {"10.11.0.1/24"}, "name": {"Warp"}, "port": {"51820"}}
 	count, deleted := 0, 0
 	valid := false
 	client := &http.Client{Transport: warpFixture(func(r *http.Request) (*http.Response, error) {
@@ -74,11 +74,11 @@ func TestWarpRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	jobs, err := operations(tx, "gw", true)
+	jobs, err := operations(tx, fixtureGwID, true)
 	if err != nil || len(jobs) != 1 || jobs[0].Input != nil || jobs[0].Generation != 1 {
 		t.Fatal("missing or unsafe import job", err)
 	}
-	n.attachInput("gw", &jobs[0])
+	n.attachInput(fixtureGwID, &jobs[0])
 	if len(jobs[0].Input) != 44 {
 		t.Fatal("missing key")
 	}

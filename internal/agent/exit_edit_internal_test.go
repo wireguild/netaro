@@ -5,14 +5,15 @@ import (
 	"github.com/wireguild/netaro/internal/master"
 	"testing"
 	"time"
+	"uuid"
 )
 
 func TestEditAndReplaceExit(t *testing.T) {
 	m, a := pair(t, 100)
 	g := a[0].Link.ID
-	first := domain.Resource{Kind: "socks5-exit", ID: "out", Address: "10.88.0.1/24", Endpoint: "198.18.6.1:1234"}
-	other := domain.Resource{Kind: "socks5-exit", ID: "other", Address: "10.89.0.1/24", Endpoint: "198.18.6.2:1234"}
-	policy := domain.Resource{Kind: "policy", ID: "route", Groups: map[string][]string{"group": {"out", "other"}}, Rules: []domain.Rule{{Destination: "192.0.2.0/24", Exit: "out"}, {Destination: "198.51.100.0/24", Exit: "group"}}}
+	first := domain.Resource{Kind: "socks5-exit", ID: fixtureOutID, Address: "10.88.0.1/24", Endpoint: "198.18.6.1:1234"}
+	other := domain.Resource{Kind: "socks5-exit", ID: fixtureOtherID, Address: "10.89.0.1/24", Endpoint: "198.18.6.2:1234"}
+	policy := domain.Resource{Kind: "policy", ID: fixtureRouteID, Groups: map[string][]uuid.UUID{"group": {fixtureOutID, fixtureOtherID}}, Rules: []domain.Rule{{Destination: "192.0.2.0/24", Exit: domain.RouteTarget{ID: fixtureOutID}}, {Destination: "198.51.100.0/24", Exit: domain.Route("group")}}}
 	check(t, m.Change(master.Change{Gateway: g, Revision: 2, Action: "create", Resource: first, Batch: []master.Change{{Action: "create", Resource: other}, {Action: "create", Resource: policy}}}))
 	change := func(rev int, op string, r domain.Resource) error {
 		return m.Change(master.Change{Gateway: g, Revision: rev, Action: op, Resource: r})
@@ -20,7 +21,7 @@ func TestEditAndReplaceExit(t *testing.T) {
 	first.Endpoint = "198.18.6.3:1234"
 	check(t, change(3, "edit-exit", first))
 	check(t, change(4, "stop", other))
-	replace := domain.Resource{ID: first.ID, Target: other.ID}
+	replace := domain.Resource{ID: first.ID, Target: other.ID.String()}
 	if change(5, "replace-exit", replace) == nil {
 		t.Fatal("accepted disabled replacement")
 	}
@@ -35,12 +36,12 @@ func TestEditAndReplaceExit(t *testing.T) {
 		}
 		for _, r := range v.Items {
 			switch r.ID {
-			case "route":
-				if r.Rules[0].Exit != "other" || len(r.Groups["group"]) != 1 || r.Groups["group"][0] != "other" {
+			case fixtureRouteID:
+				if r.Rules[0].Exit.ID != fixtureOtherID || len(r.Groups["group"]) != 1 || r.Groups["group"][0] != fixtureOtherID {
 					t.Fatal("partial replacement")
 				}
 				count++
-			case "out":
+			case fixtureOutID:
 				if r.Endpoint != first.Endpoint {
 					t.Fatal("lost edit")
 				}
@@ -57,8 +58,8 @@ func TestEditAndReplaceExit(t *testing.T) {
 func TestExitCheckWindow(t *testing.T) {
 	raw := "peer 1000"
 	calls := 0
-	w := router{linkCommand: func(string, ...string) (string, error) { calls++; return raw, nil }}
-	v := domain.Resource{Kind: "wg-exit", ID: "out", Generation: 1, CheckSeconds: 10, FailureThreshold: 2, PublicKey: "peer"}
+	w := router{linkCommand: func(uuid.UUID, ...string) (string, error) { calls++; return raw, nil }}
+	v := domain.Resource{Kind: "wg-exit", ID: uuid.MustParse("018f0000-0000-7000-8000-1f3055ba62bd"), Generation: 1, CheckSeconds: 10, FailureThreshold: 2, PublicKey: "peer"}
 	at := func(seconds int64) bool { return w.exitReady(v, time.Unix(seconds, 0)) }
 	if !at(1000) {
 		t.Fatal("healthy peer")

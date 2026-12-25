@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -22,7 +23,7 @@ import (
 // This fixture installs its own routes to the isolated echo services.
 type isolatedExit struct{ *gateway }
 
-func (isolatedExit) route(map[string]domain.Resource, map[string]bool) error { return nil }
+func (isolatedExit) route(map[uuid.UUID]domain.Resource, map[uuid.UUID]bool) error { return nil }
 
 func TestEgress(t *testing.T) {
 	if os.Getenv("NETARO_EXIT_IMAGE") == "" {
@@ -72,22 +73,22 @@ func TestEgress(t *testing.T) {
 			for _, listen := range []string{"TCP6-LISTEN", "UDP6-RECVFROM"} {
 				docker("", "exec", "-d", remote, "socat", listen+":9900,bind=[2001:db8:12::1],ipv6only=1,reuseaddr,fork", "EXEC:cat")
 			}
-			a := freshAgent(t, nodestore.Invitation{ID: rand.Text(), Epoch: 1})
+			a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 			w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
 				return runTool(input, "docker", append([]string{"exec", "-i", name, tool}, args...)...)
 			}})
-			v := domain.Resource{Kind: kind, ID: "out", Generation: 1, Address: "10.89.0.2/24", Address6: "fd89::2/64", Port: 51000, Endpoint: "198.18.11.3:51001"}
+			v := domain.Resource{Kind: kind, ID: fixtureOutID, Generation: 1, Address: "10.89.0.2/24", Address6: "fd89::2/64", Port: 51000, Endpoint: "198.18.11.3:51001"}
 			if os.Getenv("NETARO_DUAL_STACK") == "yes" {
 				v.Endpoint = "[fd42:11::3]:51001"
 			}
 			defer w.stopContainer(v.ID)
 			keyID := v.ID
 			if imported {
-				keyID = "test-client"
+				keyID = uuid.MustParse("018f0000-0000-7000-8000-357ab1da154a")
 			}
-			key, e := w.key(keyID, 1, true)
+			key, e := w.key(entityKey(keyID), 1, true)
 			check(t, e)
-			peer, e := w.key("test-peer", 1, true)
+			peer, e := w.key(namedKey("test-peer"), 1, true)
 			check(t, e)
 			v.PublicKey = public(peer)
 			var profile []byte
@@ -146,7 +147,7 @@ func TestEgress(t *testing.T) {
 				server := v.Link()
 				server.Kind = version
 				if imported {
-					server.ID = "test-server"
+					server.ID = domain.NewID()
 				}
 				params, e := w.wg.params(server)
 				check(t, e)
@@ -176,15 +177,15 @@ func TestEgress(t *testing.T) {
 				// Successful traffic must use the new key or proxy password.
 				initial := strings.Replace(string(profile), base64.StdEncoding.EncodeToString(key.Bytes()), base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32))), 1)
 				initial = strings.Replace(initial, "test%2Bpassword", "wrong-password", 1)
-				deliver := func(id string, raw []byte) {
+				deliver := func(raw []byte) {
 					t.Helper()
-					receipt, e := a.perform(syncwire.Job{ID: id, Kind: jobKind, Target: v.ID, Generation: v.ProfileVersion(), Input: raw}, w)
+					receipt, e := a.perform(syncwire.Job{ID: domain.NewID(), Kind: jobKind, Target: v.ID, Generation: v.ProfileVersion(), Input: raw}, w)
 					check(t, e)
 					if receipt.Result != syncwire.JobDone || receipt.Input != nil {
 						t.Fatal("exit import failed")
 					}
 				}
-				deliver("import", []byte(initial))
+				deliver([]byte(initial))
 				_, e = w.ensure(v, nil)
 				check(t, e)
 				old := v
@@ -201,7 +202,7 @@ func TestEgress(t *testing.T) {
 				if _, e = w.ensure(v, nil); !errors.Is(e, errAwaitingExitProfile) {
 					t.Fatal("used old secret while awaiting replacement", e)
 				}
-				deliver("replacement", profile)
+				deliver(profile)
 				check(t, a.VerifySecrets())
 				if kind == domain.ExitWG {
 					// Establish a working tunnel, then try another key that
@@ -219,7 +220,7 @@ func TestEgress(t *testing.T) {
 					s.Revision++
 					s.Items[0] = v
 					check(t, a.accept(domain.Pack(s)))
-					deliver("wrongkey", []byte(strings.Replace(initial, "0.0.0.0/0", "198.18.12.0/24", 1)))
+					deliver([]byte(strings.Replace(initial, "0.0.0.0/0", "198.18.12.0/24", 1)))
 					report, err := a.reconcile(isolatedExit{w})
 					check(t, err)
 					if report.Status[0].ExitTrial != domain.ExitRollback || report.Status[0].Applied != v.PreviousExit.Generation {
@@ -274,14 +275,14 @@ func TestEgress(t *testing.T) {
 				}
 			}
 			if v.IsAWG() {
-				group := domain.Resource{Kind: "policy", ID: "policy", Groups: map[string][]string{"pool": {"out", "backup"}}}
-				idx := map[string]domain.Resource{"policy": group, "out": v, "backup": {ID: "backup", Kind: "socks5-exit"}}
+				group := domain.Resource{Kind: "policy", ID: uuid.MustParse("018f0000-0000-7000-8000-17ad92e63c96"), Groups: map[string][]uuid.UUID{"pool": {fixtureOutID, uuid.MustParse("018f0000-0000-7000-8000-b5c415fee876")}}}
+				idx := map[uuid.UUID]domain.Resource{uuid.MustParse("018f0000-0000-7000-8000-17ad92e63c96"): group, fixtureOutID: v, uuid.MustParse("018f0000-0000-7000-8000-b5c415fee876"): {ID: uuid.MustParse("018f0000-0000-7000-8000-b5c415fee876"), Kind: "socks5-exit"}}
 				_, down := w.prepare(idx, nil, time.Now())
-				if down["out"] {
+				if down[fixtureOutID] {
 					t.Fatal("healthy exit unavailable")
 				}
 				_, down = w.prepare(idx, nil, time.Now().Add(4*time.Minute))
-				if !down["out"] || !strings.Contains(group.Action(domain.Rule{Destination: "0.0.0.0/0", Exit: "pool"}, "peer", idx, down, false), domain.TableID("backup")) {
+				if !down[fixtureOutID] || !strings.Contains(group.Action(domain.Rule{Destination: "0.0.0.0/0", Exit: domain.Route("pool")}, uuid.Nil(), idx, down, false), domain.TableID(uuid.MustParse("018f0000-0000-7000-8000-b5c415fee876"))) {
 					t.Fatal("fallback not selected")
 				}
 			}

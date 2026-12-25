@@ -49,5 +49,5 @@ func TestRecoveryBoundsOpenFiles(t *testing.T) {
 	if err == nil || strings.Count(info, "unexpected identity") != len(paths)-1 {
 		t.Fatalf("expected only duplicate identity errors, got %v\n%s", err, info)
 	}
-	check(t, recovery.Confirm(dir+"/out/"+agents[1].Link.ID, agents[1].Link.ID+"/2"))
+	check(t, recovery.Confirm(dir+"/out/"+agents[1].Link.ID.String(), agents[1].Link.ID.String()+"/2"))
 }

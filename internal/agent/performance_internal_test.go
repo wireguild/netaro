@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"uuid"
 
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ func BenchmarkAgentCycle(b *testing.B) {
 	for _, count := range []int{8, 512, 2048} {
 		b.Run(strconv.Itoa(count), func(b *testing.B) {
 			dir := filepath.Join(b.TempDir(), "agent")
-			if err := nodestore.Init(dir, nodestore.RoleAgent, nodestore.Invitation{ID: "gw", Epoch: 1}); err != nil {
+			if err := nodestore.Init(dir, nodestore.RoleAgent, nodestore.Invitation{ID: fixtureGwID, Epoch: 1}); err != nil {
 				b.Fatal(err)
 			}
 			n, err := openAgent(dir)
@@ -52,6 +53,21 @@ func BenchmarkAgentCycle(b *testing.B) {
 					}
 				}
 			})
+			b.Run("Inventory", func(b *testing.B) {
+				for b.Loop() {
+					items, e := n.Inventory(false)
+					if e != nil || len(items) != count+2 {
+						b.Fatal(e, len(items))
+					}
+				}
+			})
+			b.Run("Restore", func(b *testing.B) {
+				for b.Loop() {
+					if e := n.RestoreInventory(); e != nil {
+						b.Fatal(e)
+					}
+				}
+			})
 			b.Run("Target", func(b *testing.B) {
 				for b.Loop() {
 					got, _, err := n.Target()
@@ -69,21 +85,21 @@ func BenchmarkAgentCycle(b *testing.B) {
 			})
 			b.Run("Totals", func(b *testing.B) {
 				now := time.Now().UTC()
-				initial, err := n.PendingTotals(now)
+				initial, err := n.PendingTotals(now, &s)
 				if err != nil || len(initial) != count {
 					b.Fatal("bad initial totals", err)
 				}
 				seq := initial[count-1].Seq
 				for b.Loop() {
-					totals, err := n.PendingTotals(now)
+					totals, err := n.PendingTotals(now, &s)
 					seq++
-					if err != nil || len(totals) != count || totals[count-1].Seq != seq || totals[0].Owner == "" || totals[0].Month != now.Format("2006-01") {
+					if err != nil || len(totals) != count || totals[count-1].Seq != seq || totals[0].Owner == uuid.Nil() || totals[0].Month != now.Format("2006-01") {
 						b.Fatal("bad totals", err)
 					}
 				}
 			})
 			b.Run("Acknowledge", func(b *testing.B) {
-				batch, err := n.PendingTotals(time.Now().UTC())
+				batch, err := n.PendingTotals(time.Now().UTC(), &s)
 				if err != nil || len(batch) != count {
 					b.Fatal("bad batch", err)
 				}
@@ -95,7 +111,7 @@ func BenchmarkAgentCycle(b *testing.B) {
 			})
 			b.Run("Charge", func(b *testing.B) {
 				index := s.ByID()
-				samples := make(map[string]reading, count)
+				samples := make(map[uuid.UUID]reading, count)
 				for _, p := range s.Items[2:] {
 					samples[p.ID] = reading{}
 				}
@@ -130,7 +146,7 @@ func inspectionFixture() [2]map[netip.Addr]clientPolicy {
 		index := inspectionDomains(domains)
 		for j := range 2048 {
 			ip := netip.AddrFrom4([4]byte{10, 77, byte(j >> 8), byte(j)})
-			sets[k][ip] = clientPolicy{id: ip.String(), policy: "shared", strict: true, domains: index}
+			sets[k][ip] = clientPolicy{id: uuid.UUID(ip.As16()), policy: uuid.MustParse("018f0000-0000-7000-8000-cb73c0b07e8c"), strict: true, domains: index}
 		}
 	}
 	return sets
@@ -147,4 +163,36 @@ func BenchmarkInspectionRefresh(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func BenchmarkLifecycle(b *testing.B) {
+	dir := b.TempDir()
+	if err := nodestore.Init(dir, nodestore.RoleAgent, nodestore.Invitation{ID: fixtureGwID, Epoch: 1}); err != nil {
+		b.Fatal(err)
+	}
+	a, err := openAgent(dir)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer a.Close()
+	l := lifecycle{Good: example().Items[0], Generation: 2, Image: "wg", Attempts: 3, Next: 1720000000, Reason: "busy"}
+	if e := a.SaveLifecycle(fixtureWgID, l); e != nil {
+		b.Fatal(e)
+	}
+	b.Run("Read", func(b *testing.B) {
+		for b.Loop() {
+			got, e := a.life(fixtureWgID)
+			if e != nil || got.Next != l.Next || got.Good.ID != l.Good.ID {
+				b.Fatal(e)
+			}
+		}
+	})
+	b.Run("Write", func(b *testing.B) {
+		for b.Loop() {
+			l.Next++
+			if e := a.SaveLifecycle(fixtureWgID, l); e != nil {
+				b.Fatal(e)
+			}
+		}
+	})
 }

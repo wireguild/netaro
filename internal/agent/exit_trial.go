@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -48,11 +49,11 @@ func (w *gateway) checkHandshake(v domain.Resource, original string) bool {
 }
 
 func (n *Agent) saveTrial(v domain.Resource, result string) error {
-	return n.SaveHostState("exit-trial:"+v.ID, []byte(strconv.Itoa(v.Generation)+"/"+result))
+	return n.SaveResourceState("exit-trial", v.ID, []byte(strconv.Itoa(v.Generation)+"/"+result))
 }
 
-func (n *Agent) trialExit(host engine, v domain.Resource, index map[string]domain.Resource) (string, error) {
-	raw, _, err := n.HostState("exit-trial:" + v.ID)
+func (n *Agent) trialExit(host engine, v domain.Resource, index map[uuid.UUID]domain.Resource) (string, error) {
+	raw, _, err := n.ResourceState("exit-trial", v.ID)
 	if err != nil {
 		return "", err
 	}
@@ -66,7 +67,7 @@ func (n *Agent) trialExit(host engine, v domain.Resource, index map[string]domai
 	}
 
 	if v.HasProfile() {
-		failed, _, e := n.HostState("exit-import-failed:" + v.ID)
+		failed, _, e := n.ResourceState("exit-import-failed", v.ID)
 		if e != nil {
 			return "", e
 		}
@@ -81,7 +82,7 @@ func (n *Agent) trialExit(host engine, v domain.Resource, index map[string]domai
 	}
 
 	if v.HasProfile() {
-		g, _, e := n.Secret(profileID(v.Kind, v.ProfileTarget(v.ID)))
+		g, _, e := n.Secret(profileID(v.Kind, v.ID, v.ProfileSlot))
 		if e != nil || g != v.ProfileVersion() {
 			return "", e
 		}
@@ -129,12 +130,12 @@ func (n *Agent) trialExit(host engine, v domain.Resource, index map[string]domai
 
 const previouslyVerified = "previously-verified"
 
-func (n *Agent) prepareExitTrials(host engine, s *loopSnapshot) (map[string]string, error) {
+func (n *Agent) prepareExitTrials(host engine, s *loopSnapshot) (map[uuid.UUID]string, error) {
 	if err := n.ensureInventory(); err != nil {
 		return nil, err
 	}
 
-	var results map[string]string
+	var results map[uuid.UUID]string
 
 	for i, v := range s.Items {
 		if v.PreviousExit == nil {
@@ -142,7 +143,7 @@ func (n *Agent) prepareExitTrials(host engine, s *loopSnapshot) (map[string]stri
 		}
 
 		if results == nil {
-			results = map[string]string{}
+			results = map[uuid.UUID]string{}
 			s.Items = slices.Clone(s.Items)
 			s.index = maps.Clone(s.index)
 		}
@@ -167,7 +168,7 @@ func (n *Agent) prepareExitTrials(host engine, s *loopSnapshot) (map[string]stri
 	return results, nil
 }
 
-func (n *Agent) reportTrials(r *domain.Report, trials map[string]string, byID map[string]domain.Resource) error {
+func (n *Agent) reportTrials(r *domain.Report, trials map[uuid.UUID]string, byID map[uuid.UUID]domain.Resource) error {
 	for i, st := range r.Status {
 		result, ok := trials[st.ID]
 		if !ok {

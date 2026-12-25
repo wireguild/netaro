@@ -9,17 +9,19 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
 // Isolate control-plane cost from system calls made by each engine.
-type recorded map[string]domain.Resource
+type recorded map[uuid.UUID]domain.Resource
 
 func (d recorded) remove(v domain.Resource) error { delete(d, v.ID); return nil }
 
-func (d recorded) ensure(v domain.Resource, _ map[string]domain.Resource) (domain.Status, error) {
+func (d recorded) ensure(v domain.Resource, _ map[uuid.UUID]domain.Resource) (domain.Status, error) {
 	d[v.ID] = v
 	return domain.Status{}, nil
 }
@@ -45,7 +47,7 @@ func TestLoad(t *testing.T) {
 	s.Items[0].Address = "10.77.0.1/16"
 	for j := 3; j <= 2001; j++ {
 		p := s.Items[2]
-		p.ID = fmt.Sprintf("p%d", j)
+		p.ID = domain.NewID()
 		p.Device = p.ID
 		p.Address = fmt.Sprintf("10.77.%d.%d", j/256, j%256)
 		s.Items = append(s.Items, p)
@@ -53,8 +55,13 @@ func TestLoad(t *testing.T) {
 	tx, e := m.DB.BeginTx(t.Context(), nil)
 	check(t, e)
 	for _, v := range s.Items {
-		b, _ := json.Marshal(v)
-		_, e = tx.ExecContext(t.Context(), "INSERT INTO resources VALUES(?,?,?,?,?,NULL,NULL)", v.ID, i.ID, v.Kind, 1, b)
+		if v.Kind == domain.KindProfile {
+			_, e = tx.ExecContext(t.Context(), "INSERT OR IGNORE INTO users(id) VALUES(?)", nodestore.IDKey(v.Owner))
+			check(t, e)
+			_, e = tx.ExecContext(t.Context(), "INSERT INTO devices(id,owner) VALUES(?,?)", nodestore.IDKey(v.Device), nodestore.IDKey(v.Owner))
+			check(t, e)
+		}
+		e = nodestore.InsertResource(tx, i.ID, v)
 		check(t, e)
 	}
 	_, e = tx.ExecContext(t.Context(), "UPDATE gateways SET revision=1")
@@ -85,10 +92,10 @@ func TestLoad(t *testing.T) {
 		v := &s.Items[index]
 		v.Generation++
 		v.Disabled = deny
-		b, _ := json.Marshal(v)
+
 		tx, e := m.DB.BeginTx(t.Context(), nil)
 		check(t, e)
-		_, e = tx.ExecContext(t.Context(), "UPDATE resources SET generation=?,config=? WHERE id=?", v.Generation, b, v.ID)
+		e = nodestore.UpdateResource(tx, i.ID, *v)
 		check(t, e)
 		_, e = tx.ExecContext(t.Context(), "UPDATE gateways SET revision=revision+1")
 		check(t, e)
@@ -105,7 +112,7 @@ func TestLoad(t *testing.T) {
 		if j == 49 {
 			edit(2, true)
 			deliver()
-			if _, ok := host["client"]; ok {
+			if _, ok := host[fixtureClientID]; ok {
 				t.Fatal("revocation missed")
 			}
 			t.Log("revocation", time.Since(start))
@@ -120,12 +127,12 @@ func TestLoad(t *testing.T) {
 	t.Log("burst", count, total)
 }
 
-func (d recorded) route(map[string]domain.Resource, map[string]bool) error { return nil }
+func (d recorded) route(map[uuid.UUID]domain.Resource, map[uuid.UUID]bool) error { return nil }
 
-func (d recorded) fence(map[string]domain.Resource, []domain.Resource) error { return nil }
+func (d recorded) fence(map[uuid.UUID]domain.Resource, []domain.Resource) error { return nil }
 
 func (d recorded) preflight(domain.Resource, domain.Resource) error { return nil }
 
-func (d recorded) finalize(map[string]domain.Resource) error { return nil }
+func (d recorded) finalize(map[uuid.UUID]domain.Resource) error { return nil }
 
 func (d recorded) suspend() error { return nil }

@@ -1,10 +1,12 @@
 package domain
 
+import "uuid"
+
 func (p Resource) CurrentProfile(now int64) bool {
 	return p.Kind == KindProfile && !p.Disabled && (p.Expires == 0 || p.Expires > now)
 }
 
-func (p Resource) Exportable(index map[string]Resource, now int64) bool {
+func (p Resource) Exportable(index map[uuid.UUID]Resource, now int64) bool {
 	return p.CurrentProfile(now) && p.Enabled(index)
 }
 

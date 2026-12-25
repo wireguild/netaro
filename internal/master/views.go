@@ -1,12 +1,13 @@
 package master
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"slices"
 	"time"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -17,21 +18,22 @@ type View struct {
 	AwaitingRevision bool     `json:",omitempty"`
 	RequiredFeatures []string `json:",omitempty"`
 	AgentFeatures    syncwire.Features
-	Inherited        map[string]bool   `json:",omitempty"`
-	Paused           map[string]bool   `json:",omitempty"`
-	Revoking         map[string]bool   `json:",omitempty"`
-	Released         map[string]bool   `json:",omitempty"`
-	Names            map[string]string `json:",omitempty"`
+	Inherited        map[uuid.UUID]bool   `json:",omitempty"`
+	Paused           map[uuid.UUID]bool   `json:",omitempty"`
+	Revoking         map[uuid.UUID]bool   `json:",omitempty"`
+	Released         map[uuid.UUID]bool   `json:",omitempty"`
+	Names            map[uuid.UUID]string `json:",omitempty"`
+	compact          bool
 	summary          consoleSummary
-	quotas           map[string]nodestore.AccountQuota
+	quotas           map[uuid.UUID]nodestore.AccountQuota
 	name             string
 	Accounts         []accountRow `json:"-"`
-	index            map[string]domain.Resource
-	States           map[string]domain.Status
+	index            map[uuid.UUID]domain.Resource
+	States           map[uuid.UUID]domain.Status
 	Jobs             []syncwire.Job
 	UsageAge         *int64
 	Stale            bool
-	ID               string
+	ID               uuid.UUID
 	Revision         int
 	Seen             int64
 	Capabilities     []syncwire.Capability
@@ -70,7 +72,7 @@ func (n *Master) Views() ([]View, error) {
 	return n.loadViews(context.Background(), viewOptions{})
 }
 
-type viewOptions struct{ accounts, names, shared bool }
+type viewOptions struct{ accounts, names, shared, compact bool }
 
 func (n *Master) loadViews(ctx context.Context, opts viewOptions) ([]View, error) {
 	result, gateways, err := n.readViews(ctx, opts)
@@ -86,25 +88,43 @@ func (n *Master) loadViews(ctx context.Context, opts viewOptions) ([]View, error
 		}
 
 		v := &result[j]
-		v.AgentFeatures = syncwire.Features(g.Features)
-		raw := g.Report
-		// A current report contains one status per resource. A stale report
-		// may be much smaller, so bound the hint by its encoded size.
-		if bytes.Contains(raw, []byte(`"Status":[{`)) {
-			v.Report.Status = make([]domain.Status, 0, min(len(v.Items), len(raw)/128))
+		archived := v.Items
+		v.Items = make([]domain.Resource, len(g.Configs), len(g.Configs)+len(archived))
+
+		for i, raw := range g.Configs {
+			if nodestore.DecodeConfig(raw, &v.Items[i]) != nil {
+				return nil, domain.ErrInvalid
+			}
 		}
 
-		if json.Unmarshal(g.Capabilities, &v.Capabilities) != nil || len(raw) > 0 && json.Unmarshal(raw, &v.Report) != nil {
+		v.Items = append(v.Items, archived...)
+		v.AgentFeatures = syncwire.Features(g.Features)
+
+		raw := g.Report
+		if cbor.Unmarshal(g.Capabilities, &v.Capabilities) != nil || len(raw) > 0 && nodestore.DecodeReport(raw, &v.Report) != nil {
 			return nil, domain.ErrInvalid
 		}
 
-		v.States = make(map[string]domain.Status, len(v.Report.Status))
+		v.States = make(map[uuid.UUID]domain.Status, len(v.Report.Status))
 
 		for _, st := range v.Report.Status {
 			v.States[st.ID] = st
 		}
 
-		v.index = (domain.Snapshot{Items: v.Items}).ByID()
+		v.compact = opts.compact
+		// The console needs only servers and policies for export checks.
+		// History also checks profile ownership, so retain its complete index.
+		if opts.accounts && len(v.Report.DNSHistory) == 0 {
+			v.index = make(map[uuid.UUID]domain.Resource)
+			for i := range v.Items {
+				if v.Items[i].Kind != domain.KindProfile {
+					v.index[v.Items[i].ID] = v.Items[i]
+				}
+			}
+		} else {
+			v.index = (domain.Snapshot{Items: v.Items}).ByID()
+		}
+
 		now := time.Now().Unix()
 		fresh := len(raw) > 0 && now-v.Seen <= domain.GatewayFreshnessSeconds
 		v.AwaitingRevision = fresh && v.Report.Revision < v.Revision
@@ -145,7 +165,7 @@ func (n *Master) readViews(ctx context.Context, opts viewOptions) ([]View, []nod
 		v := &result[j]
 		*v = View{ID: g.ID, Revision: g.Revision, Seen: g.Seen, name: g.Name}
 
-		s, e := nodestore.ReadResources(tx, g.ID)
+		gateways[j].Configs, e = nodestore.ReadViewConfigs(ctx, tx, g.ID)
 		if e != nil {
 			return nil, nil, e
 		}
@@ -158,12 +178,10 @@ func (n *Master) readViews(ctx context.Context, opts viewOptions) ([]View, []nod
 		}
 
 		if opts.accounts {
-			if e = v.readDirectory(ctx, tx, opts.shared && j > 0); e != nil {
+			if e = v.readDirectory(ctx, tx, g.ID, opts.shared && j > 0, len(gateways[j].Configs)); e != nil {
 				return nil, nil, e
 			}
 		}
-
-		v.Items = s.Items
 
 		v.RequiredFeatures, e = nodestore.RequiredFeatures(tx, g.ID)
 		if e != nil {
@@ -183,7 +201,7 @@ func (n *Master) readViews(ctx context.Context, opts viewOptions) ([]View, []nod
 		}
 
 		if len(archived) > 0 {
-			v.Released = make(map[string]bool, len(archived))
+			v.Released = make(map[uuid.UUID]bool, len(archived))
 			for _, p := range archived {
 				v.Released[p.ID] = true
 				p.Address, p.Address6 = "", ""
@@ -214,45 +232,38 @@ func (g View) CanDownload(p domain.Resource) bool {
 	return !g.Stale && ok && st.ProfileReady(p)
 }
 
-type accountRow struct {
-	User           string
-	Name           string
-	Device         string
-	Disabled       bool
-	DeviceDisabled bool
-	Expires        int64
-	DeviceExpires  int64
-	Global         int64
-	Quota          int64
-	Until          int64
-}
+type accountRow = nodestore.AccountRecord
 
 // Include unassigned users and devices even before the first profile is created.
-func panelAccounts(tx *sql.Tx, gateway string) ([]accountRow, error) {
-	rows, err := nodestore.PanelAccounts(context.Background(), tx, gateway)
+func panelAccounts(ctx context.Context, tx *sql.Tx, gateway uuid.UUID, hint int) ([]accountRow, error) {
+	rows, err := nodestore.PanelAccounts(ctx, tx, gateway)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var result []accountRow
-
+	var (
+		result []accountRow
+		row    nodestore.AccountRecord
+	)
 	for rows.Next() {
-		row, readErr := rows.Read()
-		if readErr != nil {
-			return nil, readErr
+		if err = rows.ReadInto(&row); err != nil {
+			return nil, err
+		}
+		// Resource count approximates the directory size. Allocate lazily so an
+		// empty directory is still nil and cap the estimate for large policies.
+		if result == nil {
+			result = make([]accountRow, 0, min(hint, 1024))
 		}
 
-		a := accountRow(row)
-
-		result = append(result, a)
+		result = append(result, row)
 	}
 
 	return result, rows.Err()
 }
 
 // A disconnected agent may retain its last report beyond the history window.
-func visibleDNS(rows []domain.DNSObservation, index map[string]domain.Resource, now int64) []domain.DNSObservation {
+func visibleDNS(rows []domain.DNSObservation, index map[uuid.UUID]domain.Resource, now int64) []domain.DNSObservation {
 	rows = rows[max(0, len(rows)-100):]
 
 	return slices.DeleteFunc(rows, func(o domain.DNSObservation) bool {
@@ -272,16 +283,16 @@ func visibleDNS(rows []domain.DNSObservation, index map[string]domain.Resource, 
 	})
 }
 
-func (v *View) readDirectory(ctx context.Context, tx *sql.Tx, shared bool) error {
+func (v *View) readDirectory(ctx context.Context, tx *sql.Tx, gateway uuid.UUID, shared bool, hint int) error {
 	if err := readSummary(tx, v); err != nil {
 		return err
 	}
 
 	var err error
 	if shared {
-		v.quotas, err = nodestore.PanelQuotas(ctx, tx, v.ID)
+		v.quotas, err = nodestore.PanelQuotas(ctx, tx, gateway)
 	} else {
-		v.Accounts, err = panelAccounts(tx, v.ID)
+		v.Accounts, err = panelAccounts(ctx, tx, gateway, hint)
 	}
 
 	return err

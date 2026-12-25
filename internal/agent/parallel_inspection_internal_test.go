@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -56,11 +57,11 @@ func TestParallelInspectionRules(t *testing.T) {
 	w := newGateway(hostRuntime{})
 	w.inspection.stop = func() {}
 	index := groupedProfiles(18)
-	p := index["allow"]
+	p := index[fixtureAllowID]
 	p.Strict, p.DNSHistory = true, true
 	p.Domains = map[string][]string{"good.example": {"192.0.2.1"}, "subdomain:example": {}}
 	p.DNS = "1.1.1.1"
-	index["allow"] = p
+	index[fixtureAllowID] = p
 	var b strings.Builder
 	check(t, w.inspectClients(&b, index, nil))
 	rules := b.String()
@@ -83,10 +84,10 @@ func TestInspectionHistoryOrder(t *testing.T) {
 	i := &w.inspection
 	i.stop = func() {}
 	ip := netip.MustParseAddr("10.0.0.2")
-	clients := map[netip.Addr]clientPolicy{ip: {id: "peer", history: true}}
+	clients := map[netip.Addr]clientPolicy{ip: {id: uuid.MustParse("018f0000-0000-7000-8000-b7216580e296"), history: true}}
 	for _, n := range []int{maxDNSHistory*3 + 7, 2} {
 		for j := range n {
-			i.observe(domain.DNSObservation{Client: ip.String(), Profile: "peer", Name: strconv.Itoa(j)})
+			i.observe(domain.DNSObservation{Client: ip.String(), Profile: uuid.MustParse("018f0000-0000-7000-8000-b7216580e296"), Name: strconv.Itoa(j)})
 		}
 		check(t, w.installInspection(clients))
 		for j := range min(n, maxDNSHistory) {
@@ -161,7 +162,7 @@ func TestParallelInspectionPublication(t *testing.T) {
 	for j := range 80 {
 		clients := map[netip.Addr]clientPolicy{}
 		if j%2 == 0 {
-			clients[ip] = clientPolicy{id: "peer", history: true}
+			clients[ip] = clientPolicy{id: uuid.MustParse("018f0000-0000-7000-8000-b7216580e296"), history: true}
 		}
 		i.stop = func() {}
 		check(t, w.installInspection(clients))

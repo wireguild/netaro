@@ -12,7 +12,7 @@ import (
 
 func TestRecoveryPublishesOnlyCommittedState(t *testing.T) {
 	root := t.TempDir()
-	src, key, out := filepath.Join(root, "src"), filepath.Join(root, "key"), filepath.Join(root, "out")
+	src, key, out := filepath.Join(root, "src"), filepath.Join(root, "key"), filepath.Join(root, fixtureOutID.String())
 	if err := nodestore.Init(src, nodestore.RoleMaster, nodestore.Invitation{}); err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestRecoveryPublishesOnlyCommittedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	good, bad := filepath.Join(root, "good"), filepath.Join(root, "bad")
-	if _, err = s.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires) VALUES('gw',0)"); err != nil {
+	if _, err = s.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires) VALUES(x'018f0000000070008000677700000000',0)"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Backup(key, good); err != nil {
@@ -53,7 +53,7 @@ func TestRecoveryPublishesOnlyCommittedState(t *testing.T) {
 	}
 	defer m.DB.Close()
 	var epoch int
-	if err = m.DB.QueryRowContext(t.Context(), "SELECT epoch FROM gateways WHERE id='gw'").Scan(&epoch); err != nil || epoch != 2 {
+	if err = m.DB.QueryRowContext(t.Context(), "SELECT epoch FROM gateways WHERE id=x'018f0000000070008000677700000000'").Scan(&epoch); err != nil || epoch != 2 {
 		t.Fatalf("epoch=%d, err=%v", epoch, err)
 	}
 }

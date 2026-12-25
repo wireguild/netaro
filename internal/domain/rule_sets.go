@@ -6,15 +6,17 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+	"uuid"
 )
 
 // RuleSet preserves a single editor row and accounting identity across list updates.
 type RuleSet struct {
-	Month          string     `json:"-"`
-	Name           string     `json:",omitempty"`
-	Manual         string     `json:",omitempty"`
-	ManagedDomains []string   `json:",omitempty"`
-	Lists          []RuleList `json:",omitempty"`
+	Parts          []RoutePart `json:",omitempty"`
+	Month          string      `json:"-"`
+	Name           string      `json:",omitempty"`
+	Manual         string      `json:",omitempty"`
+	ManagedDomains []string    `json:",omitempty"`
+	Lists          []RuleList  `json:",omitempty"`
 	Targets        []string
 	MonthlyBytes   int64 `json:",omitempty"`
 	Download       int64 `json:",omitempty"`
@@ -45,7 +47,13 @@ func (p PolicyConfig) validSets() bool {
 			return false
 		}
 
-		if len(s.Targets) == 0 || utf8.RuneCountInString(s.Name) > 128 {
+		for _, part := range s.Parts {
+			if len(part.Hash) != 64 || part.Names && !s.Disabled && p.DNS == "" {
+				return false
+			}
+		}
+
+		if len(s.Targets) == 0 && len(s.Parts) == 0 || utf8.RuneCountInString(s.Name) > 128 {
 			return false
 		}
 
@@ -90,8 +98,8 @@ func (p PolicyConfig) entries(yield func(int, Rule) bool) {
 	}
 }
 
-func RuleMeter(policy, key string) string {
-	return fmt.Sprintf("r%x", Digest([]byte(policy + "/" + key))[:12])
+func RuleMeter(policy uuid.UUID, key string) string {
+	return fmt.Sprintf("r%x", Digest(append(policy[:], key...))[:12])
 }
 
 func (s RuleSet) writeLimits(b *strings.Builder, match, meter string, reply bool) {
@@ -145,7 +153,12 @@ func (p PolicyConfig) compiled(yield func(matchedRule, string) bool) {
 		return yield(pending, dest)
 	}
 
-	for r, dest := range p.ordered {
+	ordered := p.ordered
+	if p.static != nil {
+		ordered = func(emit func(matchedRule, string) bool) { p.orderedAddresses(emit) }
+	}
+
+	for r, dest := range ordered {
 		differentSet := len(members) > 0 && (IsIPv6(members[0]) != IsIPv6(dest) || strings.Contains(members[0], "/") != strings.Contains(dest, "/"))
 		if pending.position != r.position || differentSet {
 			if !flush() {
@@ -153,7 +166,7 @@ func (p PolicyConfig) compiled(yield func(matchedRule, string) bool) {
 			}
 		}
 
-		if r.position == 0 || p.RuleSets[p.Rules[r.position-1].Destination].Targets == nil {
+		if r.position == 0 || !p.grouped(r.position) {
 			if !yield(r, dest) {
 				return
 			}
@@ -170,7 +183,18 @@ func (p PolicyConfig) compiled(yield func(matchedRule, string) bool) {
 		}
 	}
 
-	flush()
+	if flush() {
+		for _, target := range p.static {
+			if !yield(target.rule, target.destination) {
+				return
+			}
+		}
+	}
+}
+
+func (p PolicyConfig) grouped(pos int) bool {
+	_, ok := p.RuleSets[p.Rules[pos-1].Destination]
+	return ok
 }
 
 // CompactPrefixes removes overlaps because nft interval sets cannot contain overlapping prefixes. Sort parents first

@@ -4,6 +4,8 @@ package domain
 import (
 	"encoding/json"
 	"net/netip"
+	"reflect"
+	"uuid"
 )
 
 const (
@@ -38,7 +40,7 @@ type Resource struct {
 	TrialSources   []string      `json:",omitempty"`
 	TrialUntil     int64         `json:",omitempty"`
 	DenySources    []string      `json:",omitempty"`
-	ID             string
+	ID             uuid.UUID
 	Kind           string
 	Generation     int
 	Disabled       bool
@@ -49,14 +51,6 @@ type Resource struct {
 	PolicyConfig
 	ExitConfig
 	RealityConfig
-}
-
-func (v ListenerConfig) ProfileTarget(id string) string {
-	if v.ProfileSlot {
-		return id + ":alternate"
-	}
-
-	return id
 }
 
 type ListenerConfig struct {
@@ -88,11 +82,11 @@ type ListenerConfig struct {
 }
 
 type ProfileConfig struct {
-	Inbound       string `json:",omitempty"`
-	Instance      string
-	Policy        string
-	Device        string
-	Owner         string
+	Inbound       string    `json:",omitempty"`
+	Instance      uuid.UUID `json:",omitzero"`
+	Policy        uuid.UUID `json:",omitzero"`
+	Device        uuid.UUID `json:",omitzero"`
+	Owner         uuid.UUID `json:",omitzero"`
 	KeyGeneration int
 	Suspended     bool `json:",omitempty"`
 	Quota         int64
@@ -103,14 +97,15 @@ type ProfileConfig struct {
 type (
 	Rule struct {
 		Destination string
-		Exit        string
+		Exit        RouteTarget
 	}
 	PolicyConfig struct {
+		static             []compiledTarget
 		RuleSets           map[string]RuleSet `json:",omitempty"`
 		Domains            map[string][]string
-		Groups             map[string][]string
-		BalanceFallbacks   map[string]string `json:",omitempty"`
-		DNSFallback        string            `json:",omitempty"`
+		Groups             map[string][]uuid.UUID
+		BalanceFallbacks   map[string]RouteTarget `json:",omitempty"`
+		DNSFallback        string                 `json:",omitempty"`
 		DNS                string
 		DNSTLSName         string `json:",omitempty"`
 		DNSFallbackTLSName string `json:",omitempty"`
@@ -264,7 +259,7 @@ func (v Resource) ValidShape() bool {
 	}
 }
 
-func (p Resource) Enabled(index map[string]Resource) bool {
+func (p Resource) Enabled(index map[uuid.UUID]Resource) bool {
 	server, policy := index[p.Instance], index[p.Policy]
 	return p.Kind == KindProfile && !p.Disabled && server.IsInstance() && !server.Disabled && policy.Kind == KindPolicy && !policy.Disabled && (policy.Direct || len(policy.Rules) > 0)
 }
@@ -311,4 +306,46 @@ func (v Resource) validClientOptions() bool {
 
 func (v Resource) validHandshakeChecks() bool {
 	return (v.Kind == "wg-exit" || v.Kind == ExitAWG) && v.CheckSeconds >= 0 && v.CheckSeconds <= 300 && v.FailureThreshold >= 0 && v.FailureThreshold <= 10
+}
+
+// PlainProfile reports whether a compact representation preserves all fields.
+func (v Resource) PlainProfile() bool {
+	if v.Kind != KindProfile {
+		return false
+	}
+
+	rest := v
+	rest.ID, rest.Kind, rest.Generation, rest.Disabled = uuid.Nil(), "", 0, false
+
+	rest.Address, rest.Address6, rest.ProfileConfig = "", "", ProfileConfig{}
+
+	return reflect.ValueOf(&rest).Elem().IsZero()
+}
+
+// RouteTarget is either a gateway exit ID or a named group or verdict.
+// Only the external routing syntax combines them into one string.
+type RouteTarget struct {
+	ID   uuid.UUID
+	Name string
+}
+
+func Route(text string) RouteTarget {
+	if id, ok := ParseID(text); ok {
+		return RouteTarget{ID: id}
+	}
+
+	return RouteTarget{Name: text}
+}
+
+func (r RouteTarget) MarshalText() ([]byte, error) {
+	if r.ID != uuid.Nil() {
+		return r.ID.MarshalText()
+	}
+
+	return []byte(r.Name), nil
+}
+
+func (r *RouteTarget) UnmarshalText(b []byte) error {
+	*r = Route(string(b))
+	return nil
 }

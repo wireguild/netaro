@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 )
 
 func TestInspectionQueueSample(t *testing.T) {
@@ -157,7 +158,7 @@ func TestInspectionDNSReserve(t *testing.T) {
 	i := inspection{adaptive: true, clients: make(map[netip.Addr]clientPolicy)}
 	for j := range 256 {
 		addr := netip.AddrFrom4([4]byte{10, 0, 1, byte(j)})
-		i.clients[addr] = clientPolicy{id: strconv.Itoa(j), history: true}
+		i.clients[addr] = clientPolicy{id: testResourceID(strconv.Itoa(j)), history: true}
 	}
 
 	for _, tc := range []struct {
@@ -192,9 +193,9 @@ func TestInspectionDNSReserve(t *testing.T) {
 }
 
 func TestInspectionReserveCooldown(t *testing.T) {
-	i := inspection{adaptive: true, queueCount: 8, activeDNS: make(map[string]struct{})}
+	i := inspection{adaptive: true, queueCount: 8, activeDNS: make(map[uuid.UUID]struct{})}
 	for n := range maxActiveDNS {
-		i.activeDNS[strconv.Itoa(n)] = struct{}{}
+		i.activeDNS[groupPeerID(n)] = struct{}{}
 	}
 
 	now := time.Unix(100, 0)
@@ -216,9 +217,9 @@ func TestInspectionReserveCooldown(t *testing.T) {
 }
 
 func TestInspectionDNSBurst(t *testing.T) {
-	i := inspection{adaptive: true, queueCount: 8, activeDNS: make(map[string]struct{})}
+	i := inspection{adaptive: true, queueCount: 8, activeDNS: make(map[uuid.UUID]struct{})}
 	for n := range maxActiveDNS {
-		i.activeDNS[strconv.Itoa(n)] = struct{}{}
+		i.activeDNS[groupPeerID(n)] = struct{}{}
 	}
 
 	now := time.Unix(100, 0)

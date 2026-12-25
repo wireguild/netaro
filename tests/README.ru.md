@@ -26,3 +26,22 @@
 - `NETARO_TEST_LOCAL_BUILDS=yes bash tests/dual-stack.sh` выбирает локальные тестовые образы Docker. Только тесты Xray, PKI и egress заменяют разрешённые ID после сверки с локальными тегами. Для AWG по-прежнему нужен образ с разрешённым ID под тегом `netaro-local:awg`. Рабочий список не меняется.
 - `bash tests/awg-kernel.sh` проверяет переключение движка в гостевой системе. `bash tests/awg-dkms.sh` проверяет установку в отдельной системе. `bash tests/acme-nginx.sh` локально проверяет публикацию и очистку HTTP-01.
 - Сначала выполните `make frontend`. Команда `go test -tags live_telegram -v -count=1 -run '^TestTelegramLiveBundle$' ./internal/agent` запускает временный мастер и ждёт отправки до восьми минут. Настройте в панели тестового бота и чат. Тест создаёт временный ключ для копий. Отправьте один зашифрованный комплект в разрешённый чат. Тест проверит ответ о доставке. Отдельно убедитесь, что документ пришёл в чат.
+
+## Списки маршрутизации и WireGuard
+
+Для [теста импорта](../internal/master/catalog_files_internal_test.go) поместите в отдельный каталог файлы поставщиков `geoip.dat`, `geosite.dat`, `loyal.dat`, `iran.dat`, `cloud.json`, `blackbook.txt` и `phishing.txt`. Тест создаёт или перезаписывает нормализованные файлы `*.entries` в этом же каталоге.
+
+```sh
+export NETARO_CATALOG_FILES=/path/to/catalog
+go test ./internal/master -run '^TestCatalogFiles$' -count=1
+go test ./tests/testdata/routing -run '^TestCatalogSize$' -count=1 -v
+```
+
+Для сетевых проверок нужен одноразовый стенд Docker с поддержкой WireGuard и nftables в ядре Linux. Укажите в `NETARO_TEST_IMAGE` локальный образ с `sh`, `ip`, `wg`, `nft` и базовыми утилитами. Контейнеры получают `NET_ADMIN`. Для теста VPN нужна свободная подсеть `198.18.5.0/24`.
+
+```sh
+sh tests/routing-memory.sh "$NETARO_CATALOG_FILES"
+sh tests/routing-vpn.sh "$NETARO_CATALOG_FILES" 512m 30
+```
+
+[Проверка памяти](routing-memory.sh) запускает три подписки и весь каталог при лимитах 512 МиБ и 1 ГиБ. [Проверка VPN](routing-vpn.sh) принимает каталог, лимит памяти и длительность передачи в секундах. Она проверяет блокировку после DNS-ответа и сверяет данные TCP через WireGuard. Для сокращённого прогона передайте отдельный каталог с `ads.entries`, `telemetry.entries` и `russia.entries`.

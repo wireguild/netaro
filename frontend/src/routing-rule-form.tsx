@@ -477,7 +477,7 @@ export function RoutingRuleForm({
             {tr("Отмена")}
           </Button>
           <Button type="submit">
-            <Check />
+            {busy ? <RefreshCw className="animate-spin" /> : <Check />}
             {tr("Сохранить")}
           </Button>
         </div>

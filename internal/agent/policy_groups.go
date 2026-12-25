@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -11,7 +12,7 @@ import (
 // checks the interface/address pair or proxy mark before counting or authorizing.
 const profilesPerChain = 16
 
-func policyGroupCount(index map[string]domain.Resource, proxy bool) int {
+func policyGroupCount(index map[uuid.UUID]domain.Resource, proxy bool) int {
 	if len(index) <= profilesPerChain {
 		return 0
 	}

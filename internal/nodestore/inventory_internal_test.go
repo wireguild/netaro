@@ -54,18 +54,18 @@ func TestSaveTargetRejectsStaleWriter(t *testing.T) {
 
 func TestRetireListenerRollsBackOnReplacementFailure(t *testing.T) {
 	s := inventoryStore(t)
-	if err := s.SaveLifecycle("listener", 7); err != nil {
+	if err := s.SaveLifecycle(fixtureListenerID, 7); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO local(id,generation,config) VALUES('listener',1,'{}');
+	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO local(id,generation,config,kind,disabled,key_generation,kernel_awg,previous_exit) VALUES(x'018f00000000700080006c69736e6572',1,x'a0','wg',0,0,0,0);
  CREATE TRIGGER reject_update BEFORE UPDATE ON local BEGIN SELECT RAISE(ABORT,'blocked'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RetireListener("listener", domain.Resource{ID: "listener", Generation: 2}); err == nil {
+	if err := s.RetireListener(fixtureListenerID, domain.Resource{ID: fixtureListenerID, Generation: 2}); err == nil {
 		t.Fatal("replacement unexpectedly succeeded")
 	}
 	var state int
-	if err := s.LoadLifecycle("listener", &state); err != nil || state != 7 {
+	if err := s.LoadLifecycle(fixtureListenerID, &state); err != nil || state != 7 {
 		t.Fatalf("lost previous lifecycle: %d %v", state, err)
 	}
 }

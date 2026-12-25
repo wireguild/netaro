@@ -20,6 +20,9 @@ type Master struct {
 	web          webSettings
 	auth         adminAuth
 	releaseCheck sync.Mutex
+	consoleFull  consoleQueue
+	sharedQueue  consoleQueue
+	compactQueue consoleQueue
 	consoleOnce  sync.Once
 	consoleRead  chan struct{}
 	backup       sync.Mutex

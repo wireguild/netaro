@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -32,9 +33,10 @@ const (
 )
 
 type clientPolicy struct {
+	identity   *dnsIdentity
 	generation int
-	id         string
-	policy     string
+	id         uuid.UUID
+	policy     uuid.UUID
 	history    bool
 	strict     bool
 	domains    *inspectionIndex
@@ -56,12 +58,17 @@ type (
 )
 
 type inspection struct {
-	queueCount uint16
-	adaptive   bool
-	workers    []func()
-	scaling    queueScaling
-	webPackets atomic.Uint64
-	dnsStream  atomic.Bool
+	deadlines                         map[expiry]map[dnsHost]struct{}
+	scopeKeys                         map[domain.LearnedScope]*domain.LearnedScope
+	dirty                             map[answerKey]struct{}
+	scopes                            map[uuid.UUID]domain.LearnedScope
+	baseLimit, compactLimit, extraIPs int
+	queueCount                        uint16
+	adaptive                          bool
+	workers                           []func()
+	scaling                           queueScaling
+	webPackets                        atomic.Uint64
+	dnsStream                         atomic.Bool
 	// Take publication before mu when both are needed. Replacing clients
 	// requires both locks. Readers can use either one.
 	publication             sync.RWMutex
@@ -73,15 +80,19 @@ type inspection struct {
 	waiting                 int
 	pending                 []domain.DNSObservation
 	pendingHead             int
-	learned                 map[string]learnedAnswer
+	learned                 map[cacheKey]*storedAnswer
 	cacheLimit, policyLimit int
 	cacheDrops              uint64
-	cacheCounts             map[string]int
+	cacheCounts             map[uuid.UUID]int
 	lastSweep               int64
 	questions               [8]questionPartition
 	questionMask            uint16
-	activeDNS               map[string]struct{}
+	activeDNS               map[uuid.UUID]struct{}
 	replies                 []dnsVerdict
+	groups                  map[pendingDNS]int
+	followers               int
+	confirmed               map[domain.DNSAnswerKey]domain.DNSAnswer
+	unrestricted            map[netip.Addr]dnsGrant
 	wake                    chan struct{}
 	stop                    func()
 }
@@ -93,10 +104,12 @@ func (i *inspection) close() {
 		i.clearFlights(true)
 
 		for _, r := range i.replies {
-			r.send(false)
+			r.deliver(false)
 		}
 
 		i.replies = nil
+		i.resetReplies()
+		i.confirmed, i.unrestricted = nil, nil
 		i.mu.Unlock()
 		i.stop = nil
 	}
@@ -179,18 +192,33 @@ func (s inspectionSources) write(family, web, dns, history string, rules, replie
 	}
 }
 
+// Keep immutable credentials out of per-packet copies. Only the routing
+// goroutine publishes or replaces client identities.
+func (i *inspection) clientIdentity(ip netip.Addr, dynamic *dnsMatcher, v domain.Resource, index map[uuid.UUID]domain.Resource) *dnsIdentity {
+	if dynamic == nil {
+		return nil
+	}
+
+	id := identityForDNS(v, index)
+	if prior := i.clients[ip].identity; prior != nil && *prior == id {
+		return prior
+	}
+
+	return new(id)
+}
+
 // Use a separate base chain so a queue accept verdict still has to pass
 // policy_in, the lease, the exit guard and the traffic counters.
-func (w *router) inspectClients(b *strings.Builder, index map[string]domain.Resource, failed map[string]bool) error {
+func (w *router) inspectClients(b *strings.Builder, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) error {
 	clients := map[netip.Addr]clientPolicy{}
 
 	var v4, v6 inspectionSources
 
-	policies := map[string]clientPolicy{}
+	policies := map[uuid.UUID]clientPolicy{}
 
 	for _, id := range sortedIDs(index) {
 		v := index[id]
-		if !v.Enabled(index) || !index[v.Instance].IsTunnel() || failed[id] || failed[v.Instance] || failed[v.Policy] {
+		if (!v.Enabled(index) && !w.keepPolicySlot(v, index)) || !index[v.Instance].IsTunnel() || failed[id] || failed[v.Instance] || failed[v.Policy] {
 			continue
 		}
 
@@ -198,15 +226,7 @@ func (w *router) inspectClients(b *strings.Builder, index map[string]domain.Reso
 
 		c, ok := policies[p.ID]
 		if !ok {
-			c = clientPolicy{policy: p.ID, history: p.DNSHistory, strict: p.Strict && len(p.Domains) > 0}
-			if c.strict {
-				c.domains = inspectionDomains(p.Domains)
-			}
-
-			if p.HasPatterns() {
-				c.dynamic = newDNSMatcher(p)
-			}
-
+			c = w.inspectedPolicy(p)
 			policies[p.ID] = c
 		}
 
@@ -228,11 +248,14 @@ func (w *router) inspectClients(b *strings.Builder, index map[string]domain.Reso
 				return err
 			}
 
-			if _, exists := clients[ip]; exists {
-				return errors.New("ambiguous inspection source")
-			}
+			if !v.Disabled {
+				if _, exists := clients[ip]; exists {
+					return errors.New("ambiguous inspection source")
+				}
 
-			clients[ip] = c
+				c.identity = w.inspection.clientIdentity(ip, c.dynamic, v, index)
+				clients[ip] = c
+			}
 
 			key := fmt.Sprintf("%q . %s", iface(v.Instance), addr)
 			if c.dynamic != nil {
@@ -285,7 +308,7 @@ func inspectionChanged(previous, clients map[netip.Addr]clientPolicy) bool {
 
 	for ip, c := range clients {
 		prior, exists := previous[ip]
-		if c.dynamic != nil && prior.dynamic != nil && prior.dynamic.prefix == c.dynamic.prefix {
+		if c.dynamic != nil && prior.dynamic != nil && prior.dynamic.prefix == c.dynamic.prefix && prior.dynamic.live == c.dynamic.live {
 			c.dynamic = prior.dynamic
 			clients[ip] = c
 		}
@@ -332,6 +355,14 @@ func (w *router) installInspection(clients map[netip.Addr]clientPolicy) error {
 		}
 
 		i.keepDNSStreams(clients)
+
+		for ip := range i.unrestricted {
+			old, next := i.clients[ip], clients[ip]
+			if old.identity != next.identity || old.id != next.id || old.generation != next.generation || old.policy != next.policy || old.dynamic != next.dynamic {
+				delete(i.unrestricted, ip)
+			}
+		}
+
 		i.clients = clients
 	} else {
 		i.streams.prune(nil)
@@ -683,14 +714,31 @@ func (c clientPolicy) allows(name string, addr netip.Addr) bool {
 	}
 
 	if c.domains == nil {
-		return c.dynamic == nil || !c.dynamic.rules.Matches(name)
+		return c.dynamic == nil || !c.dynamic.matches(name)
+	}
+
+	if c.dynamic != nil && c.dynamic.live != nil {
+		l := c.dynamic.live
+
+		typ := uint16(1)
+		if addr.Is6() {
+			typ = 28
+		}
+
+		if a := l.records[dnsHost{name, typ}].read(); a.until > time.Now().Unix() && slices.Contains(a.ips, addr) {
+			return true
+		}
+
+		if _, ok := c.domains.byName[name]; !ok && l.reserved(addr) {
+			return false
+		}
 	}
 
 	if ips, ok := c.domains.byName[name]; ok {
 		return slices.Contains(ips, addr)
 	}
 
-	if c.dynamic != nil && c.dynamic.rules.Matches(name) {
+	if c.dynamic != nil && c.dynamic.matches(name) {
 		return false
 	}
 
@@ -755,7 +803,7 @@ func queryObservation(c clientPolicy, key connection, q parsedQuestion) domain.D
 func (i *inspection) trackQuery(c clientPolicy, o domain.DNSObservation) {
 	if i.adaptive && len(i.clients) > profilesPerWorker && len(i.activeDNS) < maxActiveDNS {
 		if i.activeDNS == nil {
-			i.activeDNS = make(map[string]struct{})
+			i.activeDNS = make(map[uuid.UUID]struct{})
 		}
 
 		i.activeDNS[c.id] = struct{}{}
@@ -820,4 +868,23 @@ func requestName(port uint16, data []byte) (string, bool) {
 	}
 
 	return strings.TrimSuffix(strings.ToLower(name), "."), true
+}
+
+func (w *router) inspectedPolicy(p domain.Resource) clientPolicy {
+	matcher := w.dynamicLists[p.ID].matcher
+
+	c := clientPolicy{policy: p.ID, history: p.DNSHistory, dynamic: matcher, strict: p.Strict && (matcher != nil || len(p.Domains) > 0)}
+	if c.strict {
+		c.domains = inspectionDomains(p.Domains)
+	}
+
+	if c.dynamic == nil && p.HasPatterns() {
+		c.dynamic = newDNSMatcher(p)
+	}
+
+	if c.dynamic != nil && c.dynamic.live == nil && w.live[p.ID] != nil {
+		c.dynamic.live = w.live[p.ID]
+	}
+
+	return c
 }

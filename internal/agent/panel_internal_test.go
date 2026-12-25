@@ -48,7 +48,7 @@ func TestLivePanel(t *testing.T) {
 	check(t, e)
 	defer c.CloseIdleConnections()
 	addr := strings.TrimPrefix(ts.URL, "https://")
-	_, e = exchange(t.Context(), c, addr, syncwire.Hello{Version: 1, ID: i.ID, Epoch: 1, Token: i.Token, Capabilities: detect()})
+	_, e = exchange(t.Context(), c, addr, syncwire.Hello{Version: syncwire.Contract, ID: i.ID, Epoch: 1, Token: i.Token, Capabilities: detect()})
 	check(t, e)
 	check(t, a.DB.Close())
 	ctx, cancel := context.WithCancel(t.Context())
@@ -84,7 +84,7 @@ func TestLivePanel(t *testing.T) {
 	}
 	send("/", "", "", 401)
 	send("/login", url.Values{"password": {m.Admin}}.Encode(), "application/x-www-form-urlencoded", 204)
-	if !strings.Contains(send("/console/state", "", "", 200), i.ID) {
+	if !strings.Contains(send("/console/state", "", "", 200), i.ID.String()) {
 		t.Fatal("panel missing gateway")
 	}
 	rev := 0
@@ -120,22 +120,22 @@ func TestLivePanel(t *testing.T) {
 	if key := os.Getenv("EXIT_PEER"); key != "" {
 		changeAPI("create", domain.Resource{ID: egress, Kind: "wg-exit", Address: "10.79.0.2/24", PublicKey: key, Endpoint: "198.18.5.4:52222", Port: 52223})
 		s1.Items[1].Direct = false
-		s1.Items[1].Rules = []domain.Rule{{Destination: "198.18.5.4/32", Exit: egress}}
+		s1.Items[1].Rules = []domain.Rule{{Destination: "198.18.5.4/32", Exit: domain.RouteTarget{ID: egress}}}
 	}
 	s1.Items[1].Strict = true
 	s1.Items[1].Domains = map[string][]string{"test.example": {"198.18.5.4"}, "subdomain:live.example": {}}
 	exit := domain.RouteDirect
 	if os.Getenv("EXIT_PEER") != "" {
-		exit = egress
+		exit = egress.String()
 	}
-	s1.Items[1].Rules = append(s1.Items[1].Rules, domain.Rule{Destination: "test.example", Exit: exit}, domain.Rule{Destination: "subdomain:live.example", Exit: exit}, domain.Rule{Destination: "198.18.5.7/32", Exit: "deny"})
+	s1.Items[1].Rules = append(s1.Items[1].Rules, domain.Rule{Destination: "test.example", Exit: domain.Route(exit)}, domain.Rule{Destination: "subdomain:live.example", Exit: domain.Route(exit)}, domain.Rule{Destination: "198.18.5.7/32", Exit: domain.Route("deny")})
 	for _, v := range s1.Items {
 		changeAPI("create", v)
 	}
-	send("/console/lists", url.Values{"password": {m.Admin}, "action": {"save"}, "updated": {"0"}, "id": {list}, "entries": {"198.18.5.4/32"}}.Encode(), "application/x-www-form-urlencoded", 204)
+	send("/console/lists", url.Values{"password": {m.Admin}, "action": {"save"}, "updated": {"0"}, "id": {list.String()}, "entries": {"198.18.5.4/32"}}.Encode(), "application/x-www-form-urlencoded", 204)
 	var lists []struct{ Updated int64 }
 	check(t, json.Unmarshal([]byte(send("/console/lists", "", "", 200)), &lists))
-	protect := url.Values{"password": {m.Admin}, "gateway": {i.ID}, "revision": {strconv.Itoa(rev)}, "action": {"trial"}, "list": {list}, "updated": {strconv.FormatInt(lists[0].Updated, 10)}, "targets": {s1.Items[0].ID}}
+	protect := url.Values{"password": {m.Admin}, "gateway": {i.ID.String()}, "revision": {strconv.Itoa(rev)}, "action": {"trial"}, "list": {list.String()}, "updated": {strconv.FormatInt(lists[0].Updated, 10)}, "targets": {s1.Items[0].ID.String()}}
 	send("/console/protection", protect.Encode(), "application/x-www-form-urlencoded", 204)
 	rev++
 	var rx, tx uint64
@@ -149,7 +149,7 @@ func TestLivePanel(t *testing.T) {
 					return
 				}
 				for _, st := range r.Status {
-					if st.ID == profile && st.RX > rx && st.TX > tx {
+					if st.ID.String() == profile.String() && st.RX > rx && st.TX > tx {
 						rx, tx = st.RX, st.TX
 						return
 					}
@@ -159,11 +159,11 @@ func TestLivePanel(t *testing.T) {
 		}
 		t.Fatalf("no report revision %d, traffic=%t", rev, traffic)
 	}
-	form := url.Values{"id": {profile}, "gateway": {i.ID}}.Encode()
+	form := url.Values{"id": {profile.String()}, "gateway": {i.ID.String()}}.Encode()
 	for j := range 2 {
 		wait(false)
 		if j == 0 {
-			values := url.Values{"action": {syncwire.ActionDiagnostics}, "id": {i.ID}, "gateway": {i.ID}, "revision": {strconv.Itoa(rev)}, "password": {m.Admin}}
+			values := url.Values{"action": {syncwire.ActionDiagnostics}, "id": {i.ID.String()}, "gateway": {i.ID.String()}, "revision": {strconv.Itoa(rev)}, "password": {m.Admin}}
 			var info syncwire.Diagnostics
 			check(t, json.Unmarshal([]byte(send("/console/maintenance", values.Encode(), "application/x-www-form-urlencoded", 200)), &info))
 			if !strings.Contains(info.Ruleset, "vpn_sources") || !strings.Contains(info.Rules, "local") || !strings.Contains(info.Routes, "198.18.5.") {
@@ -176,7 +176,7 @@ func TestLivePanel(t *testing.T) {
 			policy.Rules = []protection.Rule{{Protocol: "both", Port: 2223, Deny: true}}
 			for index, mode := range []string{"trial", "confirm"} {
 				payload, _ := json.Marshal(protection.Change{Mode: mode, Revision: index, Policy: &policy})
-				values := url.Values{"action": {protection.Action}, "id": {i.ID}, "gateway": {i.ID}, "revision": {strconv.Itoa(rev)}, "password": {m.Admin}, "policy": {string(payload)}}
+				values := url.Values{"action": {protection.Action}, "id": {i.ID.String()}, "gateway": {i.ID.String()}, "revision": {strconv.Itoa(rev)}, "password": {m.Admin}, "policy": {string(payload)}}
 				send("/console/maintenance", values.Encode(), "application/x-www-form-urlencoded", 204)
 				for attempt := 0; ; attempt++ {
 					host, err := runTool("", "nft", "list", "table", "inet", "netaro_host")
@@ -208,7 +208,7 @@ func TestLivePanel(t *testing.T) {
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
-			via := i.ID + "/" + egress
+			via := i.ID.String() + "/" + egress.String()
 			if !strings.Contains(send("/console/integrations", "", "", 200), via) {
 				t.Fatal("missing Telegram tunnel")
 			}
@@ -228,7 +228,7 @@ func TestLivePanel(t *testing.T) {
 			t.Log("Encrypted Telegram ZIP through WireGuard PASS")
 		}
 		page := send("/console/state", "", "", 200)
-		if !strings.Contains(page, `"Downloads":{"`+profile+`":[{"ID":"file"`) || !strings.Contains(page, `"Device":"`+device+`"`) {
+		if !strings.Contains(page, `"Downloads":{"`+profile.String()+`":[{"ID":"file"`) || !strings.Contains(page, `"Device":"`+device.String()+`"`) {
 			t.Fatal("applied profile unavailable in panel")
 		}
 		file := send("/export", form, "application/x-www-form-urlencoded", 200)
@@ -300,7 +300,7 @@ func TestLivePanel(t *testing.T) {
 	changeAPI("revoke", domain.Resource{ID: profile})
 	send("/export", form, "application/x-www-form-urlencoded", 403)
 	wait(false)
-	if strings.Contains(send("/console/state", "", "", 200), `"Downloads":{"`+profile+`":`) {
+	if strings.Contains(send("/console/state", "", "", 200), `"Downloads":{"`+profile.String()+`":`) {
 		t.Fatal("revoked profile still offered in panel")
 	}
 	peers, e := runTool("", "wg", "show", iface(server), "peers")

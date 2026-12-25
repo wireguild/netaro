@@ -224,7 +224,7 @@ Under Routing, select a default exit or add the first rule. Saving creates the p
 
 By default, VPN clients on direct routes can connect to published Docker ports at the server address when the firewall permits it. The agent checks the port binding and DNAT mapping on standard Docker bridges. Loopback publications are excluded. Enable “Allow direct access to Docker containers” to also allow connections to internal container addresses. Direct access also depends on Docker’s network policy.
 
-The master generates UUIDv7 IDs for new console objects and stores names separately. API creation including Batch entries requires lowercase hyphenated UUIDv7. Start fresh directories and re-enroll gateways because earlier database and backup schemas are incompatible. Invitation tokens, access keys and session secrets are independent of IDs.
+New console objects use UUIDv7 IDs and separate names. Renaming a firewall template preserves its ID. API creation including Batch entries requires lowercase hyphenated UUIDv7. Start fresh directories and re-enroll gateways because earlier database and backup schemas are incompatible. Invitation tokens, access keys and session secrets are independent of IDs.
 
 In exit and WARP settings Reserved accepts a three-byte array such as `[11,22,33]`. Batch operations share the primary transaction.
 
@@ -284,9 +284,9 @@ Enable notifications for bound users. The master checks owner profiles and quota
 
 ## SQLite upgrades and time
 
-Before the first run of the new version, use the old binary to create and verify backups of the master and all agents as described below. CLI commands that open the database can also trigger an upgrade.
+Use new data directories for both the master and the agents. Databases from the previous generation and backups containing them are incompatible with this schema. Keep the old directories and verified backups with the previous binary. Point the new installation at separate directories.
 
-On open, Netaro reads `PRAGMA user_version` and runs pending SQL files embedded from `internal/nodestore/migrations/<role>`. Master upgrades from 1 to 2 (notifications) and 3 (local gateways and indexes). Agent upgrades from 1 to 2 (pending usage). New databases start with 001. On failure SQLite rolls back the entire chain and version for that database. Existing databases with version zero or a newer unsupported version are rejected.
+Netaro checks the role and database format with `PRAGMA application_id`. Each role starts at migration 1. Migration 2 adds indexes on the master and the pending usage queue on the agent. Netaro checks `PRAGMA user_version` and applies migrations in one transaction. A failure rolls back the transaction and the version number. Netaro rejects unversioned databases and versions outside the selected role’s range.
 
 To roll back after a successful upgrade, stop services, retain the current state separately and run the previous binary's `recover` on the pre-upgrade backups in a new directory. Check the report before switching services. Changes since the backup will be absent. Reverting binaries and image tags leaves the database upgraded. Never lower `user_version` manually.
 

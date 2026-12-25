@@ -13,6 +13,12 @@ func TestCatalogFiles(t *testing.T) {
 	if dir == "" {
 		t.Skip("requires local catalog downloads")
 	}
+	ctx, cleanup := cacheFeeds(t.Context())
+	defer cleanup()
+	cache, ok := ctx.Value(feedCacheKey{}).(*feedCache)
+	if !ok {
+		t.Fatal("missing cache")
+	}
 	sources := map[string]string{
 		"russia":  "geoip:ru geosite:ru-available-only-inside domain:ru domain:su domain:xn--p1ai",
 		"blocked": "geosite:ru-blocked geoip:ru-blocked",
@@ -50,7 +56,17 @@ func TestCatalogFiles(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer f.Close()
-				raw, err := decodeFeed(f, "", format, category)
+				var raw string
+				if format == "geosite" || format == "geoip" {
+					if cache.files[file] == nil {
+						if err = cache.store(file, f); err != nil {
+							t.Fatal(file, err)
+						}
+					}
+					raw, err = cache.decode(file, format, category)
+				} else {
+					raw, err = decodeFeed(f, "", format, category)
+				}
 				if err != nil {
 					t.Fatal(part, err)
 				}

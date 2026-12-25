@@ -7,8 +7,10 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
 )
 
 func (n *Master) countryList(w http.ResponseWriter, r *http.Request) {
@@ -39,9 +41,9 @@ func (n *Master) countryList(w http.ResponseWriter, r *http.Request) {
 }
 
 type routeDelta struct {
-	Profile string
-	Before  string
-	After   string
+	Profile uuid.UUID
+	Before  domain.RouteTarget
+	After   domain.RouteTarget
 }
 
 func (n *Master) previewPolicy(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +55,17 @@ func (n *Master) previewPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := n.withTx(r.Context(), func(tx *sql.Tx) error { return resolvePolicyLists(tx, &c) }); err != nil {
+	if err := n.withTx(r.Context(), func(tx *sql.Tx) error {
+		if err := resolvePolicyLists(tx, &c); err != nil {
+			return err
+		}
+
+		if err := (domain.Snapshot{Items: []domain.Resource{c.Resource}}).AttachIndexes(func(hash string) (string, error) { return nodestore.ReadSection(tx, hash) }); err != nil {
+			return err
+		}
+
+		return nodestore.PruneSections(tx)
+	}); err != nil {
 		http.Error(w, "invalid or stale list", http.StatusConflict)
 		return
 	}
@@ -67,6 +79,11 @@ func (n *Master) previewPolicy(w http.ResponseWriter, r *http.Request) {
 	for _, v := range views {
 		if v.ID != c.Gateway || v.Stale || v.Revision != c.Revision || v.Report.Applied != c.Revision {
 			continue
+		}
+
+		if err := n.AttachSections(domain.Snapshot{Items: []domain.Resource{v.index[c.Resource.ID]}}, nil); err != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
 		}
 
 		rows, ok := policyDiff(v, c.Resource, ip, time.Now().Unix())
@@ -96,7 +113,7 @@ func policyDiff(v View, next domain.Resource, ip netip.Addr, now int64) ([]route
 		return nil, false
 	}
 
-	failed := map[string]bool{}
+	failed := map[uuid.UUID]bool{}
 
 	for _, item := range v.Items {
 		if item.IsExit() {

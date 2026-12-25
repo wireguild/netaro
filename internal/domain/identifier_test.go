@@ -10,10 +10,10 @@ import (
 
 func TestValidID(t *testing.T) {
 	id := domain.NewID()
-	if !domain.ValidID(id) {
+	if !domain.IsID(id) {
 		t.Fatal(id)
 	}
-	for _, invalid := range []string{"", "user_ABCDEFGHIJKLMNOP", "ABCDEFGHIJKLMNOPQRSTUVWXY2", "0193dfcb-4593-49a4-b738-ab683ac30321", "0193dfcb-4593-79a4-0738-ab683ac30321", "0193DFCB-4593-79A4-B738-AB683AC30321", strings.ReplaceAll(id, "-", "")} {
+	for _, invalid := range []string{"", "user_ABCDEFGHIJKLMNOP", "ABCDEFGHIJKLMNOPQRSTUVWXY2", "0193dfcb-4593-49a4-b738-ab683ac30321", "0193dfcb-4593-79a4-0738-ab683ac30321", "0193DFCB-4593-79A4-B738-AB683AC30321", strings.ReplaceAll(id.String(), "-", "")} {
 		if domain.ValidID(invalid) {
 			t.Fatal("unexpected identifier", invalid)
 		}
@@ -24,7 +24,7 @@ func TestNewIDOrder(t *testing.T) {
 	previous := domain.NewID()
 	for range 5000 {
 		id := domain.NewID()
-		if !domain.ValidID(id) || id <= previous {
+		if !domain.IsID(id) || id.Compare(previous) <= 0 {
 			t.Fatalf("expected increasing UUIDv7 values, got %q then %q", previous, id)
 		}
 		previous = id
@@ -43,5 +43,19 @@ func TestValidIdentifierMatchesLegacyGrammar(t *testing.T) {
 	}
 	if domain.ValidIdentifier("") {
 		t.Fatal("empty identifier")
+	}
+}
+
+func TestParseIDCanonicalBytes(t *testing.T) {
+	grammar := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	id := domain.NewID().String()
+	for i := range len(id) {
+		for c := range 256 {
+			s := id[:i] + string([]byte{byte(c)}) + id[i+1:]
+			parsed, ok := domain.ParseID(s)
+			if ok != grammar.MatchString(s) || ok && parsed.String() != s {
+				t.Fatalf("invalid UUID conversion %q", s)
+			}
+		}
 	}
 }

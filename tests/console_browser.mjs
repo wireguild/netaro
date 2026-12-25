@@ -526,8 +526,25 @@ try {
  await button("Добавить правило","main")
  await button("Указать адрес вручную",'[data-rule-editor]')
  await fill('[data-rule-editor] input[name="destination"]',"9.9.9.9/32")
- await button("Сохранить",'[data-rule-editor]')
+ // Hold the refreshed state after the master accepts the change.
+ await evaluate(()=>{
+   const original=window.fetch
+   const gate=new Promise(resolve=>{window.releaseRuleRefresh=()=>{window.fetch=original;resolve()}})
+   window.fetch=async (url,init)=>{
+     const response=await original(url,init)
+     if(new URL(url,location.href).pathname.endsWith("/console/state"))await gate
+     return response
+   }
+ })
+ try {
+   await button("Сохранить",'[data-rule-editor]')
+   await textIn('[data-rule-editor]',"Правило сохранено")
+   assert.equal(await evaluate(()=>document.querySelector('[data-rule-editor] button[type="submit"]').matches(":disabled")),true)
+ } finally {
+   await evaluate(()=>{window.releaseRuleRefresh();delete window.releaseRuleRefresh})
+ }
  await wait(()=>!document.querySelector('[data-rule-editor]'))
+ assert.equal(await evaluate(()=>document.querySelector("[data-route-row]")?.textContent.includes("9.9.9.9/32")),true)
  await button("9.9.9.9/32","main")
  await fill('[data-rule-editor] input[name="destination"]',"9.9.9.8/32")
  await fill('[data-rule-editor] [role="combobox"][name="exit"]',"direct")

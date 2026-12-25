@@ -12,16 +12,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
-func (n *Agent) ImportWarp(id string, r io.Reader) error {
+func (n *Agent) ImportWarp(id uuid.UUID, r io.Reader) error {
 	return n.ImportWarpContext(context.Background(), id, r)
 }
 
-func (n *Agent) ImportWarpContext(ctx context.Context, id string, r io.Reader) error {
-	if !domain.ValidIdentifier(id) {
+func (n *Agent) ImportWarpContext(ctx context.Context, id uuid.UUID, r io.Reader) error {
+	if !domain.IsID(id) {
 		return domain.ErrInvalid
 	}
 
@@ -56,7 +57,7 @@ func (n *Agent) ImportWarpContext(ctx context.Context, id string, r io.Reader) e
 		return e
 	}
 
-	e = n.ImportSecret(ctx, "warp:"+id, aead.Seal(nil, nil, key[:size], []byte("warp:"+id+"/1"))) // #nosec G407 -- NewGCMWithRandomNonce generates the nonce and requires a nil argument.
+	e = n.ImportSecret(ctx, scopedKey(id, "warp"), aead.Seal(nil, nil, key[:size], keyAAD(scopedKey(id, "warp"), 1))) // #nosec G407 -- NewGCMWithRandomNonce generates the nonce and requires a nil argument.
 
 	return e
 }
@@ -67,7 +68,7 @@ func (w *router) boxExit(v domain.EgressSpec) error {
 		return domain.ErrInvalid
 	}
 
-	label := w.n.Link.ID + ":" + v.ID
+	label := w.n.Link.ID.String() + ":" + v.ID.String()
 	dev, name := iface(v.ID), w.container(v.ID)
 
 	exists, e := w.owned(v.ID)
@@ -173,7 +174,7 @@ func (w *router) boxConfig(v domain.EgressSpec, dev string, ep netip.AddrPort) (
 				peer["pre_shared_key"] = profile.PSK
 			}
 		} else {
-			key, e := w.key("warp:"+v.ID, 1, false)
+			key, e := w.key(scopedKey(v.ID, "warp"), 1, false)
 			if e != nil {
 				return nil, e
 			}

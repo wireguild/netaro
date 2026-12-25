@@ -11,17 +11,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 var imageID = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 
-func (w *hostRuntime) container(id string) string {
+func (w *hostRuntime) container(id uuid.UUID) string {
 	return "netaro-" + iface(w.n.Link.ID) + "-" + iface(id)
 }
 
-func (w *wgEngine) control(id string, args ...string) (string, error) {
+func (w *wgEngine) control(id uuid.UUID, args ...string) (string, error) {
 	family, err := w.n.localFamily(id)
 	if err != nil {
 		return "", err
@@ -83,7 +84,7 @@ func (w *wgEngine) params(v domain.LinkSpec) (string, error) {
 	header := ""
 
 	if v.Kind != domain.KindAWG15 && v.Kind != domain.KindAWG20 {
-		key, e := w.key("header:"+v.ID, max(1, v.HeaderVersion), true)
+		key, e := w.key(scopedKey(v.ID, "header"), max(1, v.HeaderVersion), true)
 		if e != nil {
 			return "", e
 		}
@@ -128,14 +129,14 @@ func awgParams(v domain.LinkSpec, headerKey string) string {
 	return strings.Join(lines, "")
 }
 
-func (w *hostRuntime) stopContainer(id string) error {
+func (w *hostRuntime) stopContainer(id uuid.UUID) error {
 	return w.removeContainer(id, false)
 }
 
-func (w *hostRuntime) removeContainer(id string, replacing bool) error {
+func (w *hostRuntime) removeContainer(id uuid.UUID, replacing bool) error {
 	name := w.container(id)
 
-	actual, e := runTool("", "docker", "ps", "-aq", "--no-trunc", "--filter", "name=^/"+name+"$", "--filter", "label=netaro.owner="+w.n.Link.ID+":"+id)
+	actual, e := runTool("", "docker", "ps", "-aq", "--no-trunc", "--filter", "name=^/"+name+"$", "--filter", "label=netaro.owner="+w.n.Link.ID.String()+":"+id.String())
 	if e != nil || actual == "" {
 		return e
 	}
@@ -163,7 +164,7 @@ func (w *wgEngine) startAWG(v domain.LinkSpec, key *ecdh.PrivateKey, exists bool
 	name := w.container(v.ID)
 	dev := iface(v.ID)
 
-	label := w.n.Link.ID + ":" + v.ID
+	label := w.n.Link.ID.String() + ":" + v.ID.String()
 	if exists {
 		if _, err := w.process(v); err != nil {
 			return err
@@ -246,7 +247,7 @@ func (w *wgEngine) startKernelAWG(v domain.LinkSpec, key *ecdh.PrivateKey, exist
 		}
 	}()
 
-	if _, err = w.local("", "ip", "link", "set", dev, "alias", "netaro:"+w.n.Link.ID+":"+v.ID); err != nil {
+	if _, err = w.local("", "ip", "link", "set", dev, "alias", "netaro:"+w.n.Link.ID.String()+":"+v.ID.String()); err != nil {
 		return err
 	}
 

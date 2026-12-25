@@ -2,9 +2,11 @@ package agent
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -16,7 +18,8 @@ type loopSnapshot struct {
 	window reconcileWindow
 	domain.Snapshot
 	digest []byte
-	index  map[string]domain.Resource
+
+	index map[uuid.UUID]domain.Resource
 }
 
 func (n *Agent) loopTarget() (loopSnapshot, int, error) {
@@ -41,6 +44,10 @@ func (n *Agent) loopTarget() (loopSnapshot, int, error) {
 
 	s, err := row.Decode()
 	if err != nil {
+		return loopSnapshot{}, 0, err
+	}
+
+	if err = n.AttachSections(s, nil); err != nil {
 		return loopSnapshot{}, 0, err
 	}
 
@@ -74,16 +81,20 @@ func (n *Agent) accept(env *domain.Envelope) error {
 		}
 	}
 
-	affected := map[string]bool{}
-	old := previous.ByID()
+	affected := map[uuid.UUID]bool{}
+	old := previous.Positions()
 
 	listenersChanged := false
 
 	var changed []domain.Resource
 
 	for _, v := range s.Items {
-		p := old[v.ID]
-		delete(old, v.ID)
+		var p domain.Resource
+		if pos, ok := old[v.ID]; ok {
+			p = previous.Items[pos]
+
+			delete(old, v.ID)
+		}
 
 		if p.Generation != v.Generation {
 			listenersChanged = listenersChanged || v.IsInstance() || p.IsInstance()
@@ -98,11 +109,13 @@ func (n *Agent) accept(env *domain.Envelope) error {
 	}
 
 	// A later global limit must include usage from previously removed profiles.
-	var removed []string
+	var removed []uuid.UUID
 
-	for _, p := range old {
+	for _, pos := range old {
+		p := previous.Items[pos]
+
 		listenersChanged = listenersChanged || p.IsInstance()
-		if p.Kind != domain.KindProfile || p.Owner == "" {
+		if p.Kind != domain.KindProfile || p.Owner == uuid.Nil() {
 			continue
 		}
 
@@ -112,7 +125,7 @@ func (n *Agent) accept(env *domain.Envelope) error {
 
 	update := nodestore.TargetUpdate{
 		Envelope: env, Revision: s.Revision, Applied: applied,
-		RemovedOwners: removed, Changed: changed, Month: time.Now().UTC().Format("2006-01"),
+		Items: s.Items, RemovedOwners: removed, Changed: changed, Month: time.Now().UTC().Format("2006-01"),
 	}
 	if found {
 		update.Previous = &previous.Revision
@@ -129,6 +142,7 @@ func (n *Agent) accept(env *domain.Envelope) error {
 	}
 
 	n.targetCache = s
+
 	for owner := range affected {
 		delete(n.leases, owner)
 	}
@@ -139,9 +153,15 @@ func (n *Agent) accept(env *domain.Envelope) error {
 }
 
 func (n *Agent) unpackSnapshot(env *domain.Envelope) (loopSnapshot, error) {
+	// Decode directly from the existing buffer. The canonical byte comparison
+	// below also rejects unknown fields, duplicates and alternate encodings.
 	var s domain.Snapshot
-	if env == nil || !bytes.Equal(env.Hash, domain.Digest(env.Body)) || domain.DecodeMessage(bytes.NewReader(env.Body), &s) != nil || s.ID != n.Link.ID || s.Epoch != n.Link.Epoch {
+	if env == nil || !bytes.Equal(env.Hash, domain.Digest(env.Body)) || json.Unmarshal(env.Body, &s) != nil || s.ID != n.Link.ID || s.Epoch != n.Link.Epoch {
 		return loopSnapshot{}, domain.ErrInvalid
+	}
+
+	if err := n.AttachSections(s, env.Sections, n.targetCache.Snapshot); err != nil {
+		return loopSnapshot{}, err
 	}
 
 	index, err := s.ValidatedIndex(0)
@@ -155,5 +175,25 @@ func (n *Agent) unpackSnapshot(env *domain.Envelope) (loopSnapshot, error) {
 		return loopSnapshot{}, domain.ErrInvalid
 	}
 
+	compileNetworks(index)
+
 	return loopSnapshot{Snapshot: s, digest: bytes.Clone(env.Hash), index: index}, nil
+}
+
+// Called only for a newly validated generation, never on a DNS refresh.
+func compileNetworks(index map[uuid.UUID]domain.Resource) {
+	for id, p := range index {
+		if p.Kind != domain.KindPolicy || p.Disabled {
+			continue
+		}
+
+		for _, set := range p.RuleSets {
+			if len(set.Parts) != 0 {
+				p.PolicyConfig = p.WithStaticNetworks()
+				index[id] = p
+
+				break
+			}
+		}
+	}
 }

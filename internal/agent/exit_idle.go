@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -37,7 +38,7 @@ func (w *gateway) checkAWGExit(v domain.Resource, now time.Time, full func() (do
 
 	if index := w.readyIndex(spec.LinkSpec); index > 0 {
 		if w.awgExits == nil {
-			w.awgExits = make(map[string]verifiedExit)
+			w.awgExits = make(map[uuid.UUID]verifiedExit)
 		}
 
 		w.awgExits[v.ID] = verifiedExit{spec: spec, generation: v.Generation, ifindex: index, status: st, until: now.Add(30 * time.Second)}

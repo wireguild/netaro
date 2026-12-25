@@ -16,6 +16,23 @@ func Decode(raw, format, category string) (string, error) {
 func DecodeReader(raw io.Reader, format, category string) (string, error) {
 	var out strings.Builder
 
+	err := DecodeInto(raw, format, category, func(v string) error {
+		out.WriteString(v)
+		out.WriteByte('\n')
+
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+
+	return out.String(), nil
+}
+
+// DecodeInto validates and yields individual entries. Discard all accumulated
+// output on error, including when a later group is malformed.
+func DecodeInto(raw io.Reader, format, category string, emit func(string) error) error {
+	seen := false
 	add := func(v string) error {
 		name := v
 		if kind, value, ok := strings.Cut(v, ":"); ok {
@@ -37,10 +54,9 @@ func DecodeReader(raw io.Reader, format, category string) (string, error) {
 			return errFormat
 		}
 
-		out.WriteString(v)
-		out.WriteByte('\n')
+		seen = true
 
-		return nil
+		return emit(v)
 	}
 
 	var err error
@@ -48,23 +64,23 @@ func DecodeReader(raw io.Reader, format, category string) (string, error) {
 	switch format {
 	case "geoip", "geosite":
 		if category == "" {
-			return "", errFormat
+			return errFormat
 		}
 
 		err = readGeo(raw, category, format == "geoip", add)
 	case "srs":
 		if category != "" {
-			return "", errFormat
+			return errFormat
 		}
 
 		err = readSRS(raw, add)
 	default:
-		return "", errFormat
+		return errFormat
 	}
 
-	if err != nil || out.Len() == 0 {
-		return "", errFormat
+	if err != nil || !seen {
+		return errFormat
 	}
 
-	return out.String(), nil
+	return nil
 }

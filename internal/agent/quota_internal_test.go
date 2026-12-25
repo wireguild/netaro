@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -17,24 +18,24 @@ func TestQuota(t *testing.T) {
 	check(t, e)
 	defer func() { n.DB.Close() }()
 	now := time.Date(2026, 12, 31, 23, 59, 57, 0, time.UTC)
-	profiles := map[string]domain.Resource{"a": {ProfileConfig: domain.ProfileConfig{Owner: "alice", Quota: 100}}, "b": {ProfileConfig: domain.ProfileConfig{Owner: "alice", Quota: 100}}, "c": {ProfileConfig: domain.ProfileConfig{Owner: "bob", Expires: now.Unix() + 1}}}
-	samples := map[string]reading{"a": {rx: 20, tx: 20}, "b": {rx: 25, tx: 25}, "c": {}}
+	profiles := map[uuid.UUID]domain.Resource{fixtureAID: {ProfileConfig: domain.ProfileConfig{Owner: fixtureAliceID, Quota: 100}}, fixtureBID: {ProfileConfig: domain.ProfileConfig{Owner: fixtureAliceID, Quota: 100}}, uuid.MustParse("018f0000-0000-7000-8000-630000000000"): {ProfileConfig: domain.ProfileConfig{Owner: fixtureBobID, Expires: now.Unix() + 1}}}
+	samples := map[uuid.UUID]reading{fixtureAID: {rx: 20, tx: 20}, fixtureBID: {rx: 25, tx: 25}, uuid.MustParse("018f0000-0000-7000-8000-630000000000"): {}}
 	verify := func(denied bool) {
 		result, e := n.charge(profiles, samples, now)
 		check(t, e)
-		for _, key := range []string{"a", "b"} {
-			if (result[key].Blocked != "") != denied {
+		for _, key := range []string{fixtureAID.String(), fixtureBID.String()} {
+			if (result[domain.LookupID(key)].Blocked != "") != denied {
 				t.Fatal(result)
 			}
 		}
-		if now.Unix() >= profiles["c"].Expires && result["c"].Blocked == "" {
+		if now.Unix() >= profiles[uuid.MustParse("018f0000-0000-7000-8000-630000000000")].Expires && result[uuid.MustParse("018f0000-0000-7000-8000-630000000000")].Blocked == "" {
 			t.Fatal("expired")
 		}
 	}
 	verify(false)
 	verify(false)
 	now = now.Add(time.Second)
-	samples["b"] = reading{rx: 35, tx: 25}
+	samples[fixtureBID] = reading{rx: 35, tx: 25}
 	verify(true)
 	check(t, n.DB.Close())
 	n, e = openAgent(dir)
@@ -42,8 +43,8 @@ func TestQuota(t *testing.T) {
 	verify(true)
 	now = now.Add(3 * time.Second)
 	verify(false)
-	samples["a"] = reading{missing: true}
-	samples["b"] = reading{missing: true}
+	samples[fixtureAID] = reading{missing: true}
+	samples[fixtureBID] = reading{missing: true}
 	verify(true)
 	now = now.Add(-4 * time.Second)
 	verify(true)
@@ -55,7 +56,7 @@ func TestLiveLease(t *testing.T) {
 	}
 	s := example()
 	s.Items[2].Quota = 10000
-	s.Items[2].Owner = "alice"
+	s.Items[2].Owner = fixtureAliceID
 	n := freshAgent(t, nodestore.Invitation{ID: s.ID, Epoch: 1})
 	check(t, n.accept(domain.Pack(s)))
 	w := newGateway(hostRuntime{n: n})
@@ -93,8 +94,8 @@ func TestLiveLease(t *testing.T) {
 	check(t, e)
 	_, e = n.reconcile(w)
 	check(t, e)
-	if active() || w.usage["client"].Blocked != domain.BlockedAccountingUncertain {
-		t.Fatal("missing accounting rules did not revoke the lease", w.usage["client"])
+	if active() || w.usage[fixtureClientID].Blocked != domain.BlockedAccountingUncertain {
+		t.Fatal("missing accounting rules did not revoke the lease", w.usage[fixtureClientID])
 	}
 	rules, e := w.local("", "nft", "list", "chain", "inet", table, "measure")
 	check(t, e)
@@ -107,17 +108,17 @@ func TestColdClock(t *testing.T) {
 	dir := t.TempDir()
 	check(t, nodestore.Init(dir, "agent", nodestore.Invitation{}))
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	profiles := map[string]domain.Resource{"u": {ProfileConfig: domain.ProfileConfig{Owner: "alice", Expires: now.Unix() + 60}}, "q": {ProfileConfig: domain.ProfileConfig{Owner: "bob", Quota: 100}}, "g": {ProfileConfig: domain.ProfileConfig{Owner: "global", Global: 1000}}}
-	samples := map[string]reading{"u": {}, "q": {rx: 120}, "g": {}}
+	profiles := map[uuid.UUID]domain.Resource{fixtureUID: {ProfileConfig: domain.ProfileConfig{Owner: fixtureAliceID, Expires: now.Unix() + 60}}, uuid.MustParse("018f0000-0000-7000-8000-710000000000"): {ProfileConfig: domain.ProfileConfig{Owner: fixtureBobID, Quota: 100}}, fixtureGID: {ProfileConfig: domain.ProfileConfig{Owner: fixtureGlobalID, Global: 1000}}}
+	samples := map[uuid.UUID]reading{fixtureUID: {}, uuid.MustParse("018f0000-0000-7000-8000-710000000000"): {rx: 120}, fixtureGID: {}}
 	for _, shift := range []time.Duration{time.Hour, 0, 24 * time.Hour, 60 * 24 * time.Hour} {
 		a, e := openAgent(dir)
 		check(t, e)
 		st, e := a.charge(profiles, samples, now.Add(shift))
 		check(t, e)
-		if st["u"].Blocked != "expired" || st["g"].Blocked == "" || st["q"].Blocked == "" {
+		if st[fixtureUID].Blocked != "expired" || st[fixtureGID].Blocked == "" || st[uuid.MustParse("018f0000-0000-7000-8000-710000000000")].Blocked == "" {
 			t.Fatal(shift, st)
 		}
-		if shift < 30*24*time.Hour && st["q"].RX != 120 {
+		if shift < 30*24*time.Hour && st[uuid.MustParse("018f0000-0000-7000-8000-710000000000")].RX != 120 {
 			t.Fatal("usage reset")
 		}
 		check(t, a.DB.Close())
@@ -127,10 +128,10 @@ func TestColdClock(t *testing.T) {
 func TestChargeRollbackKeepsClockAnchor(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
 	now := time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)
-	profiles := map[string]domain.Resource{"p": {ProfileConfig: domain.ProfileConfig{Owner: "alice", Quota: 100}}}
+	profiles := map[uuid.UUID]domain.Resource{fixturePID: {ProfileConfig: domain.ProfileConfig{Owner: fixtureAliceID, Quota: 100}}}
 	charge := func(offset time.Duration, rx int64) (domain.Status, error) {
-		st, err := a.charge(profiles, map[string]reading{"p": {rx: rx}}, now.Add(offset))
-		return st["p"], err
+		st, err := a.charge(profiles, map[uuid.UUID]reading{fixturePID: {rx: rx}}, now.Add(offset))
+		return st[fixturePID], err
 	}
 	_, err := charge(0, 10)
 	check(t, err)
@@ -154,10 +155,11 @@ func TestChargeRollbackKeepsClockAnchor(t *testing.T) {
 func TestChargeBatch(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
 	now := time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)
-	index := map[string]domain.Resource{}
-	samples := map[string]reading{}
-	for i, id := range strings.Fields("a b c d e f") {
-		index[id] = domain.Resource{Owner: "shared", Quota: 21}
+	index := map[uuid.UUID]domain.Resource{}
+	samples := map[uuid.UUID]reading{}
+	for i := range 6 {
+		id := domain.NewID()
+		index[id] = domain.Resource{Owner: fixtureSharedID, Quota: 21}
 		samples[id] = reading{rx: int64(i + 1)}
 	}
 	for step := range 2 {
@@ -174,21 +176,21 @@ func TestChargeBatch(t *testing.T) {
 func TestPendingSequenceOverflow(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
 	ctx := t.Context()
-	_, err := a.DB.ExecContext(ctx, `INSERT INTO outgoing VALUES ('a','2026-01',2,1),('b','2026-01',9223372036854775807,1)`)
+	_, err := a.DB.ExecContext(ctx, `INSERT INTO outgoing VALUES (x'018f0000000070008000610000000000','2026-01',2,1),(x'018f0000000070008000620000000000','2026-01',9223372036854775807,1)`)
 	check(t, err)
-	if _, err = a.PendingTotals(time.Now()); err == nil {
+	if _, err = a.PendingTotals(time.Now(), nil); err == nil {
 		t.Fatal("overflow accepted")
 	}
 	var seq int64
-	check(t, a.DB.QueryRowContext(ctx, "SELECT seq FROM outgoing WHERE owner='a'").Scan(&seq))
+	check(t, a.DB.QueryRowContext(ctx, "SELECT seq FROM outgoing WHERE owner=x'018f0000000070008000610000000000'").Scan(&seq))
 	if seq != 2 {
 		t.Fatal("partial sequence advance", seq)
 	}
-	_, err = a.DB.ExecContext(ctx, "UPDATE outgoing SET acked=0 WHERE owner='b'")
+	_, err = a.DB.ExecContext(ctx, "UPDATE outgoing SET acked=0 WHERE owner=x'018f0000000070008000620000000000'")
 	check(t, err)
-	rows, err := a.PendingTotals(time.Now())
+	rows, err := a.PendingTotals(time.Now(), nil)
 	check(t, err)
-	if len(rows) != 1 || rows[0].Owner != "a" || rows[0].Seq != 3 {
+	if len(rows) != 1 || rows[0].Owner != fixtureAID || rows[0].Seq != 3 {
 		t.Fatal(rows)
 	}
 }

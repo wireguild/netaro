@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/syncwire"
@@ -52,7 +53,7 @@ func (n *Agent) connectBot(ctx context.Context, c *http.Client, addr string, tic
 	botStream(ctx, transport.TLSClientConfig, addr, ticket.ID, remote)
 }
 
-func botStream(parent context.Context, config *tls.Config, addr, id string, remote net.Conn) {
+func botStream(parent context.Context, config *tls.Config, addr string, id uuid.UUID, remote net.Conn) {
 	ctx, cancel := context.WithTimeout(parent, syncwire.BotStreamLifetime)
 	defer cancel()
 
@@ -66,7 +67,7 @@ func botStream(parent context.Context, config *tls.Config, addr, id string, remo
 		return
 	}
 
-	req.Header.Set(syncwire.BotTicketHeader, id)
+	req.Header.Set(syncwire.BotTicketHeader, id.String())
 
 	if remote != nil {
 		req.Header.Set("Connection", "Upgrade")

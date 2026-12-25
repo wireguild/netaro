@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/buildinfo"
 	"github.com/wireguild/netaro/internal/domain"
@@ -12,8 +13,8 @@ import (
 )
 
 type releaseStep struct {
-	ID      string
-	Gateway string
+	ID      uuid.UUID
+	Gateway uuid.UUID
 	Digest  string
 	Started int64
 }
@@ -29,7 +30,7 @@ func (n *Master) releaseState(ctx context.Context) (*releaseStep, error) {
 	return &s, err
 }
 
-func startRelease(ctx context.Context, tx *sql.Tx, id, gateway, digest string) error {
+func startRelease(ctx context.Context, tx *sql.Tx, id, gateway uuid.UUID, digest string) error {
 	var before string
 
 	err := nodestore.ReleaseForCandidate(ctx, tx, gateway, digest).Scan(&before)

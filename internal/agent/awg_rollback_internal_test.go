@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -14,7 +15,7 @@ type failedAWGSwitch struct {
 	failBoth bool
 }
 
-func (h *failedAWGSwitch) ensure(v domain.Resource, index map[string]domain.Resource) (domain.Status, error) {
+func (h *failedAWGSwitch) ensure(v domain.Resource, index map[uuid.UUID]domain.Resource) (domain.Status, error) {
 	if v.Generation == 2 {
 		h.attempts++
 		return domain.Status{}, errors.New("candidate failed")
@@ -28,7 +29,7 @@ func (h *failedAWGSwitch) ensure(v domain.Resource, index map[string]domain.Reso
 func TestAWGEngineRollback(t *testing.T) {
 	for _, kernel := range []bool{false, true} {
 		for _, both := range []bool{false, true} {
-			a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+			a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 			s := example()
 			s.Items = s.Items[:1]
 			v := &s.Items[0]

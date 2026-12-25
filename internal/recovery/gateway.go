@@ -48,7 +48,7 @@ func restoreIdentity(tx *sql.Tx, a *nodestore.Store, server []byte, s domain.Sna
 		return e
 	}
 
-	if e = root.Rename(filepath.Base(dir), id); e != nil {
+	if e = root.Rename(filepath.Base(dir), id.String()); e != nil {
 		return e
 	}
 

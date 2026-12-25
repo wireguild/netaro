@@ -3,7 +3,6 @@ package master
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -127,7 +126,11 @@ func (n *Master) demoReport(ctx context.Context, now int64) error {
 		report.Status = append(report.Status, st)
 	}
 
-	raw, _ := json.Marshal(report)
+	raw, err := nodestore.EncodeReport(&report)
+	if err != nil {
+		return err
+	}
+
 	if _, e = nodestore.UpdateDemoReport(ctx, tx, raw, now, gateway); e != nil {
 		return e
 	}

@@ -12,7 +12,7 @@ import (
 )
 
 func TestResolveTrace(t *testing.T) {
-	query := syncwire.TraceQuery{ID: "id", Name: "unknown.example"}
+	query := syncwire.TraceQuery{ID: domain.NewID(), Name: "unknown.example"}
 	config := domain.PolicyConfig{DNS: "1.1.1.1", DNSFallback: "9.9.9.9"}
 	var servers []string
 	var failure error
@@ -31,7 +31,7 @@ func TestResolveTrace(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("2001:db8::1")}, nil
 	}
 	r := w.resolveTrace(t.Context(), query, config)
-	if r.ID != "id" || r.Error != "" || !slices.Equal(r.Addresses, []string{"10.0.0.1", "2001:db8::1"}) || !slices.Equal(servers, []string{config.DNS, config.DNSFallback}) || len(w.answers) != 0 {
+	if r.ID != query.ID || r.Error != "" || !slices.Equal(r.Addresses, []string{"10.0.0.1", "2001:db8::1"}) || !slices.Equal(servers, []string{config.DNS, config.DNSFallback}) || len(w.answers) != 0 {
 		t.Fatal(r, servers)
 	}
 	for code, err := range map[string]error{"dns_not_found": &net.DNSError{IsNotFound: true}, "dns_timeout": context.DeadlineExceeded, "dns_failed": domain.ErrInvalid} {
@@ -48,7 +48,7 @@ func TestTraceDeliveryRetry(t *testing.T) {
 	if delivery.poll() != nil {
 		t.Fatal("unexpected result")
 	}
-	result := &syncwire.TraceResult{ID: "first"}
+	result := &syncwire.TraceResult{ID: domain.NewID()}
 	done <- result
 	for range 2 {
 		if delivery.poll() != result {

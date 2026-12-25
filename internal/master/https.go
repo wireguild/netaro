@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -326,7 +327,7 @@ func (n *Master) storeWeb(r *http.Request, started int64) error {
 		}
 	}
 
-	if err = commitChanges(tx, "", []Change{{Action: "admin.https-" + op}}); err != nil {
+	if err = commitChanges(tx, uuid.Nil(), []Change{{Action: "admin.https-" + op}}); err != nil {
 		return err
 	}
 

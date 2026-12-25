@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"syscall"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -24,7 +25,7 @@ type lifecycle struct {
 	Fallback     bool
 }
 
-func (n *Agent) life(id string) (lifecycle, error) {
+func (n *Agent) life(id uuid.UUID) (lifecycle, error) {
 	var l lifecycle
 
 	err := n.LoadLifecycle(id, &l)
@@ -69,7 +70,7 @@ func (n *Agent) launchState(v domain.Resource, now time.Time) (lifecycle, *launc
 	}
 
 	if n.timers == nil {
-		n.timers = map[string]*launchTimer{}
+		n.timers = map[uuid.UUID]*launchTimer{}
 	}
 
 	timer := n.timers[v.ID]
@@ -103,7 +104,7 @@ func (l lifecycle) replaceImage(v domain.Resource, image string) bool {
 	return l.Good.ID == v.ID && l.Good.Kind == v.Kind && imageID.MatchString(l.Image) && imageID.MatchString(image) && l.Image != image
 }
 
-func (n *Agent) start(host engine, v domain.Resource, index map[string]domain.Resource, now time.Time) (domain.Status, error) {
+func (n *Agent) start(host engine, v domain.Resource, index map[uuid.UUID]domain.Resource, now time.Time) (domain.Status, error) {
 	l, timer, e := n.launchState(v, now)
 	if e != nil {
 		return domain.Status{}, e
@@ -290,7 +291,7 @@ func awgSwitch(old, v domain.Resource) bool {
 	return reflect.DeepEqual(old, v)
 }
 
-func (n *Agent) restoreAWG(host engine, v domain.Resource, index map[string]domain.Resource, l *lifecycle, timer *launchTimer, now time.Time) (domain.Status, error) {
+func (n *Agent) restoreAWG(host engine, v domain.Resource, index map[uuid.UUID]domain.Resource, l *lifecycle, timer *launchTimer, now time.Time) (domain.Status, error) {
 	old := l.Good
 
 	ready, err := n.GenerationReady(old.ID, old.Generation)

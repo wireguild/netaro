@@ -33,12 +33,12 @@ func TestArchiveRedelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,epoch,revision) VALUES('gw',0,?,1,2)", domain.Digest(peer.Cert)); err != nil {
+	if _, err = n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,epoch,revision) VALUES(x'018f0000000070008000677700000000',0,?,1,2)", domain.Digest(peer.Cert)); err != nil {
 		t.Fatal(err)
 	}
 	archive := func(at time.Time) []byte {
 		data := []byte(at.String())
-		a := nodestore.Archive{Format: nodestore.BackupFormat, Release: "test", Role: nodestore.RoleAgent, At: at, Cert: peer.Cert, Storage: make([]byte, 32), Database: data, Checksum: domain.Digest(data), Revision: 2, Link: nodestore.Invitation{ID: "gw", Epoch: 1, Server: n.Cert}}
+		a := nodestore.Archive{Format: nodestore.BackupFormat, Release: "test", Role: nodestore.RoleAgent, At: at, Cert: peer.Cert, Storage: make([]byte, 32), Database: data, Checksum: domain.Digest(data), Revision: 2, Link: nodestore.Invitation{ID: fixtureGwID, Epoch: 1, Server: n.Cert}}
 		raw, err := json.Marshal(a)
 		if err != nil {
 			t.Fatal(err)
@@ -48,7 +48,7 @@ func TestArchiveRedelivery(t *testing.T) {
 	post := func(raw []byte, want int) {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", bytes.NewReader(raw))
-		r.SetPathValue("gateway", "gw")
+		r.SetPathValue("gateway", fixtureGwID.String())
 		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}, CurveID: syncwire.AgentGroups()[0]}
 		w := httptest.NewRecorder()
 		n.receiveArchive(w, r)
@@ -63,7 +63,7 @@ func TestArchiveRedelivery(t *testing.T) {
 	post(current, 204)
 	post(old, 409)
 	files, err := n.members(t.Context())
-	if err != nil || !bytes.Equal(files["gateway-gw.bin"], current) {
+	if err != nil || !bytes.Equal(files["gateway-"+fixtureGwID.String()+".bin"], current) {
 		t.Fatalf("newest backup lost: %v", err)
 	}
 }

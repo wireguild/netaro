@@ -1,5 +1,0 @@
-CREATE TABLE IF NOT EXISTS gateway_features(
- gateway TEXT PRIMARY KEY REFERENCES gateways(id) ON DELETE CASCADE,
- epoch INTEGER NOT NULL,
- features TEXT NOT NULL
-);

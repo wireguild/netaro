@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/netip"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/rollout"
 
@@ -20,11 +22,11 @@ import (
 )
 
 func (n *Agent) perform(j syncwire.Job, host engine) (*syncwire.Job, error) {
-	if !domain.ValidIdentifier(j.ID) {
+	if !domain.IsID(j.ID) {
 		return nil, domain.ErrInvalid
 	}
 
-	prior, claimed, err := n.ClaimJob(j.ID, j.Kind, j.Target, j.Generation, syncwire.JobUnknown)
+	prior, claimed, err := n.ClaimJob(j.ID, j.Kind, j.Target, j.Source, j.Generation, syncwire.JobUnknown)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +48,7 @@ func (n *Agent) perform(j syncwire.Job, host engine) (*syncwire.Job, error) {
 		}
 
 		if v := s.ByID()[j.Target]; v.PreviousExit != nil && v.ProfileVersion() == j.Generation {
-			if e = n.SaveHostState("exit-import-failed:"+v.ID, []byte(strconv.Itoa(j.Generation))); e != nil {
+			if e = n.SaveResourceState("exit-import-failed", v.ID, []byte(strconv.Itoa(j.Generation))); e != nil {
 				return nil, e
 			}
 		}
@@ -132,7 +134,7 @@ func (n *Agent) executeJob(j syncwire.Job, host engine) string {
 		}
 
 		key := os.Getenv(nodestore.BackupKeyEnv)
-		if key == "" || n.Backup(key, filepath.Join(n.Dir, "backup-"+j.ID+".bin")) != nil {
+		if key == "" || n.Backup(key, filepath.Join(n.Dir, "backup-"+j.ID.String()+".bin")) != nil {
 			return syncwire.JobFailed
 		}
 
@@ -241,7 +243,7 @@ func (n *Agent) runMaintenance(j syncwire.Job, s domain.Snapshot) string {
 		}
 	case syncwire.ActionWarp:
 		v := s.ByID()[j.Target]
-		if v.ID != "" && (v.Kind != domain.ExitWARP || v.HasProfile()) {
+		if v.ID != uuid.Nil() && (v.Kind != domain.ExitWARP || v.HasProfile()) {
 			return syncwire.JobStale
 		}
 
@@ -250,7 +252,17 @@ func (n *Agent) runMaintenance(j syncwire.Job, s domain.Snapshot) string {
 		}
 	case syncwire.ActionSettle:
 		var value []int64
-		if json.Unmarshal(j.Input, &value) == nil && len(value) == 2 && n.Settle(j.Target, value[0], value[1]) == nil {
+
+		source := j.Source
+		if j.Target != uuid.Nil() {
+			if json.Unmarshal(j.Input, &value) == nil && len(value) == 2 && n.SettleSample(context.Background(), j.Target, "", "", value[0], value[1]) == nil {
+				return syncwire.JobDone
+			}
+
+			return syncwire.JobFailed
+		}
+
+		if json.Unmarshal(j.Input, &value) == nil && len(value) == 2 && n.Settle(source, value[0], value[1]) == nil {
 			return syncwire.JobDone
 		}
 	}

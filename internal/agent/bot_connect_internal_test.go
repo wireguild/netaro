@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/syncwire"
 )
@@ -22,7 +23,7 @@ func TestBotStreamShutdown(t *testing.T) {
 	serverDone := make(chan struct{})
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(serverDone)
-		if r.Method != "POST" || r.URL.Path != "/bot-connect" || r.Header.Get("Netaro-Ticket") != "ticket" || r.Header.Get("Upgrade") != "netaro-telegram" {
+		if r.Method != "POST" || r.URL.Path != "/bot-connect" || r.Header.Get("Netaro-Ticket") != "018f0000-0000-7000-8000-be43368e36ad" || r.Header.Get("Upgrade") != "netaro-telegram" {
 			t.Error("unexpected tunnel handshake")
 			return
 		}
@@ -73,7 +74,7 @@ func TestBotStreamShutdown(t *testing.T) {
 		botStream(child, transport.TLSClientConfig, strings.TrimPrefix(server.URL, "https://"), ticket.ID, remote)
 	})
 	defer stop()
-	start(syncwire.BotDial{ID: "ticket"})
+	start(syncwire.BotDial{ID: uuid.MustParse("018f0000-0000-7000-8000-be43368e36ad")})
 	var msg [4]byte
 	if _, err := io.ReadFull(peer, msg[:]); err != nil || string(msg[:]) != "ping" {
 		t.Fatalf("tunnel request %q, err %v", msg, err)

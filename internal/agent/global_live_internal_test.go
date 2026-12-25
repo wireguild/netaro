@@ -4,12 +4,14 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"github.com/wireguild/netaro/internal/nodestore"
 	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
@@ -67,7 +69,7 @@ func runTwoGateways(t *testing.T, second int) {
 		return ans
 	}
 	hosts := make([]*gateway, 0, len(agents))
-	configs := make([]map[string]domain.Resource, 0, len(agents))
+	configs := make([]map[uuid.UUID]domain.Resource, 0, len(agents))
 	var clients []string
 	var gateways []string
 	for j := range 5 {
@@ -83,7 +85,7 @@ func runTwoGateways(t *testing.T, second int) {
 	load := func(j int) {
 		s, _, e := agents[j].Target()
 		check(t, e)
-		idx := map[string]domain.Resource{}
+		idx := map[uuid.UUID]domain.Resource{}
 		for _, p := range s.Items {
 			idx[p.ID] = p
 		}
@@ -110,7 +112,7 @@ func runTwoGateways(t *testing.T, second int) {
 			t.Fatal(report)
 		}
 		// The first pass creates nft counters. A limited peer must wait for a real sample.
-		id := fmt.Sprintf("p%d", j)
+		id := []uuid.UUID{fixtureP0ID, fixtureP1ID}[j]
 		if w.usage[id].Blocked != "measurement required" {
 			t.Fatal("unmeasured peer", w.usage[id])
 		}
@@ -119,9 +121,9 @@ func runTwoGateways(t *testing.T, second int) {
 		if st := w.usage[id]; st.Measured == 0 || st.Blocked != "" {
 			t.Fatal("missing initial measurement", st)
 		}
-		peer, e := w.key(fmt.Sprintf("p%d", j), 1, false)
+		peer, e := w.key(entityKey([]uuid.UUID{fixtureP0ID, fixtureP1ID}[j]), 1, false)
 		check(t, e)
-		server, e := w.key(fmt.Sprintf("wg%d", j), 1, false)
+		server, e := w.key(entityKey([]uuid.UUID{fixtureWg0ID, fixtureWg1ID}[j]), 1, false)
 		check(t, e)
 		docker(base64.StdEncoding.EncodeToString(peer.Bytes())+"\n", "exec", "-i", clients[j], "bash", "-ec", fmt.Sprintf("ip link add cli type wireguard; wg set cli private-key /dev/stdin peer %s endpoint 198.18.15.%d:51000 allowed-ips 198.18.15.6/32; ip addr add 10.77.0.2/32 dev cli; ip link set cli up; ip route add 198.18.15.6/32 dev cli", public(server), j+2))
 	}
@@ -137,7 +139,7 @@ func runTwoGateways(t *testing.T, second int) {
 		var total int64
 		for j, w := range hosts {
 			check(t, w.route(configs[j], nil))
-			s := w.usage[fmt.Sprintf("p%d", j)]
+			s := w.usage[[]uuid.UUID{fixtureP0ID, fixtureP1ID}[j]]
 			total += int64(s.RX + s.TX)
 		}
 		return total
@@ -165,7 +167,7 @@ func runTwoGateways(t *testing.T, second int) {
 			sync(0)
 			sync(1)
 			var firstBytes, secondBytes int64
-			check(t, m.DB.QueryRowContext(t.Context(), "SELECT sum(CASE WHEN gateway=? THEN bytes ELSE 0 END),sum(CASE WHEN gateway=? THEN bytes ELSE 0 END) FROM totals WHERE owner='alice'", agents[0].Link.ID, agents[1].Link.ID).Scan(&firstBytes, &secondBytes))
+			check(t, m.DB.QueryRowContext(t.Context(), "SELECT sum(CASE WHEN gateway=? THEN bytes ELSE 0 END),sum(CASE WHEN gateway=? THEN bytes ELSE 0 END) FROM totals WHERE owner=x'018f0000000070008000616c69636500'", nodestore.IDKey(agents[0].Link.ID), nodestore.IDKey(agents[1].Link.ID)).Scan(&firstBytes, &secondBytes))
 			t.Logf("master bytes %d + %d / %d", firstBytes, secondBytes, limitBytes)
 			if secondBytes != int64(second*echoBytes) || firstBytes+secondBytes != want {
 				t.Fatal("wrong gateway totals")
@@ -174,7 +176,7 @@ func runTwoGateways(t *testing.T, second int) {
 		report(int64((7 + second) * echoBytes))
 		sample()
 		for j, a := range agents {
-			if len(a.leases) != 1 || hosts[j].usage[fmt.Sprintf("p%d", j)].Blocked != "" {
+			if len(a.leases) != 1 || hosts[j].usage[[]uuid.UUID{fixtureP0ID, fixtureP1ID}[j]].Blocked != "" {
 				t.Fatal("blocked early", j)
 			}
 		}
@@ -186,7 +188,7 @@ func runTwoGateways(t *testing.T, second int) {
 			}
 			_, err := a.reconcile(hosts[j])
 			check(t, err)
-			if st := hosts[j].usage[fmt.Sprintf("p%d", j)]; st.Blocked != domain.BlockedGlobalConfirmation {
+			if st := hosts[j].usage[[]uuid.UUID{fixtureP0ID, fixtureP1ID}[j]]; st.Blocked != domain.BlockedGlobalConfirmation {
 				t.Fatal(j, st)
 			}
 		}
@@ -213,7 +215,7 @@ func runTwoGateways(t *testing.T, second int) {
 			t.Fatalf("pass %d: charged %d bytes for %d echo pairs", pass, got, len(clients))
 		}
 		for j, w := range hosts {
-			st := w.usage[fmt.Sprintf("p%d", j)]
+			st := w.usage[[]uuid.UUID{fixtureP0ID, fixtureP1ID}[j]]
 			if st.RX != packet || st.TX != packet {
 				t.Fatalf("gateway %d pass %d: rx=%d tx=%d", j, pass, st.RX, st.TX)
 			}
@@ -238,7 +240,7 @@ func runTwoGateways(t *testing.T, second int) {
 	for k, size := range []int{56, 512} {
 		base := sample()
 		limit := base + int64(4*(size+28)*60)
-		check(t, m.Change(master.Change{Gateway: agents[0].Link.ID, Revision: k + 2, Action: "global", Resource: domain.Resource{ID: "alice", ProfileConfig: domain.ProfileConfig{Global: limit}}}))
+		check(t, m.Change(master.Change{Gateway: agents[0].Link.ID, Revision: k + 2, Action: "global", Resource: domain.Resource{ID: fixtureAliceID, ProfileConfig: domain.ProfileConfig{Global: limit}}}))
 		for j, a := range agents {
 			check(t, a.accept(send(a, nil).Snapshot))
 			load(j)

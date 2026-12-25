@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -28,7 +29,7 @@ func (n *Agent) RecoveryDiagnostics(info *strings.Builder, s domain.Snapshot) er
 
 	now := time.Now()
 
-	return n.ActiveCertificates(func(issuer, subject string, der []byte) error {
+	return n.ActiveCertificates(func(issuer uuid.UUID, subject storageKey, der []byte) error {
 		cert, err := x509.ParseCertificate(der)
 		if err != nil {
 			return err
@@ -51,13 +52,9 @@ func (n *Agent) VerifySecrets() error {
 	w := newGateway(hostRuntime{n: n})
 
 	for id, g := range keys {
-		kind, target, ok := strings.Cut(strings.TrimPrefix(id, "exit-profile:"), ":")
-		if strings.HasPrefix(id, awgSecret) {
-			kind = domain.ExitAWG
-		}
-
-		if ok && (strings.HasPrefix(id, awgSecret) || strings.HasPrefix(id, "exit-profile:")) {
-			if _, e = n.exitProfile(kind, target, g); e != nil {
+		if suffix, ok := strings.CutPrefix(id.Scope, "exit-profile:"); ok {
+			kind := strings.TrimSuffix(suffix, ":alternate")
+			if _, e = n.exitProfile(kind, id, g); e != nil {
 				return e
 			}
 
@@ -108,7 +105,7 @@ func (n *Agent) VerifySecrets() error {
 	return nil
 }
 
-func (n *Agent) verifyCertificate(server domain.Resource, subject string, g int) error {
+func (n *Agent) verifyCertificate(server domain.Resource, subject storageKey, g int) error {
 	w := newGateway(hostRuntime{n: n})
 
 	der, found, err := n.Certificate(server.ID, subject, g)
@@ -120,7 +117,7 @@ func (n *Agent) verifyCertificate(server domain.Resource, subject string, g int)
 		return domain.ErrInvalid
 	}
 
-	seed, err := w.key(fmt.Sprintf("cert:%s:%s:%d", server.ID, subject, g), 1, false)
+	seed, err := w.key(certificateKey(server.ID, subject, g), 1, false)
 	if err != nil {
 		return err
 	}
@@ -130,23 +127,23 @@ func (n *Agent) verifyCertificate(server domain.Resource, subject string, g int)
 	return err
 }
 
-func (n *Agent) verifyResource(v domain.Resource, idx map[string]domain.Resource, keys map[string]int) error {
+func (n *Agent) verifyResource(v domain.Resource, idx map[uuid.UUID]domain.Resource, keys map[storageKey]int) error {
 	var e error
 
 	switch {
 	case v.Kind == domain.KindPolicy || v.Kind == domain.ExitSOCKS && !v.HasProfile():
 		return nil
 	case v.HasProfile():
-		if keys[profileID(v.Kind, v.ProfileTarget(v.ID))] != v.ProfileVersion() {
+		if keys[profileID(v.Kind, v.ID, v.ProfileSlot)] != v.ProfileVersion() {
 			return domain.ErrInvalid
 		}
 	case v.Kind == domain.ExitWARP:
-		if keys["warp:"+v.ID] != 1 {
+		if keys[scopedKey(v.ID, "warp")] != 1 {
 			return domain.ErrInvalid
 		}
 	case v.IsIKE() || v.IsOpenVPN():
 		for _, subject := range []string{"@ca", serverSubject} {
-			if e = n.verifyCertificate(v, subject, 1); e != nil {
+			if e = n.verifyCertificate(v, namedKey(subject), 1); e != nil {
 				return e
 			}
 		}
@@ -157,14 +154,14 @@ func (n *Agent) verifyResource(v domain.Resource, idx map[string]domain.Resource
 		}
 
 		if server.IsIKE() || server.IsOpenVPN() {
-			if e = n.verifyCertificate(server, v.ID, v.KeyGeneration); e != nil {
+			if e = n.verifyCertificate(server, entityKey(v.ID), v.KeyGeneration); e != nil {
 				return e
 			}
-		} else if keys[v.ID] != v.KeyGeneration {
+		} else if keys[entityKey(v.ID)] != v.KeyGeneration {
 			return domain.ErrInvalid
 		}
 	default:
-		if keys[v.ID] != 1 || (v.Kind == "awg3.1" || v.Kind == domain.ExitAWG) && keys["header:"+v.ID] != max(1, v.HeaderVersion) {
+		if keys[entityKey(v.ID)] != 1 || (v.Kind == "awg3.1" || v.Kind == domain.ExitAWG) && keys[scopedKey(v.ID, "header")] != max(1, v.HeaderVersion) {
 			return domain.ErrInvalid
 		}
 	}

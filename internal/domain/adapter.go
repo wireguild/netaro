@@ -2,11 +2,12 @@ package domain
 
 import (
 	"sort"
+	"uuid"
 )
 
 // LinkSpec limits a network adapter to its own interface settings.
 type LinkSpec struct {
-	ID       string
+	ID       uuid.UUID
 	Kind     string
 	Address  string
 	Address6 string
@@ -24,8 +25,8 @@ type EgressSpec struct {
 }
 
 type PeerSpec struct {
-	ID            string
-	Instance      string
+	ID            uuid.UUID
+	Instance      uuid.UUID
 	Address       string
 	Address6      string
 	KeyGeneration int
@@ -41,7 +42,7 @@ func (v Resource) Peer() PeerSpec {
 	return PeerSpec{v.ID, v.Instance, v.Address, v.Address6, v.KeyGeneration}
 }
 
-func (v Resource) Clients(idx map[string]Resource) []PeerSpec {
+func (v Resource) Clients(idx map[uuid.UUID]Resource) []PeerSpec {
 	var out []PeerSpec
 
 	for _, p := range idx {
@@ -50,7 +51,7 @@ func (v Resource) Clients(idx map[string]Resource) []PeerSpec {
 		}
 	}
 
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool { return out[i].ID.Compare(out[j].ID) < 0 })
 
 	return out
 }

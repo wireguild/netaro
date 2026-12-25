@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uuid"
+
+	"github.com/wireguild/netaro/internal/domain"
 
 	"github.com/wireguild/netaro/internal/telegram"
 )
@@ -30,14 +33,14 @@ func (d *chatDetection) reset() {
 	d.command, d.chat, d.secret, d.owner = "", "", "", ""
 }
 
-func (d *chatDetection) start(secret, owner string) string {
+func (d *chatDetection) start(secret string, owner uuid.UUID) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	d.command = "/netaro_" + strings.ToLower(rand.Text()[:20])
 
-	d.owner = owner
-	if owner != "" {
+	d.owner = owner.String()
+	if owner != uuid.Nil() {
 		d.command = "/start " + strings.TrimPrefix(d.command, "/")
 	}
 
@@ -131,17 +134,17 @@ func (n *Master) botTool(w http.ResponseWriter, r *http.Request) {
 
 		if action == inviteClient {
 			owner := r.PostForm.Get("owner")
-			if b.DisableClients || !n.ownerActive(owner) {
+			if b.DisableClients || !n.ownerActive(domain.LookupID(owner)) {
 				http.Error(w, "invalid client", http.StatusConflict)
 				return
 			}
 
-			_ = json.NewEncoder(w).Encode(n.invitation.start(b.Secret, owner))
+			_ = json.NewEncoder(w).Encode(n.invitation.start(b.Secret, domain.LookupID(owner)))
 
 			return
 		}
 
-		_ = json.NewEncoder(w).Encode(n.detection.start(b.Secret, ""))
+		_ = json.NewEncoder(w).Encode(n.detection.start(b.Secret, uuid.Nil()))
 
 		return
 	}
@@ -180,7 +183,7 @@ func (n *Master) adminButton(w http.ResponseWriter, b botSettings, uid, command 
 	buttons := [][]any{{map[string]any{textField: b.message("Открыть Netaro", "Open Netaro", "打开 Netaro"), webAppField: map[string]string{urlField: base + n.panelBase + loginPath}}}}
 
 	text := b.message("Вход в Netaro", "Sign in to Netaro", "登录 Netaro")
-	if owner := n.telegramOwner(uid); command == startCommand && !b.DisableClients && owner != "" && n.ownerActive(owner) {
+	if owner := n.telegramOwner(uid); command == startCommand && !b.DisableClients && owner != uuid.Nil() && n.ownerActive(owner) {
 		buttons = append(buttons, []any{map[string]any{textField: b.message("Мои профили", "My profiles", "我的配置"), webAppField: map[string]string{urlField: base + "/app"}}})
 		text += b.message("\nКод кабинета на минуту\n", "\nOne-minute profile code\n", "\n一分钟有效的验证码\n") + n.issueCode(uid, owner)
 	}
@@ -197,5 +200,5 @@ const (
 
 func (n *Master) validInvitation(r *http.Request) bool {
 	pending := n.invitation.pending()
-	return pending != nil && pending.UID == r.PostForm.Get("id") && pending.Owner == r.PostForm.Get("owner") && n.ownerActive(pending.Owner)
+	return pending != nil && pending.UID == r.PostForm.Get("id") && pending.Owner == r.PostForm.Get("owner") && n.ownerActive(domain.LookupID(pending.Owner))
 }

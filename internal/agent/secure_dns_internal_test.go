@@ -14,6 +14,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"uuid"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -69,7 +70,7 @@ func TestSecureDNSForward(t *testing.T) {
 		bad := endpoint(p.DNS, p, &net.Dialer{})
 		bad.addr = e.addr
 		bad.config.RootCAs = roots
-		clients := dnsClients{src.Addr(): {profile: "phone", servers: []resolverEndpoint{bad, e}, timeout: 2 * time.Second}}
+		clients := dnsClients{src.Addr(): {profile: uuid.MustParse("018f0000-0000-7000-8000-d5511d58ae89"), servers: []resolverEndpoint{bad, e}, timeout: 2 * time.Second}}
 		l.routes.Store(&clients)
 		if !bytes.Equal(l.forward(t.Context(), src, query), reply) {
 			t.Fatal("missing encrypted reply", https)
@@ -81,7 +82,7 @@ func TestSecureDNSForward(t *testing.T) {
 		if _, err := bad.exchange(t.Context(), query); !errors.As(err, &nameError) {
 			t.Fatalf("expected name verification failure for HTTPS=%t, got %v", https, err)
 		}
-		clients[src.Addr()] = dnsRoute{profile: "phone", servers: []resolverEndpoint{bad}, timeout: 2 * time.Second}
+		clients[src.Addr()] = dnsRoute{profile: uuid.MustParse("018f0000-0000-7000-8000-d5511d58ae89"), servers: []resolverEndpoint{bad}, timeout: 2 * time.Second}
 		if l.forward(t.Context(), src, query) != nil {
 			t.Fatal("untrusted resolver accepted")
 		}
@@ -102,7 +103,7 @@ func TestSecureDNSTransports(t *testing.T) {
 	if !p.ValidPolicy(nil) || p.DNSKey("example.com") == first {
 		t.Fatal("doh cache collision")
 	}
-	if len(clientDNSRoute(domain.Resource{Policy: "p"}, map[string]domain.Resource{"p": {PolicyConfig: p}}, nil).servers) != 0 {
+	if len(clientDNSRoute(domain.Resource{Policy: uuid.MustParse("018f0000-0000-7000-8000-1fb680aa1ed9")}, map[uuid.UUID]domain.Resource{uuid.MustParse("018f0000-0000-7000-8000-1fb680aa1ed9"): {PolicyConfig: p}}, nil).servers) != 0 {
 		t.Fatal("blocked DNS bypass")
 	}
 	p.DNSTCP = true

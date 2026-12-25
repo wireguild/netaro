@@ -2,7 +2,9 @@ package nodestore
 
 import (
 	"database/sql"
+	"fmt"
 	"testing"
+	"uuid"
 )
 
 func checkVersion(t *testing.T, db *sql.DB, want int) {
@@ -14,7 +16,7 @@ func checkVersion(t *testing.T, db *sql.DB, want int) {
 }
 
 func TestMigrationVersions(t *testing.T) {
-	for role, want := range map[string]int{RoleMaster: 9, RoleAgent: 2} {
+	for role, want := range map[string]int{RoleMaster: 2, RoleAgent: 2} {
 		t.Run(role, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := Init(dir, role, Invitation{}); err != nil {
@@ -26,8 +28,22 @@ func TestMigrationVersions(t *testing.T) {
 			}
 			defer db.Close()
 			checkVersion(t, db, want)
-			// Existing v1 installations can already have every optional object.
-			if _, err = db.ExecContext(t.Context(), "INSERT INTO host_state VALUES ('old',x'CAFE'); PRAGMA user_version=1;"); err != nil {
+			if role == RoleAgent {
+				advertised, err := AgentSchema()
+				if err != nil || advertised != uint64(agentFormat)<<32|uint64(want) {
+					t.Fatal("agent update fence", advertised, err)
+				}
+			}
+			var loose int
+			if err = db.QueryRowContext(t.Context(), "SELECT count(*) FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%' AND strict=0").Scan(&loose); err != nil || loose != 0 {
+				t.Fatal("unexpected loose tables", loose, err)
+			}
+			// Reopening an initialized database must preserve its contents.
+			key := IDKey(uuid.MustParse("018f0000-0000-7000-8000-6f6c64000000"))
+			if role == RoleAgent {
+				key = "old"
+			}
+			if _, err = db.ExecContext(t.Context(), "INSERT INTO host_state(id,body) VALUES (?,x'CAFE')", key); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {
@@ -37,7 +53,7 @@ func TestMigrationVersions(t *testing.T) {
 				}
 				checkVersion(t, s.DB, want)
 				var body string
-				err = s.DB.QueryRowContext(t.Context(), "SELECT hex(body) FROM host_state WHERE id='old'").Scan(&body)
+				err = s.DB.QueryRowContext(t.Context(), "SELECT hex(body) FROM host_state WHERE id=?", key).Scan(&body)
 				if err != nil || body != "CAFE" {
 					t.Fatal(body, err)
 				}
@@ -67,10 +83,10 @@ func TestMasterMigrationRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	// A v1 snapshot without notification tables or lookup indexes. A
-	// conflicting table deliberately breaks the last index of step three.
+	// An initial snapshot without several lookup indexes. A
+	// conflicting table deliberately breaks the totals index.
 	if _, err = db.ExecContext(t.Context(), `PRAGMA user_version=1;
- DROP TABLE bot_watch; DROP TABLE bot_limit_receipts;
+ DROP INDEX activity_time; DROP INDEX incident_time;
  DROP INDEX jobs_gateway; DROP INDEX totals_gateway_month;
  CREATE TABLE totals_gateway_month(id INTEGER);`); err != nil {
 		t.Fatal(err)
@@ -83,7 +99,7 @@ func TestMasterMigrationRollback(t *testing.T) {
 	checkObjects := func(want int) {
 		t.Helper()
 		var count int
-		if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE name IN ('bot_watch','bot_limit_receipts','jobs_gateway')").Scan(&count); err != nil || count != want {
+		if err := db.QueryRowContext(t.Context(), "SELECT count(*) FROM sqlite_schema WHERE name IN ('activity_time','incident_time','jobs_gateway')").Scan(&count); err != nil || count != want {
 			t.Fatal(count, err)
 		}
 	}
@@ -97,7 +113,7 @@ func TestMasterMigrationRollback(t *testing.T) {
 	}
 	defer s.Close()
 	checkObjects(3)
-	checkVersion(t, db, 9)
+	checkVersion(t, db, 2)
 }
 
 func TestMasterReadContracts(t *testing.T) {
@@ -111,15 +127,15 @@ func TestMasterReadContracts(t *testing.T) {
 	}
 	defer s.Close()
 	ctx := t.Context()
-	if _, err = s.DB.ExecContext(ctx, `INSERT INTO gateways(id,expires) VALUES ('g',0);
- INSERT INTO users(id,global_limit,disabled,expires) VALUES ('u',11,1,22);
- INSERT INTO user_names(owner,name) VALUES ('u','name');
- INSERT INTO quotas(owner,gateway,bytes,expires) VALUES ('u','g',33,44);
- INSERT INTO devices(id,owner,disabled,expires) VALUES ('d','u',0,55);
- INSERT INTO traffic(gateway,id,bucket,measured,generation,rx,tx) VALUES ('g','d',unixepoch()/60,66,77,'88','99'),
- ('g','d',unixepoch()/60-6,11,22,'33','44');
- INSERT INTO host_metrics(gateway,bucket,observed,body)
- SELECT gateway,bucket,measured,CAST('{"SyncMicros":10700}' AS BLOB) FROM traffic WHERE measured=66;`); err != nil {
+	if _, err = s.DB.ExecContext(ctx, `INSERT INTO gateways(id,expires) VALUES (x'018f0000000070008000670000000000',0);
+ INSERT INTO users(id,global_limit,disabled,expires) VALUES (x'018f0000000070008000750000000000',11,1,22);
+ INSERT INTO user_names(owner,name) VALUES (x'018f0000000070008000750000000000','name');
+ INSERT INTO quotas(owner,gateway,bytes,expires) VALUES (x'018f0000000070008000750000000000',x'018f0000000070008000670000000000',33,44);
+ INSERT INTO devices(id,owner,disabled,expires) VALUES (x'018f0000000070008000640000000000',x'018f0000000070008000750000000000',0,55);
+ INSERT INTO traffic(gateway,id,bucket,measured,generation,rx,tx,checkpoint) VALUES (x'018f0000000070008000670000000000',x'018f0000000070008000640000000000',unixepoch()/60,66,77,88,99,(unixepoch()/60%30=0)),
+ (x'018f0000000070008000670000000000',x'018f0000000070008000640000000000',unixepoch()/60-6,11,22,33,44,((unixepoch()/60-6)%30=0));
+ INSERT INTO host_metrics(gateway,bucket,observed,body,sync_us,release,candidate)
+ SELECT gateway,bucket,measured,x'80',10700,'','' FROM traffic WHERE measured=66;`); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -127,7 +143,7 @@ func TestMasterReadContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	accounts, err := PanelAccounts(ctx, tx, "g")
+	accounts, err := PanelAccounts(ctx, tx, fixtureGID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +152,7 @@ func TestMasterReadContracts(t *testing.T) {
 		t.Fatal("account missing", accounts.Err())
 	}
 	a, err := accounts.Read()
-	want := AccountRecord{User: "u", Name: "name", Device: "d", Disabled: true, Expires: 22, DeviceExpires: 55, Global: 11, Quota: 33, Until: 44}
+	want := AccountRecord{User: fixtureUID, Name: "name", Device: fixtureDID, Disabled: true, Expires: 22, DeviceExpires: 55, Global: 11, Quota: 33, Until: 44}
 	if err != nil || a != want {
 		t.Fatal(a, err)
 	}
@@ -149,9 +165,9 @@ func TestMasterReadContracts(t *testing.T) {
 	for _, step := range []int{1, 5} {
 		var rows *Rows[TrafficRecord]
 		if step == 1 {
-			rows, err = s.Traffic(ctx, "g", "d", 10)
+			rows, err = s.Traffic(ctx, fixtureGID, fixtureDID, 10)
 		} else {
-			rows, err = s.SampledTraffic(ctx, "g", "d", 10, step)
+			rows, err = s.SampledTraffic(ctx, fixtureGID, fixtureDID, 10, step)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -196,48 +212,35 @@ func TestAgentRejectsLegacyTargetWithoutChecksum(t *testing.T) {
 	checkVersion(t, db, 1)
 }
 
-func TestMasterUpgradeFromNotificationsSchema(t *testing.T) {
-	ctx := t.Context()
-	dir := t.TempDir()
-	db, err := database(dir, RoleMaster, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-
-	// Recreate v2 without any v3 objects. A replay of 001 would fail on the
-	// existing tables, and recreating bot_watch would lose the saved ledger.
-	for _, name := range []string{"001_initial.sql", "002_notifications.sql"} {
-		body, err := migrations.ReadFile("migrations/master/" + name)
+func TestLegacyBaselineRejectedWithoutChanges(t *testing.T) {
+	for _, tc := range []struct {
+		role            string
+		version, format int
+	}{
+		{RoleMaster, 10, 0}, {RoleAgent, 3, 0}, {RoleMaster, 1, 0}, {RoleAgent, 2, 0}, {RoleMaster, 2, agentFormat}, {RoleAgent, 1, masterFormat},
+	} {
+		role, version := tc.role, tc.version
+		dir := t.TempDir()
+		if err := Init(dir, role, Invitation{}); err != nil {
+			t.Fatal(err)
+		}
+		db, err := database(dir, role, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = db.ExecContext(ctx, string(body)); err != nil {
+		defer db.Close()
+		if _, err = db.ExecContext(t.Context(), fmt.Sprintf("PRAGMA application_id=%d; PRAGMA user_version=%d", tc.format, version)); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if _, err = db.ExecContext(ctx, `INSERT INTO bot_settings(id,encrypted) VALUES(1,x'01');
- INSERT INTO bot_watch(bot,body) VALUES(1,x'CAFE');
- PRAGMA user_version=2;`); err != nil {
-		t.Fatal(err)
-	}
-	s := Store{DB: db, Role: RoleMaster}
-	if err = s.upgradeDatabase(ctx); err != nil {
-		t.Fatal(err)
-	}
-	checkVersion(t, db, 9)
-	var ledger string
-	if err = db.QueryRowContext(ctx, "SELECT hex(body) FROM bot_watch WHERE bot=1").Scan(&ledger); err != nil || ledger != "CAFE" {
-		t.Fatal(ledger, err)
-	}
-	var count int
-	if err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE name IN ('local_gateways','activity_time','totals_gateway_month')").Scan(&count); err != nil || count != 3 {
-		t.Fatal(count, err)
+		if s, err := Open(dir, role); err == nil {
+			s.Close()
+			t.Fatal("opened legacy database", role)
+		}
+		checkVersion(t, db, version)
 	}
 }
 
-func TestMigrateExplicitRevocationsOnly(t *testing.T) {
-	ctx := t.Context()
+func TestListOverviewUsesPrecomputedValues(t *testing.T) {
 	dir := t.TempDir()
 	if err := Init(dir, RoleMaster, Invitation{}); err != nil {
 		t.Fatal(err)
@@ -247,69 +250,23 @@ func TestMigrateExplicitRevocationsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.ExecContext(ctx, `DROP TABLE profile_revocations;
- PRAGMA user_version=4;
- INSERT INTO gateways(id,expires) VALUES('gw',0);
- INSERT INTO users(id) VALUES('u');
- INSERT INTO devices(id,owner) VALUES('a','u'),('b','u'),('c','u');
- INSERT INTO resources(id,gateway,kind,generation,config) VALUES
- ('wg','gw','wireguard',1,'{}'),('p','gw','policy',1,'{}'),
- ('old','gw','profile',2,'{"Disabled":true,"Address":"10.1.1.2"}'),
- ('temporary','gw','profile',2,'{"Disabled":true,"Address":"10.1.1.3"}'),
- ('unknown','gw','profile',2,'{"Disabled":true,"Address":"10.1.1.4"}');
- INSERT INTO profiles VALUES('old','gw','a','wg','p'),('temporary','gw','b','wg','p'),('unknown','gw','c','wg','p');
- INSERT INTO inherited_blocks VALUES('temporary');
- INSERT INTO activity(gateway,action,target) VALUES('gw','revoke','old'),('gw','disable-device','b');`); err != nil {
-		t.Fatal(err)
-	}
-	s := Store{DB: db, Role: RoleMaster}
-	if err = s.upgradeDatabase(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var ids string
-	if err = db.QueryRowContext(ctx, "SELECT group_concat(id) FROM profile_revocations WHERE released IS NULL").Scan(&ids); err != nil || ids != "old" {
-		t.Fatalf("pending revocations: %q, %v", ids, err)
-	}
-}
-
-func TestUpgradePreservesLegacyFeatureUse(t *testing.T) {
-	ctx := t.Context()
-	dir := t.TempDir()
-	if err := Init(dir, RoleMaster, Invitation{}); err != nil {
-		t.Fatal(err)
-	}
-	db, err := database(dir, RoleMaster, false)
+	// A forced index scan alone does not guarantee expression reuse.
+	rows, err := db.QueryContext(t.Context(), "EXPLAIN "+listOverviewSQL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err = db.ExecContext(ctx, `DROP TABLE resource_features;
- PRAGMA user_version=7;
- INSERT INTO gateways(id,expires,revision) VALUES('gw',0,42);
- INSERT INTO resources(id,gateway,kind,generation,config) VALUES
- ('vpn','gw','wireguard',4,'{"ID":"vpn","Kind":"wireguard","Address6":"fd77::1/64","ClientMTU":1370}'),
- ('rules','gw','policy',5,'{"ID":"rules","Kind":"policy","Strict":true,"DNSHistory":true}'),
- ('paused','gw','profile',6,'{"ID":"paused","Kind":"profile","Disabled":true,"Suspended":true}');`); err != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var opcode string
+		var discard any
+		if err := rows.Scan(&discard, &opcode, &discard, &discard, &discard, &discard, &discard, &discard); err != nil {
+			t.Fatal(err)
+		}
+		if opcode == "Function" || opcode == "PureFunc" {
+			t.Fatal("list poll recomputes metadata")
+		}
+	}
+	if err := rows.Err(); err != nil {
 		t.Fatal(err)
-	}
-	s := Store{DB: db, Role: RoleMaster}
-	if err = s.upgradeDatabase(ctx); err != nil {
-		t.Fatal(err)
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	required, err := RequiredFeatures(tx, "gw")
-	if err != nil || len(required) != 1 || required[0] != "profile-suspension-v1" {
-		t.Fatal(required, err)
-	}
-	v, found, err := FindResource(tx, "gw", "vpn")
-	if err != nil || !found || v.Address6 != "fd77::1/64" || v.ClientMTU != 1370 {
-		t.Fatal("migration changed existing settings", err)
-	}
-	if rev, err := SnapshotRevision(tx, "gw", 1); err != nil || rev != 42 {
-		t.Fatal(rev, err)
 	}
 }

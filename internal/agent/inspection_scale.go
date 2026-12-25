@@ -133,8 +133,7 @@ func (w *router) adjustQueues(table string, now time.Time) {
 	}
 
 	i.balance(now, sample, inspectionCapacity(), startInspection, func(q queueDispatch) error {
-		_, err := w.local(q.rules(table, true), "nft", "-f", "-")
-		return err
+		return w.updateRules(q.rules(table, true))
 	})
 }
 

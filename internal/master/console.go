@@ -2,6 +2,7 @@ package master
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"encoding/pem"
@@ -10,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/frontend"
 	"github.com/wireguild/netaro/internal/buildinfo"
@@ -30,35 +34,144 @@ type consoleView struct {
 	UsedFeatures   []string
 	Summary        consoleSummary
 	View
-	Accounts        []accountRow
-	Quotas          map[string]nodestore.AccountQuota `json:",omitempty"`
-	SharedDirectory bool                              `json:",omitempty"`
+	Accounts        []consoleAccount
+	Quotas          map[uuid.UUID]nodestore.AccountQuota `json:",omitempty"`
+	SharedDirectory bool                                 `json:",omitempty"`
 	Name            string
 	Downloads       map[string][]domain.ProfileFormat
+	DownloadKinds   map[string]string                 `json:",omitempty"`
+	FormatsByKind   map[string][]domain.ProfileFormat `json:",omitempty"`
 }
 
 func (n *Master) consoleState(w http.ResponseWriter, r *http.Request) {
 	// Older consoles and direct clients still receive full rows for each gateway.
 	shared := r.Header.Get("Netaro-Directory") == "shared"
 
-	views, err := n.loadViews(r.Context(), viewOptions{accounts: true, names: true, shared: shared})
+	compact := shared && r.Header.Get("Netaro-Compact") == "1"
+
+	q := &n.consoleFull
+	if compact {
+		q = &n.compactQueue
+	} else if shared {
+		q = &n.sharedQueue
+	}
+
+	rows, data, err := q.read(r.Context(), func(ctx context.Context) ([]View, error) {
+		return n.loadViews(ctx, viewOptions{accounts: true, names: true, shared: shared, compact: compact})
+	})
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
 	}
 
+	w.Header().Set("Content-Type", jsonType)
+
+	if data != nil {
+		_, _ = w.Write(data)
+		return
+	}
+
+	_ = json.NewEncoder(w).Encode(consoleResponse(rows))
+}
+
+type consoleAccount struct {
+	User           string
+	Name           string
+	Device         string
+	Disabled       bool
+	DeviceDisabled bool
+	Expires        int64
+	DeviceExpires  int64
+	Global         int64
+	Quota          int64
+	Until          int64
+}
+
+func consoleAccounts(rows []accountRow) []consoleAccount {
+	if rows == nil {
+		return nil
+	}
+	// Render the UUIDs into one backing string for the JSON response.
+	var ids strings.Builder
+	ids.Grow(len(rows) * 72)
+
+	var buf [36]byte
+
+	appendID := func(id uuid.UUID) string {
+		start := ids.Len()
+		text, _ := id.AppendText(buf[:0])
+		ids.Write(text)
+
+		return ids.String()[start:]
+	}
+
+	out := make([]consoleAccount, len(rows))
+	for i, r := range rows {
+		a := &out[i]
+		a.User = appendID(r.User)
+
+		a.Name = r.Name
+		if a.Name == "" {
+			a.Name = a.User
+		}
+
+		if r.Device != (uuid.UUID{}) {
+			a.Device = appendID(r.Device)
+		}
+
+		a.Disabled, a.DeviceDisabled = r.Disabled, r.DeviceDisabled
+		a.Expires, a.DeviceExpires = r.Expires, r.DeviceExpires
+		a.Global, a.Quota, a.Until = r.Global, r.Quota, r.Until
+	}
+
+	return out
+}
+
+func consoleRows(views []View) []consoleView {
 	now := time.Now().Unix()
 
 	result := make([]consoleView, 0, len(views))
 	for _, v := range views {
 		v.summary.VPNListeners = protection.VPNListeners(v.Items)
 		v.summary.ServerIP, v.summary.TunnelIPv4, v.summary.TunnelIPv6 = serverDefaults(v)
-		downloads := make(map[string][]domain.ProfileFormat)
 
-		for _, item := range v.Items {
-			if item.Kind == domain.KindProfile && v.CanDownload(item) {
-				if formats := v.Formats(item); len(formats) > 0 {
-					downloads[item.ID] = formats
+		var (
+			downloads, formatsByKind map[string][]domain.ProfileFormat
+			kinds                    map[string]string
+		)
+
+		if v.compact {
+			kinds = make(map[string]string)
+			formatsByKind = make(map[string][]domain.ProfileFormat)
+		} else {
+			downloads = make(map[string][]domain.ProfileFormat)
+		}
+
+		var (
+			ids strings.Builder
+			buf [36]byte
+		)
+
+		for i := range v.Items {
+			item := &v.Items[i]
+			if item.Kind == domain.KindProfile && v.CanDownload(*item) {
+				if formats := v.Formats(*item); len(formats) > 0 {
+					if ids.Len() == 0 {
+						ids.Grow(36 * len(v.Items))
+					}
+
+					start := ids.Len()
+					text, _ := item.ID.AppendText(buf[:0])
+					ids.Write(text)
+					id := ids.String()[start:]
+
+					if v.compact {
+						kind := v.index[item.Instance].Kind
+						kinds[id] = kind
+						formatsByKind[kind] = formats
+					} else {
+						downloads[id] = formats
+					}
 				}
 			}
 		}
@@ -68,17 +181,22 @@ func (n *Master) consoleState(w http.ResponseWriter, r *http.Request) {
 			compactPolicyLists(&v.Items[i])
 		}
 
+		if v.compact {
+			// Reconstructed from Report.Status after the permission checks above.
+			v.States = nil
+		}
+
 		row := consoleView{
+			DownloadKinds: kinds, FormatsByKind: formatsByKind,
 			Quotas: v.quotas, SharedDirectory: v.quotas != nil, Now: now,
 			MasterVersion: buildinfo.Version, FeatureCatalog: syncwire.FeatureIDs(), UsedFeatures: used,
-			Summary: v.summary, Name: v.name, View: v, Accounts: v.Accounts, Downloads: downloads,
+			Summary: v.summary, Name: v.name, View: v, Accounts: consoleAccounts(v.Accounts), Downloads: downloads,
 		}
 		row.preserveLimits()
 		result = append(result, row)
 	}
 
-	w.Header().Set("Content-Type", jsonType)
-	_ = json.NewEncoder(w).Encode(result)
+	return result
 }
 
 // Keep the numeric fields for existing clients. JavaScript needs decimal
@@ -109,7 +227,7 @@ func (v *consoleView) preserveLimits() {
 				v.ExactQuota = map[string]string{}
 			}
 
-			v.ExactQuota[id] = strconv.FormatInt(q.Quota, 10)
+			v.ExactQuota[id.String()] = strconv.FormatInt(q.Quota, 10)
 		}
 	}
 }
@@ -184,14 +302,31 @@ func readSummary(tx *sql.Tx, v *View) error {
 
 	v.summary.MonthBytes = summary.MonthBytes
 	if summary.Firewall != nil {
-		if err = json.Unmarshal(summary.Firewall, &v.summary.Firewall); err != nil {
+		if err = cbor.Unmarshal(summary.Firewall, &v.summary.Firewall); err != nil {
 			return err
 		}
 	}
 
 	if len(summary.Host) > 0 {
-		return json.Unmarshal(summary.Host, &v.summary.Host)
+		return cbor.Unmarshal(summary.Host, &v.summary.Host)
 	}
 
 	return nil
+}
+
+type consoleGateway struct {
+	*consoleView
+	Items []domain.WireResource
+}
+
+func consoleResponse(rows []consoleView) []consoleGateway {
+	result := make([]consoleGateway, len(rows))
+	for i := range rows {
+		out := &result[i]
+		out.consoleView = &rows[i]
+
+		out.Items = domain.WireItems(rows[i].Items, out.compact)
+	}
+
+	return result
 }

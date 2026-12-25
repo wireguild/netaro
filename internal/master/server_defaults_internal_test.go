@@ -4,12 +4,13 @@ import (
 	"errors"
 	"net/netip"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 func TestServerDefaults(t *testing.T) {
-	v := View{ID: "first"}
+	v := View{ID: uuid.MustParse("018f0000-0000-7000-8000-de5f2cbf4c10")}
 	v.summary.Host = &hostPoint{}
 	v.summary.Host.GatewayIP = "198.51.100.42"
 	ip, subnet, ipv6 := serverDefaults(v)
@@ -17,11 +18,11 @@ func TestServerDefaults(t *testing.T) {
 	if !domain.ValidTunnel6(netip.MustParsePrefix(ipv6)) || !first.Addr().IsPrivate() || first.Bits() != 24 || ip != v.summary.Host.GatewayIP {
 		t.Fatalf("first server: %s %s %s", ip, subnet, ipv6)
 	}
-	v.ID = "second"
+	v.ID = uuid.MustParse("018f0000-0000-7000-8000-38e452b56a63")
 	if _, other, other6 := serverDefaults(v); other == subnet || other6 == ipv6 {
 		t.Fatal("expected gateway-specific networks")
 	}
-	v.ID = "first"
+	v.ID = uuid.MustParse("018f0000-0000-7000-8000-de5f2cbf4c10")
 	v.summary.Host.GatewayIP = "2001:db8::23"
 	occupied := netip.PrefixFrom(first.Addr(), 23)
 	v.Items = []domain.Resource{{Kind: "openvpn-tcp", Address: occupied.String(), Address6: ipv6, Disabled: true}}
@@ -67,27 +68,27 @@ func TestProfileIPv6Offset(t *testing.T) {
 
 func TestProfileIPv6Allocation(t *testing.T) {
 	n := testPanel(t)
-	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES('gw',0,X'01',unixepoch(),'[]')"); err != nil {
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES(x'018f0000000070008000677700000000',0,X'01',unixepoch(),x'80')"); err != nil {
 		t.Fatal(err)
 	}
 	modernGateways(t, n)
 	changes := []Change{
-		{Action: deviceAction, Owner: "u", Resource: domain.Resource{ID: "first"}},
-		{Action: deviceAction, Owner: "u", Resource: domain.Resource{ID: "second"}},
-		{Action: domain.ActionCreate, Resource: domain.Resource{ID: "policy", Kind: domain.KindPolicy, Direct: true}},
-		{Action: domain.ActionCreate, Resource: domain.Resource{ID: "wg", Kind: domain.KindWireGuard, Address: "10.1.1.1/24", Address6: "fd77::2/64", Port: 51820, Endpoint: "192.0.2.1"}},
-		{Action: domain.ActionCreate, Resource: domain.Resource{ID: "manual", Kind: domain.KindProfile, Address: "10.1.1.3", Address6: "fd77::3", Device: "first", Instance: "wg", Policy: "policy"}},
-		{Action: domain.ActionCreate, Resource: domain.Resource{ID: "auto", Kind: domain.KindProfile, Device: "second", Instance: "wg", Policy: "policy"}},
+		{Action: deviceAction, Owner: fixtureUID, Resource: domain.Resource{ID: fixtureFirstID}},
+		{Action: deviceAction, Owner: fixtureUID, Resource: domain.Resource{ID: fixtureSecondID}},
+		{Action: domain.ActionCreate, Resource: domain.Resource{ID: fixturePolicyID, Kind: domain.KindPolicy, Direct: true}},
+		{Action: domain.ActionCreate, Resource: domain.Resource{ID: fixtureWgID, Kind: domain.KindWireGuard, Address: "10.1.1.1/24", Address6: "fd77::2/64", Port: 51820, Endpoint: "192.0.2.1"}},
+		{Action: domain.ActionCreate, Resource: domain.Resource{ID: fixtureManualID, Kind: domain.KindProfile, Address: "10.1.1.3", Address6: "fd77::3", Device: fixtureFirstID, Instance: fixtureWgID, Policy: fixturePolicyID}},
+		{Action: domain.ActionCreate, Resource: domain.Resource{ID: fixtureAutoID, Kind: domain.KindProfile, Device: fixtureSecondID, Instance: fixtureWgID, Policy: fixturePolicyID}},
 	}
-	if err := n.Change(Change{Gateway: "gw", Action: domain.UserField, Resource: domain.Resource{ID: "u"}, Batch: changes}); err != nil {
+	if err := n.Change(Change{Gateway: fixtureGwID, Action: domain.UserField, Resource: domain.Resource{ID: fixtureUID}, Batch: changes}); err != nil {
 		t.Fatal(err)
 	}
 	var ipv4, ipv6 string
-	if err := n.DB.QueryRowContext(t.Context(), "SELECT json_extract(config,'$.Address'),json_extract(config,'$.Address6') FROM resources WHERE id='auto'").Scan(&ipv4, &ipv6); err != nil || ipv4 != "10.1.1.2" || ipv6 != "fd77::4" {
+	if err := n.DB.QueryRowContext(t.Context(), "SELECT address,address6 FROM resources WHERE id=x'018f00000000700080006175746f0000'").Scan(&ipv4, &ipv6); err != nil || ipv4 != "10.1.1.2" || ipv6 != "fd77::4" {
 		t.Fatalf("automatic addresses %q %q, error %v", ipv4, ipv6, err)
 	}
 	retry := changes[len(changes)-1]
-	retry.Gateway, retry.Revision = "gw", 1
+	retry.Gateway, retry.Revision = fixtureGwID, 1
 	if err := n.Change(retry); err != nil {
 		t.Fatal(err)
 	}

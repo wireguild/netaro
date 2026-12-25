@@ -10,7 +10,7 @@ import (
 )
 
 func TestStopPolicyAndAssignments(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	s := example()
 	s.Items[1].Outbound = "198.18.1.1"
 	s.Items[2].Inbound = "vpn.example.org"
@@ -18,14 +18,14 @@ func TestStopPolicyAndAssignments(t *testing.T) {
 	host := recorded{}
 	_, err := a.reconcile(host)
 	check(t, err)
-	j := syncwire.Job{ID: "shutdown", Kind: syncwire.ActionRestore, Target: "gw", Generation: 1, Input: []byte(syncwire.ActionRestore)}
+	j := syncwire.Job{ID: domain.NewID(), Kind: syncwire.ActionRestore, Target: fixtureGwID, Generation: 1, Input: []byte(syncwire.ActionRestore)}
 	result, err := a.perform(j, host)
 	check(t, err)
 	if result.Result != syncwire.JobDone || !a.restoreOnStop() {
 		t.Fatal(result)
 	}
 	check(t, a.shutdown(host))
-	if _, ok := host["wg"]; ok {
+	if _, ok := host[fixtureWgID]; ok {
 		t.Fatal("running after shutdown")
 	}
 	var b strings.Builder

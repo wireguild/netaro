@@ -9,45 +9,67 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 const directIPv6Set = "direct6"
 
-func sortedIDs(index map[string]domain.Resource) []string { return slices.Sorted(maps.Keys(index)) }
+func sortedIDs(index map[uuid.UUID]domain.Resource) []uuid.UUID {
+	return slices.SortedFunc(maps.Keys(index), uuid.UUID.Compare)
+}
 
 // Replace only this gateway's table in one transaction. The first matching
 // ingress rule must authorize the inner source before NAT can occur.
-func (w *router) route(index map[string]domain.Resource, failed map[string]bool) error {
-	batch := w.collectLearned(index)
+func (w *router) route(index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) error {
+	batch := w.collectLearned(index, failed)
 	prepared, down := w.prepare(index, failed, time.Now())
 
 	routeErr := w.applyRouting(prepared, down, failed, len(batch) > 0)
+	if routeErr != nil {
+		w.inspection.invalidateDNS()
+	} else {
+		w.publishLive()
+	}
 
 	for _, wait := range batch {
-		wait.send(routeErr == nil && w.dnsAllowed(wait, prepared, down, time.Now()))
+		wait.deliver(routeErr == nil && !w.inspection.offline.Load() && w.dnsAllowed(wait, prepared, down, time.Now()))
 	}
 
 	if routeErr == nil {
+		w.confirmDNS(prepared, down)
 		w.adjustQueues(iface(w.n.Link.ID), time.Now())
 	}
 
 	return routeErr
 }
 
-func prepareTunnelProfiles(prepared map[string]domain.Resource, down, ownedPorts map[string]bool) {
+func (w *router) prepareTunnelProfiles(prepared map[uuid.UUID]domain.Resource, down map[uuid.UUID]bool, ownedPorts map[uuid.UUID]bool) {
 	// Routes are installed before tunnel creation. Withhold encrypted profiles
 	// until the next pass can bind the resolver to the owned interface.
+	var used map[string]int
+
 	for id, v := range prepared {
-		// Retirement already fenced the peer and recorded its final counters.
-		// Drop its address bindings even when the DNS listener is offline.
+		// Retain a disabled slot only while its addresses are unambiguous.
+		// Reassigning an IP must not transfer its old profile's guard.
 		if v.Kind != domain.KindProfile || !prepared[v.Instance].IsTunnel() {
 			continue
 		}
 
 		if v.Disabled {
+			if w.keepPolicySlot(v, prepared) && !down[id] && (!prepared[v.Policy].EncryptedDNS() || ownedPorts[v.Instance]) {
+				if used == nil {
+					used = profileAddresses(prepared)
+				}
+
+				if used[v.Address] == 1 && (v.Address6 == "" || used[v.Address6] == 1) {
+					continue
+				}
+			}
+
 			delete(prepared, id)
+
 			continue
 		}
 
@@ -57,15 +79,15 @@ func prepareTunnelProfiles(prepared map[string]domain.Resource, down, ownedPorts
 	}
 }
 
-func (w *router) applyRouting(prepared map[string]domain.Resource, down, failed map[string]bool, waiting bool) error {
-	var index map[string]domain.Resource
+func (w *router) applyRouting(prepared map[uuid.UUID]domain.Resource, down, failed map[uuid.UUID]bool, waiting bool) error {
+	var index map[uuid.UUID]domain.Resource
 
-	ownedPorts := map[string]bool{}
+	ownedPorts := map[uuid.UUID]bool{}
 	if err := w.checkInterfaces(prepared, down, ownedPorts); err != nil {
 		return err
 	}
 
-	prepareTunnelProfiles(prepared, down, ownedPorts)
+	w.prepareTunnelProfiles(prepared, down, ownedPorts)
 
 	for id, v := range prepared {
 		if v.Outbound != "" && w.checkListen(v.Outbound) != nil {
@@ -74,7 +96,7 @@ func (w *router) applyRouting(prepared map[string]domain.Resource, down, failed 
 	}
 
 	for id, p := range prepared {
-		if p.Kind == domain.KindPolicy && p.Unavailable(prepared, down) {
+		if p.Kind == domain.KindPolicy && p.UnavailableWithDNS(prepared, down, w.live[id].activeFamilies) {
 			down[id] = true
 		}
 	}
@@ -86,7 +108,7 @@ func (w *router) applyRouting(prepared map[string]domain.Resource, down, failed 
 	}
 	// Keep failed interfaces for guards. The final reading was taken during retirement.
 	for id, v := range prepared {
-		if v.Kind == domain.KindProfile && (down[id] || prepared[v.Instance].ID == "") {
+		if v.Kind == domain.KindProfile && (down[id] || prepared[v.Instance].ID == uuid.Nil()) {
 			delete(prepared, id)
 		}
 	}
@@ -98,6 +120,18 @@ func (w *router) applyRouting(prepared map[string]domain.Resource, down, failed 
 	if err != nil {
 		return err
 	}
+
+	// Interface checks and accounting can revoke permission during preparation.
+	i := &w.inspection
+	i.mu.Lock()
+	w.pruneDNS(index, failed, time.Now())
+
+	for k, a := range i.confirmed {
+		if !slices.Equal(index[k.Scope.Policy].Domains[k.Name], a.Addresses) {
+			delete(i.confirmed, k)
+		}
+	}
+	i.mu.Unlock()
 
 	table := iface(w.n.Link.ID)
 
@@ -138,16 +172,21 @@ func (w *router) applyRouting(prepared map[string]domain.Resource, down, failed 
 		return err
 	}
 
-	targets := newPolicyTargets(table, index)
-	targets.writers = w.prepareWriters(index)
+	// Keep the compiled selector layout stable for an administratively
+	// disabled tunnel peer. Admission, inspection and accounting always
+	// use the actual snapshot, including the disabled flag.
+	layout := w.policyLayout(index)
+	targets := newPolicyTargets(table, layout)
+	targets.live = w.live
+	targets.bindWriters(w.prepareWriters(layout))
 
-	ingress, guard := compileRules(index, failed, &rules, targets)
+	ingress, guard := compileRules(layout, failed, &rules, targets)
 	if secure != "" {
 		ingress = strings.Replace(ingress, "\n", "\n"+secure, 1)
 	}
 
 	var replies strings.Builder
-	replyRules(&replies, index, failed, &rules, targets)
+	replyRules(&replies, layout, failed, &rules, targets)
 	rules.WriteString(targets.declarations.String())
 	rules.WriteString(w.proxyRules(index, failed, guard))
 
@@ -188,10 +227,9 @@ chain egress {
 		fmt.Fprintf(&rules, "add element inet %s gateways { %s }\n", table, strings.Join(names, ", "))
 	}
 
-	fmt.Fprintf(&rules, "add table inet %shold\ndelete table inet %shold\n", table, table)
 	structure := string(domain.Digest([]byte(meter.rules + rules.String()[:offset] + rules.String()[offset+len(chains):])))
 
-	if err := w.commitRules(index, failed, now, waiting, table, meter.create, meter.rules+rules.String(), chains, structure, targets.updates.String(), timers); err != nil {
+	if err := w.commitRules(index, failed, now, waiting, table, meter.create, meter.rules+rules.String(), chains, structure, targets.updates, timers); err != nil {
 		return err
 	}
 
@@ -200,7 +238,7 @@ chain egress {
 	return nil
 }
 
-func (w *router) commitRules(index map[string]domain.Resource, failed map[string]bool, now time.Time, waiting bool, table, create, base, chains, structure, updates string, timers []string) error {
+func (w *router) commitRules(index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, now time.Time, waiting bool, table, create, base, chains, structure string, sets setUpdates, timers []string) error {
 	// Creation is a one-shot command, not part of the installed rules.
 	// Missing counters must still force an actual installation.
 	if create != "" {
@@ -209,24 +247,27 @@ func (w *router) commitRules(index map[string]domain.Resource, failed map[string
 
 	template := string(domain.Digest([]byte(base)))
 
+	sameSlots := maps.Equal(w.installedLive, sets.live)
+
+	same := sameSlots && template == w.policyTemplate && sets.unchanged(w.installedTargets)
 	key := template
-	if updates != "" {
-		key = string(domain.Digest([]byte(template + updates)))
-	}
+	// Element-only updates preserve the chains and their traffic counters.
 
-	if key != w.rulesHash && w.rulesHash != "" && w.structureHash == structure && (waiting || time.Now().Before(w.refresh)) {
+	reuse := sameSlots && w.rulesHash != "" && w.structureHash == structure && w.canReuseRules(now, waiting)
+	if !same && reuse {
 		leases := w.permissions(table, index, failed, now)
-		// Skip recompiling chains only when the entire rendered table
-		// (including set declarations and all verdicts) is byte-identical.
-		var err error
+		updates, changes := sets.plan(w.installedTargets)
 
-		if template == w.policyTemplate && updates != "" {
-			err = w.updateTargets(table, updates, leases)
-		} else {
-			err = w.replacePolicyChains(table, chains, updates+leases, policyGroupCount(index, false), policyGroupCount(index, true))
-		}
+		err := w.trackedUpdate(func() error {
+			if template == w.policyTemplate && updates != "" {
+				return w.updateTargets(table, updates, leases, changes)
+			}
 
+			return w.replacePolicyChains(table, chains, updates+leases, policyGroupCount(index, false), policyGroupCount(index, true))
+		})
 		if err == nil {
+			w.installedLive = sets.live
+			w.installedTargets = sets.values
 			w.policyTemplate = template
 			w.rulesHash, w.lastLeases = key, leases
 
@@ -234,7 +275,7 @@ func (w *router) commitRules(index map[string]domain.Resource, failed map[string
 		}
 	}
 
-	if key == w.rulesHash && w.canReuseRules(now, waiting) && w.refreshPermissions(table, index, failed, now) {
+	if same && key == w.rulesHash && reuse && w.refreshPermissions(table, index, failed, now) {
 		return nil
 	}
 
@@ -254,18 +295,57 @@ func (w *router) commitRules(index map[string]domain.Resource, failed map[string
 		base += i.currentDispatch().rules(table, false)
 	}
 
-	base = create + base + updates
+	schema := inspectionSchema(base)
+	if !w.canRefreshProfile(inspecting, sameSlots, schema, structure, timers) || !w.refreshProfile(table, create, base, leases, sets) {
+		updates := sets.String()
 
-	track := len(updates) > 65536 && len(timers) == 0 && w.execute == nil
-	if err := w.installRules(table, base, leases, inspecting, repair, track, now); err != nil {
-		return err
+		track := (len(updates) > 65536 || len(sets.live) > 0) && len(timers) == 0 && w.execute == nil
+		if err := w.installRules(table, create+base+updates, leases, inspecting, repair, track, now); err != nil {
+			return err
+		}
 	}
 
+	w.hookSchema = schema
+	w.installedLive = sets.live
+	w.installedTargets = sets.values
 	w.policyTemplate = template
 	w.structureHash = structure
 	w.rulesHash, w.refresh, w.lastLeases = key, now.Add(30*time.Second), leases
 
 	return nil
+}
+
+// A successful atomic update advances the nftables generation exactly once.
+// Never adopt an unrelated writer's changes or reset the full repair deadline.
+func (w *router) trackedUpdate(apply func() error) error {
+	installed, measured := w.installedGeneration, w.sources.generation
+
+	var before uint32
+	if installed != 0 || measured != 0 {
+		before = nftGeneration()
+	}
+
+	w.installedGeneration = 0
+
+	err := apply()
+	if err == nil && before != 0 && nftGeneration() == before+1 {
+		if installed == before {
+			w.installedGeneration = before + 1
+		}
+		// Incremental transactions only modify the forwarding table.
+		if measured == before {
+			w.sources.generation = before + 1
+		}
+	}
+
+	return err
+}
+
+func (w *router) updateRules(script string) error {
+	return w.trackedUpdate(func() error {
+		_, err := w.local(script, "nft", "-f", "-")
+		return err
+	})
 }
 
 // Keep large interval sets when the kernel confirms no intervening transaction.
@@ -318,7 +398,7 @@ func (w *router) installRules(table, base, leases string, inspecting, repair, tr
 }
 
 // A missing chain or a failed lease update requires full installation.
-func (w *router) refreshPermissions(table string, index map[string]domain.Resource, failed map[string]bool, now time.Time) bool {
+func (w *router) refreshPermissions(table string, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, now time.Time) bool {
 	if _, err := w.local("", "nft", "list", "chain", "inet", table, "transit"); err != nil {
 		return false
 	}
@@ -328,7 +408,7 @@ func (w *router) refreshPermissions(table string, index map[string]domain.Resour
 		return true
 	}
 
-	if _, err := w.local(flushPermissions(table)+leases, "nft", "-f", "-"); err != nil {
+	if err := w.updateRules(flushPermissions(table) + leases); err != nil {
 		return false
 	}
 
@@ -337,9 +417,11 @@ func (w *router) refreshPermissions(table string, index map[string]domain.Resour
 	return true
 }
 
-func (w *router) updateTargets(table, updates, leases string) error {
+func (w *router) updateTargets(table, updates, leases string, changes []elementChange) error {
 	if leases != w.lastLeases || strings.Contains(leases, " timeout ") {
 		updates += flushPermissions(table) + leases
+	} else if w.execute == nil && applyElements(table, changes) {
+		return nil
 	}
 
 	_, err := w.local(updates, "nft", "-f", "-")
@@ -373,14 +455,21 @@ func (w *router) replacePolicyChains(table, chains, leases string, groups, proxi
 	return err
 }
 
-func (w *router) permissions(table string, index map[string]domain.Resource, failed map[string]bool, measured time.Time) string {
-	var marks, allowed, allowed6 []string
+func (w *router) permissions(table string, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, measured time.Time) string {
+	var (
+		marks, allowed, allowed6 []string
+		transit, out, in         strings.Builder
+	)
 
 	ids := sortedIDs(index)
 	now := time.Now()
 
 	for _, id := range ids {
 		p := index[id]
+		if w.keepPolicySlot(p, index) {
+			writeTunnelFence(&transit, &out, &in, p)
+		}
+
 		if !p.Enabled(index) || failed[id] || failed[p.Instance] || failed[p.Policy] || w.usage[id].Blocked != "" {
 			continue
 		}
@@ -417,10 +506,12 @@ func (w *router) permissions(table string, index map[string]domain.Resource, fai
 		fmt.Fprintf(&leases, "add element inet %s direct6 { %s }\n", table, strings.Join(allowed6, ", "))
 	}
 
+	leases.WriteString(holdRules(table+"hold", transit.String(), out.String(), in.String()))
+
 	return leases.String()
 }
 
-func (w *router) proxyRules(index map[string]domain.Resource, failed map[string]bool, guard string) string {
+func (w *router) proxyRules(index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, guard string) string {
 	var rules, declarations strings.Builder
 
 	groups := policyGroups{prefix: "proxy_up_", proxy: true, groups: make([]strings.Builder, policyGroupCount(index, true))}
@@ -470,7 +561,7 @@ chain proxy_response {
 }
 
 // An accept here still passes through the lease checks at priority -5.
-func replyRules(b *strings.Builder, index map[string]domain.Resource, failed map[string]bool, limits *strings.Builder, targets *policyTargets) {
+func replyRules(b *strings.Builder, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool, limits *strings.Builder, targets *policyTargets) {
 	ids := sortedIDs(index)
 
 	for _, id := range ids {
@@ -536,7 +627,7 @@ func replyRules(b *strings.Builder, index map[string]domain.Resource, failed map
 	}
 }
 
-func (w *router) checkInterfaces(prepared map[string]domain.Resource, down, ownedPorts map[string]bool) error {
+func (w *router) checkInterfaces(prepared map[uuid.UUID]domain.Resource, down map[uuid.UUID]bool, ownedPorts map[uuid.UUID]bool) error {
 	for id := range w.mapped {
 		if v := prepared[id]; !v.MappedUDP() || v.Disabled {
 			delete(w.mapped, id)
@@ -566,4 +657,57 @@ func (w *router) checkInterfaces(prepared map[string]domain.Resource, down, owne
 	}
 
 	return nil
+}
+
+func (w *router) canRefreshProfile(inspecting, sameSlots bool, schema, structure string, timers []string) bool {
+	return inspecting && sameSlots && w.hookLayout != "" && schema == w.hookSchema && w.structureHash != structure && len(timers) == 0
+}
+
+// Retain the layout of an incremental DNS policy. A disabled
+// profile never enters the client map or the lease sets. A separate
+// bidirectional drop also covers established flows and local services.
+func (w *router) keepPolicySlot(p domain.Resource, index map[uuid.UUID]domain.Resource) bool {
+	if !p.Disabled || p.Kind != domain.KindProfile || w.live[p.Policy] == nil || !index[p.Instance].IsTunnel() {
+		return false
+	}
+
+	p.Disabled = false
+
+	return p.Enabled(index)
+}
+
+func (w *router) policyLayout(index map[uuid.UUID]domain.Resource) map[uuid.UUID]domain.Resource {
+	var layout map[uuid.UUID]domain.Resource
+
+	for id, p := range index {
+		if !w.keepPolicySlot(p, index) {
+			continue
+		}
+
+		if layout == nil {
+			layout = maps.Clone(index)
+		}
+
+		p.Disabled = false
+		layout[id] = p
+	}
+
+	if layout == nil {
+		return index
+	}
+
+	return layout
+}
+
+func profileAddresses(index map[uuid.UUID]domain.Resource) map[string]int {
+	used := map[string]int{}
+
+	for _, p := range index {
+		if p.Kind == domain.KindProfile {
+			used[p.Address]++
+			used[p.Address6]++
+		}
+	}
+
+	return used
 }

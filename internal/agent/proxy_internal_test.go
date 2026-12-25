@@ -30,7 +30,7 @@ func TestProxies(t *testing.T) {
 	gw := name + "-gateway-1"
 	client := name + "-client-1"
 	t.Setenv("NETARO_GATEWAY_CONTAINER", gw)
-	a := freshAgent(t, nodestore.Invitation{ID: name, Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 	endpoint, destination := "198.18.8.2", "198.18.8.4"
 	if os.Getenv("NETARO_DUAL_STACK") == "yes" {
 		endpoint, destination = "2001:db8:8::2", "2001:db8:8::4"
@@ -44,9 +44,9 @@ func TestProxies(t *testing.T) {
 	w := newGateway(hostRuntime{labTarget: destination, n: a, execute: func(input, tool string, args ...string) (string, error) {
 		return runTool(input, "docker", append([]string{"exec", "-i", gw, tool}, args...)...)
 	}})
-	s := domain.Snapshot{ID: name, Revision: 1, Epoch: 1, Items: []domain.Resource{{ID: "direct", Kind: "policy", Generation: 1, Direct: true}}}
+	s := domain.Snapshot{ID: a.Link.ID, Revision: 1, Epoch: 1, Items: []domain.Resource{{ID: fixtureDirectID, Kind: "policy", Generation: 1, Direct: true}}}
 	for i, kind := range []string{"vless", "shadowsocks"} {
-		s.Items = append(s.Items, domain.Resource{ID: kind, Kind: kind, Generation: 1, Port: 9443 + i, Endpoint: endpoint, Listen: endpoint})
+		s.Items = append(s.Items, domain.Resource{ID: domain.NewID(), Kind: kind, Generation: 1, Port: 9443 + i, Endpoint: endpoint, Listen: endpoint})
 		if kind == "vless" {
 			s.Items[len(s.Items)-1].RealityConfig = domain.RealityConfig{Target: "198.18.8.4:443", SNI: "lab.test", Fallbacks: []domain.XrayFallback{{Dest: "127.0.0.1:18080"}}}
 			if domain.IsIPv6(endpoint) {
@@ -54,10 +54,11 @@ func TestProxies(t *testing.T) {
 				s.Items[len(s.Items)-1].Fallbacks[0].Dest = "[::1]:18080"
 			}
 		}
-		defer w.stopContainer(kind)
-		for j := range 2 {
-			id := fmt.Sprintf("%s%d", kind, j)
-			s.Items = append(s.Items, domain.Resource{ID: id, Kind: "profile", Generation: 1, Instance: kind, Policy: "direct", KeyGeneration: 1, Device: id, Owner: id})
+		serverID := s.Items[len(s.Items)-1].ID
+		defer w.stopContainer(serverID)
+		for range 2 {
+			id := domain.NewID()
+			s.Items = append(s.Items, domain.Resource{ID: id, Kind: "profile", Generation: 1, Instance: serverID, Policy: fixtureDirectID, KeyGeneration: 1, Device: id, Owner: id})
 		}
 	}
 	var latest *domain.Report
@@ -71,9 +72,9 @@ func TestProxies(t *testing.T) {
 		}
 	}
 	apply()
-	previous := w.xray.configs["vless"]
+	previous := w.xray.configs[s.Items[1].ID]
 	apply()
-	if previous.key == "" || w.xray.configs["vless"] != previous {
+	if previous.key == "" || w.xray.configs[s.Items[1].ID] != previous {
 		t.Fatal("unchanged Xray roster reapplied")
 	}
 	start := func(base int, ids []int) {
@@ -90,7 +91,7 @@ func TestProxies(t *testing.T) {
 			ticket.Format = "uri"
 			uri := a.export(ticket, latest).File
 			link, err := url.Parse(uri)
-			if err != nil || link.Hostname() != endpoint || link.Fragment != p.ID {
+			if err != nil || link.Hostname() != endpoint || link.Fragment != p.ID.String() {
 				t.Fatal("URI mismatch")
 			}
 			if link.Scheme == "ss" {
@@ -201,12 +202,12 @@ done`, port, port))
 	wg := example().Items[0]
 	wg.Endpoint = "198.18.8.2"
 	peer := example().Items[2]
-	peer.Device = "vless0"
-	peer.Owner = "vless0"
-	peer.Policy = "direct"
+	peer.Device = s.Items[2].ID
+	peer.Owner = s.Items[2].ID
+	peer.Policy = fixtureDirectID
 	s.Items = append(s.Items, wg, peer)
 	apply()
-	if _, e = w.wg.control("wg", "show", iface("wg"), "public-key"); e != nil {
+	if _, e = w.wg.control(fixtureWgID, "show", iface(fixtureWgID), "public-key"); e != nil {
 		t.Fatal(e)
 	}
 	probe(8011, true)
@@ -222,7 +223,7 @@ for i in 8001 8003; do cmp /tmp/prev$i /tmp/stream$i-live; done
 for i in 8002 8004; do [[ $(cat /tmp/prev$i) -lt $(cat /tmp/stream$i-live) ]]; done
 touch /tmp/stream-stop`)
 	check(t, e)
-	conf := a.export(&syncwire.Ticket{ID: "client", Generation: 1}, latest)
+	conf := a.export(&syncwire.Ticket{ID: fixtureClientID, Generation: 1}, latest)
 	_, e = runTool(conf.File, "docker", "exec", "-i", client, "bash", "-eu", "-c", `
 ip link add wg0 type wireguard
 sed '/^Address/d' | wg setconf wg0 /dev/stdin
@@ -233,8 +234,8 @@ ping -c 1 -W 2 198.18.8.4`)
 	check(t, e)
 	apply()
 	var total int64
-	check(t, a.DB.QueryRowContext(t.Context(), "SELECT sum(rx+tx) FROM usage WHERE owner='vless0'").Scan(&total))
-	if total <= 168 || w.usage["client"].RX != 84 || w.usage["vless0"].RX == 0 {
+	check(t, a.DB.QueryRowContext(t.Context(), "SELECT sum(rx+tx) FROM usage WHERE owner=?", nodestore.IDKey(s.Items[2].ID)).Scan(&total))
+	if total <= 168 || w.usage[fixtureClientID].RX != 84 || w.usage[s.Items[2].ID].RX == 0 {
 		t.Fatal("mixed accounting", total, w.usage)
 	}
 	t.Log("combined bytes", total)
@@ -274,13 +275,13 @@ ping -c 1 -W 2 198.18.8.4`)
  wg show far public-key`)
 	check(t, e)
 	s.Revision++
-	s.Items = append(s.Items, domain.Resource{ID: "egress", Kind: "wg-exit", Address: "10.99.0.2/24", Generation: 1, PublicKey: remote, Endpoint: "198.18.8.4:51116", Port: 51117}, domain.Resource{ID: "routed", Kind: "policy", Generation: 1, Rules: []domain.Rule{{Destination: "198.18.8.4/32", Exit: "egress"}}})
+	s.Items = append(s.Items, domain.Resource{ID: fixtureEgressID, Kind: "wg-exit", Address: "10.99.0.2/24", Generation: 1, PublicKey: remote, Endpoint: "198.18.8.4:51116", Port: 51117}, domain.Resource{ID: fixtureRoutedID, Kind: "policy", Generation: 1, Rules: []domain.Rule{{Destination: "198.18.8.4/32", Exit: domain.RouteTarget{ID: fixtureEgressID}}}})
 	for _, j := range []int{3, 6} {
-		s.Items[j].Policy = "routed"
+		s.Items[j].Policy = fixtureRoutedID
 		s.Items[j].Generation++
 	}
 	apply()
-	pub, e := w.wg.control("egress", "show", iface("egress"), "public-key")
+	pub, e := w.wg.control(fixtureEgressID, "show", iface(fixtureEgressID), "public-key")
 	check(t, e)
 	_, e = runTool("", "docker", "exec", target, "wg", "set", "far", "peer", pub, "allowed-ips", "10.99.0.2/32", "endpoint", "198.18.8.2:51117", "persistent-keepalive", "5")
 	check(t, e)
@@ -292,7 +293,7 @@ ping -c 1 -W 2 198.18.8.4`)
  wait "$a";wait "$b";wait "$c"`)
 	if e != nil {
 		t.Log(probeResult)
-		for _, tool := range []string{"wg show " + iface("egress") + " transfer", "ip route get 198.18.8.4 mark " + domain.TableID("egress"), "nft list chain inet " + iface(s.ID) + " proxy_guard", "nft list chain inet " + iface(s.ID) + " proxy_out"} {
+		for _, tool := range []string{"wg show " + iface(fixtureEgressID) + " transfer", "ip route get 198.18.8.4 mark " + domain.TableID(fixtureEgressID), "nft list chain inet " + iface(s.ID) + " proxy_guard", "nft list chain inet " + iface(s.ID) + " proxy_out"} {
 			data, _ := w.local("", "bash", "-c", tool)
 			t.Log(data)
 		}

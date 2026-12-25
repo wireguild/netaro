@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"reflect"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -29,7 +30,7 @@ func earliest(values ...int64) int64 {
 	return end
 }
 
-func inherit(tx *sql.Tx, gateway string, p *domain.Resource) error {
+func inherit(tx *sql.Tx, gateway uuid.UUID, p *domain.Resource) error {
 	a, err := nodestore.DeviceAccess(tx, gateway, p.Device)
 	if err != nil {
 		return err
@@ -47,8 +48,8 @@ func applyAccess(p *domain.Resource, a nodestore.Access) {
 }
 
 // Recompute inherited access once from the final values of the whole batch.
-func refreshProfiles(tx *sql.Tx, gateway string, ops []Change) error {
-	var owners, devices []string
+func refreshProfiles(tx *sql.Tx, gateway uuid.UUID, ops []Change) error {
+	var owners, devices []uuid.UUID
 
 	for _, op := range ops {
 		switch op.Action {
@@ -68,7 +69,7 @@ func refreshProfiles(tx *sql.Tx, gateway string, ops []Change) error {
 		return e
 	}
 
-	changed := map[string]bool{}
+	changed := map[uuid.UUID]bool{}
 
 	for _, v := range entries {
 		p := v.Profile
@@ -112,8 +113,8 @@ func refreshProfiles(tx *sql.Tx, gateway string, ops []Change) error {
 	return nil
 }
 
-func movePolicy(tx *sql.Tx, v *domain.Resource, policy string) error {
-	if v.Kind != domain.KindProfile || v.Disabled || !domain.ValidIdentifier(policy) {
+func movePolicy(tx *sql.Tx, v *domain.Resource, policy uuid.UUID) error {
+	if v.Kind != domain.KindProfile || v.Disabled || !domain.IsID(policy) {
 		return domain.ErrInvalid
 	}
 

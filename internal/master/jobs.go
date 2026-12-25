@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -12,24 +13,27 @@ import (
 )
 
 func enqueue(tx *sql.Tx, c Change) error {
-	if !domain.ValidIdentifier(c.RequestID) || !domain.ValidIdentifier(c.Resource.ID) {
+	request, validRequest := c.RequestID, domain.IsID(c.RequestID)
+
+	gateway, validGateway := c.Gateway, domain.IsID(c.Gateway)
+	if !validRequest || !validGateway || !domain.IsID(c.Resource.ID) {
 		return domain.ErrInvalid
 	}
 
-	existing, found, e := nodestore.LookupJob(tx, c.RequestID)
+	existing, found, e := nodestore.LookupJob(tx, request)
 	if e != nil {
 		return e
 	}
 
 	if found {
-		if existing.Gateway != c.Gateway || existing.Kind != c.Action || existing.Target != c.Resource.ID {
+		if existing.Gateway != gateway || existing.Kind != c.Action || existing.Target != c.Resource.ID {
 			return domain.ErrInvalid
 		}
 
 		return nil
 	}
 
-	seen, e := nodestore.LastSeen(tx, c.Gateway)
+	seen, e := nodestore.LastSeen(tx, gateway)
 	if e != nil || seen < time.Now().Unix()-domain.GatewayFreshnessSeconds {
 		return domain.ErrInvalid
 	}
@@ -54,24 +58,25 @@ func enqueue(tx *sql.Tx, c Change) error {
 		return domain.ErrInvalid
 	}
 
-	if e = insertJob(context.Background(), tx, c.Gateway, syncwire.Job{ID: c.RequestID, Kind: c.Action, Target: c.Resource.ID, Generation: generation}); e != nil {
+	if e = nodestore.InsertJob(context.Background(), tx, nodestore.Job{ID: request, Gateway: gateway, Result: syncwire.JobPending, Kind: c.Action, Target: c.Resource.ID, Generation: generation}); e != nil {
 		return e
 	}
 
 	return logChanges(tx, c.Gateway, []Change{c})
 }
 
-func jobRecord(gateway string, j syncwire.Job) nodestore.Job {
-	return nodestore.Job{ID: j.ID, Gateway: gateway, Kind: j.Kind, Target: j.Target, Generation: j.Generation, Result: j.Result}
+func jobRecord(gateway uuid.UUID, j syncwire.Job) (nodestore.Job, error) {
+	id, validID := j.ID, domain.IsID(j.ID)
+
+	g, validGateway := gateway, domain.IsID(gateway)
+	if !validID || !validGateway {
+		return nodestore.Job{}, domain.ErrInvalid
+	}
+
+	return nodestore.Job{ID: id, Gateway: g, Kind: j.Kind, Target: j.Target, Source: j.Source, Generation: j.Generation, Result: j.Result}, nil
 }
 
-func insertJob(ctx context.Context, tx *sql.Tx, gateway string, j syncwire.Job) error {
-	j.Result = syncwire.JobPending
-
-	return nodestore.InsertJob(ctx, tx, jobRecord(gateway, j))
-}
-
-func operations(tx *sql.Tx, gateway string, pending bool) ([]syncwire.Job, error) {
+func operations(tx *sql.Tx, gateway uuid.UUID, pending bool) ([]syncwire.Job, error) {
 	filter := ""
 	if pending {
 		filter = syncwire.JobPending
@@ -84,14 +89,14 @@ func operations(tx *sql.Tx, gateway string, pending bool) ([]syncwire.Job, error
 
 	var jobs []syncwire.Job
 	for _, j := range records {
-		jobs = append(jobs, syncwire.Job{ID: j.ID, Kind: j.Kind, Target: j.Target, Generation: j.Generation, Result: j.Result})
+		jobs = append(jobs, syncwire.Job{ID: j.ID, Kind: j.Kind, Target: j.Target, Source: j.Source, Generation: j.Generation, Result: j.Result})
 	}
 
 	return jobs, nil
 }
 
 // A replay or a mismatched receipt leaves the pending input untouched.
-func acceptReceipt(tx *sql.Tx, gateway string, j *syncwire.Job) (*syncwire.Job, error) {
+func acceptReceipt(tx *sql.Tx, gateway uuid.UUID, j *syncwire.Job) (*syncwire.Job, error) {
 	if j == nil {
 		return nil, nil
 	}
@@ -100,7 +105,7 @@ func acceptReceipt(tx *sql.Tx, gateway string, j *syncwire.Job) (*syncwire.Job, 
 		return nil, domain.ErrInvalid
 	}
 
-	updated, err := nodestore.CompleteJob(tx, jobRecord(gateway, *j), syncwire.JobPending)
+	updated, err := completeJob(tx, gateway, *j)
 	if err != nil || !updated {
 		return nil, err
 	}
@@ -108,13 +113,27 @@ func acceptReceipt(tx *sql.Tx, gateway string, j *syncwire.Job) (*syncwire.Job, 
 	return j, nil
 }
 
-func nextJob(tx *sql.Tx, gateway string, accepted bool) (*syncwire.Job, error) {
+func completeJob(tx *sql.Tx, gateway uuid.UUID, j syncwire.Job) (bool, error) {
+	record, err := jobRecord(gateway, j)
+	if err != nil {
+		return false, err
+	}
+
+	return nodestore.CompleteJob(tx, record, syncwire.JobPending)
+}
+
+func nextJob(tx *sql.Tx, gateway uuid.UUID, accepted bool) (*syncwire.Job, error) {
 	// Dispatch only after the agent has reported the current snapshot.
 	if !accepted {
 		return nil, nil
 	}
 
-	rows, e := operations(tx, gateway, true)
+	id, ok := gateway, domain.IsID(gateway)
+	if !ok {
+		return nil, domain.ErrInvalid
+	}
+
+	rows, e := operations(tx, id, true)
 	if e != nil {
 		return nil, e
 	}
@@ -129,7 +148,7 @@ func nextJob(tx *sql.Tx, gateway string, accepted bool) (*syncwire.Job, error) {
 const jobInputTTL = 2 * time.Minute
 
 type jobInput struct {
-	gateway string
+	gateway uuid.UUID
 	expires int64
 	data    []byte
 	result  chan *syncwire.Diagnostics
@@ -138,7 +157,14 @@ type jobInput struct {
 // Publish private input before the job becomes visible to a polling agent.
 // It never enters SQLite and expires even if the agent never acknowledges it.
 func (n *Master) commitInputJob(ctx context.Context, tx *sql.Tx, j syncwire.Job, in jobInput, changes ...Change) error {
-	if err := insertJob(ctx, tx, in.gateway, j); err != nil {
+	j.Result = syncwire.JobPending
+
+	record, err := jobRecord(in.gateway, j)
+	if err != nil {
+		return err
+	}
+
+	if err := nodestore.InsertJob(ctx, tx, record); err != nil {
 		return err
 	}
 
@@ -154,31 +180,37 @@ func (n *Master) commitInputJob(ctx context.Context, tx *sql.Tx, j syncwire.Job,
 	}
 
 	in.expires = time.Now().Add(jobInputTTL).Unix()
-	n.inputs.Store(j.ID, in)
+	id := record.ID
+	n.inputs.Store(id, in)
 
 	if err := tx.Commit(); err != nil {
-		n.inputs.Delete(j.ID)
+		n.inputs.Delete(id)
 		return err
 	}
 
-	time.AfterFunc(jobInputTTL, func() { n.inputs.Delete(j.ID) })
+	time.AfterFunc(jobInputTTL, func() { n.inputs.Delete(id) })
 
 	return nil
 }
 
-func (n *Master) completeInput(gateway string, receipt *syncwire.Job) {
+func (n *Master) completeInput(gateway uuid.UUID, receipt *syncwire.Job) {
 	if receipt == nil {
 		return
 	}
 
-	v, _ := n.inputs.Load(receipt.ID)
+	id, valid := receipt.ID, domain.IsID(receipt.ID)
+	if !valid {
+		return
+	}
+
+	v, _ := n.inputs.Load(id)
 
 	in, ok := v.(jobInput)
 	if !ok || in.gateway != gateway {
 		return
 	}
 
-	n.inputs.Delete(receipt.ID)
+	n.inputs.Delete(id)
 
 	if in.result != nil && (receipt.Kind == syncwire.ActionDiagnostics || receipt.Kind == syncwire.ActionJournal) {
 		select {
@@ -188,12 +220,17 @@ func (n *Master) completeInput(gateway string, receipt *syncwire.Job) {
 	}
 }
 
-func (n *Master) attachInput(gateway string, j *syncwire.Job) {
+func (n *Master) attachInput(gateway uuid.UUID, j *syncwire.Job) {
 	if j == nil {
 		return
 	}
 
-	if v, ok := n.inputs.Load(j.ID); ok {
+	id, known := j.ID, domain.IsID(j.ID)
+	if !known {
+		return
+	}
+
+	if v, ok := n.inputs.Load(id); ok {
 		in, valid := v.(jobInput)
 		if valid && in.gateway == gateway && in.expires > time.Now().Unix() {
 			j.Input = in.data

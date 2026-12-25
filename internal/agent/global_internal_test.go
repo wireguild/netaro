@@ -1,10 +1,10 @@
 package agent
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/buildinfo"
 	"github.com/wireguild/netaro/internal/domain"
@@ -18,22 +18,24 @@ func pair(t *testing.T, limit int64) (*testMaster, []*Agent) {
 	m := freshMaster(t)
 	agents := make([]*Agent, 0, 2)
 	for j := range 2 {
-		id := strconv.Itoa(j)
+		policy := []uuid.UUID{fixtureAllow0ID, uuid.MustParse("018f0000-0000-7000-8000-616c6c6f7731")}[j]
+		wg := []uuid.UUID{fixtureWg0ID, fixtureWg1ID}[j]
+		profile := []uuid.UUID{fixtureP0ID, fixtureP1ID}[j]
 		i, e := m.Invite()
 		check(t, e)
 		agent := freshAgent(t, i)
-		_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=?,capabilities=\x27[]\x27,seen=1 WHERE id=?", domain.Digest(agent.Cert), i.ID)
+		_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=?,capabilities=x'80',seen=1 WHERE id=?", domain.Digest(agent.Cert), nodestore.IDKey(i.ID))
 		check(t, e)
-		advertiseFeatures(t, m, i.ID)
-		c := master.Change{Gateway: i.ID, Action: "create", Resource: domain.Resource{ID: "allow" + id, Kind: "policy", PolicyConfig: domain.PolicyConfig{Direct: true}}}
+		advertiseFeatures(t, m, i.ID.String())
+		c := master.Change{Gateway: i.ID, Action: "create", Resource: domain.Resource{ID: policy, Kind: "policy", PolicyConfig: domain.PolicyConfig{Direct: true}}}
 		if j == 0 {
-			c.Batch = []master.Change{{Action: "user", Resource: domain.Resource{ID: "alice"}}, {Action: "device", Owner: "alice", Resource: domain.Resource{ID: "phone"}}}
+			c.Batch = []master.Change{{Action: "user", Resource: domain.Resource{ID: fixtureAliceID}}, {Action: "device", Owner: fixtureAliceID, Resource: domain.Resource{ID: fixturePhoneID}}}
 		}
-		c.Batch = append(c.Batch, master.Change{Action: "create", Resource: domain.Resource{Kind: "wireguard", ID: "wg" + id, Address: "10.77.0.1/24", ListenerConfig: domain.ListenerConfig{Port: 51000, Endpoint: "198.18.6.2"}}}, master.Change{Action: "create", Resource: domain.Resource{Kind: "profile", ID: "p" + id, Address: "10.77.0.2", ProfileConfig: domain.ProfileConfig{Instance: "wg" + id, Policy: "allow" + id, Device: "phone"}}})
+		c.Batch = append(c.Batch, master.Change{Action: "create", Resource: domain.Resource{Kind: "wireguard", ID: wg, Address: "10.77.0.1/24", ListenerConfig: domain.ListenerConfig{Port: 51000, Endpoint: "198.18.6.2"}}}, master.Change{Action: "create", Resource: domain.Resource{Kind: "profile", ID: profile, Address: "10.77.0.2", ProfileConfig: domain.ProfileConfig{Instance: wg, Policy: policy, Device: fixturePhoneID}}})
 		check(t, m.Change(c))
 		agents = append(agents, agent)
 	}
-	check(t, m.Change(master.Change{Gateway: agents[0].Link.ID, Revision: 1, Action: "global", Resource: domain.Resource{ID: "alice", ProfileConfig: domain.ProfileConfig{Global: limit}}}))
+	check(t, m.Change(master.Change{Gateway: agents[0].Link.ID, Revision: 1, Action: "global", Resource: domain.Resource{ID: fixtureAliceID, ProfileConfig: domain.ProfileConfig{Global: limit}}}))
 	for _, a := range agents {
 		env, e := m.delivery(syncwire.Hello{ID: a.Link.ID, Epoch: 1})
 		check(t, e)
@@ -46,7 +48,7 @@ func TestGlobal(t *testing.T) {
 	m, agents := pair(t, 100)
 	now := time.Now()
 	for j, a := range agents {
-		_, e := a.DB.ExecContext(t.Context(), "INSERT INTO usage VALUES(?,?,?,?,?)", "p"+strconv.Itoa(j), "alice", now.UTC().Format("2006-01"), 40, 0)
+		_, e := a.DB.ExecContext(t.Context(), "INSERT INTO usage VALUES(?,?,?,?,?)", nodestore.IDKey([]uuid.UUID{fixtureP0ID, fixtureP1ID}[j]), nodestore.IDKey(fixtureAliceID), now.UTC().Format("2006-01"), 40, 0)
 		check(t, e)
 		reports, e := a.outgoing(now)
 		check(t, e)
@@ -88,11 +90,11 @@ func TestGlobal(t *testing.T) {
 func TestGlobalQuotaIsSharedWithoutGatewayShares(t *testing.T) {
 	m, agents := pair(t, 100)
 	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
-	p := domain.Resource{Owner: "alice", Global: 100}
+	p := domain.Resource{Owner: fixtureAliceID, Global: 100}
 	report := func(j int, bytes int64, wantAccess bool) {
 		t.Helper()
 		a := agents[j]
-		_, err := a.charge(map[string]domain.Resource{"p": p}, map[string]reading{"p": {rx: bytes}}, now)
+		_, err := a.charge(map[uuid.UUID]domain.Resource{fixturePID: p}, map[uuid.UUID]reading{fixturePID: {rx: bytes}}, now)
 		check(t, err)
 		totals, err := a.outgoing(now)
 		check(t, err)
@@ -108,7 +110,7 @@ func TestGlobalQuotaIsSharedWithoutGatewayShares(t *testing.T) {
 	now = now.Add(15 * time.Second)
 	report(0, 90, true)
 	report(1, 10, false)
-	denied, err := m.denials(agents[0].Link.ID, now)
+	denied, err := m.denials(agents[0].Link.ID.String(), now)
 	check(t, err)
 	agents[0].applyGrants(syncwire.Reply{Denied: denied}, false, now, now)
 	if agents[0].remaining(p, now) > 0 {
@@ -119,7 +121,7 @@ func TestGlobalQuotaIsSharedWithoutGatewayShares(t *testing.T) {
 func TestGlobalClock(t *testing.T) {
 	m, agents := pair(t, 100)
 	now := time.Date(2026, 12, 31, 23, 59, 40, 0, time.UTC)
-	p := domain.Resource{Owner: "alice", Global: 100}
+	p := domain.Resource{Owner: fixtureAliceID, Global: 100}
 	syncAt := func(a *Agent, local, master time.Time, want bool) {
 		t.Helper()
 		r, e := a.outgoing(local)
@@ -149,7 +151,7 @@ func TestGlobalOffline(t *testing.T) {
 	m, agents := pair(t, 1<<30)
 	now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	type result struct {
-		st map[string]domain.Status
+		st map[uuid.UUID]domain.Status
 		e  error
 	}
 	for _, sec := range []int{0, 15, 45, 59, 60, 61, 62} {
@@ -170,8 +172,8 @@ func TestGlobalOffline(t *testing.T) {
 					}
 					a.confirmTotals(g, at, at)
 				}
-				p := domain.Resource{Owner: "alice", Global: 1 << 30, Quota: 62000}
-				st, e := a.charge(map[string]domain.Resource{"p": p, "b": {ProfileConfig: domain.ProfileConfig{Owner: "bob", Quota: 1 << 30}}}, map[string]reading{"p": {rx: int64(sec * 1000)}, "b": {rx: int64(sec)}}, at)
+				p := domain.Resource{Owner: fixtureAliceID, Global: 1 << 30, Quota: 62000}
+				st, e := a.charge(map[uuid.UUID]domain.Resource{fixturePID: p, fixtureBID: {ProfileConfig: domain.ProfileConfig{Owner: fixtureBobID, Quota: 1 << 30}}}, map[uuid.UUID]reading{fixturePID: {rx: int64(sec * 1000)}, fixtureBID: {rx: int64(sec)}}, at)
 				results <- result{st, e}
 			}()
 		}
@@ -179,7 +181,7 @@ func TestGlobalOffline(t *testing.T) {
 			r := <-results
 			check(t, r.e)
 			want := map[int]string{60: "global confirmation required", 62: "monthly limit"}[sec]
-			if r.st["p"].Blocked != want || r.st["b"].Blocked != "" {
+			if r.st[fixturePID].Blocked != want || r.st[fixtureBID].Blocked != "" {
 				t.Fatal(sec, r.st)
 			}
 		}
@@ -191,11 +193,11 @@ func TestGlobalRates(t *testing.T) {
 		limit := rate * 32
 		m, agents := pair(t, limit)
 		now := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
-		p := domain.Resource{Owner: "alice", Global: limit}
+		p := domain.Resource{Owner: fixtureAliceID, Global: limit}
 		for sec := int64(0); sec <= 30; sec++ {
 			at := now.Add(time.Duration(sec) * time.Second)
 			for _, a := range agents {
-				_, e := a.charge(map[string]domain.Resource{"p": p}, map[string]reading{"p": {rx: sec * rate}}, at)
+				_, e := a.charge(map[uuid.UUID]domain.Resource{fixturePID: p}, map[uuid.UUID]reading{fixturePID: {rx: sec * rate}}, at)
 				check(t, e)
 				r, e := a.outgoing(at)
 				check(t, e)
@@ -226,8 +228,8 @@ func TestTwoBackups(t *testing.T) {
  INSERT INTO passkeys VALUES(1,X'FF');
  INSERT INTO web_address VALUES(1,'https://test.example');
  INSERT INTO web_identity VALUES(1,'test.example',X'FF',X'FF');
- INSERT INTO read_tokens VALUES('monitor',X'FF',unixepoch()+100);
- INSERT INTO telegram_users VALUES('42','alice')`)
+ INSERT INTO read_tokens VALUES(x'018f00000000700080006d6f6e746f72',X'FF',unixepoch()+100);
+ INSERT INTO telegram_users VALUES('42',x'018f0000000070008000616c69636500')`)
 	check(t, err)
 	dir := t.TempDir()
 	key := dir + "/key"
@@ -236,7 +238,7 @@ func TestTwoBackups(t *testing.T) {
 	check(t, a[0].Backup(key, dir+"/one"))
 	info, e := recoverSet(dir+"/partial", key, dir+"/master", []string{dir + "/one"})
 	check(t, e)
-	if !strings.Contains(info, "complete=false") || !strings.Contains(info, a[1].Link.ID) {
+	if !strings.Contains(info, "complete=false") || !strings.Contains(info, a[1].Link.ID.String()) {
 		t.Fatal(info)
 	}
 	check(t, a[1].Backup(key, dir+"/two"))
@@ -272,8 +274,8 @@ func TestOutgoingLateUsage(t *testing.T) {
 		_, err := a.DB.ExecContext(t.Context(), q, month)
 		check(t, err)
 	}
-	exec("INSERT INTO outgoing VALUES('alice',?,7,0)")
-	exec("INSERT INTO usage VALUES('p0','alice',?,10,0)")
+	exec("INSERT INTO outgoing VALUES(x'018f0000000070008000616c69636500',?,7,0)")
+	exec("INSERT INTO usage VALUES(x'018f0000000070008000703000000000',x'018f0000000070008000616c69636500',?,10,0)")
 	report := func(want int64) syncwire.Total {
 		t.Helper()
 		now = now.Add(time.Minute)
@@ -323,19 +325,19 @@ func TestAggregateMixedOwners(t *testing.T) {
 	now := time.Now().UTC()
 	s, _, err := a.Target()
 	check(t, err)
-	_, err = m.DB.ExecContext(t.Context(), `INSERT INTO users(id,global_limit) VALUES('bob',100),('other',100);
- INSERT INTO resources(id,gateway,kind,generation,config,deleted) VALUES
- ('old',?1,'profile',1,'{"Owner":"bob"}',1),
- ('gone',?1,'profile',1,'{"Owner":"alice"}',1),
- ('remote',?2,'profile',1,'{"Owner":"other"}',NULL)`, a.Link.ID, agents[1].Link.ID)
+	_, err = m.DB.ExecContext(t.Context(), `INSERT INTO users(id,global_limit) VALUES(x'018f0000000070008000626f62000000',100),(x'018f00000000700080006f7468657200',100);
+ INSERT INTO resources(id,gateway,kind,generation,config,owner,deleted) VALUES
+ (x'018f00000000700080006f6c64000000',?1,'profile',1,x'a0',x'018f0000000070008000626f62000000',1),
+ (x'018f0000000070008000676f6e650000',?1,'profile',1,x'a0',x'018f0000000070008000616c69636500',1),
+ (x'018f000000007000800072656d6f7465',?2,'profile',1,x'a0',x'018f00000000700080006f7468657200',NULL)`, nodestore.IDKey(a.Link.ID), nodestore.IDKey(agents[1].Link.ID))
 	check(t, err)
 	h := syncwire.Hello{ID: a.Link.ID, Epoch: 1}
-	for _, owner := range []string{"alice", "bob", "other", "unknown"} {
-		h.Totals = append(h.Totals, syncwire.Total{Owner: owner, Month: now.Format("2006-01"), Seq: 1, Bytes: 10, At: now.Unix(), Revision: s.Revision})
+	for _, owner := range []string{fixtureAliceID.String(), fixtureBobID.String(), fixtureOtherID.String(), domain.NewID().String()} {
+		h.Totals = append(h.Totals, syncwire.Total{Owner: syncwire.OwnerID(uuid.MustParse(owner)), Month: now.Format("2006-01"), Seq: 1, Bytes: 10, At: now.Unix(), Revision: s.Revision})
 	}
 	grants, accepted, err := m.aggregate(h, now)
 	check(t, err)
-	if len(grants) != 1 || grants[0].Owner != "alice" || len(accepted) != 2 || accepted[0].Owner != "alice" || accepted[1].Owner != "bob" {
+	if len(grants) != 1 || grants[0].Owner != syncwire.OwnerID(fixtureAliceID) || len(accepted) != 2 || accepted[0].Owner != syncwire.OwnerID(fixtureAliceID) || accepted[1].Owner != syncwire.OwnerID(fixtureBobID) {
 		t.Fatalf("grants = %+v, accepted = %+v", grants, accepted)
 	}
 }
@@ -343,15 +345,15 @@ func TestAggregateMixedOwners(t *testing.T) {
 func TestAcknowledgeTotalsBatch(t *testing.T) {
 	a := freshAgent(t, nodestore.Invitation{})
 	ctx := t.Context()
-	_, err := a.DB.ExecContext(ctx, `INSERT INTO outgoing VALUES ('a','2026-01',2,1),('b','2026-01',3,2);
- CREATE TRIGGER reject_ack BEFORE UPDATE OF acked ON outgoing WHEN NEW.owner='b'
+	_, err := a.DB.ExecContext(ctx, `INSERT INTO outgoing VALUES (x'018f0000000070008000610000000000','2026-01',2,1),(x'018f0000000070008000620000000000','2026-01',3,2);
+ CREATE TRIGGER reject_ack BEFORE UPDATE OF acked ON outgoing WHEN NEW.owner=x'018f0000000070008000620000000000'
  BEGIN SELECT RAISE(ABORT,'test failure'); END;`)
 	check(t, err)
-	batch := []syncwire.Total{{Owner: "a", Month: "2026-01", Seq: 2, Bytes: 10}, {Owner: "b", Month: "2026-01", Seq: 3, Bytes: 20}}
+	batch := []syncwire.Total{{Owner: syncwire.OwnerID(fixtureAID), Month: "2026-01", Seq: 2, Bytes: 10}, {Owner: syncwire.OwnerID(fixtureBID), Month: "2026-01", Seq: 3, Bytes: 20}}
 	verify := func(wantA, wantB int64) {
 		t.Helper()
 		var x, y int64
-		check(t, a.DB.QueryRowContext(ctx, "SELECT (SELECT acked FROM outgoing WHERE owner='a'),(SELECT acked FROM outgoing WHERE owner='b')").Scan(&x, &y))
+		check(t, a.DB.QueryRowContext(ctx, "SELECT (SELECT acked FROM outgoing WHERE owner=x'018f0000000070008000610000000000'),(SELECT acked FROM outgoing WHERE owner=x'018f0000000070008000620000000000')").Scan(&x, &y))
 		if x != wantA || y != wantB {
 			t.Fatalf("acked = %d, %d; want %d, %d", x, y, wantA, wantB)
 		}
@@ -405,7 +407,7 @@ func archiveAndDeleteFirstProfile(t *testing.T, m *testMaster, a *Agent) {
 	t.Helper()
 	s, _, err := a.Target()
 	check(t, err)
-	c := master.Change{Gateway: a.Link.ID, Revision: s.Revision, Action: "revoke", Resource: domain.Resource{ID: "p0"}}
+	c := master.Change{Gateway: a.Link.ID, Revision: s.Revision, Action: "revoke", Resource: domain.Resource{ID: fixtureP0ID}}
 	check(t, m.Change(c))
 	h := syncwire.Hello{ID: a.Link.ID, Epoch: 1}
 	env, err := m.delivery(h)

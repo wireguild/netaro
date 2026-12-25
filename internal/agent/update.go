@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/buildinfo"
 	"github.com/wireguild/netaro/internal/domain"
@@ -64,13 +65,13 @@ func (u *updater) report() syncwire.UpdateStatus {
 	default:
 	}
 
-	if u.status.ID == "" {
+	if u.status.ID == uuid.Nil() {
 		for _, phase := range []string{syncwire.UpdateTrial, syncwire.UpdateHealthy, syncwire.UpdateRollback, syncwire.UpdateIncompatible} {
 			raw, err := os.ReadFile(filepath.Join(u.stage, phase))
 
 			fields := strings.Fields(string(raw))
 			if err == nil && len(fields) == 3 && domain.ValidID(fields[0]) && rollout.Valid(fields[1]) {
-				u.status.ID, u.status.Digest, u.status.Phase = fields[0], fields[1], phase
+				u.status.ID, u.status.Digest, u.status.Phase = domain.LookupID(fields[0]), fields[1], phase
 				break
 			}
 		}
@@ -80,7 +81,7 @@ func (u *updater) report() syncwire.UpdateStatus {
 }
 
 func (u *updater) apply(ctx context.Context, v *syncwire.Update) error {
-	if u == nil || v == nil || !domain.ValidID(v.ID) || !rollout.Valid(v.Digest) || !buildinfo.StableRelease(v.Tag) {
+	if u == nil || v == nil || !domain.IsID(v.ID) || !rollout.Valid(v.Digest) || !buildinfo.StableRelease(v.Tag) {
 		return nil
 	}
 
@@ -116,7 +117,7 @@ func (u *updater) apply(ctx context.Context, v *syncwire.Update) error {
 		}
 
 		tmp := filepath.Join(u.stage, "request.tmp")
-		if err := os.WriteFile(tmp, []byte(v.ID+" "+v.Digest+" "+v.Tag+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(tmp, []byte(v.ID.String()+" "+v.Digest+" "+v.Tag+"\n"), 0o600); err != nil {
 			return err
 		}
 

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -14,12 +15,12 @@ import (
 const openVPNCrypto = "tls-version-min 1.3\ntls-groups X25519:secp384r1\ndata-ciphers AES-256-GCM:CHACHA20-POLY1305\n"
 
 func (n *Agent) ovpnFile(v domain.LinkSpec, p domain.PeerSpec) (string, error) {
-	ca, e := n.issue(v, "@ca", 1)
+	ca, e := n.issue(v, namedKey("@ca"), 1)
 	if e != nil {
 		return "", e
 	}
 
-	cert, e := n.issue(v, p.ID, p.KeyGeneration)
+	cert, e := n.issue(v, entityKey(p.ID), p.KeyGeneration)
 	if e != nil {
 		return "", e
 	}
@@ -27,12 +28,12 @@ func (n *Agent) ovpnFile(v domain.LinkSpec, p domain.PeerSpec) (string, error) {
 	return fmt.Sprintf(openVPNCrypto+"client\ndev tun\nproto %s\nremote %s %d\nnobind\nremote-cert-tls server\nverify-x509-name %s name\nauth-nocache\n<ca>\n%s</ca>\n<cert>\n%s</cert>\n<key>\n%s</key>\n", v.Transport("client"), v.Endpoint, v.Port, v.Endpoint, ca.crt(), cert.crt(), cert.private()), nil
 }
 
-func (w *vpnEngine) mountFile(id, path, content string) error {
+func (w *vpnEngine) mountFile(id uuid.UUID, path, content string) error {
 	_, e := runTool(content, "docker", "exec", "-i", w.container(id), "bash", "-eu", "-c", `umask 077; cat >/tmp/new; mv /tmp/new "$1"`, "_", path)
 	return e
 }
 
-func (w *vpnEngine) manage(id, command string) (string, error) {
+func (w *vpnEngine) manage(id uuid.UUID, command string) (string, error) {
 	return runTool(command+"\n", "docker", "exec", "-i", w.container(id), "bash", "-ec", `{ cat; sleep .25; } | socat - UNIX-CONNECT:/tmp/control`)
 }
 
@@ -73,8 +74,8 @@ func (w *vpnEngine) ovpnRemove(p domain.PeerSpec) error {
 	return nil
 }
 
-func (w *vpnEngine) running(id string) (bool, error) {
-	out, e := runTool("", "docker", "ps", "-q", "--filter", "name=^/"+w.container(id)+"$", "--filter", "label=netaro.owner="+w.n.Link.ID+":"+id)
+func (w *vpnEngine) running(id uuid.UUID) (bool, error) {
+	out, e := runTool("", "docker", "ps", "-q", "--filter", "name=^/"+w.container(id)+"$", "--filter", "label=netaro.owner="+w.n.Link.ID.String()+":"+id.String())
 	return out != "", e
 }
 
@@ -88,7 +89,7 @@ func (w *vpnEngine) startDaemon(v domain.LinkSpec, command string) error {
 		return err
 	}
 
-	_, e := runTool("", "docker", "run", "-d", "--pull=never", "--name", w.container(v.ID), "--label", "netaro.owner="+w.n.Link.ID+":"+v.ID, "--network", engineNetwork(), "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun", "--tmpfs", "/tmp:mode=0700", "--entrypoint", "bash", image, "-ec", command)
+	_, e := runTool("", "docker", "run", "-d", "--pull=never", "--name", w.container(v.ID), "--label", "netaro.owner="+w.n.Link.ID.String()+":"+v.ID.String(), "--network", engineNetwork(), "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun", "--tmpfs", "/tmp:mode=0700", "--entrypoint", "bash", image, "-ec", command)
 
 	return e
 }
@@ -101,12 +102,12 @@ func (w *vpnEngine) ensureOpenVPN(v domain.LinkSpec, profiles []domain.PeerSpec)
 
 	mask := net.IP(subnet.Mask).String()
 
-	ca, e := w.n.issue(v, "@ca", 1)
+	ca, e := w.n.issue(v, namedKey("@ca"), 1)
 	if e != nil {
 		return e
 	}
 
-	server, e := w.n.issue(v, serverSubject, 1)
+	server, e := w.n.issue(v, namedKey(serverSubject), 1)
 	if e != nil {
 		return e
 	}
@@ -136,7 +137,7 @@ func (w *vpnEngine) ensureOpenVPN(v domain.LinkSpec, profiles []domain.PeerSpec)
 	}
 
 	for _, p := range profiles {
-		if _, e = w.n.issue(v, p.ID, p.KeyGeneration); e != nil {
+		if _, e = w.n.issue(v, entityKey(p.ID), p.KeyGeneration); e != nil {
 			return e
 		}
 
@@ -158,7 +159,7 @@ func (w *vpnEngine) ensureOpenVPN(v domain.LinkSpec, profiles []domain.PeerSpec)
 	}
 
 	for range 20 {
-		if _, e = w.local("", "ip", "link", "set", iface(v.ID), "alias", "netaro:"+w.n.Link.ID+":"+v.ID); e == nil {
+		if _, e = w.local("", "ip", "link", "set", iface(v.ID), "alias", "netaro:"+w.n.Link.ID.String()+":"+v.ID.String()); e == nil {
 			return nil
 		}
 

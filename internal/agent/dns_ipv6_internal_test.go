@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"golang.org/x/net/dns/dnsmessage"
@@ -34,8 +35,8 @@ func TestClientAAAAForward(t *testing.T) {
 		_, _ = w.Write(raw)
 	}))
 	defer server.Close()
-	p := domain.PolicyConfig{DNSHTTPS: true, DNSTLSName: "example.com", DNS: "1.1.1.1", Rules: []domain.Rule{{Destination: domain.DefaultIPv4, Exit: domain.RouteDirect}, {Destination: domain.DefaultIPv6, Exit: "awg"}}}
-	index := map[string]domain.Resource{"awg": {Kind: domain.ExitAWG, ID: "awg"}}
+	p := domain.PolicyConfig{DNSHTTPS: true, DNSTLSName: "example.com", DNS: "1.1.1.1", Rules: []domain.Rule{{Destination: domain.DefaultIPv4, Exit: domain.Route(domain.RouteDirect)}, {Destination: domain.DefaultIPv6, Exit: domain.Route("018f0000-0000-7000-8000-c350448cc9c2")}}}
+	index := map[uuid.UUID]domain.Resource{uuid.MustParse("018f0000-0000-7000-8000-c350448cc9c2"): {Kind: domain.ExitAWG, ID: uuid.MustParse("018f0000-0000-7000-8000-c350448cc9c2")}}
 	hide := p.DNSIPv6Filter(index)
 	e := endpoint(p.DNS, p, &net.Dialer{})
 	e.config.RootCAs = x509.NewCertPool()
@@ -44,7 +45,7 @@ func TestClientAAAAForward(t *testing.T) {
 	src := netip.MustParseAddrPort("10.0.0.2:5353")
 	l := dnsListener{inspect: &inspection{}}
 	forward := func(filter func(netip.Addr) bool) []byte {
-		l.routes.Store(&dnsClients{src.Addr(): {profile: "phone", servers: []resolverEndpoint{e}, timeout: 2 * time.Second, hideIPv6: filter}})
+		l.routes.Store(&dnsClients{src.Addr(): {profile: uuid.MustParse("018f0000-0000-7000-8000-d5511d58ae89"), servers: []resolverEndpoint{e}, timeout: 2 * time.Second, hideIPv6: filter}})
 		return l.forward(t.Context(), src, query)
 	}
 	var got dnsmessage.Message
@@ -85,7 +86,7 @@ func TestClientAAAAForward(t *testing.T) {
 	}
 
 	const direct = "2606:4700:4700::1111"
-	p.Rules = append([]domain.Rule{{Destination: "2606:4700::/32", Exit: domain.RouteDirect}}, p.Rules...)
+	p.Rules = append([]domain.Rule{{Destination: "2606:4700::/32", Exit: domain.Route(domain.RouteDirect)}}, p.Rules...)
 	m.Answers = append(m.Answers, rr(direct))
 	mixed, err := m.Pack()
 	check(t, err)
@@ -159,15 +160,15 @@ func TestClientDNSHints(t *testing.T) {
 
 func TestClientDNSRefreshIPv6(t *testing.T) {
 	idx := example().ByID()
-	policy := idx["allow"]
+	policy := idx[fixtureAllowID]
 	policy.DNSTLS = true
 	policy.DNS = "1.1.1.1"
-	policy.Rules = []domain.Rule{{Destination: domain.DefaultIPv6, Exit: "awg"}}
+	policy.Rules = []domain.Rule{{Destination: domain.DefaultIPv6, Exit: domain.RouteTarget{ID: fixtureAwgID}}}
 	idx[policy.ID] = policy
-	exit := domain.Resource{Kind: domain.ExitAWG, ID: "awg"}
+	exit := domain.Resource{Kind: domain.ExitAWG, ID: fixtureAwgID}
 	w := router{hostRuntime: &hostRuntime{n: &Agent{}}}
 	defer func() { w.dns.close() }()
-	listen := func(_, _ string, _ *inspection) (*dnsListener, error) { return newTestDNSListener(t), nil }
+	listen := func(_ uuid.UUID, _ string, _ *inspection) (*dnsListener, error) { return newTestDNSListener(t), nil }
 	src := netip.MustParseAddr("10.77.0.2")
 	dest := netip.MustParseAddr("2a00:1450:4017:823::200e")
 	for _, ipv6 := range []string{"", "fd77::2/128", ""} {
@@ -176,7 +177,7 @@ func TestClientDNSRefreshIPv6(t *testing.T) {
 		var rules strings.Builder
 		_, err := w.secureClients(&rules, idx, nil, time.Now(), listen)
 		check(t, err)
-		routes := w.dns["wg/10.77.0.1"].routes.Load()
+		routes := w.dns[dnsListenerKey{fixtureWgID, netip.MustParseAddr("10.77.0.1")}].routes.Load()
 		r, ok := (*routes)[src]
 		if !ok || (r.hideIPv6 != nil && r.hideIPv6(dest)) != (ipv6 == "") {
 			t.Fatal("stale client filter", ipv6, ok)

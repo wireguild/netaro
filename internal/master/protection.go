@@ -36,7 +36,7 @@ func (n *Master) protect(w http.ResponseWriter, r *http.Request) {
 
 	switch f("action") {
 	case installAction, "trial":
-		err = n.ListEntries(r.Context(), f("list"), f("updated")).Scan(&entries)
+		err = n.ListEntries(r.Context(), domain.LookupID(f("list")), f("updated")).Scan(&entries)
 		if err != nil || entries == "" {
 			http.Error(w, "stale", http.StatusConflict)
 			return
@@ -56,13 +56,13 @@ func (n *Master) protect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, id := range ids {
-		v := domain.Resource{ID: id, DenySources: sources}
+		v := domain.Resource{ID: domain.LookupID(id), DenySources: sources}
 
 		ops = append(ops, Change{Action: protectAction, Resource: v, protected: true, protectionMode: f("action")})
 	}
 
 	c := ops[0]
-	c.Gateway = f("gateway")
+	c.Gateway = domain.LookupID(f("gateway"))
 	c.Revision = rev
 
 	c.Batch = ops[1:]

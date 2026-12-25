@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -25,11 +26,11 @@ type Agent struct {
 	inventoryChecked bool
 	targetCache      loopSnapshot
 	converged        atomic.Bool // Read by the archive publisher after the first reconciliation.
-	leases           map[string]lease
+	leases           map[uuid.UUID]lease
 	nextReport       time.Time
 	clockAnchor      time.Time
 	clockPending     bool // The in-memory dispute still needs to be persisted.
-	timers           map[string]*launchTimer
+	timers           map[uuid.UUID]*launchTimer
 }
 
 func openAgent(dir string) (*Agent, error) {
@@ -51,7 +52,7 @@ func Serve(ctx context.Context, dir, addr string) error {
 
 	n, err := openAgent(dir)
 	if err != nil {
-		if n != nil && n.Link.ID != "" {
+		if n != nil && n.Link.ID != uuid.Nil() {
 			return errors.Join(err, newGateway(hostRuntime{n: n}).suspend())
 		}
 
@@ -72,7 +73,7 @@ func Join(ctx context.Context, dir, addr string, i nodestore.Invitation) error {
 		return err
 	}
 
-	if i.Token == "" || !domain.ValidID(i.ID) || i.Epoch <= 0 {
+	if i.Token == "" || !domain.IsID(i.ID) || i.Epoch <= 0 {
 		return domain.ErrInvalid
 	}
 

@@ -26,11 +26,11 @@ func TestLiveProxyPolicyGroups(t *testing.T) {
 	ip("link", "set", "markpeer", "up")
 	ip("link", "set", "marktest", "up")
 	ip("addr", "add", "198.18.170.1/24", "dev", "marktest")
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	defer cleanupGuest(a)
 	w := newGateway(hostRuntime{n: a})
 	index := groupedProfiles(profilesPerChain + 2)
-	server := index["wg"]
+	server := index[fixtureWgID]
 	server.Kind = "shadowsocks"
 	server.Address = ""
 	index[server.ID] = server
@@ -40,7 +40,7 @@ func TestLiveProxyPolicyGroups(t *testing.T) {
 			index[id] = p
 		}
 	}
-	apply := func() { check(t, w.route(index, map[string]bool{})) }
+	apply := func() { check(t, w.route(index, nil)) }
 	probe := func(mark uint32, allowed bool) {
 		t.Helper()
 		dialer := net.Dialer{Control: func(_, _ string, raw syscall.RawConn) error {
@@ -62,13 +62,13 @@ func TestLiveProxyPolicyGroups(t *testing.T) {
 		}
 	}
 	apply()
-	first, last := index["peer000"], index["peer017"]
+	first, last := index[groupPeerID(0)], index[groupPeerID(17)]
 	probe(first.Mark(), true)
 	probe(last.Mark(), true)
 	probe(0x4fffffff, false)
-	deny := index["allow"]
-	deny.ID = "deny"
-	deny.Rules = []domain.Rule{{Destination: "198.18.170.2/32", Exit: "deny"}}
+	deny := index[fixtureAllowID]
+	deny.ID = domain.NewID()
+	deny.Rules = []domain.Rule{{Destination: "198.18.170.2/32", Exit: domain.Route("deny")}}
 	index[deny.ID] = deny
 	last.Policy = deny.ID
 	index[last.ID] = last

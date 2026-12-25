@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -157,7 +158,7 @@ func (n *Master) scheduleBackup(r *http.Request) error {
 		return err
 	}
 
-	return commitChanges(tx, "", []Change{{Action: "admin.backup-schedule"}})
+	return commitChanges(tx, uuid.Nil(), []Change{{Action: "admin.backup-schedule"}})
 }
 
 func (n *Master) scheduledBackups(ctx context.Context) {
@@ -232,6 +233,6 @@ func (n *Master) runBackup(ctx context.Context, now int64, send func(context.Con
 
 func (n *Master) recordBackup(ctx context.Context, status string) {
 	_ = n.withTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
-		return logChanges(tx, "", []Change{{Action: "backup." + status}})
+		return logChanges(tx, uuid.Nil(), []Change{{Action: "backup." + status}})
 	})
 }

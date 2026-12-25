@@ -3,6 +3,7 @@ package protection_test
 import (
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/protection"
@@ -67,11 +68,11 @@ func TestDenyVPNOnlyOnBoundAddresses(t *testing.T) {
 
 func TestVPNListenerPreview(t *testing.T) {
 	items := []domain.Resource{
-		{ID: "ike", Kind: "ikev2", Port: 500},
-		{ID: "ss", Kind: "shadowsocks", Port: 443, Listen: "192.0.2.1", LocalPort: 32100},
-		{ID: "local", Kind: "openvpn-tcp", Port: 80, Listen: "127.0.0.1"},
-		{ID: "off", Kind: "wireguard", Disabled: true, Port: 51820},
-		{ID: "exit", Kind: domain.ExitAWG, Port: 5555},
+		{ID: uuid.MustParse("018f0000-0000-7000-8000-508e09551a35"), Kind: "ikev2", Port: 500},
+		{ID: uuid.MustParse("018f0000-0000-7000-8000-8e1a16f28914"), Kind: "shadowsocks", Port: 443, Listen: "192.0.2.1", LocalPort: 32100},
+		{ID: uuid.MustParse("018f0000-0000-7000-8000-ea17e25c6c7a"), Kind: "openvpn-tcp", Port: 80, Listen: "127.0.0.1"},
+		{ID: uuid.MustParse("018f0000-0000-7000-8000-9f3becba6e4b"), Kind: "wireguard", Disabled: true, Port: 51820},
+		{ID: uuid.MustParse("018f0000-0000-7000-8000-397f64ac37fa"), Kind: domain.ExitAWG, Port: 5555},
 	}
 	got := protection.VPNListeners(items)
 	want := []domain.Binding{

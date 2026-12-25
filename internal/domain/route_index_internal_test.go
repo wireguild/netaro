@@ -1,0 +1,113 @@
+package domain
+
+import (
+	"encoding/hex"
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"uuid"
+)
+
+func TestRouteSectionIntegrity(t *testing.T) {
+	var b IndexBuilder
+	for _, s := range []string{"exact:one.site", "domain:two.site", "8.8.8.0/24", "2001:db8::/32"} {
+		if !b.Add(s) {
+			t.Fatal(s)
+		}
+	}
+	raw := b.Encode()
+	hash := RouteHash(raw)
+	for _, invalid := range []string{"", raw[:len(raw)-1], "NRI1bad..site\n\x00\x00" + string(make([]byte, 8))} {
+		if _, err := DecodeRouteIndex(invalid); err == nil {
+			t.Fatal("accepted corrupt section")
+		}
+	}
+	set := RuleSet{Parts: []RoutePart{{Hash: hash, Names: true}}}
+	p := Resource{ID: uuid.MustParse("018f0000-0000-7000-8000-1fb680aa1ed9"), Generation: 1, DNS: "1.1.1.1", Direct: true, RuleSets: map[string]RuleSet{"@list": set}, Rules: []Rule{{"@list", Route(RouteDeny)}}}
+	s := Snapshot{Items: []Resource{p}}
+	if err := s.AttachIndexes(func(string) (string, error) { return raw + "x", nil }); err == nil {
+		t.Fatal("digest mismatch accepted")
+	}
+	if err := s.AttachIndexes(func(string) (string, error) { return raw, nil }); err != nil {
+		t.Fatal(err)
+	}
+	m := p.NameRules()
+	if m.Matches("x.one.site") || !m.Matches("one.site") || !m.Matches("x.two.site") || m.Matches("xtwo.site") {
+		t.Fatal("bad label boundary")
+	}
+	answers := map[DNSAnswerKey]DNSAnswer{p.LearnedPrefix().Question(1, "x.two.site"): {Addresses: []string{"9.9.9.9"}, Until: 101}}
+	for _, now := range []int64{100, 101} {
+		resolved, ok := p.ResolveForTrace(answers, now)
+		if !ok {
+			t.Fatal("trace resolution failed")
+		}
+		for _, ip := range []string{"9.9.9.9", "8.8.8.8", "2001:db8::1"} {
+			got := resolved.Trace(netip.MustParseAddr(ip), uuid.Nil(), nil, nil)
+			if (got.Exit == Route(RouteDirect)) != (ip == "9.9.9.9" && now == 101) {
+				t.Fatal(ip, now, got)
+			}
+		}
+	}
+}
+
+func TestPackedRouteNamesCanonical(t *testing.T) {
+	for _, name := range []string{"UPPER.example", "-a.example", "a-.example", "a..example", "а.example", "bad\rname", strings.Repeat("x", 64) + ".org", strings.Repeat("abc.", 63) + "xx"} {
+		if _, err := DecodeRouteIndex("NRI1" + name + "\n\x00\x00" + string(make([]byte, 8))); err == nil {
+			t.Errorf("accepted %q", name)
+		}
+	}
+	var b IndexBuilder
+	for _, key := range []string{"domain:B.org", "exact:a.org", "domain:b.org"} {
+		b.Add(key)
+	}
+	want := "NRI1a.org\n\x00b.org\n\x00" + string(make([]byte, 8))
+	first := b.Encode()
+	if first != want || b.Encode() != first {
+		t.Fatal("unstable section encoding")
+	}
+}
+
+func TestPackedRouteFamilies(t *testing.T) {
+	var b IndexBuilder
+	for _, prefix := range []string{"0.0.0.0/1", "128.0.0.0/1", "2001:db8::/32"} {
+		b.Add(prefix)
+	}
+	idx, err := DecodeRouteIndex(b.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := PolicyConfig{Direct: true, Rules: []Rule{{"@set", Route("018f0000-0000-7000-8000-1f3055ba62bd")}, {"2001:db8:1::/48", Route(RouteDirect)}}, RuleSets: map[string]RuleSet{"@set": {Parts: []RoutePart{{Index: idx}}}}}
+	exits := map[uuid.UUID]Resource{uuid.MustParse("018f0000-0000-7000-8000-1f3055ba62bd"): {Kind: ExitWG, ID: uuid.MustParse("018f0000-0000-7000-8000-1f3055ba62bd")}}
+	filter := p.DNSIPv6Filter(exits)
+	if filter == nil || !filter(netip.MustParseAddr("2001:db8:1::1")) || filter(netip.MustParseAddr("2001:db9::1")) {
+		t.Fatal("IPv6 shadowing")
+	}
+	for addr, want := range map[string]string{"8.8.8.8": "018f0000-0000-7000-8000-1f3055ba62bd", "192.0.2.1": "018f0000-0000-7000-8000-1f3055ba62bd", "10.0.0.1": RouteDeny, "2001:db9::1": RouteDeny, "2001:db8:1::1": RouteDeny} {
+		if got := p.Trace(netip.MustParseAddr(addr), uuid.Nil(), exits, nil); got.Exit != Route(want) {
+			t.Errorf("%s: %+v", addr, got)
+		}
+	}
+}
+
+func TestStaticWriterHostPriority(t *testing.T) {
+	p := PolicyConfig{Rules: []Rule{{"@first", Route(RouteDeny)}, {"@second", Route(RouteDirect)}}, RuleSets: map[string]RuleSet{
+		"@first": {Targets: []string{"a.example", "8.0.0.0/8"}}, "@second": {Targets: []string{"b.example"}},
+	}, Domains: map[string][]string{
+		"a.example": {"8.8.8.8", "10.0.0.1", "2001:db8::1", "fc00::1"},
+		"b.example": {"8.8.8.8", "9.9.9.9", "2001:db8:0::1", "2001:db8::2"},
+	}}
+	want := p.PrepareWriter().targets
+	if got := p.WithStaticNetworks().PrepareWriter().targets; !slices.Equal(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestRouteHashChunks(t *testing.T) {
+	for _, n := range []int{0, 32767, 32768, 32769, 65536, MaxRouteSectionBytes} {
+		body := strings.Repeat("a\x00b", n/3) + strings.Repeat("x", n%3)
+		if RouteHash(body) != hex.EncodeToString(Digest([]byte(body))) {
+			t.Fatal(n)
+		}
+	}
+}

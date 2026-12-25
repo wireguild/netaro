@@ -30,7 +30,7 @@ func TestGuestRestart(t *testing.T) {
 		if r.Applied != 1 {
 			t.Fatal(r)
 		}
-		peers, e := w.wg.control("wg", "show", iface("wg"), "peers")
+		peers, e := w.wg.control(fixtureWgID, "show", iface(fixtureWgID), "peers")
 		check(t, e)
 		if peers == "" {
 			t.Fatal("missing initial peer")
@@ -41,11 +41,11 @@ func TestGuestRestart(t *testing.T) {
 		check(t, a.accept(domain.Pack(s)))
 		return
 	}
-	if live, e := w.owned("wg"); e != nil || live {
+	if live, e := w.owned(fixtureWgID); e != nil || live {
 		t.Fatal("not a cold start")
 	}
 	var denied bool
-	check(t, a.DB.QueryRowContext(t.Context(), "SELECT denied FROM local WHERE id='client'").Scan(&denied))
+	check(t, a.DB.QueryRowContext(t.Context(), "SELECT denied FROM local WHERE id=x'018f0000000070008000636c69656e74'").Scan(&denied))
 	if !denied {
 		t.Fatal("lost deny")
 	}
@@ -54,7 +54,7 @@ func TestGuestRestart(t *testing.T) {
 	if r.Applied != 2 {
 		t.Fatal(r)
 	}
-	peers, e := w.wg.control("wg", "show", iface("wg"), "peers")
+	peers, e := w.wg.control(fixtureWgID, "show", iface(fixtureWgID), "peers")
 	check(t, e)
 	if peers != "" {
 		t.Fatal("old peer")
@@ -90,7 +90,7 @@ func TestNested(t *testing.T) {
 		// The engine uses the guest's host network. Removing gw alone leaves
 		// the AWG interface and its subnet in place for the next test.
 		defer func() {
-			if err := w.stopContainer("wg"); err != nil {
+			if err := w.stopContainer(fixtureWgID); err != nil {
 				t.Errorf("remove nested AWG engine: %v", err)
 			}
 		}()
@@ -100,14 +100,14 @@ func TestNested(t *testing.T) {
 	if r.Applied != 1 || r.Status[0].Problem != "" {
 		t.Fatal(r)
 	}
-	peers, e := w.wg.control("wg", "show", iface("wg"), "peers")
+	peers, e := w.wg.control(fixtureWgID, "show", iface(fixtureWgID), "peers")
 	check(t, e)
-	k, e := w.key("client", 1, false)
+	k, e := w.key(entityKey(fixtureClientID), 1, false)
 	check(t, e)
 	if peers != public(k) {
 		t.Fatal("missing peer")
 	}
-	_, e = runTool("", "docker", "exec", w.container("wg"), "test", "!", "-S", "/var/run/docker.sock")
+	_, e = runTool("", "docker", "exec", w.container(fixtureWgID), "test", "!", "-S", "/var/run/docker.sock")
 	check(t, e)
 	t.Setenv("NETARO_AWG_IMAGE", "sha256:"+strings.Repeat("0", 64))
 	if _, e = w.ensure(s.Items[0], nil); e == nil {

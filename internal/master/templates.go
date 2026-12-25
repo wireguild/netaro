@@ -7,6 +7,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -16,6 +19,7 @@ import (
 const templatesPath = "/console/templates"
 
 type hostTemplate struct {
+	ID       uuid.UUID
 	Name     string
 	Revision int
 	Policy   protection.Policy
@@ -31,8 +35,8 @@ func (n *Master) templates(w http.ResponseWriter, r *http.Request) {
 		}
 
 		list, err := readList(rows, func(v *hostTemplate, row nodestore.TemplateRecord) error {
-			v.Name, v.Revision = row.Name, row.Revision
-			return json.Unmarshal(row.Body, &v.Policy)
+			v.ID, v.Name, v.Revision = row.ID, row.Name, row.Revision
+			return cbor.Unmarshal(row.Body, &v.Policy)
 		})
 		if err != nil {
 			http.Error(w, "invalid", 500)
@@ -61,10 +65,16 @@ func (n *Master) templates(w http.ResponseWriter, r *http.Request) {
 func (n *Master) changeTemplate(r *http.Request) error {
 	ctx := r.Context()
 	f := r.PostForm.Get
+
+	id, ok := domain.ParseID(f("id"))
+	if !ok {
+		return domain.ErrInvalid
+	}
+
 	name := strings.TrimSpace(f("name"))
 
 	rev, err := strconv.Atoi(f("revision"))
-	if err != nil || rev < 0 || name == "" || len(name) > 120 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+	if err != nil || rev < 0 {
 		return domain.ErrInvalid
 	}
 
@@ -79,6 +89,10 @@ func (n *Master) changeTemplate(r *http.Request) error {
 
 	switch f("action") {
 	case saveAction:
+		if name == "" || len(name) > 120 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return domain.ErrInvalid
+		}
+
 		var p protection.Policy
 		if json.Unmarshal([]byte(f("policy")), &p) != nil || p.Validate() != nil {
 			return domain.ErrInvalid
@@ -91,18 +105,21 @@ func (n *Master) changeTemplate(r *http.Request) error {
 		p.DenyVPN = nil
 		p.DenyPanel = nil
 
-		body, err = json.Marshal(p)
+		body, err = cbor.Marshal(p)
 		if err != nil {
 			return err
 		}
 	case removeAction:
+		if rev == 0 {
+			return domain.ErrInvalid
+		}
 	default:
 		return domain.ErrInvalid
 	}
 
-	if err = nodestore.ChangeTemplate(name, rev, body).Apply(ctx, tx); err != nil {
+	if err = nodestore.ChangeTemplate(id, name, rev, body).Apply(ctx, tx); err != nil {
 		return err
 	}
 
-	return commitChanges(tx, "", []Change{{Action: "template." + f("action"), Resource: domain.Resource{ID: name}}})
+	return commitChanges(tx, uuid.Nil(), []Change{{Action: "template." + f("action"), Resource: domain.Resource{ID: id}}})
 }

@@ -41,6 +41,7 @@ func compactPolicyLists(p *domain.Resource) {
 			}
 		}
 
+		set.Parts = nil
 		set.Targets = []string{}
 		set.ManagedDomains = nil
 		p.RuleSets[key] = set
@@ -49,6 +50,12 @@ func compactPolicyLists(p *domain.Resource) {
 
 func resolvePolicyLists(tx *sql.Tx, c *Change) error {
 	p := &c.Resource
+
+	// References are server-generated. Never trust a client-supplied digest.
+	for k, v := range p.RuleSets {
+		v.Parts = nil
+		p.RuleSets[k] = v
+	}
 
 	var old domain.Resource
 
@@ -74,11 +81,16 @@ func resolvePolicyLists(tx *sql.Tx, c *Change) error {
 		prior := old.RuleSets[r.Destination]
 		if prior.Manual == set.Manual && slices.Equal(prior.Lists, set.Lists) {
 			set.Targets = prior.Targets
+			set.Parts = prior.Parts
 		} else {
 			set.Targets = nil
 			if err := expandPolicySet(tx, &set); err != nil {
 				return err
 			}
+		}
+
+		if !set.Disabled && p.DNS == "" && slices.ContainsFunc(set.Parts, func(part domain.RoutePart) bool { return part.Names }) {
+			return &listError{Code: "list.dns.required"}
 		}
 
 		set.ManagedDomains = nil
@@ -123,26 +135,107 @@ func expandPolicySet(tx *sql.Tx, set *domain.RuleSet) error {
 	}
 
 	for _, ref := range set.Lists {
-		raw, err := nodestore.PublishedList(tx, ref.ID, ref.Updated)
-		if err != nil {
-			return &listError{Code: "list.stale"}
-		}
-
-		entries, err := selectList(raw, ref.Filter, ref.Names, ref.Static)
-		if err != nil {
-			return &listError{Code: listEntriesError}
-		}
-
-		for line := range strings.SplitSeq(entries, "\n") {
-			// Exact list entries use the same observed DNS path as wildcard selectors.
-			// Static expansion explicitly requests eager resolution.
-			if !ref.Static && !domain.IsPattern(line) && !strings.Contains(line, "/") {
-				line = "exact:" + line
+		if ref.Static {
+			raw, err := nodestore.PublishedList(tx, domain.LookupID(ref.ID), ref.Updated)
+			if err != nil {
+				return &listError{Code: listStale}
 			}
 
-			add(line)
+			entries, e := selectList(raw, ref.Filter, ref.Names, true)
+			if e != nil {
+				return &listError{Code: listEntriesError}
+			}
+
+			for line := range strings.SplitSeq(entries, "\n") {
+				add(line)
+			}
+
+			continue
+		}
+
+		if err := publishDynamic(tx, set, ref, add); err != nil {
+			return err
 		}
 	}
 
 	return nil
+}
+
+// Keep the sorting window bounded. Separate network and domain sections also
+// let composite subscriptions share content with single-category lists.
+func publishDynamic(tx *sql.Tx, set *domain.RuleSet, ref domain.RuleList, add func(string)) error {
+	query := strings.TrimSpace(ref.Filter)
+
+	var (
+		builders [2]domain.IndexBuilder
+		sizes    [2]int
+	)
+
+	flush := func(i int) error {
+		if sizes[i] == 0 {
+			return nil
+		}
+
+		body := builders[i].Encode()
+		builders[i] = domain.IndexBuilder{}
+		sizes[i] = 0
+
+		idx, err := domain.DecodeRouteIndex(body)
+		if err != nil {
+			return err
+		}
+
+		hash := domain.RouteHash(body)
+		if err = nodestore.PutSection(tx, hash, body); err != nil {
+			return err
+		}
+
+		set.Parts = append(set.Parts, domain.RoutePart{Hash: hash, Names: idx.HasNames()})
+
+		return nil
+	}
+	matched := false
+
+	for line, readErr := range nodestore.PublishedLines(tx, domain.LookupID(ref.ID), ref.Updated) {
+		if readErr != nil {
+			return &listError{Code: listStale}
+		}
+
+		if line == "" || !strings.Contains(line, query) {
+			continue
+		}
+
+		matched = true
+		i := 0
+
+		if !domain.IsPattern(line) {
+			if strings.Contains(line, "/") {
+				i = 1
+			} else {
+				line = "exact:" + line
+			}
+		}
+
+		if !builders[i].Add(line) {
+			add(strings.Clone(line))
+			continue
+		}
+
+		sizes[i] += len(line) + 16
+		if sizes[i] >= 4<<20 {
+			if err := flush(i); err != nil {
+				return err
+			}
+		}
+	}
+
+	if !matched {
+		return &listError{Code: listEntriesError}
+	}
+
+	if err := flush(0); err != nil {
+		return err
+	}
+
+	return flush(1)
 }

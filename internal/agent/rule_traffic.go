@@ -5,13 +5,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 // Read only counters emitted by WritePolicy. Counters start again when nft
 // replaces the table. These observations must never be used for quota billing.
-func (w *router) ruleTraffic(index map[string]domain.Resource) []domain.RuleTraffic {
+func (w *router) ruleTraffic(index map[uuid.UUID]domain.Resource) []domain.RuleTraffic {
 	if w.rulesHash == "" {
 		return nil
 	}
@@ -32,7 +33,7 @@ func (w *router) ruleTraffic(index map[string]domain.Resource) []domain.RuleTraf
 
 	w.destinations = nil
 
-	raw, err := w.local("", "nft", "-nn", "list", "table", "inet", iface(w.n.Link.ID))
+	raw, err := w.trafficDump(index)
 	if err == nil {
 		w.trafficDigest = string(w.accountingDigest)
 		w.traffic = parseRuleTraffic(raw, index)
@@ -42,9 +43,9 @@ func (w *router) ruleTraffic(index map[string]domain.Resource) []domain.RuleTraf
 	return w.traffic
 }
 
-func parseRuleTraffic(raw string, index map[string]domain.Resource) []domain.RuleTraffic {
+func parseRuleTraffic(raw string, index map[uuid.UUID]domain.Resource) []domain.RuleTraffic {
 	type key struct {
-		profile string
+		profile uuid.UUID
 		rule    int
 	}
 
@@ -63,7 +64,7 @@ func parseRuleTraffic(raw string, index map[string]domain.Resource) []domain.Rul
 			continue
 		}
 
-		p := index[parts[0]]
+		p := index[domain.LookupID(parts[0])]
 
 		num, err := strconv.Atoi(parts[1])
 		if p.Kind != domain.KindProfile || err != nil || num < 0 || num > len(index[p.Policy].Rules) {
@@ -102,11 +103,81 @@ func parseRuleTraffic(raw string, index map[string]domain.Resource) []domain.Rul
 		}
 
 		if a.Profile != b.Profile {
-			return a.Profile < b.Profile
+			return a.Profile.Compare(b.Profile) < 0
 		}
 
 		return a.Rule < b.Rule
 	})
 
 	return rows[:min(1024, len(rows))]
+}
+
+// Large policy sets contain no traffic counters. Ask nft for the chains
+// without members and read just the bounded per-profile destination sets.
+func (w *router) trafficDump(index map[uuid.UUID]domain.Resource) (string, error) {
+	table := iface(w.n.Link.ID)
+
+	size := 0
+	for _, value := range w.installedTargets {
+		size += len(value)
+	}
+
+	if len(w.installedLive) != 0 || size >= 65536 {
+		if raw, ok := w.selectiveTraffic(table, index); ok {
+			return raw, nil
+		}
+	}
+
+	return w.local("", "nft", "-nn", "list", "table", "inet", table)
+}
+
+func (w *router) selectiveTraffic(table string, index map[uuid.UUID]domain.Resource) (string, bool) {
+	raw, err := w.local("", "nft", "-nn", "-t", "list", "table", "inet", table)
+	if err != nil {
+		return "", false
+	}
+	// Some nft versions cache only the last set in a multi-list batch.
+	// Bound the number of subprocesses on gateways with many profiles.
+	names := make(map[string]bool)
+
+	for id, p := range index {
+		if p.Kind == domain.KindProfile {
+			for _, prefix := range []string{"dstup4", "dstdown4", "dstup6", "dstdown6"} {
+				names[prefix+iface(id)] = true
+			}
+		}
+	}
+
+	var found []string
+
+	for line := range strings.SplitSeq(raw, "\n") {
+		decl, ok := strings.CutPrefix(strings.TrimSpace(line), "set ")
+		if !ok {
+			continue
+		}
+
+		name, _, _ := strings.Cut(decl, " ")
+		if names[name] {
+			found = append(found, name)
+		}
+	}
+
+	if len(found) == 0 || len(found) > 16 {
+		return "", false
+	}
+
+	var result strings.Builder
+	result.WriteString(raw)
+
+	for _, name := range found {
+		data, e := w.local("", "nft", "-nn", "list", "set", "inet", table, name)
+		if e != nil || !strings.Contains(data, "set "+name+" {") {
+			return "", false
+		}
+
+		result.WriteByte('\n')
+		result.WriteString(data)
+	}
+
+	return result.String(), true
 }

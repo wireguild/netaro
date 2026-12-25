@@ -2,12 +2,13 @@ package agent
 
 import (
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
 // Collect only network state, without VPN configuration or key material.
-func (w *gateway) networkReport(id string) *syncwire.Diagnostics {
+func (w *gateway) networkReport(id uuid.UUID) *syncwire.Diagnostics {
 	result := &syncwire.Diagnostics{}
 	read := func(program string, args ...string) string {
 		text, err := w.local("", program, args...)

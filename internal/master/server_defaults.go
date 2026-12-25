@@ -52,7 +52,7 @@ func serverDefaults(v View) (string, string, string) {
 		endpoint = ip.String()
 	}
 
-	seed := domain.Digest([]byte(v.ID))
+	seed := domain.Digest(v.ID[:])
 
 	return endpoint, tunnelIPv4(networks, seed), tunnelIPv6(networks, seed)
 }

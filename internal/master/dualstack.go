@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/netip"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -108,7 +109,7 @@ func clientIPv4(network netip.Prefix, requested string, used map[string]bool) (s
 	return "", errNoClientIPv4
 }
 
-func assignProfileAddresses(tx *sql.Tx, gateway string, profile *domain.Resource) error {
+func assignProfileAddresses(tx *sql.Tx, gateway uuid.UUID, profile *domain.Resource) error {
 	server, found, err := nodestore.FindResource(tx, gateway, profile.Instance)
 	if err != nil || !found {
 		return domain.ErrInvalid
@@ -129,6 +130,16 @@ func assignProfileAddresses(tx *sql.Tx, gateway string, profile *domain.Resource
 	}
 	defer rows.Close()
 
+	id, ok := profile.ID, domain.IsID(profile.ID)
+	if !ok {
+		return domain.ErrInvalid
+	}
+
+	device, ok := profile.Device, domain.IsID(profile.Device)
+	if !ok {
+		return domain.ErrInvalid
+	}
+
 	used := make(map[string]bool)
 
 	for rows.Next() {
@@ -137,7 +148,7 @@ func assignProfileAddresses(tx *sql.Tx, gateway string, profile *domain.Resource
 			return readErr
 		}
 
-		if row.ID == profile.ID {
+		if row.ID == id {
 			// A retry retains both allocations even if earlier addresses became free.
 			if profile.Address == "" {
 				profile.Address = row.Address
@@ -150,7 +161,7 @@ func assignProfileAddresses(tx *sql.Tx, gateway string, profile *domain.Resource
 			return nil
 		}
 
-		if row.Device == profile.Device {
+		if row.Device == device {
 			return nodestore.ErrProfileExists
 		}
 

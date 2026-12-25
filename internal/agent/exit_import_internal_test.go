@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -13,27 +14,27 @@ import (
 )
 
 func TestAWGProfileDelivery(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gateway", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGatewayID, Epoch: 1})
 	secret := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32)))
 	pub := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("b", 32)))
 	raw := "[Interface]\nPrivateKey=" + secret + "\nAddress=10.4.0.2/32\n[Peer]\nPublicKey=" + pub + "\nEndpoint=192.0.2.1:51820\nAllowedIPs=0.0.0.0/0"
 	p, err := domain.ParseExitProfile(domain.ExitAWG, raw)
 	check(t, err)
 	v := p.Exit
-	v.ID, v.Generation, v.Port = "out", 1, 10000
+	v.ID, v.Generation, v.Port = fixtureOutID, 1, 10000
 	s := domain.Snapshot{ID: a.Link.ID, Revision: 3, Epoch: 1, Items: []domain.Resource{v}}
 	check(t, a.accept(domain.Pack(s)))
 	w := newGateway(hostRuntime{n: a})
 	if _, e := w.wg.linkKey(v.Link()); !errors.Is(e, errAwaitingExitProfile) {
 		t.Fatal("generated substitute key")
 	}
-	job := syncwire.Job{ID: "import", Kind: syncwire.ActionAWG, Target: v.ID, Generation: v.Generation, Input: []byte(raw)}
+	job := syncwire.Job{ID: uuid.MustParse("018f0000-0000-7000-8000-696d706f7274"), Kind: syncwire.ActionAWG, Target: v.ID, Generation: v.Generation, Input: []byte(raw)}
 	receipt, e := a.perform(job, w)
 	check(t, e)
 	if receipt.Result != syncwire.JobDone || receipt.Input != nil || !bytes.Equal(job.Input, make([]byte, len(raw))) {
 		t.Fatal("import or cleanup failed")
 	}
-	_, sealed, e := a.Secret(awgSecret + v.ID)
+	_, sealed, e := a.Secret(profileID(v.Kind, v.ID, v.ProfileSlot))
 	check(t, e)
 	if len(sealed) == 0 || bytes.Contains(sealed, []byte(secret)) {
 		t.Fatal("plaintext profile")
@@ -45,7 +46,7 @@ func TestAWGProfileDelivery(t *testing.T) {
 	}
 	check(t, a.VerifySecrets())
 	sealed[0] ^= 1
-	_, e = a.DB.ExecContext(t.Context(), "UPDATE secrets SET ciphertext=? WHERE id=?", sealed, awgSecret+v.ID)
+	_, e = a.DB.ExecContext(t.Context(), "UPDATE secrets SET ciphertext=? WHERE id=?", sealed, v.ID[:])
 	check(t, e)
 	if a.VerifySecrets() == nil {
 		t.Fatal("corrupt backup accepted")
@@ -63,15 +64,15 @@ func (h *trialHost) checkExit(domain.Resource) bool {
 	return h.outcome == "success" || h.outcome == "routing"
 }
 
-func (h *trialHost) ensure(v domain.Resource, index map[string]domain.Resource) (domain.Status, error) {
+func (h *trialHost) ensure(v domain.Resource, index map[uuid.UUID]domain.Resource) (domain.Status, error) {
 	if h.outcome == "startup" && v.ProfileSlot {
 		return domain.Status{}, domain.ErrInvalid
 	}
 	return h.recorded.ensure(v, index)
 }
 
-func (h *trialHost) route(_ map[string]domain.Resource, _ map[string]bool) error {
-	if h.outcome == "routing" && h.recorded["out"].ProfileSlot {
+func (h *trialHost) route(_ map[uuid.UUID]domain.Resource, _ map[uuid.UUID]bool) error {
+	if h.outcome == "routing" && h.recorded[fixtureOutID].ProfileSlot {
 		return domain.ErrInvalid
 	}
 	return nil
@@ -80,13 +81,13 @@ func (h *trialHost) route(_ map[string]domain.Resource, _ map[string]bool) error
 func TestExitTrial(t *testing.T) {
 	for _, outcome := range []string{"success", "startup", "unreachable", "expired", "routing"} {
 		t.Run(outcome, func(t *testing.T) {
-			a := freshAgent(t, nodestore.Invitation{ID: "gateway", Epoch: 1})
+			a := freshAgent(t, nodestore.Invitation{ID: fixtureGatewayID, Epoch: 1})
 			host := &trialHost{recorded: recorded{}, outcome: outcome}
 			raw := "socks5://user:old@192.0.2.1:1080"
 			p, err := domain.ParseExitProfile(domain.ExitSOCKS, raw)
 			check(t, err)
 			v := p.Exit
-			v.ID, v.Generation, v.Address = "out", 1, "10.4.0.1/30"
+			v.ID, v.Generation, v.Address = fixtureOutID, 1, "10.4.0.1/30"
 			s := domain.Snapshot{ID: a.Link.ID, Revision: 1, Epoch: 1, Items: []domain.Resource{v}}
 			check(t, a.accept(domain.Pack(s)))
 			check(t, a.importProfile(v, []byte(raw)))
@@ -102,11 +103,11 @@ func TestExitTrial(t *testing.T) {
 				t.Fatal("did not preserve previous exit during delivery")
 			}
 			check(t, a.VerifySecrets())
-			input := []byte(strings.Replace(raw, "old", "new", 1))
+			input := []byte(strings.Replace(raw, fixtureOldID.String(), "new", 1))
 			if outcome == "expired" {
 				input = nil
 			}
-			_, err = a.perform(syncwire.Job{ID: "replace", Kind: syncwire.ActionImportExit, Target: v.ID, Generation: 2, Input: input}, host)
+			_, err = a.perform(syncwire.Job{ID: fixtureReplaceID, Kind: syncwire.ActionImportExit, Target: v.ID, Generation: 2, Input: input}, host)
 			check(t, err)
 			if outcome == "expired" {
 				// Editing the health URL before the receipt reaches the master
@@ -151,7 +152,7 @@ func TestExitTrial(t *testing.T) {
 			if host.probes > 1 {
 				t.Fatal("retried a decided replacement")
 			}
-			old, err := a.exitProfile(v.Kind, v.ID, 1)
+			old, err := a.exitProfile(v.Kind, profileID(v.Kind, v.ID, false), 1)
 			check(t, err)
 			if old.Password != "old" {
 				t.Fatal("overwrote previous password")
@@ -161,7 +162,7 @@ func TestExitTrial(t *testing.T) {
 }
 
 func TestExitTrialFence(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	var script string
 	w := newGateway(hostRuntime{n: a, execute: func(input, tool string, _ ...string) (string, error) {
 		if tool == "nft" {
@@ -170,16 +171,16 @@ func TestExitTrialFence(t *testing.T) {
 		return "[]", nil
 	}})
 	s := example()
-	v := domain.Resource{Kind: domain.ExitSOCKS, ID: "out", Generation: 2, Address: "10.4.0.1/30", Endpoint: "192.0.2.1:1080"}
+	v := domain.Resource{Kind: domain.ExitSOCKS, ID: fixtureOutID, Generation: 2, Address: "10.4.0.1/30", Endpoint: "192.0.2.1:1080"}
 	v.PreviousExit = &domain.ExitSettings{Generation: 1, Address: v.Address, ListenerConfig: v.ListenerConfig}
 	revoked := s.Items[2]
-	revoked.ID, revoked.Address, revoked.Policy = "revoked", "10.77.0.3", "other"
+	revoked.ID, revoked.Address, revoked.Policy = uuid.MustParse("018f0000-0000-7000-8000-5b509f63a4ce"), "10.77.0.3", fixtureOtherID
 	index := s.ByID()
 	index[v.ID] = v
-	for _, target := range []string{"out", "group", "unrelated"} {
+	for _, target := range []string{fixtureOutID.String(), "group", "unrelated"} {
 		policy := s.Items[1]
-		policy.Groups = map[string][]string{"group": {"out", "backup"}}
-		policy.Rules = []domain.Rule{{Destination: "0.0.0.0/0", Exit: target}}
+		policy.Groups = map[string][]uuid.UUID{"group": {fixtureOutID, testResourceID("backup")}}
+		policy.Rules = []domain.Rule{{Destination: "0.0.0.0/0", Exit: domain.Route(target)}}
 		index[policy.ID] = policy
 		script = ""
 		for _, rollback := range []bool{false, true} {

@@ -3,10 +3,12 @@ package domain
 import (
 	"encoding/binary"
 	"fmt"
+	"iter"
 	"maps"
 	"net/netip"
 	"slices"
 	"strings"
+	"uuid"
 )
 
 const (
@@ -44,8 +46,8 @@ func (p PolicyConfig) DNSLifetime() int {
 	return p.DNSTTL
 }
 
-func distinctMembers(members []string) bool {
-	seen := make(map[string]bool, len(members))
+func distinctMembers(members []uuid.UUID) bool {
+	seen := make(map[uuid.UUID]bool, len(members))
 	for _, id := range members {
 		seen[id] = true
 	}
@@ -58,16 +60,16 @@ func isCatchAll(destination string) bool {
 	return err == nil && prefix.Bits() == 0
 }
 
-func (p PolicyConfig) validBalances(index map[string]Resource) bool {
+func (p PolicyConfig) validBalances(index map[uuid.UUID]Resource) bool {
 	if group := p.DefaultBalance; group != "" {
 		n := len(p.Rules)
 		if p.RequireDomain || !distinctMembers(p.Groups[group]) || n < 2 ||
-			p.Rules[n-2] != (Rule{DefaultIPv4, group}) || p.Rules[n-1] != (Rule{DefaultIPv6, group}) {
+			p.Rules[n-2] != (Rule{DefaultIPv4, Route(group)}) || p.Rules[n-1] != (Rule{DefaultIPv6, Route(group)}) {
 			return false
 		}
 
 		for _, r := range p.Rules[:n-2] {
-			if r.Exit == group || isCatchAll(r.Destination) {
+			if r.Exit.Name == group || isCatchAll(r.Destination) {
 				return false
 			}
 		}
@@ -75,11 +77,11 @@ func (p PolicyConfig) validBalances(index map[string]Resource) bool {
 
 	for group, fallback := range p.BalanceFallbacks {
 		members := p.Groups[group]
-		if !distinctMembers(members) || slices.Contains(members, fallback) {
+		if !distinctMembers(members) || slices.Contains(members, fallback.ID) {
 			return false
 		}
 
-		if fallback != RouteDeny && fallback != RouteDirect && !index[fallback].IsExit() {
+		if fallback.Name != RouteDeny && fallback.Name != RouteDirect && !index[fallback.ID].IsExit() {
 			return false
 		}
 	}
@@ -87,7 +89,7 @@ func (p PolicyConfig) validBalances(index map[string]Resource) bool {
 	return true
 }
 
-func (p PolicyConfig) ValidPolicy(index map[string]Resource) bool {
+func (p PolicyConfig) ValidPolicy(index map[uuid.UUID]Resource) bool {
 	if p.RateKB < 0 || p.RateKB > 10000000 || p.DownloadKB < 0 || p.DownloadKB > 10000000 {
 		return false
 	}
@@ -97,7 +99,7 @@ func (p PolicyConfig) ValidPolicy(index map[string]Resource) bool {
 	}
 
 	for name, ids := range p.Groups {
-		if !ValidIdentifier(name) || name == RouteDeny || name == RouteDirect || index[name].ID != "" || len(ids) == 0 {
+		if !ValidIdentifier(name) || name == RouteDeny || name == RouteDirect || ValidID(name) || len(ids) == 0 {
 			return false
 		}
 
@@ -113,7 +115,7 @@ func (p PolicyConfig) ValidPolicy(index map[string]Resource) bool {
 	}
 
 	for _, r := range p.Rules {
-		if r.Exit != RouteDirect && r.Exit != RouteDeny && !index[r.Exit].IsExit() && len(p.Groups[r.Exit]) == 0 {
+		if r.Exit.Name != RouteDirect && r.Exit.Name != RouteDeny && !index[r.Exit.ID].IsExit() && len(p.Groups[r.Exit.Name]) == 0 {
 			return false
 		}
 	}
@@ -128,7 +130,7 @@ func (p PolicyConfig) ValidPolicy(index map[string]Resource) bool {
 	return true
 }
 
-func (p PolicyConfig) Action(r Rule, id string, index map[string]Resource, failed map[string]bool, proxy bool) string {
+func (p PolicyConfig) Action(r Rule, id uuid.UUID, index map[uuid.UUID]Resource, failed map[uuid.UUID]bool, proxy bool) string {
 	destination := r.Destination
 	if ips, domain := p.Domains[destination]; domain {
 		destination = ""
@@ -140,13 +142,17 @@ func (p PolicyConfig) Action(r Rule, id string, index map[string]Resource, faile
 	return p.actionForFamily(r, id, index, failed, proxy, IsIPv6(destination))
 }
 
-func (p PolicyConfig) actionForFamily(r Rule, id string, index map[string]Resource, failed map[string]bool, proxy, ipv6 bool) string {
+func (p PolicyConfig) actionForFamily(r Rule, id uuid.UUID, index map[uuid.UUID]Resource, failed map[uuid.UUID]bool, proxy, ipv6 bool) string {
 	exit := r.Exit
-	if exit != RouteDirect && exit != RouteDeny {
+	if exit.Name != RouteDirect && exit.Name != RouteDeny {
 		exit = p.selectExit(r, id, index, failed, ipv6)
 	}
 
-	switch exit {
+	if exit.ID != uuid.Nil() {
+		return "meta mark set " + TableID(exit.ID) + " accept"
+	}
+
+	switch exit.Name {
 	case RouteDeny, "":
 		return verdictDrop
 	case RouteDirect:
@@ -157,54 +163,55 @@ func (p PolicyConfig) actionForFamily(r Rule, id string, index map[string]Resour
 		return "meta mark set 0 accept"
 	}
 
-	return "meta mark set " + TableID(exit) + " accept"
+	return verdictDrop
 }
 
 // A default pool only applies to catch-all rules, even if a rule references
 // the same group. Explicit pools are independent of policy-wide balancing.
-func (p PolicyConfig) balanceFallback(r Rule) string {
-	if r.Exit == p.DefaultBalance && p.DefaultBalance != "" {
+func (p PolicyConfig) balanceFallback(r Rule) RouteTarget {
+	if r.Exit.Name == p.DefaultBalance && p.DefaultBalance != "" {
 		if r.Destination != DefaultIPv4 && r.Destination != DefaultIPv6 {
-			return ""
+			return RouteTarget{}
 		}
 
-		if p.BalanceFallbacks[r.Exit] == "" {
-			return RouteDeny
+		if p.BalanceFallbacks[r.Exit.Name] == (RouteTarget{}) {
+			return Route(RouteDeny)
 		}
 	}
 
-	return p.BalanceFallbacks[r.Exit]
+	return p.BalanceFallbacks[r.Exit.Name]
 }
 
-func (p PolicyConfig) selectExit(r Rule, id string, index map[string]Resource, failed map[string]bool, ipv6 bool) string {
-	ids := p.Groups[r.Exit]
+func (p PolicyConfig) selectExit(r Rule, id uuid.UUID, index map[uuid.UUID]Resource, failed map[uuid.UUID]bool, ipv6 bool) RouteTarget {
+	ids := p.Groups[r.Exit.Name]
 	if len(ids) == 0 {
-		ids = []string{r.Exit}
+		ids = []uuid.UUID{r.Exit.ID}
 	}
 
 	offset := 0
 
 	fallback := p.balanceFallback(r)
-	if p.Balance || fallback != "" {
-		hash := binary.BigEndian.Uint32(Digest([]byte(id + "/" + r.Destination))[:4])
+	if p.Balance || fallback != (RouteTarget{}) {
+		hash := binary.BigEndian.Uint32(Digest(append(id[:], r.Destination...))[:4])
 		offset = int(int64(hash) % int64(len(ids)))
 	}
 
-	available := func(x string) bool {
-		return exitProblem(index[x], failed[x], ipv6) == ""
+	available := func(key uuid.UUID) bool {
+		return exitProblem(index[key], failed[key], ipv6) == ""
 	}
+
 	for j := range ids {
 		x := ids[(offset+j)%len(ids)]
 		if available(x) {
-			return x
+			return RouteTarget{ID: x}
 		}
 	}
 
-	if fallback == RouteDirect || available(fallback) {
+	if fallback.Name == RouteDirect || available(fallback.ID) {
 		return fallback
 	}
 
-	return ""
+	return RouteTarget{}
 }
 
 // Coverage merges sibling prefixes without projecting IPv6 addresses onto 32 bits.
@@ -218,6 +225,12 @@ func (seen Coverage) Add(p netip.Prefix) bool {
 		}
 	}
 
+	seen.insert(p)
+
+	return true
+}
+
+func (seen Coverage) insert(p netip.Prefix) {
 	for {
 		seen[p] = true
 		if p.Bits() == 0 {
@@ -235,14 +248,33 @@ func (seen Coverage) Add(p netip.Prefix) bool {
 
 		p = netip.PrefixFrom(p.Addr(), bit).Masked()
 	}
-
-	return true
 }
 
 // BlockedIPv6 restricts gateway egress to globally routed unicast destinations.
 const BlockedIPv6 = "::/3,4000::/2,8000::/1"
 
 const BlockedIPv4 = "0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/3"
+
+//nolint:gochecknoglobals // Parsed once from constants and only read by policy evaluators.
+var blockedPrefixes = func() []netip.Prefix {
+	var prefixes []netip.Prefix
+	for part := range strings.SplitSeq(BlockedIPv4+","+BlockedIPv6, ",") {
+		prefixes = append(prefixes, netip.MustParsePrefix(part))
+	}
+
+	return prefixes
+}()
+
+// BlockedDestination applies the same exclusions to incremental DNS sets.
+func BlockedDestination(ip netip.Addr) bool {
+	for _, prefix := range blockedPrefixes {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+
+	return false
+}
 
 type matchedRule struct {
 	Rule
@@ -255,7 +287,19 @@ type routeTarget struct {
 }
 
 func (p PolicyConfig) ordered(yield func(matchedRule, string) bool) {
-	for r, t := range p.orderedTargets {
+	if p.static != nil {
+		if p.orderedAddresses(yield) {
+			for _, t := range p.static {
+				if !yield(t.rule, t.destination) {
+					return
+				}
+			}
+		}
+
+		return
+	}
+
+	for r, t := range p.orderedTargets(nil) {
 		var dest string
 
 		switch {
@@ -272,45 +316,46 @@ func (p PolicyConfig) ordered(yield func(matchedRule, string) bool) {
 }
 
 // Yield reachable destinations in first-match order. Empty means default.
-func (p PolicyConfig) orderedTargets(yield func(matchedRule, routeTarget) bool) {
+func (p PolicyConfig) orderedTargets(include func(netip.Prefix) bool) iter.Seq2[matchedRule, routeTarget] {
+	return func(yield func(matchedRule, routeTarget) bool) {
+		p.walkTargets(include, yield)
+	}
+}
+
+func (p PolicyConfig) walkTargets(include func(netip.Prefix) bool, yield func(matchedRule, routeTarget) bool) {
 	seen := Coverage{}
-	for part := range strings.SplitSeq(BlockedIPv4+","+BlockedIPv6, ",") {
-		seen.Add(netip.MustParsePrefix(part))
+	for _, prefix := range blockedPrefixes {
+		seen.Add(prefix)
 	}
 
-	for i, r := range p.entries {
-		var ips [2][]string
-
-		for _, raw := range p.Domains[r.Destination] {
-			ip := netip.MustParseAddr(raw)
-			if seen.Add(netip.PrefixFrom(ip, ip.BitLen())) {
-				i := 0
-				if ip.Is6() {
-					i = 1
-				}
-
-				ips[i] = append(ips[i], raw)
-			}
-		}
-
-		for _, group := range ips {
-			if len(group) > 0 && !yield(matchedRule{r, i + 1}, routeTarget{addresses: group}) {
-				return
-			}
-		}
+	add := func(prefix netip.Prefix) bool {
+		return (include == nil || include(prefix)) && seen.Add(prefix)
 	}
 
-	if !p.RequireDomain {
-		for i, r := range p.entries {
-			if _, domain := p.Domains[r.Destination]; domain {
-				continue
-			}
+	if !p.addressTargets(func(ip netip.Addr) bool {
+		// DNS host routes precede network rules. Only a blocked prefix or
+		// an identical host can cover this IP at this stage. Still merge
+		// siblings so subsequent network rules see exactly the same coverage.
+		host := netip.PrefixFrom(ip, ip.BitLen())
+		if (include != nil && !include(host)) || seen[host] {
+			return false
+		}
 
-			prefix := netip.MustParsePrefix(r.Destination).Masked()
-			if seen.Add(prefix) && !yield(matchedRule{r, i + 1}, routeTarget{prefix: prefix}) {
-				return
+		for _, block := range blockedPrefixes {
+			if block.Contains(ip) {
+				return false
 			}
 		}
+
+		seen.insert(host)
+
+		return true
+	}, yield) {
+		return
+	}
+
+	if !p.RequireDomain && !p.walkNetworks(include, add, yield) {
+		return
 	}
 
 	// A complete IPv4 policy predates IPv6. Require an explicit IPv6
@@ -321,25 +366,83 @@ func (p PolicyConfig) orderedTargets(yield func(matchedRule, routeTarget) bool) 
 			fallback = RouteDirect
 		}
 
-		yield(matchedRule{Rule: Rule{"", fallback}}, routeTarget{})
+		yield(matchedRule{Rule: Rule{"", Route(fallback)}}, routeTarget{})
 	} else {
-		yield(matchedRule{Rule: Rule{"", RouteDeny}}, routeTarget{})
+		yield(matchedRule{Rule: Rule{"", Route(RouteDeny)}}, routeTarget{})
 	}
 }
 
-func (p PolicyConfig) Unavailable(index map[string]Resource, down map[string]bool) bool {
-	needed := false
+func (p PolicyConfig) walkNetworks(include, add func(netip.Prefix) bool, yield func(matchedRule, routeTarget) bool) bool {
+	for i, r := range p.Rules {
+		emit := func(prefix netip.Prefix) bool {
+			if !add(prefix) {
+				return true
+			}
 
-	for r, destination := range p.ordered {
-		if r.Exit == RouteDeny {
-			continue
+			return yield(matchedRule{r, i + 1}, routeTarget{prefix: prefix})
 		}
 
-		if r.Exit == RouteDirect || p.selectExit(r.Rule, "", index, down, IsIPv6(destination)) != "" {
+		if set, ok := p.RuleSets[r.Destination]; ok {
+			if set.Disabled {
+				continue
+			}
+
+			for _, name := range set.Targets {
+				if _, listed := p.Domains[name]; !listed {
+					if !emit(netip.MustParsePrefix(name).Masked()) {
+						return false
+					}
+				}
+			}
+
+			if !set.networkTargets(include, emit) {
+				return false
+			}
+		} else if _, listed := p.Domains[r.Destination]; !listed {
+			if !emit(netip.MustParsePrefix(r.Destination).Masked()) {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+func (p PolicyConfig) Unavailable(index map[uuid.UUID]Resource, down map[uuid.UUID]bool) bool {
+	return p.UnavailableWithDNS(index, down, nil)
+}
+
+// UnavailableWithDNS includes the address families present in dynamic
+// kernel sets without materializing every learned address.
+func (p PolicyConfig) UnavailableWithDNS(index map[uuid.UUID]Resource, down map[uuid.UUID]bool, active iter.Seq2[int, bool]) bool {
+	// A local verdict cannot depend on the health of an exit.
+	if !slices.ContainsFunc(p.Rules, func(r Rule) bool { return r.Exit.Name != RouteDirect && r.Exit.Name != RouteDeny }) {
+		return false
+	}
+
+	needed := false
+
+	usable := func(r Rule, ipv6 bool) bool {
+		if r.Exit.Name == RouteDeny {
 			return false
 		}
 
 		needed = true
+
+		return r.Exit.Name == RouteDirect || p.selectExit(r, uuid.Nil(), index, down, ipv6) != (RouteTarget{})
+	}
+	if active != nil {
+		for pos, ipv6 := range active {
+			if usable(p.Rules[pos], ipv6) {
+				return false
+			}
+		}
+	}
+
+	for r, destination := range p.ordered {
+		if usable(r.Rule, IsIPv6(destination)) {
+			return false
+		}
 	}
 
 	return needed
@@ -357,6 +460,7 @@ type PolicyWriter struct {
 }
 
 type compiledTarget struct {
+	family      string
 	rule        matchedRule
 	destination string
 }
@@ -365,31 +469,75 @@ func (p PolicyConfig) PrepareWriter() PolicyWriter {
 	w := PolicyWriter{PolicyConfig: p}
 	if len(p.RuleSets) > 0 {
 		for r, d := range p.compiled {
-			w.targets = append(w.targets, compiledTarget{r, d})
+			w.targets = append(w.targets, compiledTarget{rule: r, destination: d})
 		}
 	}
 
 	return w
 }
 
-func (w PolicyWriter) destinations(yield func(matchedRule, string) bool) {
+// BindDNS keeps the rule and both families present even while the named
+// sets are empty. Use compiled host destinations to preserve first-match
+// filtering, including blocked prefixes and overlapping selectors.
+func (w PolicyWriter) BindDNS(sets map[int][2]string, store func(string, string)) PolicyWriter {
+	var targets []compiledTarget
+
+	next := 1
+	emit := func(end int) {
+		for ; next <= end; next++ {
+			if names, ok := sets[next]; ok {
+				rule := matchedRule{w.Rules[next-1], next}
+				targets = append(targets, compiledTarget{"ip", rule, names[0]}, compiledTarget{NftIPv6, rule, names[1]})
+			}
+		}
+	}
+
+	for t := range w.destinations {
+		pos, d := t.rule.position, t.destination
+		if d == "" || strings.Contains(d, "/") {
+			emit(len(w.Rules))
+		} else {
+			emit(pos)
+
+			if names, ok := sets[pos]; ok {
+				f := 0
+				if IsIPv6(d) {
+					f = 1
+				}
+
+				store(names[f], strings.TrimSuffix(strings.TrimPrefix(d, "{ "), " }"))
+
+				continue
+			}
+		}
+
+		targets = append(targets, t)
+	}
+
+	emit(len(w.Rules))
+	w.targets = targets
+
+	return w
+}
+
+func (w PolicyWriter) destinations(yield func(compiledTarget) bool) {
 	if w.targets == nil {
-		w.compiled(yield)
+		w.compiled(func(r matchedRule, d string) bool { return yield(compiledTarget{rule: r, destination: d}) })
 		return
 	}
 
 	for _, t := range w.targets {
-		if !yield(t.rule, t.destination) {
+		if !yield(t) {
 			return
 		}
 	}
 }
 
-func (p PolicyConfig) WriteRules(b *strings.Builder, match, id string, index map[string]Resource, failed map[string]bool, proxy bool, bind DestinationBinder) {
+func (p PolicyConfig) WriteRules(b *strings.Builder, match string, id uuid.UUID, index map[uuid.UUID]Resource, failed map[uuid.UUID]bool, proxy bool, bind DestinationBinder) {
 	PolicyWriter{PolicyConfig: p}.WriteRules(b, match, id, index, failed, proxy, bind)
 }
 
-func (p PolicyWriter) WriteRules(b *strings.Builder, match, id string, index map[string]Resource, failed map[string]bool, proxy bool, bind DestinationBinder) {
+func (p PolicyWriter) WriteRules(b *strings.Builder, match string, id uuid.UUID, index map[uuid.UUID]Resource, failed map[uuid.UUID]bool, proxy bool, bind DestinationBinder) {
 	if p.RateKB > 0 {
 		fmt.Fprintf(b, "%s limit rate over %d kbytes/second counter drop\n", match, p.RateKB)
 	}
@@ -397,11 +545,11 @@ func (p PolicyWriter) WriteRules(b *strings.Builder, match, id string, index map
 	p.WritePolicy(b, match, id, index, failed, proxy, false, bind)
 }
 
-func (p PolicyConfig) WritePolicy(b *strings.Builder, match, id string, index map[string]Resource, failed map[string]bool, proxy, reply bool, bind DestinationBinder) {
+func (p PolicyConfig) WritePolicy(b *strings.Builder, match string, id uuid.UUID, index map[uuid.UUID]Resource, failed map[uuid.UUID]bool, proxy, reply bool, bind DestinationBinder) {
 	PolicyWriter{PolicyConfig: p}.WritePolicy(b, match, id, index, failed, proxy, reply, bind)
 }
 
-func (p PolicyWriter) WritePolicy(b *strings.Builder, match, id string, index map[string]Resource, failed map[string]bool, proxy, reply bool, bind DestinationBinder) {
+func (p PolicyWriter) WritePolicy(b *strings.Builder, match string, id uuid.UUID, index map[uuid.UUID]Resource, failed map[uuid.UUID]bool, proxy, reply bool, bind DestinationBinder) {
 	familyFilter := ""
 	if !proxy {
 		familyFilter = "ip"
@@ -417,14 +565,17 @@ func (p PolicyWriter) WritePolicy(b *strings.Builder, match, id string, index ma
 
 	p.writeDNSGuard(b, match, familyFilter, addr, reply)
 
-	for r, destination := range p.destinations {
-		action := p.actionForFamily(r.Rule, id, index, failed, proxy, IsIPv6(destination))
+	for t := range p.destinations {
+		r, destination := t.rule, t.destination
+		ipv6 := t.family == NftIPv6 || IsIPv6(destination)
+
+		action := p.actionForFamily(r.Rule, id, index, failed, proxy, ipv6)
 		if reply && action != verdictDrop {
 			action = "accept"
 		}
 
 		allowed := action != verdictDrop
-		if ValidIdentifier(id) {
+		if IsID(id) {
 			action = fmt.Sprintf("counter %s comment \"netaro:%s:%d:%t\"", action, id, r.position, reply)
 		}
 
@@ -432,12 +583,12 @@ func (p PolicyWriter) WritePolicy(b *strings.Builder, match, id string, index ma
 			fmt.Fprintln(b, match, action)
 		} else {
 			family := "ip"
-			if IsIPv6(destination) {
+			if ipv6 {
 				family = NftIPv6
 			}
 
 			if familyFilter == "" || familyFilter == family {
-				if bind != nil {
+				if bind != nil && t.family == "" {
 					destination = bind(family, destination)
 				}
 
@@ -516,14 +667,14 @@ func (p PolicyConfig) ActiveDomains() map[string][]string {
 
 // ResolveForTrace keeps the stored policy immutable. Missing evidence must
 // not cause a dynamic rule to be silently skipped in favour of a CIDR rule.
-func (p PolicyConfig) ResolveForTrace(answers map[string]DNSAnswer, now int64) (PolicyConfig, bool) {
+func (p PolicyConfig) ResolveForTrace(answers map[DNSAnswerKey]DNSAnswer, now int64) (PolicyConfig, bool) {
 	p.Domains = p.ActiveDomains()
 	for name, ips := range p.Domains {
 		if len(ips) > 0 || IsPattern(name) {
 			continue
 		}
 
-		a := answers[p.DNSKey(name)]
+		a := answers[DNSAnswerKey{Name: p.DNSKey(name)}]
 		if a.Until <= now || a.Until > now+int64(p.DNSLifetime()) || len(a.Addresses) == 0 {
 			return PolicyConfig{}, false
 		}
@@ -548,7 +699,9 @@ func (p PolicyConfig) DomainsReady() bool {
 		return true
 	}
 
-	routes := map[netip.Addr]string{}
+	// Conflicts are possible only between different exits.
+	mixed := slices.ContainsFunc(p.Rules, func(r Rule) bool { return r.Exit != p.Rules[0].Exit })
+	routes := map[netip.Addr]RouteTarget{}
 
 	for _, rule := range p.entries {
 		ips, domain := p.Domains[rule.Destination]
@@ -564,6 +717,10 @@ func (p PolicyConfig) DomainsReady() bool {
 			ip, err := netip.ParseAddr(raw)
 			if err != nil {
 				return false
+			}
+
+			if !mixed {
+				continue
 			}
 
 			if previous, ok := routes[ip]; ok && previous != rule.Exit {
@@ -594,25 +751,30 @@ func exitProblem(v Resource, failed, ipv6 bool) string {
 
 type TraceDecision struct {
 	Rule
-	Reason string `json:",omitempty"`
-	Target string `json:",omitempty"`
+	Reason string    `json:",omitempty"`
+	Target uuid.UUID `json:",omitzero"`
 }
 
 // Trace predicts the configured IP decision, before protocol and rate checks.
-func (p PolicyConfig) Trace(ip netip.Addr, profile string, index map[string]Resource, failed map[string]bool) Rule {
+func (p PolicyConfig) Trace(ip netip.Addr, profile uuid.UUID, index map[uuid.UUID]Resource, failed map[uuid.UUID]bool) Rule {
 	return p.TraceResolver(ip, index, failed)(profile).Rule
 }
 
-func (p PolicyConfig) TraceResolver(ip netip.Addr, index map[string]Resource, failed map[string]bool) func(string) TraceDecision {
+func (p PolicyConfig) TraceResolver(ip netip.Addr, index map[uuid.UUID]Resource, failed map[uuid.UUID]bool) func(uuid.UUID) TraceDecision {
 	for part := range strings.SplitSeq(BlockedIPv4+","+BlockedIPv6, ",") {
 		if netip.MustParsePrefix(part).Contains(ip) {
-			return func(string) TraceDecision {
-				return TraceDecision{Rule: Rule{part, RouteDeny}, Reason: "restricted_address"}
+			return func(uuid.UUID) TraceDecision {
+				return TraceDecision{Rule: Rule{part, Route(RouteDeny)}, Reason: "restricted_address"}
 			}
 		}
 	}
 
-	for r, target := range p.orderedTargets {
+	// Only prefixes containing ip can shadow its first match. For an IPv6
+	// direct fallback we also need complete IPv4 coverage to detect full tunnels.
+	include := func(prefix netip.Prefix) bool {
+		return prefix.Contains(ip) || (ip.Is6() && p.Direct && prefix.Addr().Is4())
+	}
+	for r, target := range p.orderedTargets(include) {
 		if target.prefix.IsValid() && !target.prefix.Contains(ip) {
 			continue
 		}
@@ -621,9 +783,9 @@ func (p PolicyConfig) TraceResolver(ip netip.Addr, index map[string]Resource, fa
 			continue
 		}
 
-		return func(profile string) TraceDecision {
+		return func(profile uuid.UUID) TraceDecision {
 			result := TraceDecision{Rule: r.Rule}
-			switch r.Exit {
+			switch r.Exit.Name {
 			case RouteDirect:
 			case RouteDeny:
 				result.Reason = "rule_deny"
@@ -634,16 +796,17 @@ func (p PolicyConfig) TraceResolver(ip netip.Addr, index map[string]Resource, fa
 				source := p.Rules[r.position-1]
 
 				result.Exit = p.selectExit(source, profile, index, failed, ip.Is6())
-				if result.Exit == "" {
-					result.Exit = RouteDeny
-					if len(p.Groups[source.Exit]) > 0 {
+				if result.Exit == (RouteTarget{}) {
+					result.Exit = Route(RouteDeny)
+					if len(p.Groups[source.Exit.Name]) > 0 {
 						result.Reason = "group_unavailable"
 						if ip.Is6() && p.ipv4Only(source, index) {
 							result.Reason = "group_no_ipv6"
 						}
 					} else {
-						result.Target = source.Exit
-						result.Reason = exitProblem(index[source.Exit], failed[source.Exit], ip.Is6())
+						result.Target = source.Exit.ID
+						key := source.Exit.ID
+						result.Reason = exitProblem(index[key], failed[key], ip.Is6())
 					}
 				}
 			}
@@ -652,7 +815,7 @@ func (p PolicyConfig) TraceResolver(ip netip.Addr, index map[string]Resource, fa
 		}
 	}
 
-	return func(string) TraceDecision { return TraceDecision{Exit: RouteDeny, Reason: "default_deny"} }
+	return func(uuid.UUID) TraceDecision { return TraceDecision{Exit: Route(RouteDeny), Reason: "default_deny"} }
 }
 
 func validTLSName(name string) bool {
@@ -765,4 +928,67 @@ func (p PolicyConfig) writeDNSGuard(b *strings.Builder, match, familyFilter, add
 			fmt.Fprintf(b, "%s meta l4proto { tcp, udp } th %s 53 %s %s != %s drop\n", match, port, family, addr, p.DNS)
 		}
 	}
+}
+
+func (p PolicyConfig) addressTargets(add func(netip.Addr) bool, yield func(matchedRule, routeTarget) bool) bool {
+	for i, r := range p.entries {
+		var ips [2][]string
+
+		for _, raw := range p.Domains[r.Destination] {
+			ip := netip.MustParseAddr(raw)
+			if add(ip) {
+				i := 0
+				if ip.Is6() {
+					i = 1
+				}
+
+				ips[i] = append(ips[i], raw)
+			}
+		}
+
+		for _, group := range ips {
+			if len(group) > 0 && !yield(matchedRule{r, i + 1}, routeTarget{addresses: group}) {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+// DNS-derived host routes always precede the immutable network rules.
+// Earlier terminal verdicts also shadow matching prefixes in the static sets.
+func (p PolicyConfig) orderedAddresses(yield func(matchedRule, string) bool) bool {
+	// Static prefixes are already compiled. Only identical hosts can
+	// shadow each other in this pass, regardless of address family.
+	seen := map[netip.Addr]bool{}
+	add := func(ip netip.Addr) bool {
+		if seen[ip] {
+			return false
+		}
+
+		if BlockedDestination(ip) {
+			return false
+		}
+
+		seen[ip] = true
+
+		return true
+	}
+
+	return p.addressTargets(add, func(r matchedRule, t routeTarget) bool { return yield(r, "{ "+strings.Join(t.addresses, ", ")+" }") })
+}
+
+func (p PolicyConfig) WithStaticNetworks() PolicyConfig {
+	base := p
+	base.static = nil
+
+	base.Domains = make(map[string][]string, len(p.Domains))
+	for name := range p.Domains {
+		base.Domains[name] = nil
+	}
+
+	p.static = base.PrepareWriter().targets
+
+	return p
 }

@@ -4,17 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"time"
+	"uuid"
 
+	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
-func gatewayLimits(tx *sql.Tx, gateway string, totals []syncwire.Total) (map[string]nodestore.OwnerLimit, error) {
-	var owners []string
+func gatewayLimits(tx *sql.Tx, gateway uuid.UUID, totals []syncwire.Total) (map[uuid.UUID]nodestore.OwnerLimit, error) {
+	var owners []uuid.UUID
 	// For large batches a single scan is cheaper than an unbounded IN list.
 	if len(totals) <= 4 {
 		for _, v := range totals {
-			owners = append(owners, v.Owner)
+			owners = append(owners, uuid.UUID(v.Owner))
 		}
 	}
 
@@ -26,7 +28,12 @@ func Aggregate(tx *sql.Tx, h syncwire.Hello, now time.Time) ([]syncwire.Grant, [
 		return nil, nil, nil
 	}
 
-	rev, e := nodestore.ReportingRevision(tx, h.ID, h.Epoch)
+	gateway, ok := h.ID, domain.IsID(h.ID)
+	if !ok {
+		return nil, nil, domain.ErrInvalid
+	}
+
+	rev, e := nodestore.ReportingRevision(tx, gateway, h.Epoch)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -36,27 +43,33 @@ func Aggregate(tx *sql.Tx, h syncwire.Hello, now time.Time) ([]syncwire.Grant, [
 		accepted []syncwire.Total
 	)
 
-	var limits map[string]nodestore.OwnerLimit
+	var limits map[uuid.UUID]nodestore.OwnerLimit
 
 	month := now.UTC().Format("2006-01")
+
+	ledger := nodestore.NewTotalLedger(tx, gateway, now)
 	for i, v := range h.Totals {
 		if _, err := time.Parse("2006-01", v.Month); err != nil || v.Month > month || !syncwire.CurrentTimestamp(v.At, now) || v.Bytes < 0 || v.Seq <= 0 || v.Revision != rev {
 			continue
 		}
 
 		if limits == nil {
-			limits, e = gatewayLimits(tx, h.ID, h.Totals[i:])
+			limits, e = gatewayLimits(tx, gateway, h.Totals[i:])
 			if e != nil {
 				return nil, nil, e
 			}
 		}
 
-		account, ok := limits[v.Owner]
+		owner := uuid.UUID(v.Owner)
+
+		account, ok := limits[owner]
 		if !ok {
 			continue
 		}
 
-		recorded, err := nodestore.RecordTotal(tx, h.ID, nodestore.UsageTotal{Owner: v.Owner, Month: v.Month, Seq: v.Seq, Bytes: v.Bytes}, now)
+		key := nodestore.NewOwnerMonth(owner, v.Month)
+
+		recorded, err := ledger.Record(key, v.Seq, v.Bytes)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -74,7 +87,7 @@ func Aggregate(tx *sql.Tx, h syncwire.Hello, now time.Time) ([]syncwire.Grant, [
 			continue
 		}
 
-		usage, fault, e := nodestore.MonthUsage(tx, v.Owner, v.Month)
+		usage, fault, e := ledger.Usage(key)
 		if e != nil {
 			return nil, nil, e
 		}
@@ -92,15 +105,25 @@ func Aggregate(tx *sql.Tx, h syncwire.Hello, now time.Time) ([]syncwire.Grant, [
 }
 
 // Denials are part of every heartbeat. Heartbeats never extend grants.
-func Denials(tx *sql.Tx, gateway string, now time.Time) ([]string, error) {
-	return nodestore.DeniedOwners(tx, gateway, now)
+func Denials(tx *sql.Tx, gateway uuid.UUID, now time.Time) ([]syncwire.OwnerID, error) {
+	ids, err := nodestore.DeniedOwners(tx, gateway, now)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+
+	out := make([]syncwire.OwnerID, len(ids))
+	for i, id := range ids {
+		out[i] = syncwire.OwnerID(id)
+	}
+
+	return out, nil
 }
 
 // SettleTotal acknowledges a reviewed regression without reducing the master's high-water mark.
-func (n *Master) SettleTotal(owner, gateway, month string, seq, bytes int64) error {
+func (n *Master) SettleTotal(owner, gateway uuid.UUID, month string, seq, bytes int64) error {
 	return n.SettleTotalContext(context.Background(), owner, gateway, month, seq, bytes)
 }
 
-func (n *Master) SettleTotalContext(ctx context.Context, owner, gateway, month string, seq, bytes int64) error {
+func (n *Master) SettleTotalContext(ctx context.Context, owner, gateway uuid.UUID, month string, seq, bytes int64) error {
 	return n.ResolveTotal(ctx, owner, gateway, month, seq, bytes)
 }

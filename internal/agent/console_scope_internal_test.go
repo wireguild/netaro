@@ -14,13 +14,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 )
 
 func TestOperatorKey(t *testing.T) {
 	m, aa := pair(t, 100)
 	target := aa[0].Link.ID
 	form := func(action string) string {
-		v := url.Values{"action": {action}, "gateway": {target}, "days": {"1"}, "id": {"0193dfcb-4593-79a4-b738-ab683ac30321"}, "password": {m.Admin}}
+		v := url.Values{"action": {action}, "gateway": {target.String()}, "days": {"1"}, "id": {"0193dfcb-4593-79a4-b738-ab683ac30321"}, "password": {m.Admin}}
 		r := httptest.NewRequestWithContext(t.Context(), "POST", "/console/integrations", strings.NewReader(v.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		testsession.Authenticate(t, m.ServeAdmin, m.Admin, r)
@@ -46,9 +47,9 @@ func TestOperatorKey(t *testing.T) {
 			t.Fatal(c.Action, w.Code, w.Body.String())
 		}
 	}
-	c := master.Change{Gateway: target, Revision: 2, Action: "stop", Resource: domain.Resource{ID: "wg0"}}
-	post(master.Change{Gateway: aa[1].Link.ID, Revision: 2, Action: "stop", Resource: domain.Resource{ID: "wg1"}}, 409)
-	c.Batch = []master.Change{{Action: "delete", Resource: domain.Resource{ID: "wg0"}}}
+	c := master.Change{Gateway: target, Revision: 2, Action: "stop", Resource: domain.Resource{ID: fixtureWg0ID}}
+	post(master.Change{Gateway: aa[1].Link.ID, Revision: 2, Action: "stop", Resource: domain.Resource{ID: fixtureWg1ID}}, 409)
+	c.Batch = []master.Change{{Action: "delete", Resource: domain.Resource{ID: fixtureWg0ID}}}
 	post(c, 403)
 	c.Batch = nil
 	post(c, 204)
@@ -66,7 +67,7 @@ func TestDNSOptions(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("1.1.1.1")}, nil
 	}
 	p := domain.PolicyConfig{DNS: "8.8.8.8", DNSTTL: 10, DNSTimeout: 200, DNSTCP: true, Domains: map[string][]string{"example.org": nil}}
-	idx := map[string]domain.Resource{"p": {Kind: "policy", ID: "p", PolicyConfig: p}}
+	idx := map[uuid.UUID]domain.Resource{uuid.MustParse("018f0000-0000-7000-8000-1fb680aa1ed9"): {Kind: "policy", ID: uuid.MustParse("018f0000-0000-7000-8000-1fb680aa1ed9"), PolicyConfig: p}}
 	w.prepare(idx, nil, now)
 	answers := w.routeAnswers(idx)
 	if _, ok := p.ResolveForTrace(answers, now.Unix()); !ok {

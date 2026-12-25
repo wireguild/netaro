@@ -7,11 +7,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
-func writeDestinationSets(b *strings.Builder, index map[string]domain.Resource) {
+func writeDestinationSets(b *strings.Builder, index map[uuid.UUID]domain.Resource) {
 	for _, id := range sortedIDs(index) {
 		p := index[id]
 		if p.Kind != domain.KindProfile {
@@ -32,7 +33,7 @@ func writeDestinationSets(b *strings.Builder, index map[string]domain.Resource) 
 
 // Keep updates in separate, nonterminal rules. Exhausting a set must never
 // skip the actual access verdict or consume a rate limit twice.
-func countDestination(b *strings.Builder, match, id string, proxy, ipv6, reply bool) {
+func countDestination(b *strings.Builder, match string, id uuid.UUID, proxy, ipv6, reply bool) {
 	dir, field := "up", "daddr"
 	if reply {
 		dir, field = "down", "saddr"
@@ -47,8 +48,8 @@ func countDestination(b *strings.Builder, match, id string, proxy, ipv6, reply b
 	}
 }
 
-func parseDestinations(raw string, index map[string]domain.Resource) []domain.DestinationTraffic {
-	profiles := map[string]string{}
+func parseDestinations(raw string, index map[uuid.UUID]domain.Resource) []domain.DestinationTraffic {
+	profiles := map[string]uuid.UUID{}
 
 	for id, p := range index {
 		if p.Kind == domain.KindProfile {
@@ -57,7 +58,7 @@ func parseDestinations(raw string, index map[string]domain.Resource) []domain.De
 	}
 
 	type key struct {
-		profile string
+		profile uuid.UUID
 		addr    string
 	}
 
@@ -67,7 +68,7 @@ func parseDestinations(raw string, index map[string]domain.Resource) []domain.De
 
 	for _, set := range sets.FindAllStringSubmatch(raw, -1) {
 		id := profiles[set[3]]
-		if id == "" {
+		if id == uuid.Nil() {
 			continue
 		}
 
@@ -113,7 +114,7 @@ func parseDestinations(raw string, index map[string]domain.Resource) []domain.De
 		}
 
 		if a.Profile != b.Profile {
-			return a.Profile < b.Profile
+			return a.Profile.Compare(b.Profile) < 0
 		}
 
 		return a.Address < b.Address

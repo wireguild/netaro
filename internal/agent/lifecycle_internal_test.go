@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
@@ -24,14 +25,14 @@ type broken struct {
 	attempts int
 }
 
-func (b *broken) ensure(v domain.Resource, index map[string]domain.Resource) (domain.Status, error) {
+func (b *broken) ensure(v domain.Resource, index map[uuid.UUID]domain.Resource) (domain.Status, error) {
 	b.attempts++
 	return domain.Status{}, syscall.EAGAIN
 }
 
 func TestLockout(t *testing.T) {
 	dir := t.TempDir()
-	check(t, nodestore.Init(dir, "agent", nodestore.Invitation{ID: "gw", Epoch: 1}))
+	check(t, nodestore.Init(dir, "agent", nodestore.Invitation{ID: fixtureGwID, Epoch: 1}))
 	a, e := openAgent(dir)
 	check(t, e)
 	host := &broken{recorded: recorded{}}
@@ -69,7 +70,7 @@ func TestLivePort(t *testing.T) {
 	m := freshMaster(t)
 	i, e := m.Invite()
 	check(t, e)
-	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=1,capabilities='[]',seen=1")
+	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=X'01',capabilities=x'80',seen=1")
 	check(t, e)
 	s := example()
 	s.ID = i.ID
@@ -82,7 +83,7 @@ func TestLivePort(t *testing.T) {
 	env, e := m.delivery(syncwire.Hello{ID: i.ID, Epoch: 1})
 	check(t, e)
 	check(t, a.accept(env))
-	k, e := w.key(v.ID, 1, true)
+	k, e := w.key(entityKey(v.ID), 1, true)
 	check(t, e)
 	l, e := net.ListenUDP("udp4", &net.UDPAddr{Port: v.Port})
 	check(t, e)
@@ -106,7 +107,7 @@ func TestLivePort(t *testing.T) {
 			t.Fatal(label)
 		}
 	}
-	data := url.Values{"action": {"retry"}, "gateway": {i.ID}, "id": {v.ID}, "revision": {"1"}}
+	data := url.Values{"action": {"retry"}, "gateway": {i.ID.String()}, "id": {v.ID.String()}, "revision": {"1"}}
 	req := httptest.NewRequestWithContext(t.Context(), "POST", "https://netaro.internal/change", strings.NewReader(data.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	testsession.Authenticate(t, m.ServeAdmin, m.Admin, req)
@@ -127,7 +128,7 @@ func TestLivePort(t *testing.T) {
 }
 
 func TestUnavailableHost(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	s := example()
 	check(t, a.accept(domain.Pack(s)))
 	w := newGateway(hostRuntime{n: a, execute: func(string, string, ...string) (string, error) { return "", syscall.ENOMEM }})
@@ -140,7 +141,7 @@ func TestUnavailableHost(t *testing.T) {
 		t.Fatal(applied)
 	}
 	t.Setenv("NETARO_AWG_IMAGE", "latest")
-	if w.wg.startAWG(domain.LinkSpec{ID: "awg"}, nil, false) == nil {
+	if w.wg.startAWG(domain.LinkSpec{ID: fixtureAwgID}, nil, false) == nil {
 		t.Fatal("unpinned image")
 	}
 }
@@ -150,7 +151,7 @@ type lockedListener struct {
 	attempts int
 }
 
-func (h *lockedListener) ensure(v domain.Resource, index map[string]domain.Resource) (domain.Status, error) {
+func (h *lockedListener) ensure(v domain.Resource, index map[uuid.UUID]domain.Resource) (domain.Status, error) {
 	if v.IsInstance() {
 		h.attempts++
 		return domain.Status{}, syscall.ENOMEM
@@ -160,7 +161,7 @@ func (h *lockedListener) ensure(v domain.Resource, index map[string]domain.Resou
 }
 
 func TestListenerReplacementRetainsLockout(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	s := example()
 	check(t, a.accept(domain.Pack(s)))
 	_, err := a.reconcile(recorded{})

@@ -6,22 +6,23 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 func (n *Agent) ikeFiles(v domain.LinkSpec, profiles []domain.PeerSpec, client bool) (map[string]string, error) {
-	ca, e := n.issue(v, "@ca", 1)
+	ca, e := n.issue(v, namedKey("@ca"), 1)
 	if e != nil {
 		return nil, e
 	}
 
 	files := map[string]string{"x509ca/ca.pem": ca.crt()}
-	id := serverSubject
+	id := namedKey(serverSubject)
 	generation := 1
 
 	if client {
-		id = profiles[0].ID
+		id = entityKey(profiles[0].ID)
 		generation = profiles[0].KeyGeneration
 	}
 
@@ -35,7 +36,7 @@ func (n *Agent) ikeFiles(v domain.LinkSpec, profiles []domain.PeerSpec, client b
 
 	var connections, pools strings.Builder
 
-	sort.Slice(profiles, func(i, j int) bool { return profiles[i].ID < profiles[j].ID })
+	sort.Slice(profiles, func(i, j int) bool { return profiles[i].ID.Compare(profiles[j].ID) < 0 })
 
 	for _, p := range profiles {
 		label := iface(p.ID)
@@ -99,7 +100,7 @@ func (n *Agent) ikeFiles(v domain.LinkSpec, profiles []domain.PeerSpec, client b
 
 func (w *vpnEngine) ikeEnsure(v domain.LinkSpec, profiles []domain.PeerSpec) error {
 	for _, p := range profiles {
-		if _, err := w.n.issue(v, p.ID, p.KeyGeneration); err != nil {
+		if _, err := w.n.issue(v, entityKey(p.ID), p.KeyGeneration); err != nil {
 			return err
 		}
 	}
@@ -132,7 +133,7 @@ func (w *vpnEngine) ikeEnsure(v domain.LinkSpec, profiles []domain.PeerSpec) err
 			return errors.New("XFRM interface unavailable")
 		}
 
-		if _, e = w.local("", "ip", "link", "set", name, "alias", "netaro:"+w.n.Link.ID+":"+v.ID); e != nil {
+		if _, e = w.local("", "ip", "link", "set", name, "alias", "netaro:"+w.n.Link.ID.String()+":"+v.ID.String()); e != nil {
 			_, _ = w.local("", "ip", "link", "del", name)
 			return e
 		}
@@ -197,7 +198,7 @@ func (w *vpnEngine) ikeRemove(p domain.PeerSpec) error {
 		}
 	}
 
-	if len(remaining) == 0 || server.ID == "" {
+	if len(remaining) == 0 || server.ID == uuid.Nil() {
 		return w.stopContainer(p.Instance)
 	}
 

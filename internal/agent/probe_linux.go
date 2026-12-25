@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"uuid"
 
 	"golang.org/x/sys/unix"
 
@@ -18,7 +19,7 @@ import (
 )
 
 // Never fall back to the host's default route when an exit disappears.
-func exitDialer(id string) (*net.Dialer, error) {
+func exitDialer(id uuid.UUID) (*net.Dialer, error) {
 	mark, err := strconv.Atoi(domain.TableID(id))
 	if err != nil {
 		return nil, err
@@ -43,7 +44,7 @@ func exitDialer(id string) (*net.Dialer, error) {
 	return &d, nil
 }
 
-func probeExit(id string) string {
+func probeExit(id uuid.UUID) string {
 	d, err := exitDialer(id)
 	if err != nil {
 		return syncwire.JobFailed
@@ -82,7 +83,7 @@ func probeExit(id string) string {
 	return syncwire.JobFailed
 }
 
-func dnsBind(id string) net.ListenConfig {
+func dnsBind(id uuid.UUID) net.ListenConfig {
 	return net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
 		var failure error
 

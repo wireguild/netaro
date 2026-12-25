@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/buildinfo"
 	"github.com/wireguild/netaro/internal/domain"
@@ -21,7 +22,7 @@ import (
 )
 
 // Keep one observed counter pair per minute. Never use chart data for quotas.
-func recordTraffic(tx *sql.Tx, gateway string, statuses []domain.Status, now int64) error {
+func recordTraffic(tx *sql.Tx, gateway uuid.UUID, statuses []domain.Status, now int64) error {
 	ctx := context.Background()
 
 	prefs, err := nodestore.ReadPreferences(ctx, tx)
@@ -49,31 +50,10 @@ func recordTraffic(tx *sql.Tx, gateway string, statuses []domain.Status, now int
 
 // Use complete, validated reports only. A lost connection never resolves an incident.
 // Persist a bounded reason code instead of arbitrary agent error text.
-func recordIncidents(tx *sql.Tx, gateway string, statuses []domain.Status) error {
+func recordIncidents(tx *sql.Tx, gateway uuid.UUID, statuses []domain.Status) error {
 	ctx := context.Background()
-	active := map[string]string{}
-
-	for _, st := range statuses {
-		switch {
-		case st.State == domain.StateError:
-			active[st.ID] = "failure"
-		case st.Blocked != "":
-			active[st.ID] = "access-blocked"
-		case st.Missing:
-			active[st.ID] = "missing"
-		}
-	}
-
-	raw, _ := json.Marshal(active)
-
-	if _, err := nodestore.CloseIncidents(ctx, tx, gateway, string(raw)); err != nil {
+	if err := nodestore.UpdateIncidents(ctx, tx, gateway, statuses); err != nil {
 		return err
-	}
-
-	if len(active) > 0 {
-		if _, err := nodestore.OpenIncidents(ctx, tx, gateway, string(raw)); err != nil {
-			return err
-		}
 	}
 
 	_, err := nodestore.PruneIncidents(ctx, tx)
@@ -86,7 +66,7 @@ type event struct {
 	Closed  int64
 	Seq     int64
 	At      int64
-	Gateway string
+	Gateway uuid.UUID `json:",omitzero"`
 	Action  string
 	Target  string
 	Label   string
@@ -99,7 +79,7 @@ type sample struct {
 	SyncMicros int64
 }
 type pending struct {
-	ID      string
+	ID      uuid.UUID
 	Expires int64
 }
 
@@ -131,7 +111,7 @@ func (n *Master) monitor(r *http.Request) (any, error) {
 	q := r.URL.Query()
 	switch r.URL.Path {
 	case "/console/metrics":
-		return n.metrics(ctx, q.Get("gateway"), q.Get("range"))
+		return n.metrics(ctx, domain.LookupID(q.Get("gateway")), q.Get("range"))
 	case "/console/traffic":
 		minutes, step := chartWindow(q.Get("range"))
 		switch q.Get("range") {
@@ -148,9 +128,9 @@ func (n *Master) monitor(r *http.Request) (any, error) {
 			err  error
 		)
 		if step == 1 {
-			rows, err = n.Traffic(ctx, q.Get("gateway"), q.Get("id"), minutes)
+			rows, err = n.Traffic(ctx, domain.LookupID(q.Get("gateway")), domain.LookupID(q.Get("id")), minutes)
 		} else {
-			rows, err = n.SampledTraffic(ctx, q.Get("gateway"), q.Get("id"), minutes, step)
+			rows, err = n.SampledTraffic(ctx, domain.LookupID(q.Get("gateway")), domain.LookupID(q.Get("id")), minutes, step)
 		}
 
 		if err != nil {
@@ -164,7 +144,10 @@ func (n *Master) monitor(r *http.Request) (any, error) {
 			return nil, err
 		}
 
-		return readList(rows, func(v *event, row nodestore.ActivityRecord) error { *v = event(row); return nil })
+		return readList(rows, func(v *event, row nodestore.ActivityRecord) error {
+			*v = event{Seq: row.Seq, At: row.At, Gateway: row.Gateway, Action: row.Action, Target: row.Target.String(), Label: row.Label, Started: row.Started, Closed: row.Closed}
+			return nil
+		})
 	default:
 		rows, err := n.Invitations(ctx)
 		if err != nil {
@@ -219,14 +202,14 @@ func (n *Master) consoleAction(w http.ResponseWriter, r *http.Request) {
 	case "/console/share":
 		g := r.PostForm.Get("gateway")
 
-		v, src, err := n.ExportProfile(g, r.PostForm.Get("id"))
+		v, src, err := n.ExportProfile(domain.LookupID(g), domain.LookupID(r.PostForm.Get("id")))
 		if err != nil || !src.enabled {
 			http.Error(w, "unavailable", http.StatusForbidden)
 			return
 		}
 
 		w.Header().Set("Content-Type", jsonType)
-		_ = json.NewEncoder(w).Encode(n.Share(g, v, time.Now().Add(5*time.Minute)))
+		_ = json.NewEncoder(w).Encode(n.Share(domain.LookupID(g), v, time.Now().Add(5*time.Minute)))
 
 		return
 	case "/console/invite":
@@ -249,7 +232,7 @@ func (n *Master) consoleAction(w http.ResponseWriter, r *http.Request) {
 	id := r.PostForm.Get("id")
 
 	name := strings.TrimSpace(r.PostForm.Get("name"))
-	if !domain.ValidIdentifier(id) || utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+	if !domain.ValidID(id) || utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		http.Error(w, "invalid", 400)
 		return
 	}
@@ -264,13 +247,13 @@ func (n *Master) consoleAction(w http.ResponseWriter, r *http.Request) {
 
 	var result sql.Result
 	if r.URL.Path == "/console/cancel" {
-		result, err = nodestore.CancelInvitation(r.Context(), tx, id)
+		result, err = nodestore.CancelInvitation(r.Context(), tx, domain.LookupID(id))
 	} else {
-		result, err = nodestore.RenameGateway(r.Context(), tx, name, id)
+		result, err = nodestore.RenameGateway(r.Context(), tx, name, domain.LookupID(id))
 	}
 
 	if err == nil {
-		if count, e := result.RowsAffected(); e == nil && count == 1 && commitChanges(tx, id, []Change{{Action: strings.TrimPrefix(r.URL.Path, "/console/"), Resource: domain.Resource{ID: id}}}) == nil {
+		if count, e := result.RowsAffected(); e == nil && count == 1 && commitChanges(tx, domain.LookupID(id), []Change{{Action: strings.TrimPrefix(r.URL.Path, "/console/"), Resource: domain.Resource{ID: domain.LookupID(id)}}}) == nil {
 			w.WriteHeader(204)
 			return
 		}
@@ -356,7 +339,11 @@ func (n *Master) accountEvent(r *http.Request, action string) {
 
 func logAccountEvent(tx *sql.Tx, r *http.Request, action string) error {
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return logChanges(tx, "", []Change{{Action: "admin." + action, Resource: domain.Resource{ID: ip}}})
+	if err := nodestore.AppendActivity(context.Background(), tx, uuid.Nil(), "admin."+action, ip); err != nil {
+		return err
+	}
+
+	return nodestore.TrimActivity(context.Background(), tx)
 }
 
 // applyAdminChange commits a single-row mutation with its audit event.

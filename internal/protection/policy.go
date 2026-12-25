@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/netip"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -505,7 +506,7 @@ func prefix(s string) (netip.Prefix, error) {
 
 // VPNListener is an automatic host exception for a configured server.
 type VPNListener struct {
-	ID   string
+	ID   uuid.UUID
 	Kind string
 	domain.Binding
 }

@@ -2,13 +2,14 @@ package domain_test
 
 import (
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 func TestExitKeyRoundTrip(t *testing.T) {
 	const key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
-	exit := domain.Resource{ID: "out", Kind: "wg-exit", Generation: 1, Address: "10.79.0.2/24", Port: 44222, Endpoint: "198.18.5.4:52222", PublicKey: key}
+	exit := domain.Resource{ID: domain.NewID(), Kind: "wg-exit", Generation: 1, Address: "10.79.0.2/24", Port: 44222, Endpoint: "198.18.5.4:52222", PublicKey: key}
 	s := domain.Snapshot{Items: []domain.Resource{exit}}
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)
@@ -27,7 +28,7 @@ func TestFullyApplied(t *testing.T) {
 	if !r.FullyApplied() {
 		t.Fatal("intentional policy stop counted as a failure")
 	}
-	r.FailedDeletes = []string{"previous"}
+	r.FailedDeletes = []uuid.UUID{uuid.MustParse("018f0000-0000-7000-8000-add807672372")}
 	if r.FullyApplied() {
 		t.Fatal("ignored pending cleanup")
 	}

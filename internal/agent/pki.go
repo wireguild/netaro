@@ -41,7 +41,7 @@ func parseCredential(raw []byte, key ed25519.PrivateKey) (*x509.Certificate, err
 	return cert, nil
 }
 
-func (n *Agent) issue(server domain.LinkSpec, subject string, generation int) (credential, error) {
+func (n *Agent) issue(server domain.LinkSpec, subject storageKey, generation int) (credential, error) {
 	var c credential
 
 	raw, found, e := n.Certificate(server.ID, subject, generation)
@@ -51,7 +51,7 @@ func (n *Agent) issue(server domain.LinkSpec, subject string, generation int) (c
 
 	create := !found
 
-	seed, e := newGateway(hostRuntime{n: n}).key(fmt.Sprintf("cert:%s:%s:%d", server.ID, subject, generation), 1, create)
+	seed, e := newGateway(hostRuntime{n: n}).key(certificateKey(server.ID, subject, generation), 1, create)
 	if e != nil {
 		return c, e
 	}
@@ -63,7 +63,7 @@ func (n *Agent) issue(server domain.LinkSpec, subject string, generation int) (c
 			return credential{}, domain.ErrInvalid
 		}
 
-		if subject != serverSubject || c.cert.Subject.CommonName == server.Endpoint {
+		if subject != namedKey(serverSubject) || c.cert.Subject.CommonName == server.Endpoint {
 			return c, nil
 		}
 	}
@@ -75,22 +75,22 @@ func (n *Agent) issue(server domain.LinkSpec, subject string, generation int) (c
 		return c, e
 	}
 
-	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: subject}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(1, 0, 0), BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature}
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: subject.String()}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(1, 0, 0), BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature}
 	authority := credential{tmpl, c.key}
 
-	switch subject {
+	switch subject.Name {
 	case "@ca":
 		tmpl.IsCA = true
-		tmpl.Subject.CommonName = "Netaro " + server.ID
+		tmpl.Subject.CommonName = "Netaro " + server.ID.String()
 		tmpl.NotAfter = now.AddDate(5, 0, 0)
 		tmpl.KeyUsage |= x509.KeyUsageCertSign | x509.KeyUsageCRLSign
 	default:
-		authority, e = n.issue(server, "@ca", 1)
+		authority, e = n.issue(server, namedKey("@ca"), 1)
 		if e != nil {
 			return c, e
 		}
 
-		if subject == serverSubject {
+		if subject == namedKey(serverSubject) {
 			tmpl.Subject.CommonName = server.Endpoint
 			tmpl.IPAddresses = []net.IP{net.ParseIP(server.Endpoint)}
 			tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
@@ -134,11 +134,11 @@ func (w *vpnEngine) removeClient(p domain.PeerSpec, family string, suspended boo
 }
 
 func (n *Agent) revokeCert(p domain.PeerSpec) error {
-	return n.RevokeCertificate(p.Instance, p.ID, p.KeyGeneration, time.Now().Unix())
+	return n.RevokeCertificate(p.Instance, entityKey(p.ID), p.KeyGeneration, time.Now().Unix())
 }
 
 func (n *Agent) crl(server domain.LinkSpec) (string, error) {
-	ca, e := n.issue(server, "@ca", 1)
+	ca, e := n.issue(server, namedKey("@ca"), 1)
 	if e != nil {
 		return "", e
 	}

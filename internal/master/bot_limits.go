@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strconv"
 	"time"
+	"uuid"
 )
 
 func scaledUsage(decimal string, scale int64) string {
@@ -18,13 +19,13 @@ func scaledUsage(decimal string, scale int64) string {
 }
 
 type limitNotice struct {
-	key  string
+	key  uuid.UUID
 	text string
 }
 
 // Both global and gateway quotas are per owner, not per device. Ignore
 // uncertain counters until accounting is confirmed.
-func (n *Master) limitNotices(ctx context.Context, b botSettings, owner, uid string, now time.Time) []limitNotice {
+func (n *Master) limitNotices(ctx context.Context, b botSettings, owner uuid.UUID, uid string, now time.Time) []limitNotice {
 	month := now.UTC().Format("2006-01")
 
 	alerts, err := n.LimitAlerts(ctx, owner, uid, month, now)
@@ -40,8 +41,8 @@ func (n *Master) limitNotices(ctx context.Context, b botSettings, owner, uid str
 		id, name, used, limit, left := alert.ID, alert.Name, alert.Used, alert.Limit, alert.Left
 
 		label := b.message("Общий лимит", "Overall quota", "总配额")
-		if id != "" {
-			label = shortLabel(name, id)
+		if id != uuid.Nil() {
+			label = shortLabel(name, id.String())
 		}
 
 		unit := b.message("ГиБ", "GiB", "GiB")
@@ -61,7 +62,7 @@ func (n *Master) limitNotices(ctx context.Context, b botSettings, owner, uid str
 	return result
 }
 
-func (n *Master) markLimits(ctx context.Context, uid, owner string, now time.Time, alerts []limitNotice) {
+func (n *Master) markLimits(ctx context.Context, uid string, owner uuid.UUID, now time.Time, alerts []limitNotice) {
 	for _, a := range alerts {
 		_ = n.MarkLimit(ctx, a.key, now.UTC().Format("2006-01"), uid, owner)
 	}

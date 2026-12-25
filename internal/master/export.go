@@ -3,15 +3,16 @@ package master
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
@@ -27,33 +28,33 @@ type exportSource struct {
 	enabled  bool
 }
 
-func (n *Master) ExportProfile(gateway, id string) (domain.Resource, exportSource, error) {
+func (n *Master) ExportProfile(gateway, id uuid.UUID) (domain.Resource, exportSource, error) {
 	var v, server, policy domain.Resource
 
 	record, err := n.ExportableProfile(context.Background(), id, gateway, time.Now().Unix())
 	raw, serverRaw, policyRaw := record.Profile, record.Server, record.Policy
 
-	if err != nil || json.Unmarshal(raw, &v) != nil || json.Unmarshal(serverRaw, &server) != nil || json.Unmarshal(policyRaw, &policy) != nil || !v.CurrentProfile(time.Now().Unix()) {
+	if err != nil || nodestore.DecodeResource(raw, &v) != nil || nodestore.DecodeResource(serverRaw, &server) != nil || nodestore.DecodeResource(policyRaw, &policy) != nil || !v.CurrentProfile(time.Now().Unix()) {
 		return v, exportSource{}, domain.ErrInvalid
 	}
 
-	enabled := v.Enabled(map[string]domain.Resource{server.ID: server, policy.ID: policy})
+	enabled := v.Enabled(map[uuid.UUID]domain.Resource{server.ID: server, policy.ID: policy})
 
 	return v, exportSource{server.Kind, server.Generation, policy.Generation, enabled}, nil
 }
 
 type share struct {
 	uid     string
-	gateway string
+	gateway uuid.UUID
 	profile domain.Resource
 	until   time.Time
 }
 
-func (n *Master) Share(gateway string, v domain.Resource, until time.Time) string {
+func (n *Master) Share(gateway uuid.UUID, v domain.Resource, until time.Time) string {
 	return n.issueShare("", gateway, v, until)
 }
 
-func (n *Master) issueShare(uid, gateway string, v domain.Resource, until time.Time) string {
+func (n *Master) issueShare(uid string, gateway uuid.UUID, v domain.Resource, until time.Time) string {
 	token := rand.Text()
 
 	n.links.Range(func(k, x any) bool {
@@ -97,7 +98,7 @@ func (n *Master) once(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.PostForm = url.Values{"gateway": {x.gateway}, "id": {x.profile.ID}}
+	r.PostForm = url.Values{"gateway": {x.gateway.String()}, "id": {x.profile.ID.String()}}
 	n.serveProfile(w, r, &x)
 }
 
@@ -112,7 +113,7 @@ func (n *Master) validShare(x *share, v domain.Resource) bool {
 }
 
 func (n *Master) serveProfile(w http.ResponseWriter, r *http.Request, x *share) {
-	id, g := r.PostFormValue("id"), r.PostFormValue("gateway")
+	id, g := domain.LookupID(r.PostFormValue("id")), domain.LookupID(r.PostFormValue("gateway"))
 
 	v, source, e := n.ExportProfile(g, id)
 	if e != nil || !source.enabled || !n.validShare(x, v) {
@@ -148,7 +149,7 @@ func (n *Master) serveProfile(w http.ResponseWriter, r *http.Request, x *share) 
 			return
 		}
 
-		writeProfile(descriptor, w, id, file)
+		writeProfile(descriptor, w, id.String(), file)
 	}
 }
 

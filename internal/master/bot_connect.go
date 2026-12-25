@@ -6,14 +6,15 @@ import (
 	"net/http"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
 type botDial struct {
-	gateway  string
-	exit     string
+	gateway  uuid.UUID
+	exit     uuid.UUID
 	done     <-chan struct{}
 	result   chan net.Conn
 	assigned atomic.Pointer[botPeer]
@@ -26,11 +27,11 @@ type botPeer struct {
 }
 
 // Only the TLS client on the master sees Telegram credentials and documents.
-func (n *Master) dialBot(ctx context.Context, gateway, exit string) (net.Conn, error) {
+func (n *Master) dialBot(ctx context.Context, gateway uuid.UUID, exit uuid.UUID) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
 	defer cancel()
 
-	id := domain.NewID()
+	id := uuid.NewV7()
 	pending := &botDial{gateway: gateway, exit: exit, done: ctx.Done(), result: make(chan net.Conn)}
 
 	n.botDials.Store(id, pending)
@@ -58,7 +59,7 @@ func (n *Master) pendingBot(h syncwire.Hello, pin []byte) *syncwire.BotDial {
 	n.botDials.Range(func(key, value any) bool {
 		d, ok := value.(*botDial)
 
-		id, valid := key.(string)
+		id, valid := key.(uuid.UUID)
 		if !ok || !valid || d.gateway != h.ID || d.assigned.Load() != nil {
 			return true
 		}
@@ -90,10 +91,11 @@ func (n *Master) pendingBot(h syncwire.Hello, pin []byte) *syncwire.BotDial {
 }
 
 func (n *Master) botConnect(w http.ResponseWriter, r *http.Request) {
-	value, _ := n.botDials.Load(r.Header.Get(syncwire.BotTicketHeader))
+	id, valid := domain.ParseID(r.Header.Get(syncwire.BotTicketHeader))
+	value, _ := n.botDials.Load(id)
 
 	d, ok := value.(*botDial)
-	if !ok || !agentTLS(r) || r.ContentLength != 0 || r.ProtoMajor != 1 {
+	if !valid || !ok || !agentTLS(r) || r.ContentLength != 0 || r.ProtoMajor != 1 {
 		http.Error(w, "denied", http.StatusForbidden)
 		return
 	}

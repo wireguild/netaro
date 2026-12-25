@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -23,6 +24,8 @@ import (
 )
 
 const (
+	listStale        = "list.stale"
+	listDecodeError  = "list.decode"
 	listEntriesError = "list.entries"
 	saveAction       = "save"
 	impactAction     = "impact"
@@ -38,7 +41,7 @@ const (
 
 type routeList struct {
 	Name         string
-	ID           string
+	ID           uuid.UUID
 	Source       string
 	Entries      string
 	Updated      int64
@@ -47,77 +50,112 @@ type routeList struct {
 	NetworksOnly bool
 }
 
+// Accumulate normalized records once in publication order. The same sink
+// accepts text and streamed records from the binary decoders.
+type listSink struct {
+	text strings.Builder
+	seen map[string]struct{}
+}
+
+func (s *listSink) append(name string) {
+	if _, ok := s.seen[name]; ok {
+		return
+	}
+
+	if s.seen == nil {
+		s.seen = map[string]struct{}{}
+	}
+
+	s.seen[name] = struct{}{}
+	if s.text.Len() > 0 {
+		s.text.WriteByte('\n')
+	}
+
+	s.text.WriteString(name)
+}
+
+func (s *listSink) add(line string) error {
+	name, _, _ := strings.Cut(line, "#")
+
+	name = strings.TrimSpace(name)
+	if name == "" || strings.HasPrefix(name, "!") {
+		return nil
+	}
+
+	if domain.IsPattern(name) {
+		if _, err := domain.CompilePattern(name); err != nil {
+			return err
+		}
+	} else {
+		name = strings.TrimSuffix(strings.ToLower(name), ".")
+		if name == "" {
+			return nil
+		}
+
+		if strings.Contains(name, "/") {
+			prefix, err := netip.ParsePrefix(name)
+			if err != nil || !domain.ValidIP(prefix.Addr()) || prefix.Bits() == 0 {
+				return domain.ErrInvalid
+			}
+
+			name = prefix.Masked().String()
+		} else if ip, err := netip.ParseAddr(name); err == nil {
+			if !domain.ValidIP(ip) {
+				return domain.ErrInvalid
+			}
+
+			name = netip.PrefixFrom(ip, ip.BitLen()).String()
+		} else if !validHost(name) || !strings.ContainsAny(name, "abcdefghijklmnopqrstuvwxyz") {
+			return domain.ErrInvalid
+		}
+	}
+
+	s.append(name)
+
+	return nil
+}
+
+func (s *listSink) result() (string, error) {
+	if s.text.Len() == 0 {
+		return "", domain.ErrInvalid
+	}
+
+	return s.text.String(), nil
+}
+
 func listEntries(raw string) (string, error) {
-	return readListEntries(strings.NewReader(raw))
+	var s listSink
+	s.text.Grow(len(raw))
+
+	for line := range strings.SplitSeq(raw, "\n") {
+		if err := s.add(line); err != nil {
+			return "", err
+		}
+	}
+
+	return s.result()
 }
 
 func readListEntries(input io.Reader) (string, error) {
-	var entries []string
-
-	seen := map[string]bool{}
+	var s listSink
 
 	reader := bufio.NewReader(input)
 	for {
-		line, readErr := reader.ReadString('\n')
-		if readErr != nil && readErr != io.EOF {
-			return "", listDownloadError(readErr)
+		line, err := reader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", listDownloadError(err)
 		}
 
 		if len(line) == 0 {
 			break
 		}
 
-		name, _, _ := strings.Cut(line, "#")
-
-		name = strings.TrimSpace(name)
-		if strings.HasPrefix(name, "!") {
-			continue
-		}
-
-		match, err := domain.CompilePattern(name)
-		if err != nil {
+		if err = s.add(line); err != nil {
 			return "", err
 		}
-
-		if match != nil {
-			if !seen[name] {
-				entries = append(entries, name)
-				seen[name] = true
-			}
-
-			continue
-		}
-
-		name = strings.TrimSuffix(strings.ToLower(name), ".")
-		if name == "" {
-			continue
-		}
-
-		if ip, e := netip.ParseAddr(name); e == nil {
-			name = netip.PrefixFrom(ip, ip.BitLen()).String()
-		}
-
-		if prefix, e := netip.ParsePrefix(name); e == nil {
-			if !domain.ValidIP(prefix.Addr()) || prefix.Bits() == 0 {
-				return "", domain.ErrInvalid
-			}
-
-			name = prefix.Masked().String()
-		} else if !validHost(name) || !strings.ContainsAny(name, "abcdefghijklmnopqrstuvwxyz") {
-			return "", domain.ErrInvalid
-		}
-
-		if !seen[name] {
-			entries = append(entries, name)
-			seen[name] = true
-		}
 	}
 
-	if len(entries) == 0 {
-		return "", domain.ErrInvalid
-	}
-
-	return strings.Join(entries, "\n"), nil
+	return s.result()
 }
 
 func listTarget(ip netip.Addr) bool {
@@ -184,22 +222,14 @@ func listDownloadError(err error) error {
 }
 
 func (n *Master) fetchList(ctx context.Context, source string) (string, error) {
-	var result strings.Builder
+	ctx, cleanup := cacheFeeds(ctx)
+	defer cleanup()
 
-	seen := map[string]bool{}
+	var result listSink
+
 	appendPart := func(part string) {
 		for entry := range strings.SplitSeq(part, "\n") {
-			if seen[entry] {
-				continue
-			}
-
-			seen[strings.Clone(entry)] = true
-
-			if result.Len() > 0 {
-				result.WriteByte('\n')
-			}
-
-			result.WriteString(entry)
+			result.append(entry)
 		}
 	}
 
@@ -235,6 +265,10 @@ func (n *Master) fetchList(ctx context.Context, source string) (string, error) {
 			return "", detail
 		}
 
+		if i == 1 && !strings.Contains(source, "\n") {
+			return part, nil
+		}
+
 		remote = true
 
 		appendPart(part)
@@ -244,7 +278,7 @@ func (n *Master) fetchList(ctx context.Context, source string) (string, error) {
 		return "", &listError{Code: "list.remote.required"}
 	}
 
-	return result.String(), nil
+	return result.result()
 }
 
 func feedRedirect(req *http.Request, via []*http.Request) error {
@@ -297,6 +331,13 @@ func (n *Master) fetchFeed(ctx context.Context, source, provider string) (string
 		return "", domain.ErrInvalid
 	}
 
+	cache, _ := ctx.Value(feedCacheKey{}).(*feedCache)
+
+	geo := cache != nil && (format == "geoip" || format == "geosite")
+	if geo && cache.files[source] != nil {
+		return cache.decode(source, format, category)
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil) // #nosec G704 -- HTTPS only, dialList checks each resolved IP before connecting.
 	if err != nil {
 		return "", err
@@ -324,6 +365,14 @@ func (n *Master) fetchFeed(ctx context.Context, source, provider string) (string
 		return "", &listError{Code: "list.http", Status: resp.StatusCode}
 	}
 
+	if geo {
+		if err = cache.store(source, resp.Body); err != nil {
+			return "", &listError{Code: listDecodeError}
+		}
+
+		return cache.decode(source, format, category)
+	}
+
 	return decodeFeed(resp.Body, provider, format, category)
 }
 
@@ -339,7 +388,7 @@ func decodeFeed(body io.Reader, provider, format, category string) (string, erro
 				return "", listDownloadError(err)
 			}
 
-			return "", &listError{Code: "list.decode"}
+			return "", &listError{Code: listDecodeError}
 		}
 
 		return entries, nil
@@ -356,17 +405,26 @@ func decodeFeed(body io.Reader, provider, format, category string) (string, erro
 		return result, err
 	}
 
-	entries, err := routelist.DecodeReader(body, format, category)
-	if err != nil {
-		return "", &listError{Code: "list.decode"}
-	}
+	var (
+		sink    listSink
+		invalid bool
+	)
 
-	result, err := listEntries(entries)
-	if err != nil {
+	err := routelist.DecodeInto(body, format, category, func(line string) error {
+		e := sink.add(line)
+		invalid = e != nil
+
+		return e
+	})
+	if invalid || err == nil && sink.text.Len() == 0 {
 		return "", &listError{Code: listEntriesError}
 	}
 
-	return result, nil
+	if err != nil {
+		return "", &listError{Code: listDecodeError}
+	}
+
+	return sink.result()
 }
 
 func (n *Master) routeLists(ctx context.Context) ([]routeList, error) {
@@ -375,7 +433,7 @@ func (n *Master) routeLists(ctx context.Context) ([]routeList, error) {
 		return nil, err
 	}
 
-	return readList(rows, func(v *routeList, row nodestore.ListRecord) error { *v = routeList(row); return nil })
+	return readList(rows, listForAPI)
 }
 
 func (n *Master) lists(w http.ResponseWriter, r *http.Request) {
@@ -442,16 +500,17 @@ func (n *Master) lists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	id := domain.LookupID(f("id"))
 	if f("id") == "" && f("action") == saveAction && previous == 0 && validName(strings.TrimSpace(f("name"))) {
-		r.PostForm.Set("id", domain.NewID())
+		id = domain.NewID()
 	}
 
-	if err != nil || !domain.ValidID(f("id")) {
+	if err != nil || !domain.IsID(id) {
 		http.Error(w, "invalid", 400)
 		return
 	}
 
-	v := routeList{Name: strings.TrimSpace(f("name")), ID: f("id"), Source: strings.TrimSpace(f("source")), Entries: f("entries"), Updated: previous}
+	v := routeList{Name: strings.TrimSpace(f("name")), ID: id, Source: strings.TrimSpace(f("source")), Entries: f("entries"), Updated: previous}
 	if f("action") == restoreList {
 		v.Entries = f("version")
 	}
@@ -538,10 +597,10 @@ func (n *Master) writeList(ctx context.Context, v routeList, op string) error {
 	if count, e := result.RowsAffected(); e != nil {
 		return e
 	} else if count != 1 {
-		return &listError{Code: "list.stale"}
+		return &listError{Code: listStale}
 	}
 
-	return commitChanges(tx, "", []Change{{Action: "list." + op, Resource: domain.Resource{ID: v.ID}}})
+	return commitChanges(tx, uuid.Nil(), []Change{{Action: "list." + op, Resource: domain.Resource{ID: v.ID}}})
 }
 
 // Refresh only the catalogue. Publishing changes to active policies requires review.
@@ -554,15 +613,19 @@ func (n *Master) refreshLists(ctx context.Context) {
 
 		lists, err := n.listSummaries(ctx)
 		if err == nil && prefErr == nil && prefs.ListHours > 0 {
+			batch, cleanup := cacheFeeds(ctx)
+
 			for _, v := range lists {
 				if v.Source == "" || (time.Now().Unix()-v.Updated)/3600 < prefs.ListHours {
 					continue
 				}
 
-				if n.writeList(ctx, v, saveAction) != nil {
+				if n.writeList(batch, v, saveAction) != nil {
 					_, _ = n.MarkListFailed(ctx, v.ID, v.Updated)
 				}
 			}
+
+			cleanup()
 		}
 
 		select {
@@ -571,4 +634,13 @@ func (n *Master) refreshLists(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func listForAPI(v *routeList, row nodestore.ListRecord) error {
+	*v = routeList(row)
+	if v.Name == "" && v.ID != uuid.Nil() {
+		v.Name = v.ID.String()
+	}
+
+	return nil
 }

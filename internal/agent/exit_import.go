@@ -9,13 +9,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 var errAwaitingExitProfile = errors.New("waiting for exit profile")
-
-const awgSecret = "awg-profile:"
 
 func (n *Agent) profileCipher() (cipher.AEAD, error) {
 	block, e := aes.NewCipher(n.Storage)
@@ -37,28 +36,27 @@ func (n *Agent) importProfile(v domain.Resource, raw []byte) error {
 		return e
 	}
 
-	id := profileID(v.Kind, v.ProfileTarget(v.ID))
+	id := profileID(v.Kind, v.ID, v.ProfileSlot)
 	generation := v.ProfileVersion()
-	sealed := a.Seal(nil, nil, raw, []byte(id+"/"+strconv.Itoa(generation))) // #nosec G407 -- NewGCMWithRandomNonce requires a nil nonce.
+	sealed := a.Seal(nil, nil, raw, keyAAD(id, generation)) // #nosec G407 -- NewGCMWithRandomNonce requires a nil nonce.
 
 	return n.SaveSecret(id, generation, sealed)
 }
 
-func profileID(kind, id string) string {
-	if kind == domain.ExitAWG {
-		return awgSecret + id
+func profileID(kind string, id uuid.UUID, alternate bool) storageKey {
+	scope := "exit-profile:" + kind
+	if alternate {
+		scope += ":alternate"
 	}
 
-	return "exit-profile:" + kind + ":" + id
+	return scopedKey(id, scope)
 }
 
 func (n *Agent) linkProfile(v domain.LinkSpec) (domain.ExitProfile, error) {
-	return n.exitProfile(v.Kind, v.ProfileTarget(v.ID), v.ProfileVersion())
+	return n.exitProfile(v.Kind, profileID(v.Kind, v.ID, v.ProfileSlot), v.ProfileVersion())
 }
 
-func (n *Agent) exitProfile(kind, target string, generation int) (domain.ExitProfile, error) {
-	id := profileID(kind, target)
-
+func (n *Agent) exitProfile(kind string, id storageKey, generation int) (domain.ExitProfile, error) {
 	g, b, e := n.Secret(id)
 	if e != nil {
 		return domain.ExitProfile{}, e
@@ -73,7 +71,7 @@ func (n *Agent) exitProfile(kind, target string, generation int) (domain.ExitPro
 		return domain.ExitProfile{}, e
 	}
 
-	raw, e := a.Open(nil, nil, b, []byte(id+"/"+strconv.Itoa(g)))
+	raw, e := a.Open(nil, nil, b, keyAAD(id, g))
 	if e != nil {
 		return domain.ExitProfile{}, e
 	}
@@ -95,7 +93,7 @@ func (w *wgEngine) setProfileMTU(v domain.LinkSpec) error {
 
 func (w *wgEngine) linkKey(v domain.LinkSpec) (*ecdh.PrivateKey, error) {
 	if !v.HasProfile() {
-		return w.key(v.ID, 1, true)
+		return w.key(entityKey(v.ID), 1, true)
 	}
 
 	p, e := w.n.linkProfile(v)

@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"uuid"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -46,15 +49,53 @@ type botNotice struct {
 	ShowCount bool
 }
 
-type notices map[string]botNotice
+type noticeKey struct {
+	_        struct{} `cbor:",toarray"`
+	Kind     string
+	Gateway  uuid.UUID
+	Resource uuid.UUID
+}
+
+func notice(kind string) noticeKey { return noticeKey{Kind: kind} }
+func compareNotice(a, b noticeKey) int {
+	if c := strings.Compare(a.Kind, b.Kind); c != 0 {
+		return c
+	}
+
+	if c := a.Gateway.Compare(b.Gateway); c != 0 {
+		return c
+	}
+
+	return a.Resource.Compare(b.Resource)
+}
+
+//nolint:gochecknoglobals // A single immutable mode keeps delivery snapshots deterministic.
+var ledgerEncoder = sync.OnceValues(func() (cbor.EncMode, error) {
+	opts := cbor.CanonicalEncOptions()
+	opts.Time = cbor.TimeRFC3339Nano
+
+	return opts.EncMode()
+})
+
+func encodeLedger(v any) ([]byte, error) {
+	enc, err := ledgerEncoder()
+	if err != nil {
+		return nil, err
+	}
+
+	return enc.Marshal(v)
+}
+
+type notices map[noticeKey]botNotice
 
 func (m notices) add(key, text string) {
-	m[key] = botNotice{Text: text, Count: m[key].Count + 1, ShowCount: true}
+	id := notice(key)
+	m[id] = botNotice{Text: text, Count: m[id].Count + 1, ShowCount: true}
 }
 
 func (m notices) lines() []string {
 	lines := make([]string, 0, len(m))
-	for _, key := range slices.Sorted(maps.Keys(m)) {
+	for _, key := range slices.SortedFunc(maps.Keys(m), compareNotice) {
 		v := m[key]
 
 		line := v.Text
@@ -75,16 +116,16 @@ type botLedger struct {
 	Start       time.Time
 	Urgent      notices
 	Summary     notices
-	Alerted     map[string]time.Time
-	Outages     map[string]gatewayOutage
-	Incidents   map[string]incident
+	Alerted     map[noticeKey]time.Time
+	Outages     map[noticeKey]gatewayOutage
+	Incidents   map[noticeKey]incident
 	Failures    []int64
 	QuietSince  int64
 	Seq         int64
 	Month       string
 	Stats       monthlyStats
 	Reports     map[string]monthlyStats
-	Gateways    map[string]string
+	Gateways    map[noticeKey]string
 	RetryAt     time.Time
 	RetryDelay  time.Duration
 	RetryUrgent []byte
@@ -93,7 +134,7 @@ type botLedger struct {
 type botWatch struct {
 	botLedger
 	recipient string
-	states    map[string]string
+	states    map[noticeKey]string
 	saved     []byte
 	ownersDue time.Time
 }
@@ -106,8 +147,8 @@ type gatewayOutage struct {
 func (n *Master) loadLedger(ctx context.Context, now time.Time, recipient string) (botLedger, error) {
 	l := botLedger{
 		Recipient: []byte(recipient), Start: now, Month: now.UTC().Format("2006-01"),
-		Urgent: notices{}, Summary: notices{}, Alerted: map[string]time.Time{},
-		Outages: map[string]gatewayOutage{}, Incidents: map[string]incident{}, Gateways: map[string]string{},
+		Urgent: notices{}, Summary: notices{}, Alerted: map[noticeKey]time.Time{},
+		Outages: map[noticeKey]gatewayOutage{}, Incidents: map[noticeKey]incident{}, Gateways: map[noticeKey]string{},
 	}
 
 	var data []byte
@@ -115,13 +156,13 @@ func (n *Master) loadLedger(ctx context.Context, now time.Time, recipient string
 	err := n.BotWatch(ctx).Scan(&data)
 	if err == nil {
 		var stored botLedger
-		if err = json.Unmarshal(data, &stored); err != nil {
+		if err = cbor.Unmarshal(data, &stored); err != nil {
 			return l, err
 		}
 
 		if string(stored.Recipient) == recipient {
 			if stored.Gateways == nil {
-				stored.Gateways = map[string]string{}
+				stored.Gateways = map[noticeKey]string{}
 			}
 
 			return stored, nil
@@ -146,7 +187,7 @@ func (n *Master) saveLedger(ctx context.Context, w *botWatch) {
 		ledger.Alerted[key] = at.UTC()
 	}
 
-	data, err := json.Marshal(ledger)
+	data, err := encodeLedger(ledger)
 	if err != nil || bytes.Equal(data, w.saved) {
 		return
 	}
@@ -378,7 +419,7 @@ func (n *Master) statusMessages(b botSettings, last *botWatch, now time.Time) {
 		return
 	}
 
-	states := map[string]string{}
+	states := map[noticeKey]string{}
 
 	for _, g := range gateways {
 		status := gatewayOnline
@@ -386,7 +427,7 @@ func (n *Master) statusMessages(b botSettings, last *botWatch, now time.Time) {
 			status = gatewayOffline
 		}
 
-		gateway := shortLabel(g.name, g.ID)
+		gateway := shortLabel(g.name, g.ID.String())
 
 		if slices.Contains(b.Events, eventSystem) || slices.Contains(b.Events, eventMonthly) {
 			last.gatewayStatus(b, states, g, gateway, status, now)
@@ -396,7 +437,7 @@ func (n *Master) statusMessages(b botSettings, last *botWatch, now time.Time) {
 	}
 
 	for key := range last.Incidents {
-		if strings.HasPrefix(key, eventServer+"/") || strings.HasPrefix(key, eventExit+"/") {
+		if key.Kind == eventServer || key.Kind == eventExit {
 			if _, ok := states[key]; !ok {
 				delete(last.Incidents, key)
 				delete(last.Urgent, key)
@@ -434,8 +475,8 @@ func (n *Master) statusMessages(b botSettings, last *botWatch, now time.Time) {
 	last.states = states
 }
 
-func (last *botWatch) resourceSummary(b botSettings, states map[string]string, kind, id, name, state string) {
-	key := kind + "/" + id
+func (last *botWatch) resourceSummary(b botSettings, states map[noticeKey]string, key noticeKey, name, state string) {
+	kind := key.Kind
 
 	states[key] = state
 
@@ -458,7 +499,7 @@ func (last *botWatch) resourceSummary(b botSettings, states map[string]string, k
 	last.Summary[key] = botNotice{Text: icon + b.categoryLabel(kind) + " · " + name + " — " + change, Count: count}
 }
 
-func (last *botWatch) resourceStatus(b botSettings, states map[string]string, g View, gateway, status string, now time.Time) {
+func (last *botWatch) resourceStatus(b botSettings, states map[noticeKey]string, g View, gateway string, status string, now time.Time) {
 	for _, v := range g.Items {
 		kind := eventServer
 
@@ -489,10 +530,10 @@ func (last *botWatch) resourceStatus(b botSettings, states map[string]string, g 
 
 		name := g.Names[v.ID]
 		if name == "" || kind == eventClients {
-			name = shortLabel("", v.ID)
+			name = shortLabel("", v.ID.String())
 		}
 
-		id := g.ID + "/" + v.ID
+		key := noticeKey{Kind: kind, Gateway: g.ID, Resource: v.ID}
 		label := gateway + " / " + name
 
 		if !slices.Contains(b.Events, kind) {
@@ -500,7 +541,6 @@ func (last *botWatch) resourceStatus(b botSettings, states map[string]string, g 
 		}
 
 		if kind != eventClients {
-			key := kind + "/" + id
 			if status == gatewayOffline || g.Stale || st.Generation != v.Generation {
 				if !last.Incidents[key].Announced {
 					delete(last.Incidents, key)
@@ -518,12 +558,12 @@ func (last *botWatch) resourceStatus(b botSettings, states map[string]string, g 
 			}
 		}
 
-		last.resourceSummary(b, states, kind, id, label, value)
+		last.resourceSummary(b, states, key, label, value)
 	}
 }
 
-func (last *botWatch) gatewayStatus(b botSettings, states map[string]string, g View, gateway, status string, now time.Time) {
-	key := eventSystem + "/" + g.ID
+func (last *botWatch) gatewayStatus(b botSettings, states map[noticeKey]string, g View, gateway string, status string, now time.Time) {
+	key := noticeKey{Kind: eventSystem, Gateway: g.ID}
 	states[key] = status
 	old := last.Gateways[key]
 	last.Gateways[key] = status
@@ -603,7 +643,7 @@ func (last *botWatch) gatewayStatus(b botSettings, states map[string]string, g V
 	last.Urgent[key] = botNotice{Text: text}
 }
 
-func (last *botWatch) gatewayWarning(b botSettings, key, gateway string, seen int64, now time.Time) {
+func (last *botWatch) gatewayWarning(b botSettings, key noticeKey, gateway string, seen int64, now time.Time) {
 	last.Alerted[key] = now
 	text := fmt.Sprintf(b.message("Нет связи со шлюзом «%s». Последний контакт — %s. Проверьте сеть и агент.",
 		"Gateway %s is offline. Last contact at %s. Check the network and agent.",
@@ -617,7 +657,7 @@ func (w *botWatch) waiting(now time.Time) bool {
 		return false
 	}
 
-	data, _ := json.Marshal(w.Urgent)
+	data, _ := encodeLedger(w.Urgent)
 	if !bytes.Equal(w.RetryUrgent, domain.Digest(data)) {
 		w.RetryDelay = 0
 		w.RetryUrgent = nil
@@ -630,7 +670,7 @@ func (w *botWatch) waiting(now time.Time) bool {
 
 func (w *botWatch) deliveryResult(now time.Time, due, delivered bool) {
 	if !delivered {
-		data, _ := json.Marshal(w.Urgent)
+		data, _ := encodeLedger(w.Urgent)
 		w.RetryUrgent = domain.Digest(data)
 		w.RetryDelay = min(5*time.Minute, max(5*time.Second, 2*w.RetryDelay))
 		w.RetryAt = now.Add(w.RetryDelay)

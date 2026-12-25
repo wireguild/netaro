@@ -20,7 +20,8 @@ import (
 const botTunnel = nodestore.BotTunnel
 
 func botProxy(ctx context.Context, db nodestore.RowReader, via string) (string, error) {
-	record, err := nodestore.BotProxy(ctx, db, via)
+	gateway, id, _ := strings.Cut(via, "/")
+	record, err := nodestore.BotProxy(ctx, db, domain.LookupID(gateway), domain.LookupID(id))
 	endpoint := record.Endpoint
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -67,7 +68,7 @@ func (n *Master) botTransport(ctx context.Context, b botSettings) *http.Transpor
 			return nil, domain.ErrInvalid
 		}
 
-		conn, e := n.dialBot(ctx, gateway, exit)
+		conn, e := n.dialBot(ctx, domain.LookupID(gateway), domain.LookupID(exit))
 		if e != nil && b.Fallback {
 			return direct(ctx, network, addr)
 		}

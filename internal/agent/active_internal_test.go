@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -18,30 +19,30 @@ type meteredHost struct {
 	at     time.Time
 }
 
-func (h *meteredHost) route(idx map[string]domain.Resource, _ map[string]bool) error {
+func (h *meteredHost) route(idx map[uuid.UUID]domain.Resource, _ map[uuid.UUID]bool) error {
 	h.routes++
 	_, err := h.router.meter(idx, h.at)
 	return err
 }
 
-func (h *meteredHost) ensure(v domain.Resource, idx map[string]domain.Resource) (domain.Status, error) {
+func (h *meteredHost) ensure(v domain.Resource, idx map[uuid.UUID]domain.Resource) (domain.Status, error) {
 	if v.Kind == domain.KindProfile {
 		return h.router.usage[v.ID], nil
 	}
 	return h.cEngine.ensure(v, idx)
 }
 
-func (h *meteredHost) pollUsage(now time.Time) (map[string]domain.Status, bool) {
+func (h *meteredHost) pollUsage(now time.Time) (map[uuid.UUID]domain.Status, bool) {
 	return h.router.pollUsage(now)
 }
 
 func TestActiveAccounting(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	s := example()
 	s.Items[2].Quota = 1000
 	check(t, a.accept(domain.Pack(s)))
 	rx, tx := 0, 0
-	name := iface("client")
+	name := iface(fixtureClientID)
 	g := newGateway(hostRuntime{n: a, execute: func(_, tool string, args ...string) (string, error) {
 		if tool != "nft" || args[0] != "-j" {
 			t.Fatalf("unexpected %s %v", tool, args)
@@ -78,12 +79,12 @@ func TestActiveAccounting(t *testing.T) {
 }
 
 func TestActiveAuditDeadline(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	check(t, a.accept(domain.Pack(example())))
 	h := &idleHost{recorded: recorded{}, quiet: true}
 	now := time.Date(2026, 1, 16, 12, 0, 0, 0, time.UTC)
 	for i := range 25 {
-		h.usage = map[string]domain.Status{"client": {RX: uint64(i)}}
+		h.usage = map[uuid.UUID]domain.Status{fixtureClientID: {RX: uint64(i)}}
 		r, err := a.periodicReconcile(h, now.Add(time.Duration(i)*time.Second))
 		check(t, err)
 		if h.routes != 1+i/8 || i%8 != 0 && r.Status[2].RX != uint64(i) {
@@ -93,7 +94,7 @@ func TestActiveAuditDeadline(t *testing.T) {
 }
 
 func TestActiveSparseBatch(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	idx := example().ByID()
 	var raw string
 	g := newGateway(hostRuntime{n: a, execute: func(string, string, ...string) (string, error) { return raw, nil }})
@@ -102,11 +103,11 @@ func TestActiveSparseBatch(t *testing.T) {
 		text := ""
 		var textSb102 strings.Builder
 		for i := range 130 {
-			id := fmt.Sprintf("p%d", i)
-			p := idx["client"]
-			p.ID = id
+			id := fmt.Sprintf("018f0000-0000-7000-8000-%012x", i)
+			p := idx[fixtureClientID]
+			p.ID = domain.LookupID(id)
 			p.Address = fmt.Sprintf("10.77.0.%d", i+2)
-			idx[id] = p
+			idx[domain.LookupID(id)] = p
 			rx := i
 			if i == 129 {
 				rx += delta
@@ -114,19 +115,19 @@ func TestActiveSparseBatch(t *testing.T) {
 			if i != 0 {
 				textSb102.WriteString(",")
 			}
-			fmt.Fprintf(&textSb102, `{"counter":{"name":"%srx","bytes":%d}},{"counter":{"name":"%stx","bytes":1}}`, iface(id), rx, iface(id))
+			fmt.Fprintf(&textSb102, `{"counter":{"name":"%srx","bytes":%d}},{"counter":{"name":"%stx","bytes":1}}`, iface(domain.LookupID(id)), rx, iface(domain.LookupID(id)))
 		}
 		text += textSb102.String()
 		return `{"nftables":[` + text + `]}`
 	}
 	raw = data(0)
 	next := data(10)
-	delete(idx, "client")
+	delete(idx, fixtureClientID)
 	_, err := g.meter(idx, at)
 	check(t, err)
 	raw = next
 	u, ok := g.pollUsage(at.Add(time.Second))
-	if !ok || len(u) != 1 || u["p129"].RX != 139 || g.usage["p88"].RX != 88 {
+	if !ok || len(u) != 1 || u[uuid.MustParse("018f0000-0000-7000-8000-000000000081")].RX != 139 || g.usage[uuid.MustParse("018f0000-0000-7000-8000-000000000058")].RX != 88 {
 		t.Fatalf("sparse update: %v %d", ok, len(u))
 	}
 	var changed int
@@ -137,7 +138,7 @@ func TestActiveSparseBatch(t *testing.T) {
 	_, err = g.meter(idx, at.Add(2*time.Second))
 	check(t, err)
 	for i := range 130 {
-		st := g.usage[fmt.Sprintf("p%d", i)]
+		st := g.usage[domain.LookupID(fmt.Sprintf("018f0000-0000-7000-8000-%012x", i))]
 		want := uint64(i)
 		if i == 129 {
 			want += 10
@@ -149,7 +150,7 @@ func TestActiveSparseBatch(t *testing.T) {
 }
 
 func TestActivePeerCache(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	g := newGateway(hostRuntime{n: a})
 	v := example().Items[2].Peer()
 	first, err := g.wg.peerKey(v)
@@ -169,7 +170,7 @@ func TestActivePeerCache(t *testing.T) {
 	}
 	_, err = g.wg.peerKey(v)
 	check(t, err)
-	_, err = a.DB.ExecContext(t.Context(), "UPDATE secrets SET ciphertext=zeroblob(length(ciphertext)) WHERE id=?", v.ID)
+	_, err = a.DB.ExecContext(t.Context(), "UPDATE secrets SET ciphertext=zeroblob(length(ciphertext)) WHERE id=?", nodestore.IDKey(v.ID))
 	check(t, err)
 	if _, err = g.wg.peerKey(v); err == nil {
 		t.Fatal("cache hid damage")
@@ -177,22 +178,22 @@ func TestActivePeerCache(t *testing.T) {
 }
 
 func TestActiveSharedQuota(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	idx := example().ByID()
-	p := idx["client"]
+	p := idx[fixtureClientID]
 	p.Quota = 100
 	idx[p.ID] = p
-	p.ID, p.Device, p.Address = "second", "other", "10.77.0.3"
+	p.ID, p.Device, p.Address = fixtureSecondID, fixtureOtherID, "10.77.0.3"
 	idx[p.ID] = p
 	rx := 0
 	g := newGateway(hostRuntime{n: a, execute: func(string, string, ...string) (string, error) {
-		return fmt.Sprintf(`{"nftables":[{"counter":{"name":"%srx","bytes":%d}},{"counter":{"name":"%stx","bytes":0}},{"counter":{"name":"%srx","bytes":0}},{"counter":{"name":"%stx","bytes":25}}]}`, iface("client"), rx, iface("client"), iface("second"), iface("second")), nil
+		return fmt.Sprintf(`{"nftables":[{"counter":{"name":"%srx","bytes":%d}},{"counter":{"name":"%stx","bytes":0}},{"counter":{"name":"%srx","bytes":0}},{"counter":{"name":"%stx","bytes":25}}]}`, iface(fixtureClientID), rx, iface(fixtureClientID), iface(fixtureSecondID), iface(fixtureSecondID)), nil
 	}})
 	at := time.Date(2026, 1, 16, 12, 0, 0, 0, time.UTC)
 	_, err := g.meter(idx, at)
 	check(t, err)
 	rx = 74
-	if u, ok := g.pollUsage(at.Add(time.Second)); !ok || u["second"].TX != 25 || u["client"].RX != 74 {
+	if u, ok := g.pollUsage(at.Add(time.Second)); !ok || u[fixtureSecondID].TX != 25 || u[fixtureClientID].RX != 74 {
 		t.Fatal("incorrect shared usage")
 	}
 	rx++
@@ -201,12 +202,12 @@ func TestActiveSharedQuota(t *testing.T) {
 	}
 	_, err = g.meter(idx, at.Add(2*time.Second))
 	check(t, err)
-	for _, id := range []string{"client", "second"} {
-		if g.usage[id].Blocked != domain.BlockedMonthlyLimit {
+	for _, id := range []string{fixtureClientID.String(), fixtureSecondID.String()} {
+		if g.usage[domain.LookupID(id)].Blocked != domain.BlockedMonthlyLimit {
 			t.Fatal("unblocked peer", id)
 		}
 	}
-	if g.usage["client"].RX != 75 || g.usage["second"].TX != 25 {
+	if g.usage[fixtureClientID].RX != 75 || g.usage[fixtureSecondID].TX != 25 {
 		t.Fatal("charged twice")
 	}
 }

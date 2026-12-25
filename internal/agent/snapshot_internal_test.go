@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
@@ -14,15 +15,15 @@ import (
 )
 
 func example() domain.Snapshot {
-	return domain.Snapshot{ID: "gw", Epoch: 1, Revision: 1, Items: []domain.Resource{
-		{ID: "wg", Kind: "wireguard", Generation: 1, Address: "10.77.0.1/24", Port: 51111},
-		{ID: "allow", Kind: "policy", Generation: 1, Direct: true},
-		{ID: "client", Kind: "profile", Generation: 1, Address: "10.77.0.2", Instance: "wg", Policy: "allow", Device: "mobile", Owner: "alice", KeyGeneration: 1},
+	return domain.Snapshot{ID: fixtureGwID, Epoch: 1, Revision: 1, Items: []domain.Resource{
+		{ID: fixtureWgID, Kind: "wireguard", Generation: 1, Address: "10.77.0.1/24", Port: 51111},
+		{ID: fixtureAllowID, Kind: "policy", Generation: 1, Direct: true},
+		{ID: fixtureClientID, Kind: "profile", Generation: 1, Address: "10.77.0.2", Instance: fixtureWgID, Policy: fixtureAllowID, Device: fixtureMobileID, Owner: fixtureAliceID, KeyGeneration: 1},
 	}}
 }
 
 func TestSnapshot(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
 	s := example()
 	check(t, a.accept(domain.Pack(s)))
 	check(t, a.accept(domain.Pack(s)))
@@ -31,7 +32,7 @@ func TestSnapshot(t *testing.T) {
 	if a.accept(bad) == nil {
 		t.Fatal("truncated snapshot")
 	}
-	for _, x := range []domain.Snapshot{{ID: "other", Epoch: 1, Revision: 3, Items: s.Items}, {ID: "gw", Epoch: 2, Revision: 3, Items: s.Items}, {ID: "gw", Epoch: 1, Revision: 1, Items: []domain.Resource{}}, {ID: "gw", Epoch: 1, Revision: 2, Items: nil}, {ID: "gw", Epoch: 1, Revision: 0, Items: s.Items}} {
+	for _, x := range []domain.Snapshot{{ID: fixtureOtherID, Epoch: 1, Revision: 3, Items: s.Items}, {ID: fixtureGwID, Epoch: 2, Revision: 3, Items: s.Items}, {ID: fixtureGwID, Epoch: 1, Revision: 1, Items: []domain.Resource{}}, {ID: fixtureGwID, Epoch: 1, Revision: 2, Items: nil}, {ID: fixtureGwID, Epoch: 1, Revision: 0, Items: s.Items}} {
 		if a.accept(domain.Pack(x)) == nil {
 			t.Fatalf("invalid accepted %+v", x)
 		}
@@ -40,7 +41,7 @@ func TestSnapshot(t *testing.T) {
 	s.Items = s.Items[:2]
 	check(t, a.accept(domain.Pack(s)))
 	var denied bool
-	check(t, a.DB.QueryRowContext(t.Context(), "SELECT denied FROM local WHERE id='client'").Scan(&denied))
+	check(t, a.DB.QueryRowContext(t.Context(), "SELECT denied FROM local WHERE id=x'018f0000000070008000636c69656e74'").Scan(&denied))
 	if !denied {
 		t.Fatal("revocation not durable")
 	}
@@ -52,16 +53,16 @@ func TestDeletionAck(t *testing.T) {
 	check(t, e)
 	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET revision=3")
 	check(t, e)
-	_, e = m.DB.ExecContext(t.Context(), "INSERT INTO resources VALUES('gone',?,'policy',1,'{}',2,NULL)", i.ID)
+	_, e = m.DB.ExecContext(t.Context(), "INSERT INTO resources(id,gateway,kind,generation,config,deleted,confirmed) VALUES(x'018f0000000070008000676f6e650000',?,'policy',1,x'a0',2,NULL)", nodestore.IDKey(i.ID))
 	check(t, e)
-	h := syncwire.Hello{ID: i.ID, Epoch: 1, Report: &domain.Report{Revision: 2, Status: []domain.Status{}, FailedDeletes: []string{}}}
+	h := syncwire.Hello{ID: i.ID, Epoch: 1, Report: &domain.Report{Revision: 2, Status: []domain.Status{}, FailedDeletes: []uuid.UUID{}}}
 	for k := range 3 {
 		if k == 1 {
 			h.Report.Revision = 3
-			h.Report.FailedDeletes = []string{"gone"}
+			h.Report.FailedDeletes = []uuid.UUID{uuid.MustParse("018f0000-0000-7000-8000-676f6e650000")}
 		}
 		if k == 2 {
-			h.Report.FailedDeletes = []string{}
+			h.Report.FailedDeletes = []uuid.UUID{}
 		}
 		_, e = m.delivery(h)
 		check(t, e)
@@ -78,7 +79,7 @@ func TestLive(t *testing.T) {
 		t.Skip("requires isolated Linux network")
 	}
 	dir := t.TempDir()
-	check(t, nodestore.Init(dir, "agent", nodestore.Invitation{ID: "gw", Epoch: 1}))
+	check(t, nodestore.Init(dir, "agent", nodestore.Invitation{ID: fixtureGwID, Epoch: 1}))
 	a, e := openAgent(dir)
 	check(t, e)
 	s := example()
@@ -98,12 +99,16 @@ func TestLive(t *testing.T) {
 	apply()
 	apply()
 	apply()
-	peers := func() string { out, e := runTool("", "wg", "show", iface("wg"), "peers"); check(t, e); return out }
+	peers := func() string {
+		out, e := runTool("", "wg", "show", iface(fixtureWgID), "peers")
+		check(t, e)
+		return out
+	}
 	key := peers()
 	if key == "" {
 		t.Fatal("no peer")
 	}
-	_, e = runTool("", "wg", "set", iface("wg"), "peer", key, "remove")
+	_, e = runTool("", "wg", "set", iface(fixtureWgID), "peer", key, "remove")
 	check(t, e)
 	apply()
 	if peers() != key {
@@ -134,7 +139,7 @@ func TestLive(t *testing.T) {
 	if !active() {
 		t.Fatal("missing initial admission")
 	}
-	_, e = a.DB.ExecContext(t.Context(), "UPDATE target SET snapshot='{}'")
+	_, e = a.DB.ExecContext(t.Context(), "UPDATE target SET snapshot=CAST('{}' AS BLOB)")
 	check(t, e)
 	if _, err := a.reconcile(w); err == nil || active() {
 		t.Fatal("invalid target kept forwarding")
@@ -160,7 +165,7 @@ func TestLive(t *testing.T) {
 	s.Items = []domain.Resource{}
 	check(t, a.accept(domain.Pack(s)))
 	apply()
-	if _, e = runTool("", "ip", "link", "show", iface("wg")); e == nil {
+	if _, e = runTool("", "ip", "link", "show", iface(fixtureWgID)); e == nil {
 		t.Fatal("interface retained")
 	}
 	_, _, e = a.Target()
@@ -171,25 +176,25 @@ func TestLive(t *testing.T) {
 
 func TestSharedExit(t *testing.T) {
 	s := example()
-	s.Items[1].Rules = []domain.Rule{{Destination: "198.18.5.4/32", Exit: "out"}}
+	s.Items[1].Rules = []domain.Rule{{Destination: "198.18.5.4/32", Exit: domain.RouteTarget{ID: fixtureOutID}}}
 	if s.Validate() == nil {
 		t.Fatal("foreign exit")
 	}
 	second := s.Items[2]
-	second.ID = "tablet"
-	second.Device = "tablet"
+	second.ID = fixtureTabletID
+	second.Device = fixtureTabletID
 	second.Address = "10.77.0.3"
-	s.Items = append(s.Items, second, domain.Resource{ID: "out", Kind: "wg-exit", Generation: 1, Address: "10.79.0.2/24", Port: 44222, Endpoint: "198.18.5.4:52222", PublicKey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="})
+	s.Items = append(s.Items, second, domain.Resource{ID: fixtureOutID, Kind: "wg-exit", Generation: 1, Address: "10.79.0.2/24", Port: 44222, Endpoint: "198.18.5.4:52222", PublicKey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="})
 	check(t, s.Validate())
-	index := map[string]domain.Resource{}
+	index := map[uuid.UUID]domain.Resource{}
 	for _, v := range s.Items {
 		index[v.ID] = v
 	}
 	rules, _ := compileRules(index, nil, &strings.Builder{}, nil)
-	if strings.Count(rules, "meta mark set "+domain.TableID("out")) != 2 {
+	if strings.Count(rules, "meta mark set "+domain.TableID(fixtureOutID)) != 2 {
 		t.Fatal(rules)
 	}
-	rules, _ = compileRules(index, map[string]bool{"out": true}, &strings.Builder{}, nil)
+	rules, _ = compileRules(index, map[uuid.UUID]bool{fixtureOutID: true}, &strings.Builder{}, nil)
 	if strings.Count(rules, "198.18.5.4/32 counter drop") != 2 {
 		t.Fatal(rules)
 	}
@@ -199,7 +204,7 @@ func TestOfflineDeletion(t *testing.T) {
 	m := freshMaster(t)
 	i, e := m.Invite()
 	check(t, e)
-	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=1")
+	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=X'01'")
 	check(t, e)
 	v := example().Items[0]
 	v.Endpoint = "198.18.6.2"
@@ -210,10 +215,10 @@ func TestOfflineDeletion(t *testing.T) {
 	env, e := m.delivery(h)
 	check(t, e)
 	check(t, a.accept(env))
-	host := recorded{"foreign": {ID: "foreign"}}
+	host := recorded{fixtureForeignID: {ID: fixtureForeignID}}
 	h.Report, e = a.reconcile(host)
 	check(t, e)
-	if len(host) != 1 || host["foreign"].ID == "" || h.Report.Applied != 2 {
+	if len(host) != 1 || host[fixtureForeignID].ID == uuid.Nil() || h.Report.Applied != 2 {
 		t.Fatal(host, h.Report)
 	}
 	for range 2 {
@@ -221,7 +226,7 @@ func TestOfflineDeletion(t *testing.T) {
 		check(t, e)
 	}
 	var ack int
-	check(t, m.DB.QueryRowContext(t.Context(), "SELECT confirmed FROM resources WHERE id=?", v.ID).Scan(&ack))
+	check(t, m.DB.QueryRowContext(t.Context(), "SELECT confirmed FROM resources WHERE id=?", nodestore.IDKey(v.ID)).Scan(&ack))
 	if ack != 2 {
 		t.Fatal(ack)
 	}
@@ -229,10 +234,59 @@ func TestOfflineDeletion(t *testing.T) {
 
 func cleanupGuest(a *Agent) {
 	w := newGateway(hostRuntime{n: a})
-	if owned, e := w.owned("wg"); e == nil && owned {
-		runTool("", "ip", "link", "del", iface("wg"))
+	if owned, e := w.owned(fixtureWgID); e == nil && owned {
+		runTool("", "ip", "link", "del", iface(fixtureWgID))
 	}
 	for _, suffix := range []string{"", "acct"} {
 		runTool("", "nft", "delete", "table", "inet", iface(a.Link.ID)+suffix)
 	}
+}
+
+func TestPublishedSectionRestart(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
+	s := example()
+	key := "@" + domain.NewID().String()
+	publish := func(name string) *domain.Envelope {
+		var b domain.IndexBuilder
+		b.Add("domain:" + name)
+		body := b.Encode()
+		hash := domain.RouteHash(body)
+		p := &s.Items[1]
+		p.Generation = s.Revision
+		p.DNS = "1.1.1.1"
+		p.Rules = []domain.Rule{{Destination: key, Exit: domain.Route(domain.RouteDeny)}}
+		p.RuleSets = map[string]domain.RuleSet{key: {Parts: []domain.RoutePart{{Hash: hash, Names: true}}}}
+		env := domain.Pack(s)
+		env.Sections = map[string]string{hash: body}
+		return env
+	}
+	check(t, a.accept(publish("old.example")))
+	s.Revision++
+	broken := publish("new.example")
+	for hash := range broken.Sections {
+		broken.Sections[hash] = "truncated"
+	}
+	if a.accept(broken) == nil {
+		t.Fatal("accepted corrupt section")
+	}
+	broken.Sections = nil
+	if a.accept(broken) == nil {
+		t.Fatal("accepted missing section")
+	}
+	read := func(name string, rev int) {
+		a.targetCache = loopSnapshot{}
+		row, _, err := a.loopTarget()
+		check(t, err)
+		if row.Revision != rev || !row.ByID()[fixtureAllowID].NameRules().Matches(name) {
+			t.Fatal("wrong durable generation")
+		}
+		var count int
+		check(t, a.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM route_sections").Scan(&count))
+		if count != 1 {
+			t.Fatal("stale section", count)
+		}
+	}
+	read("old.example", 1)
+	check(t, a.accept(publish("new.example")))
+	read("new.example", 2)
 }

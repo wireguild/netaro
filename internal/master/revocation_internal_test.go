@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -17,18 +18,18 @@ import (
 func addressMaster(t *testing.T) *Master {
 	t.Helper()
 	n := testPanel(t)
-	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES('gw',0,X'01',unixepoch(),'[]')"); err != nil {
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES(x'018f0000000070008000677700000000',0,X'01',unixepoch(),x'80')"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateway_features VALUES('gw',1,?)", syncwire.AgentFeatures); err != nil {
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateway_features VALUES(x'018f0000000070008000677700000000',1,?)", syncwire.AgentFeatures); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Change(Change{Gateway: "gw", Action: "user", Resource: domain.Resource{ID: "u"}, Batch: []Change{
-		{Action: "device", Owner: "u", Resource: domain.Resource{ID: "phone"}},
-		{Action: "device", Owner: "u", Resource: domain.Resource{ID: "laptop"}},
-		{Action: "create", Resource: domain.Resource{ID: "policy", Kind: domain.KindPolicy, Direct: true}},
-		{Action: "create", Resource: domain.Resource{ID: "wg", Kind: domain.KindWireGuard, Address: "10.1.1.1/30", Address6: "fd77::1/64", Port: 51820, Endpoint: "192.0.2.1"}},
-		{Action: "create", Resource: domain.Resource{ID: "old", Kind: domain.KindProfile, Device: "phone", Instance: "wg", Policy: "policy"}},
+	if err := n.Change(Change{Gateway: fixtureGwID, Action: "user", Resource: domain.Resource{ID: fixtureUID}, Batch: []Change{
+		{Action: "device", Owner: fixtureUID, Resource: domain.Resource{ID: fixturePhoneID}},
+		{Action: "device", Owner: fixtureUID, Resource: domain.Resource{ID: fixtureLaptopID}},
+		{Action: "create", Resource: domain.Resource{ID: fixturePolicyID, Kind: domain.KindPolicy, Direct: true}},
+		{Action: "create", Resource: domain.Resource{ID: fixtureWgID, Kind: domain.KindWireGuard, Address: "10.1.1.1/30", Address6: "fd77::1/64", Port: 51820, Endpoint: "192.0.2.1"}},
+		{Action: "create", Resource: domain.Resource{ID: fixtureOldID, Kind: domain.KindProfile, Device: fixturePhoneID, Instance: fixtureWgID, Policy: fixturePolicyID}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func reportAddresses(t *testing.T, n *Master, r *domain.Report) *domain.Envelope
 	var reply *domain.Envelope
 	if err := n.withTx(t.Context(), func(tx *sql.Tx) error {
 		var err error
-		reply, err = Delivery(tx, syncwire.Hello{ID: "gw", Epoch: 1, Report: r, Features: syncwire.Features(syncwire.AgentFeatures)})
+		reply, err = Delivery(tx, syncwire.Hello{ID: fixtureGwID, Epoch: 1, Report: r, Features: syncwire.Features(syncwire.AgentFeatures)})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -49,20 +50,20 @@ func reportAddresses(t *testing.T, n *Master, r *domain.Report) *domain.Envelope
 }
 
 func stoppedReport() *domain.Report {
-	return &domain.Report{Revision: 2, Applied: 2, FailedDeletes: []string{}, Status: []domain.Status{
-		{ID: "wg", Generation: 1, Applied: 1, State: domain.StateRunning},
-		{ID: "policy", Generation: 1, Applied: 1, State: domain.StateRunning},
-		{ID: "old", Generation: 2, Applied: 2, State: domain.StateStopped},
+	return &domain.Report{Revision: 2, Applied: 2, FailedDeletes: []uuid.UUID{}, Status: []domain.Status{
+		{ID: fixtureWgID, Generation: 1, Applied: 1, State: domain.StateRunning},
+		{ID: fixturePolicyID, Generation: 1, Applied: 1, State: domain.StateRunning},
+		{ID: fixtureOldID, Generation: 2, Applied: 2, State: domain.StateStopped},
 	}}
 }
 
 func replacementProfile() Change {
-	return Change{Gateway: "gw", Revision: 2, Action: "create", Resource: domain.Resource{ID: "new", Kind: domain.KindProfile, Device: "laptop", Instance: "wg", Policy: "policy"}}
+	return Change{Gateway: fixtureGwID, Revision: 2, Action: "create", Resource: domain.Resource{ID: fixtureNewID, Kind: domain.KindProfile, Device: fixtureLaptopID, Instance: fixtureWgID, Policy: fixturePolicyID}}
 }
 
 func TestConfirmedAddressReuse(t *testing.T) {
 	n := addressMaster(t)
-	if err := n.Change(Change{Gateway: "gw", Revision: 1, Action: "revoke", Resource: domain.Resource{ID: "old"}}); err != nil {
+	if err := n.Change(Change{Gateway: fixtureGwID, Revision: 1, Action: "revoke", Resource: domain.Resource{ID: fixtureOldID}}); err != nil {
 		t.Fatal(err)
 	}
 	before := reportAddresses(t, n, nil)
@@ -87,7 +88,7 @@ func TestConfirmedAddressReuse(t *testing.T) {
 	reportAddresses(t, n, r)
 	requireReserved()
 	r = stoppedReport()
-	r.FailedDeletes = []string{"old"}
+	r.FailedDeletes = []uuid.UUID{fixtureOldID}
 	reportAddresses(t, n, r)
 	requireReserved()
 	reportAddresses(t, n, stoppedReport())
@@ -96,7 +97,7 @@ func TestConfirmedAddressReuse(t *testing.T) {
 		t.Fatal("confirmation mutated the published revision")
 	}
 	next := replacementProfile()
-	next.Resource.Device = "phone"
+	next.Resource.Device = fixturePhoneID
 	if err := n.Change(next); err != nil {
 		t.Fatal(err)
 	}
@@ -105,16 +106,16 @@ func TestConfirmedAddressReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := views[0]
-	if !g.Released["old"] || g.index["old"].Address != "" || g.index["old"].Address6 != "" || !g.index["old"].Disabled {
+	if !g.Released[fixtureOldID] || g.index[fixtureOldID].Address != "" || g.index[fixtureOldID].Address6 != "" || !g.index[fixtureOldID].Disabled {
 		t.Fatal("revocation missing from history")
 	}
 	if err = n.withTx(t.Context(), func(tx *sql.Tx) error {
-		s, e := nodestore.ReadPublishedResources(tx, "gw")
+		s, e := nodestore.ReadPublishedResources(tx, fixtureGwID)
 		if e != nil {
 			return e
 		}
 		idx := s.ByID()
-		if idx["old"].ID != "" || idx["new"].Address != "10.1.1.2" || idx["new"].Address6 != "fd77::2" {
+		if idx[fixtureOldID].ID != uuid.Nil() || idx[fixtureNewID].Address != "10.1.1.2" || idx[fixtureNewID].Address6 != "fd77::2" {
 			t.Fatal("wrong published address assignment")
 		}
 		return s.Validate()
@@ -124,10 +125,10 @@ func TestConfirmedAddressReuse(t *testing.T) {
 }
 
 func TestTemporaryBlocksKeepAddresses(t *testing.T) {
-	for _, tc := range []struct{ kind, id string }{{"user", "u"}, {"device", "phone"}} {
+	for _, tc := range []struct{ kind, id string }{{"user", fixtureUID.String()}, {"device", fixturePhoneID.String()}} {
 		t.Run(tc.kind, func(t *testing.T) {
 			n := addressMaster(t)
-			op := Change{Gateway: "gw", Revision: 1, Action: "disable-" + tc.kind, Resource: domain.Resource{ID: tc.id}}
+			op := Change{Gateway: fixtureGwID, Revision: 1, Action: "disable-" + tc.kind, Resource: domain.Resource{ID: domain.LookupID(tc.id)}}
 			if err := n.Change(op); err != nil {
 				t.Fatal(err)
 			}
@@ -143,7 +144,7 @@ func TestTemporaryBlocksKeepAddresses(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if p := views[0].index["old"]; p.Disabled || p.Address != "10.1.1.2" || p.Address6 != "fd77::2" {
+			if p := views[0].index[fixtureOldID]; p.Disabled || p.Address != "10.1.1.2" || p.Address6 != "fd77::2" {
 				t.Fatal("temporary block lost profile")
 			}
 		})
@@ -154,16 +155,16 @@ func TestDeletedAddressWaitsForCleanup(t *testing.T) {
 	n := addressMaster(t)
 	// A pre-upgrade deletion can still be awaiting cleanup on the gateway.
 	if err := n.withTx(t.Context(), func(tx *sql.Tx) error {
-		if err := nodestore.DeleteResource(tx, "gw", "old", 2); err != nil {
+		if err := nodestore.DeleteResource(tx, fixtureGwID, fixtureOldID, 2); err != nil {
 			return err
 		}
-		return nodestore.AdvanceRevision(t.Context(), tx, "gw")
+		return nodestore.AdvanceRevision(t.Context(), tx, fixtureGwID)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	r := stoppedReport()
 	r.Status = r.Status[:2]
-	r.FailedDeletes = []string{"old"}
+	r.FailedDeletes = []uuid.UUID{fixtureOldID}
 	reportAddresses(t, n, r)
 	if err := n.Change(replacementProfile()); !errors.Is(err, errNoClientIPv4) {
 		t.Fatalf("address released during failed deletion: %v", err)
@@ -173,7 +174,7 @@ func TestDeletedAddressWaitsForCleanup(t *testing.T) {
 	if err := n.Change(manual); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("IPv6 available before cleanup: %v", err)
 	}
-	r.FailedDeletes = []string{}
+	r.FailedDeletes = []uuid.UUID{}
 	reportAddresses(t, n, r)
 	if err := n.Change(replacementProfile()); err != nil {
 		t.Fatal(err)
@@ -185,7 +186,7 @@ func TestProfilePauseAndArchive(t *testing.T) {
 	rev := 1
 	change := func(action, id string, want bool) {
 		t.Helper()
-		err := n.Change(Change{Gateway: "gw", Revision: rev, Action: action, Resource: domain.Resource{ID: id}})
+		err := n.Change(Change{Gateway: fixtureGwID, Revision: rev, Action: action, Resource: domain.Resource{ID: domain.LookupID(id)}})
 		if (err == nil) != want {
 			t.Fatalf("%s %s at %d: %v", action, id, rev, err)
 		}
@@ -201,63 +202,63 @@ func TestProfilePauseAndArchive(t *testing.T) {
 		}
 		return views[0]
 	}
-	change("delete", "old", false)
-	change("delete", "wg", false)
-	change("disable-profile", "old", true)
+	change("delete", fixtureOldID.String(), false)
+	change("delete", fixtureWgID.String(), false)
+	change("disable-profile", fixtureOldID.String(), true)
 	reportAddresses(t, n, stoppedReport())
-	if !view().index["old"].Suspended || !view().Paused["old"] || view().Released["old"] {
+	if !view().index[fixtureOldID].Suspended || !view().Paused[fixtureOldID] || view().Released[fixtureOldID] {
 		t.Fatal("pause archived")
 	}
 	if err := n.Change(replacementProfile()); !errors.Is(err, errNoClientIPv4) {
 		t.Fatal("pause freed address", err)
 	}
-	change("delete", "old", false)
-	change("disable-user", "u", true)
-	change("enable-profile", "old", false)
-	change("enable-user", "u", true)
-	if !view().index["old"].Disabled {
+	change("delete", fixtureOldID.String(), false)
+	change("disable-user", fixtureUID.String(), true)
+	change("enable-profile", fixtureOldID.String(), false)
+	change("enable-user", fixtureUID.String(), true)
+	if !view().index[fixtureOldID].Disabled {
 		t.Fatal("parent enable cleared pause")
 	}
-	change("enable-profile", "old", true)
-	p := view().index["old"]
+	change("enable-profile", fixtureOldID.String(), true)
+	p := view().index[fixtureOldID]
 	if p.Disabled || p.Address != "10.1.1.2" || p.Address6 != "fd77::2" || p.Suspended || p.KeyGeneration != 1 {
 		t.Fatal("incorrect resume")
 	}
-	change("disable-profile", "old", true)
-	change("revoke", "old", true)
-	if view().index["old"].Suspended || !view().Revoking["old"] || view().Paused["old"] {
+	change("disable-profile", fixtureOldID.String(), true)
+	change("revoke", fixtureOldID.String(), true)
+	if view().index[fixtureOldID].Suspended || !view().Revoking[fixtureOldID] || view().Paused[fixtureOldID] {
 		t.Fatal("incorrect pending revocation")
 	}
-	change("delete", "old", false)
-	change("enable-profile", "old", false)
+	change("delete", fixtureOldID.String(), false)
+	change("enable-profile", fixtureOldID.String(), false)
 	r := stoppedReport()
 	r.Revision, r.Applied = rev, rev
-	generation := view().index["old"].Generation
+	generation := view().index[fixtureOldID].Generation
 	r.Status[2].Generation, r.Status[2].Applied = generation, generation
 	reportAddresses(t, n, r)
-	change("enable-profile", "old", false)
-	change("delete", "wg", true)
-	if !view().Released["old"] {
+	change("enable-profile", fixtureOldID.String(), false)
+	change("delete", fixtureWgID.String(), true)
+	if !view().Released[fixtureOldID] {
 		t.Fatal("server deletion removed archive")
 	}
-	change("delete", "old", true)
-	if _, found := view().index["old"]; found {
+	change("delete", fixtureOldID.String(), true)
+	if _, found := view().index[fixtureOldID]; found {
 		t.Fatal("archived profile not removed")
 	}
 }
 
 func TestArchiveProxyDuringDeviceBlock(t *testing.T) {
 	n := addressMaster(t)
-	if err := n.Change(Change{Gateway: "gw", Revision: 1, Action: "create", Resource: domain.Resource{ID: "ss", Kind: "shadowsocks", Endpoint: "192.0.2.1", Port: 8388}, Batch: []Change{
-		{Action: "create", Resource: domain.Resource{ID: "proxy", Kind: domain.KindProfile, Instance: "ss", Device: "phone", Policy: "policy"}},
+	if err := n.Change(Change{Gateway: fixtureGwID, Revision: 1, Action: "create", Resource: domain.Resource{ID: fixtureSsID, Kind: "shadowsocks", Endpoint: "192.0.2.1", Port: 8388}, Batch: []Change{
+		{Action: "create", Resource: domain.Resource{ID: fixtureProxyID, Kind: domain.KindProfile, Instance: fixtureSsID, Device: fixturePhoneID, Policy: fixturePolicyID}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	op := Change{Gateway: "gw", Revision: 2, Action: "disable-device", Resource: domain.Resource{ID: "phone"}}
+	op := Change{Gateway: fixtureGwID, Revision: 2, Action: "disable-device", Resource: domain.Resource{ID: fixturePhoneID}}
 	if err := n.Change(op); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Change(Change{Gateway: "gw", Revision: 3, Action: "revoke", Resource: domain.Resource{ID: "proxy"}}); err != nil {
+	if err := n.Change(Change{Gateway: fixtureGwID, Revision: 3, Action: "revoke", Resource: domain.Resource{ID: fixtureProxyID}}); err != nil {
 		t.Fatal(err)
 	}
 	op.Revision, op.Action = 4, "enable-device"
@@ -268,7 +269,7 @@ func TestArchiveProxyDuringDeviceBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &domain.Report{Revision: 5, Applied: 5, FailedDeletes: []string{}}
+	r := &domain.Report{Revision: 5, Applied: 5, FailedDeletes: []uuid.UUID{}}
 	for _, item := range views[0].Items {
 		state := domain.StateRunning
 		if item.Disabled {
@@ -281,7 +282,7 @@ func TestArchiveProxyDuringDeviceBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !views[0].Released["proxy"] || views[0].index["old"].Disabled {
+	if !views[0].Released[fixtureProxyID] || views[0].index[fixtureOldID].Disabled {
 		t.Fatal("device resume must only restore the inherited block")
 	}
 }
@@ -292,8 +293,8 @@ func TestSuspensionRequiresCurrentAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, req := range []*http.Request{
-		httptest.NewRequestWithContext(t.Context(), http.MethodPost, apiPath, strings.NewReader(`{"Action":"disable-profile","Gateway":"gw","Revision":1,"Resource":{"ID":"old"}}`)),
-		httptest.NewRequestWithContext(t.Context(), http.MethodPost, changePath, strings.NewReader("action=disable-profile&gateway=gw&revision=1&id=old")),
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, apiPath, strings.NewReader(`{"Action":"disable-profile","Gateway":"`+fixtureGwID.String()+`","Revision":1,"Resource":{"ID":"`+fixtureOldID.String()+`"}}`)),
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, changePath, strings.NewReader("action=disable-profile&gateway="+fixtureGwID.String()+"&revision=1&id="+fixtureOldID.String()+"")),
 	} {
 		want := "agent update required"
 		if req.URL.Path == apiPath {
@@ -309,11 +310,11 @@ func TestSuspensionRequiresCurrentAgent(t *testing.T) {
 		}
 	}
 	// A permanent revocation must still be deliverable to a legacy agent.
-	if err := n.Change(Change{Gateway: "gw", Revision: 1, Action: syncwire.ActionRevoke, Resource: domain.Resource{ID: "old"}}); err != nil {
+	if err := n.Change(Change{Gateway: fixtureGwID, Revision: 1, Action: syncwire.ActionRevoke, Resource: domain.Resource{ID: fixtureOldID}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := n.withTx(t.Context(), func(tx *sql.Tx) error {
-		env, err := Delivery(tx, syncwire.Hello{ID: "gw", Epoch: 1})
+		env, err := Delivery(tx, syncwire.Hello{ID: fixtureGwID, Epoch: 1})
 		if err != nil || env == nil || bytes.Contains(env.Body, []byte("Suspended")) {
 			t.Fatalf("legacy revocation delivery: %v", err)
 		}

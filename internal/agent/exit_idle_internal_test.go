@@ -4,22 +4,23 @@ import (
 	"fmt"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 )
 
 func TestAWGExitIdle(t *testing.T) {
-	a := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
+	a := freshAgent(t, nodestore.Invitation{ID: uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916"), Epoch: 1})
 	index := 7
-	owner := "gw"
+	owner := a.Link.ID.String()
 	w := newGateway(hostRuntime{n: a, execute: func(_, tool string, args ...string) (string, error) {
 		if tool != "ip" {
 			t.Fatalf("unexpected %s", tool)
 		}
-		return fmt.Sprintf(`[{"ifname":%q,"ifindex":%d,"ifalias":"netaro:%s:out","flags":["UP"],"addr_info":[{"local":"10.1.1.2","prefixlen":32}]}]`, iface("out"), index, owner), nil
+		return fmt.Sprintf(`[{"ifname":%q,"ifindex":%d,"ifalias":"netaro:%s:018f0000-0000-7000-8000-1f3055ba62bd","flags":["UP"],"addr_info":[{"local":"10.1.1.2","prefixlen":32}]}]`, iface(uuid.MustParse("018f0000-0000-7000-8000-1f3055ba62bd")), index, owner), nil
 	}})
-	v := domain.Resource{ID: "out", Kind: domain.ExitAWG, Address: "10.1.1.2/32", Generation: 1}
+	v := domain.Resource{ID: uuid.MustParse("018f0000-0000-7000-8000-1f3055ba62bd"), Kind: domain.ExitAWG, Address: "10.1.1.2/32", Generation: 1}
 	now := time.Now()
 	calls := 0
 	fail := false
@@ -53,7 +54,7 @@ func TestAWGExitIdle(t *testing.T) {
 	owner = "foreign"
 	fail = true
 	verify(6)
-	owner = "gw"
+	owner = a.Link.ID.String()
 	fail = false
 	verify(7)
 	verify(7)

@@ -4,11 +4,12 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
-func writeAssignments(b *strings.Builder, index map[string]domain.Resource, failed map[string]bool) {
+func writeAssignments(b *strings.Builder, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) {
 	for _, id := range sortedIDs(index) {
 		v := index[id]
 		if v.Disabled || failed[id] {

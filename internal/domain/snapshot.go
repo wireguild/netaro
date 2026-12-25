@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"uuid"
 )
 
 const GatewayFreshnessSeconds = 10
@@ -17,15 +18,16 @@ const (
 )
 
 type Snapshot struct {
-	ID       string
+	ID       uuid.UUID
 	Epoch    int
 	Revision int
 	Items    []Resource
 }
 
 type Envelope struct {
-	Body json.RawMessage
-	Hash []byte
+	Sections map[string]string `json:"-"`
+	Body     json.RawMessage
+	Hash     []byte
 }
 
 const (
@@ -46,14 +48,17 @@ const (
 )
 
 type Status struct {
-	AWGProfile      string `json:",omitempty"`
-	ExitTrial       string `json:",omitempty"`
+	// SQLite packs statuses positionally. Changing field order or count
+	// requires a storage version bump. This marker is invisible to JSON.
+	_               struct{} `cbor:",toarray"`
+	AWGProfile      string   `json:",omitempty"`
+	ExitTrial       string   `json:",omitempty"`
 	Boundary        string
 	State           string
 	Format          string
 	Blocked         string
 	PublicKey       string
-	ID              string
+	ID              uuid.UUID
 	Problem         string
 	ActualPort      int
 	LastAttempt     int64
@@ -73,23 +78,23 @@ type DNSAnswer struct {
 }
 
 type DNSObservation struct {
-	Client    string `json:",omitempty"`
-	Profile   string `json:",omitempty"`
-	Policy    string
+	Client    string    `json:",omitempty"`
+	Profile   uuid.UUID `json:",omitzero"`
+	Policy    uuid.UUID
 	Name      string
 	Resolver  string
 	Addresses []string
 	At        int64
 }
 type DestinationTraffic struct {
-	Profile string
+	Profile uuid.UUID
 	Address string
 	Up      uint64
 	Down    uint64
 }
 
 type RuleTraffic struct {
-	Profile string
+	Profile uuid.UUID
 	Rule    int
 	Up      uint64
 	Down    uint64
@@ -101,17 +106,17 @@ type DNSCacheStats struct {
 }
 
 type Report struct {
-	DNSCache      *DNSCacheStats       `json:",omitempty"`
-	RuleUsage     map[string]int64     `json:",omitempty"`
-	Destinations  []DestinationTraffic `json:",omitempty"`
-	RestoreOnStop bool                 `json:",omitempty"`
-	RuleTraffic   []RuleTraffic        `json:",omitempty"`
-	DNSHistory    []DNSObservation     `json:",omitempty"`
-	Answers       map[string]DNSAnswer `json:",omitempty"`
+	DNSCache      *DNSCacheStats             `json:",omitempty"`
+	RuleUsage     map[RuleUsageKey]int64     `json:",omitempty"`
+	Destinations  []DestinationTraffic       `json:",omitempty"`
+	RestoreOnStop bool                       `json:",omitempty"`
+	RuleTraffic   []RuleTraffic              `json:",omitempty"`
+	DNSHistory    []DNSObservation           `json:",omitempty"`
+	Answers       map[DNSAnswerKey]DNSAnswer `json:",omitempty"`
 	Revision      int
 	Applied       int
 	Status        []Status
-	FailedDeletes []string
+	FailedDeletes []uuid.UUID
 }
 
 // FullyApplied checks current convergence in a validated report. Applied
@@ -132,7 +137,7 @@ func (r *Report) FullyApplied() bool {
 
 var ErrInvalid = errors.New("invalid or stale snapshot")
 
-func (v Resource) Idle(index map[string]Resource) bool {
+func (v Resource) Idle(index map[uuid.UUID]Resource) bool {
 	if !v.IsProxy() && !v.IsIKE() {
 		return false
 	}
@@ -146,7 +151,50 @@ func (v Resource) Idle(index map[string]Resource) bool {
 	return true
 }
 
-func Pack(s Snapshot) *Envelope { b, _ := json.Marshal(s); return &Envelope{b, Digest(b)} }
+// WireResource lets compact API responses omit unrelated zero-value
+// listener, policy and exit fields on ordinary profiles. Extended profiles
+// retain the entire resource.
+type WireResource struct {
+	*Resource
+	ID         uuid.UUID
+	Kind       string
+	Generation int
+	Disabled   bool
+	Address    string
+	Address6   string `json:",omitempty"`
+	ProfileConfig
+}
+
+func WireItems(items []Resource, compact bool) []WireResource {
+	if items == nil {
+		return nil
+	}
+
+	result := make([]WireResource, len(items))
+	for j := range items {
+		v := &items[j]
+		item := &result[j]
+		item.ID, item.Kind, item.Generation, item.Disabled = v.ID, v.Kind, v.Generation, v.Disabled
+
+		item.Address, item.Address6, item.ProfileConfig = v.Address, v.Address6, v.ProfileConfig
+		if !compact || !v.PlainProfile() {
+			item.Resource = v
+		}
+	}
+
+	return result
+}
+
+func Pack(s Snapshot) *Envelope {
+	wire := struct {
+		ID              uuid.UUID
+		Epoch, Revision int
+		Items           []WireResource
+	}{s.ID, s.Epoch, s.Revision, WireItems(s.Items, true)}
+	b, _ := json.Marshal(wire)
+
+	return &Envelope{Body: b, Hash: Digest(b)}
+}
 
 func (s Snapshot) Validate() error { return s.ValidateWithPanel(0) }
 
@@ -157,7 +205,7 @@ func (s Snapshot) ValidateWithPanel(panel int) error {
 
 // ValidatedIndex returns the resource index built during validation.
 // A failed check never exposes a partially validated snapshot.
-func (s Snapshot) ValidatedIndex(panel int) (map[string]Resource, error) {
+func (s Snapshot) ValidatedIndex(panel int) (map[uuid.UUID]Resource, error) {
 	index, err := s.validatedIndex(panel)
 	if err != nil {
 		return nil, err
@@ -202,7 +250,7 @@ func (s Snapshot) ValidatedIndex(panel int) (map[string]Resource, error) {
 	return index, nil
 }
 
-func (s Snapshot) validatedIndex(panel int) (map[string]Resource, error) {
+func (s Snapshot) validatedIndex(panel int) (map[uuid.UUID]Resource, error) {
 	if s.Items == nil || s.Revision < 0 {
 		return nil, ErrInvalid
 	}
@@ -211,7 +259,7 @@ func (s Snapshot) validatedIndex(panel int) (map[string]Resource, error) {
 		return nil, ErrInvalid
 	}
 
-	index := make(map[string]Resource, len(s.Items))
+	index := make(map[uuid.UUID]Resource, len(s.Items))
 	ports := NewPortManager(panel)
 	tables := map[string]bool{}
 
@@ -220,7 +268,7 @@ func (s Snapshot) validatedIndex(panel int) (map[string]Resource, error) {
 	profiles := 0
 
 	for _, v := range s.Items {
-		if !v.ValidShape() || !ValidIdentifier(v.ID) || index[v.ID].ID != "" || v.Generation < 1 {
+		if !v.ValidShape() || !IsID(v.ID) || index[v.ID].ID != uuid.Nil() || v.Generation < 1 {
 			return nil, ErrInvalid
 		}
 
@@ -278,8 +326,19 @@ func (st Status) Valid(generation int) bool {
 	}
 }
 
-func (s Snapshot) ByID() map[string]Resource {
-	idx := make(map[string]Resource, len(s.Items))
+// Positions indexes an immutable item order without copying Resource values.
+// Callers can delete entries while computing a snapshot diff.
+func (s Snapshot) Positions() map[uuid.UUID]int {
+	idx := make(map[uuid.UUID]int, len(s.Items))
+	for i := range s.Items {
+		idx[s.Items[i].ID] = i
+	}
+
+	return idx
+}
+
+func (s Snapshot) ByID() map[uuid.UUID]Resource {
+	idx := make(map[uuid.UUID]Resource, len(s.Items))
 	for _, v := range s.Items {
 		idx[v.ID] = v
 	}
@@ -321,7 +380,7 @@ func (v Resource) validateNetwork(tables map[string]bool) (netip.Prefix, error) 
 	}
 
 	if v.IsExit() {
-		if tables[TableID(v.ID)] || v.ID == RouteDirect || v.ID == RouteDeny {
+		if tables[TableID(v.ID)] {
 			return netip.Prefix{}, ErrInvalid
 		}
 
@@ -355,12 +414,12 @@ func (v Resource) interfaceNetwork() (netip.Prefix, error) {
 	return p, nil
 }
 
-func (s Snapshot) validateProfiles(index map[string]Resource, profiles int) error {
+func (s Snapshot) validateProfiles(index map[uuid.UUID]Resource, profiles int) error {
 	used := make(map[string]bool, profiles)
 	marks := map[uint32]bool{}
-	devices := make(map[string]string, profiles)
-	pairs := make(map[[2]string]bool, profiles)
-	limits := make(map[string][2]int64, profiles)
+	devices := make(map[uuid.UUID]uuid.UUID, profiles)
+	pairs := make(map[[2]uuid.UUID]bool, profiles)
+	limits := make(map[uuid.UUID][2]int64, profiles)
 
 	for _, v := range s.Items {
 		if v.Kind == KindPolicy {
@@ -373,12 +432,12 @@ func (s Snapshot) validateProfiles(index map[string]Resource, profiles int) erro
 			continue
 		}
 
-		if !ValidIdentifier(v.Device) || !ValidIdentifier(v.Owner) || index[v.Policy].Kind != KindPolicy || v.KeyGeneration < 1 {
+		if !IsID(v.Device) || !IsID(v.Owner) || index[v.Policy].Kind != KindPolicy || v.KeyGeneration < 1 {
 			return ErrInvalid
 		}
 
-		pair := [2]string{v.Device, v.Instance}
-		if owner := devices[v.Device]; pairs[pair] || owner != "" && owner != v.Owner {
+		pair := [2]uuid.UUID{v.Device, v.Instance}
+		if owner := devices[v.Device]; pairs[pair] || owner != uuid.Nil() && owner != v.Owner {
 			return ErrInvalid
 		}
 

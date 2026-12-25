@@ -23,7 +23,16 @@ func (r *Rows[T]) Err() error   { return r.rows.Err() }
 func (r *Rows[T]) Read() (T, error) {
 	var v T
 
-	err := r.scan(r.rows, &v)
+	err := r.ReadInto(&v)
 
 	return v, err
+}
+
+// ReadInto lets a streaming consumer reuse its scan destination across rows.
+func (r *Rows[T]) ReadInto(dst *T) error {
+	var zero T
+
+	*dst = zero
+
+	return r.scan(r.rows, dst)
 }

@@ -338,8 +338,8 @@ func TestOpenSeedsPendingUsage(t *testing.T) {
  DROP TRIGGER queue_sample;
  DROP TRIGGER queue_delta;
  DROP TABLE pending_usage;
- INSERT INTO outgoing VALUES ('alice','2025-01',7,10),('alice','2025-02',8,20);
- INSERT INTO usage VALUES ('a','alice','2025-01',4,6),('a','alice','2025-02',19,2);`)
+ INSERT INTO outgoing VALUES (x'018f0000000070008000616c69636500','2025-01',7,10),(x'018f0000000070008000616c69636500','2025-02',8,20);
+ INSERT INTO usage VALUES (x'018f0000000070008000610000000000',x'018f0000000070008000616c69636500','2025-01',4,6),(x'018f0000000070008000610000000000',x'018f0000000070008000616c69636500','2025-02',19,2);`)
 	if closeErr := db.Close(); err != nil || closeErr != nil {
 		t.Fatal(err, closeErr)
 	}
@@ -349,7 +349,7 @@ func TestOpenSeedsPendingUsage(t *testing.T) {
 	}
 	defer store.DB.Close()
 	var months string
-	if err := store.DB.QueryRowContext(t.Context(), "SELECT group_concat(month) FROM pending_usage WHERE owner='alice'").Scan(&months); err != nil || months != "2025-02" {
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT group_concat(month) FROM pending_usage WHERE owner=x'018f0000000070008000616c69636500'").Scan(&months); err != nil || months != "2025-02" {
 		t.Fatalf("pending months = %q, err = %v", months, err)
 	}
 }

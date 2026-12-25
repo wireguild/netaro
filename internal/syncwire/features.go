@@ -3,6 +3,7 @@ package syncwire
 import (
 	"reflect"
 	"strings"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -225,7 +226,7 @@ func NegotiateFeatures(headers []string) Features {
 }
 
 // UsedFeatures includes unmodified settings that predate feature negotiation.
-func UsedFeatures(items []domain.Resource, archived map[string]bool) []string {
+func UsedFeatures(items []domain.Resource, archived map[uuid.UUID]bool) []string {
 	var used []string
 
 	for _, f := range registry {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/settings"
@@ -79,7 +80,7 @@ func WritePreferences(ctx context.Context, db *sql.DB, p settings.Preferences, n
 		}
 	}
 
-	if err = AppendActivity(ctx, tx, "", "admin.preferences", ""); err != nil {
+	if err = AppendActivity(ctx, tx, uuid.Nil(), "admin.preferences", ""); err != nil {
 		return err
 	}
 

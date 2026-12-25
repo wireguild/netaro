@@ -4,12 +4,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 func TestListenerMappingOwnership(t *testing.T) {
-	v := domain.Resource{ID: "vpn", Kind: domain.KindWireGuard, Listen: "2001:db8::1", Port: 51820, LocalPort: 52111}
+	v := domain.Resource{ID: uuid.MustParse("018f0000-0000-7000-8000-260ee0d57736"), Kind: domain.KindWireGuard, Listen: "2001:db8::1", Port: 51820, LocalPort: 52111}
 	for _, tc := range []struct {
 		name     string
 		failed   bool
@@ -21,7 +22,7 @@ func TestListenerMappingOwnership(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var dst strings.Builder
 			v.Disabled = tc.disabled
-			writeListenerRules(&dst, map[string]domain.Resource{v.ID: v}, map[string]bool{v.ID: tc.failed}, map[string]bool{v.ID: tc.owned})
+			writeListenerRules(&dst, map[uuid.UUID]domain.Resource{v.ID: v}, map[uuid.UUID]bool{v.ID: tc.failed}, map[uuid.UUID]bool{v.ID: tc.owned})
 			rules := dst.String()
 			if !tc.owned {
 				if rules != "" {
@@ -47,7 +48,7 @@ func TestListenerMappingOwnership(t *testing.T) {
 }
 
 func TestSourceFilterTrialExpiry(t *testing.T) {
-	v := domain.Resource{ID: "vpn", Kind: domain.KindWireGuard, Listen: "192.0.2.1", Port: 51820, LocalPort: 52111,
+	v := domain.Resource{ID: uuid.MustParse("018f0000-0000-7000-8000-260ee0d57736"), Kind: domain.KindWireGuard, Listen: "192.0.2.1", Port: 51820, LocalPort: 52111,
 		DenySources: []string{"192.0.2.2", "2001:db8::2"}, TrialSources: []string{"192.0.2.3"}}
 	for _, tc := range []struct {
 		name   string
@@ -57,7 +58,7 @@ func TestSourceFilterTrialExpiry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			v.TrialUntil = tc.until
 			var dst strings.Builder
-			timers := writeSourceFilters(&dst, map[string]domain.Resource{v.ID: v})
+			timers := writeSourceFilters(&dst, map[uuid.UUID]domain.Resource{v.ID: v})
 			rules := dst.String()
 			if !strings.Contains(rules, "ip daddr 192.0.2.1 ip saddr 192.0.2.2 fib daddr type local udp dport 51820 counter drop") || strings.Contains(rules, "52111") || strings.Contains(rules, "2001:db8") {
 				t.Errorf("permanent block scope: %s", rules)

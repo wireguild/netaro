@@ -78,7 +78,7 @@ func (n *Master) importProfile(w http.ResponseWriter, r *http.Request) {
 	rev, e := strconv.Atoi(f("revision"))
 
 	replacing := f("action") == replaceExitProfile
-	if e != nil || !domain.ValidIdentifier(f("gateway")) || replacing && !domain.ValidIdentifier(f("id")) || !replacing && !validName(f("name")) {
+	if e != nil || !domain.ValidID(f("gateway")) || replacing && !domain.ValidID(f("id")) || !replacing && !validName(f("name")) {
 		http.Error(w, "invalid request", 400)
 		return
 	}
@@ -118,10 +118,10 @@ func (n *Master) importProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c := Change{Action: domain.ActionCreate, Resource: v, Gateway: f("gateway"), Revision: rev, displayName: f("name"), AutoPort: v.Port == 0 && kind != domain.ExitSOCKS}
+	c := Change{Action: domain.ActionCreate, Resource: v, Gateway: domain.LookupID(f("gateway")), Revision: rev, displayName: f("name"), AutoPort: v.Port == 0 && kind != domain.ExitSOCKS}
 
 	if replacing {
-		c.Resource.ID = f("id")
+		c.Resource.ID = domain.LookupID(f("id"))
 		c.Action = editExit
 		c.keepCheckURL = !r.PostForm.Has("checkurl")
 		c.AutoPort = false

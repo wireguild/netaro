@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
@@ -17,11 +18,11 @@ func TestDualStackMigration(t *testing.T) {
 	a := agents[0]
 	s, _, err := a.Target()
 	check(t, err)
-	c := master.Change{Gateway: a.Link.ID, Revision: s.Revision, Action: master.ActionIPv6, Resource: domain.Resource{ID: "wg0", Address6: "fd77::1/64"}}
+	c := master.Change{Gateway: a.Link.ID, Revision: s.Revision, Action: master.ActionIPv6, Resource: domain.Resource{ID: fixtureWg0ID, Address6: "fd77::1/64"}}
 	if m.Change(c) == nil {
 		t.Fatal("modified live tunnel")
 	}
-	check(t, m.Change(master.Change{Gateway: c.Gateway, Revision: c.Revision, Action: master.ActionStop, Resource: domain.Resource{ID: "wg0"}}))
+	check(t, m.Change(master.Change{Gateway: c.Gateway, Revision: c.Revision, Action: master.ActionStop, Resource: domain.Resource{ID: fixtureWg0ID}}))
 	c.Revision++
 	c.Resource.Address6 = "::ffff:10.77.0.1/64"
 	if m.Change(c) == nil {
@@ -34,7 +35,7 @@ func TestDualStackMigration(t *testing.T) {
 	c.Resource.Address6 = "fd77::1/64"
 	check(t, m.Change(c))
 	c.Revision++
-	read := func() map[string]domain.Resource {
+	read := func() map[uuid.UUID]domain.Resource {
 		env, e := m.delivery(syncwire.Hello{ID: a.Link.ID, Epoch: 1, Features: syncwire.Features(syncwire.AgentFeatures)})
 		check(t, e)
 		check(t, a.accept(env))
@@ -43,12 +44,12 @@ func TestDualStackMigration(t *testing.T) {
 		return next.ByID()
 	}
 	v := read()
-	if v["wg0"].Address6 != "fd77::1/64" || v["p0"].Address6 != "fd77::2" || v["p0"].KeyGeneration != s.ByID()["p0"].KeyGeneration || v["p0"].Generation != s.ByID()["p0"].Generation+1 {
+	if v[fixtureWg0ID].Address6 != "fd77::1/64" || v[fixtureP0ID].Address6 != "fd77::2" || v[fixtureP0ID].KeyGeneration != s.ByID()[fixtureP0ID].KeyGeneration || v[fixtureP0ID].Generation != s.ByID()[fixtureP0ID].Generation+1 {
 		t.Fatal(v)
 	}
 	c.Resource.Address6 = ""
 	check(t, m.Change(c))
-	if got := read(); got["p0"].Address6 != "" || got["wg0"].Address6 != "" {
+	if got := read(); got[fixtureP0ID].Address6 != "" || got[fixtureWg0ID].Address6 != "" {
 		t.Fatal(got)
 	}
 }
@@ -70,14 +71,14 @@ func TestDualStackAddressValidation(t *testing.T) {
 		}
 	}
 	s.Items[2].Address6 = "fd77::2"
-	s.Items = append(s.Items, domain.Resource{Kind: "openvpn-udp", ID: "dup", Generation: 1, Address: "10.78.0.1/24", Address6: "fd77::1/64", Port: 11111})
+	s.Items = append(s.Items, domain.Resource{Kind: "openvpn-udp", ID: fixtureDupID, Generation: 1, Address: "10.78.0.1/24", Address6: "fd77::1/64", Port: 11111})
 	if s.Validate() == nil {
 		t.Fatal("overlapping prefixes")
 	}
 }
 
 func TestDualStackBindings(t *testing.T) {
-	v := domain.Resource{Kind: domain.KindVLESS, ID: "v6", Port: 443, Listen: "2001:db8::1", Endpoint: "2001:db8::1", Fallbacks: []domain.XrayFallback{{Dest: "[::1]:8080"}}}
+	v := domain.Resource{Kind: domain.KindVLESS, ID: uuid.MustParse("018f0000-0000-7000-8000-422a18c77c54"), Port: 443, Listen: "2001:db8::1", Endpoint: "2001:db8::1", Fallbacks: []domain.XrayFallback{{Dest: "[::1]:8080"}}}
 	if v.EndpointPort() != "[2001:db8::1]:443" {
 		t.Fatal(v.EndpointPort())
 	}
@@ -104,9 +105,9 @@ func TestDualStackBindings(t *testing.T) {
 }
 
 func TestDualStackPolicy(t *testing.T) {
-	p := domain.PolicyConfig{Direct: true, Rules: []domain.Rule{{Destination: domain.DefaultIPv4, Exit: "out"}}}
+	p := domain.PolicyConfig{Direct: true, Rules: []domain.Rule{{Destination: domain.DefaultIPv4, Exit: domain.Route("out")}}}
 	var b strings.Builder
-	p.WriteRules(&b, "iifname wg ip6 saddr fd77::2", "p", nil, nil, false, nil)
+	p.WriteRules(&b, "iifname wg ip6 saddr fd77::2", fixtureClientID, nil, nil, false, nil)
 	if !strings.Contains(b.String(), "fd77::2 counter drop") || strings.Contains(b.String(), "accept") {
 		t.Fatal(b.String())
 	}
@@ -126,12 +127,12 @@ func TestDualStackPolicy(t *testing.T) {
 }
 
 func TestDualStackCertificate(t *testing.T) {
-	n := freshAgent(t, nodestore.Invitation{ID: "gw", Epoch: 1})
-	v := domain.LinkSpec{ID: "vpn", Endpoint: "198.18.6.1"}
-	old, err := n.issue(v, serverSubject, 1)
+	n := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
+	v := domain.LinkSpec{ID: fixtureVpnID, Endpoint: "198.18.6.1"}
+	old, err := n.issue(v, namedKey(serverSubject), 1)
 	check(t, err)
 	v.Endpoint = "2001:db8::1"
-	next, err := n.issue(v, serverSubject, 1)
+	next, err := n.issue(v, namedKey(serverSubject), 1)
 	check(t, err)
 	check(t, next.cert.VerifyHostname(v.Endpoint))
 	if next.cert.Equal(old.cert) || !next.key.Equal(old.key) {

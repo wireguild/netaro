@@ -43,7 +43,7 @@ done
 for j in 0 1 2; do dest ip addr add "198.18.14.1$j/32" dev eth0; done
 mkdir /tmp/ccd
 cp crl.pem /tmp/crl.pem
-echo 'ifconfig-push 10.92.0.2 255.255.255.0' >/tmp/ccd/peer2.g1
+echo 'ifconfig-push 10.92.0.2 255.255.255.0' >"/tmp/ccd/$(cat peer2.cn)"
 openvpn --config server.ovpn --daemon --log /tmp/server.log
 app openvpn --config peer2 --disable-dco --daemon --log /tmp/client.log
 timeout 20 bash -c 'until grep -q "Initialization Sequence Completed" /tmp/client.log; do sleep .2; done'

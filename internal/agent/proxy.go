@@ -5,9 +5,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -25,16 +25,16 @@ const (
 
 type object = map[string]any
 
-func uuid(raw []byte) string {
-	b := append([]byte(nil), raw[:16]...)
+func proxyUUID(raw []byte) string {
+	b := uuid.UUID(raw)
 	b[6] = b[6]&15 | 64
 	b[8] = b[8]&63 | 128
 
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+	return b.String()
 }
 
 func (w *xrayEngine) proxyConfig(v domain.ProxySpec, profiles []domain.PeerSpec) (object, error) {
-	sk, e := w.key(v.ID, 1, true)
+	sk, e := w.key(entityKey(v.ID), 1, true)
 	if e != nil {
 		return nil, e
 	}
@@ -69,14 +69,14 @@ func (w *xrayEngine) proxyConfig(v domain.ProxySpec, profiles []domain.PeerSpec)
 	rules := []object{}
 
 	for _, p := range profiles {
-		k, e := w.key(p.ID, p.KeyGeneration, true)
+		k, e := w.key(entityKey(p.ID), p.KeyGeneration, true)
 		if e != nil {
 			return nil, e
 		}
 
 		u := object{"email": p.Email()}
 		if v.Kind == domain.KindVLESS {
-			u["id"] = uuid(k.Bytes())
+			u["id"] = proxyUUID(k.Bytes())
 		} else {
 			u["password"] = base64.StdEncoding.EncodeToString(k.Bytes())
 		}
@@ -161,7 +161,7 @@ func (w *xrayEngine) removeUser(v domain.ProxySpec, email string) error {
 
 func (w *xrayEngine) syncRoster(v domain.ProxySpec, profiles []domain.PeerSpec, measured bool) error {
 	image := protocolImage(domain.Protocols[v.Kind])
-	label := w.n.Link.ID + ":" + v.ID
+	label := w.n.Link.ID.String() + ":" + v.ID.String()
 	name := w.container(v.ID)
 
 	state, e := runTool("", "docker", "ps", "-q", "--no-trunc", "--filter", "name=^/"+name+"$", "--filter", "label=netaro.owner="+label)
@@ -312,12 +312,12 @@ func (w *xrayEngine) proxyStats(v domain.ProxySpec) (map[string]reading, error) 
 }
 
 func (w *xrayEngine) outbound(v domain.ProxySpec, p domain.PeerSpec) (object, error) {
-	sk, e := w.key(v.ID, 1, false)
+	sk, e := w.key(entityKey(v.ID), 1, false)
 	if e != nil {
 		return nil, e
 	}
 
-	k, e := w.key(p.ID, p.KeyGeneration, false)
+	k, e := w.key(entityKey(p.ID), p.KeyGeneration, false)
 	if e != nil {
 		return nil, e
 	}
@@ -326,7 +326,7 @@ func (w *xrayEngine) outbound(v domain.ProxySpec, p domain.PeerSpec) (object, er
 
 	out := object{domain.ProtocolField: v.Kind, domain.TagField: p.Email()}
 	if v.Kind == domain.KindVLESS {
-		server["users"] = []object{{"id": uuid(k.Bytes()), "encryption": noEncryption}}
+		server["users"] = []object{{"id": proxyUUID(k.Bytes()), "encryption": noEncryption}}
 		out["settings"] = object{"vnext": []object{server}}
 		out["streamSettings"] = object{domain.SecurityField: realitySecurity, "realitySettings": object{"serverName": v.SNI, "fingerprint": "chrome", "password": base64.RawURLEncoding.EncodeToString(sk.PublicKey().Bytes()), "shortId": hex.EncodeToString(domain.Digest(sk.Bytes())[:8])}}
 	} else {

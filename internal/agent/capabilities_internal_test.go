@@ -3,6 +3,7 @@ package agent
 import (
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/syncwire"
@@ -46,7 +47,7 @@ func TestUpdateEngineChecks(t *testing.T) {
 func TestEngineChangeAndRollback(t *testing.T) {
 	old := "sha256:" + strings.Repeat("a", 64)
 	next := "sha256:" + strings.Repeat("b", 64)
-	v := domain.Resource{ID: "server", Kind: domain.KindVLESS}
+	v := domain.Resource{ID: uuid.MustParse("018f0000-0000-7000-8000-c0f0ad2c21d3"), Kind: domain.KindVLESS}
 	l := lifecycle{Good: v, Image: old, Locked: true}
 	if !l.selectImage(next) || l.Locked || !l.replaceImage(v, next) {
 		t.Fatal("did not schedule container replacement")

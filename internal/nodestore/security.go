@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"uuid"
 )
 
 // AdminChange describes a single-row mutation that is audited in the same transaction.
@@ -48,8 +49,8 @@ func PasswordDigest(digest []byte) AdminChange {
 	return AdminChange{"INSERT OR REPLACE INTO admin_password(id,digest) VALUES(1,?)", []any{digest}}
 }
 
-func ClearStalledRelease(id string) AdminChange {
-	return AdminChange{"DELETE FROM release_step WHERE id=? AND started<unixepoch()-150", []any{id}}
+func ClearStalledRelease(id uuid.UUID) AdminChange {
+	return AdminChange{"DELETE FROM release_step WHERE id=? AND started<unixepoch()-150", []any{IDKey(id)}}
 }
 
 func (n *Store) AdminDigest() ([]byte, error) {
