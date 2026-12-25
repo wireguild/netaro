@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/netip"
 	"os/exec"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/wireguild/netaro/internal/nodestore"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/membudget"
 )
 
 type hostRuntime struct {
@@ -44,6 +46,15 @@ func (w *hostRuntime) local(input, tool string, args ...string) (string, error) 
 }
 
 func runTool(input, tool string, args ...string) (string, error) {
+	// nft builds an interval tree in a separate process. Return unused
+	// heap pages before a large atomic import on a small gateway. Never
+	// force a collection for incremental DNS transactions.
+	if tool == "nft" && len(input) >= 512<<10 && strings.Contains(input, "flags interval") {
+		if total := membudget.Current().Total; total > 0 && total <= 512<<20 {
+			debug.FreeOSMemory()
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 
@@ -119,6 +130,15 @@ var errForeignInterface = errors.New("foreign interface")
 
 func (w *hostRuntime) owned(id uuid.UUID) (bool, error) {
 	name := iface(id)
+	if w.execute == nil {
+		if alias, exists, ok := linkAlias(name); ok {
+			if exists && alias != "netaro:"+w.n.Link.ID.String()+":"+id.String() {
+				return false, errForeignInterface
+			}
+
+			return exists, nil
+		}
+	}
 
 	out, e := w.local("", "ip", "-j", "link", "show")
 	if e != nil {

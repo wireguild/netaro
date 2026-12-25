@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/binary"
 	"net/netip"
 	"slices"
 	"time"
@@ -30,24 +31,8 @@ func applyElements(table string, changes []elementChange) bool {
 			enc := netlink.NewAttributeEncoder()
 			enc.String(unix.NFTA_SET_ELEM_LIST_TABLE, table)
 			enc.String(unix.NFTA_SET_ELEM_LIST_SET, change.name)
-			enc.Nested(unix.NFTA_SET_ELEM_LIST_ELEMENTS, func(list *netlink.AttributeEncoder) error {
-				for _, raw := range ips {
-					ip, err := netip.ParseAddr(raw)
-					if err != nil {
-						return err
-					}
-
-					list.Nested(unix.NFTA_LIST_ELEM, func(elem *netlink.AttributeEncoder) error {
-						elem.Nested(unix.NFTA_SET_ELEM_KEY, func(key *netlink.AttributeEncoder) error {
-							key.Bytes(unix.NFTA_DATA_VALUE, ip.AsSlice())
-							return nil
-						})
-
-						return nil
-					})
-				}
-
-				return nil
+			enc.Do(netlink.Nested|unix.NFTA_SET_ELEM_LIST_ELEMENTS, func() ([]byte, error) {
+				return elementKeys(ips)
 			})
 
 			data, err := enc.Encode()
@@ -115,4 +100,28 @@ func applyElements(table string, changes []elementChange) bool {
 	}
 
 	return true
+}
+
+// Each IP is a naturally aligned LIST_ELEM > KEY > DATA_VALUE.
+// Append the three native-endian netlink headers and network-order bytes
+// together so a large TTL bucket needs only one backing array.
+func elementKeys(ips []string) ([]byte, error) {
+	data := make([]byte, 0, len(ips)*28)
+	for _, raw := range ips {
+		ip, err := netip.ParseAddr(raw)
+		if err != nil {
+			return nil, err
+		}
+
+		n := uint16(ip.BitLen() / 8) // #nosec G115 -- IP addresses are 4 or 16 bytes.
+		data = binary.NativeEndian.AppendUint16(data, n+12)
+		data = binary.NativeEndian.AppendUint16(data, netlink.Nested|unix.NFTA_LIST_ELEM)
+		data = binary.NativeEndian.AppendUint16(data, n+8)
+		data = binary.NativeEndian.AppendUint16(data, netlink.Nested|unix.NFTA_SET_ELEM_KEY)
+		data = binary.NativeEndian.AppendUint16(data, n+4)
+		data = binary.NativeEndian.AppendUint16(data, unix.NFTA_DATA_VALUE)
+		data = append(data, ip.AsSlice()...)
+	}
+
+	return data, nil
 }

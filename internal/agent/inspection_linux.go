@@ -11,11 +11,12 @@ import (
 )
 
 func startInspection(queue uint16, packet func([]byte, verdict), offline func()) (func(), error) {
-	// Give dedicated parallel DNS workers headroom for short bursts. Keep
-	// TCP/QUIC queues short to bound queueing latency under sustained load.
-	depth, buffer := uint32(1024), 2<<20
+	// Every queue can handle DNS, including the first one when the
+	// web worker is borrowed. Bound both the verdict backlog and the
+	// unread datagrams. Socket space is charged as packets arrive.
+	depth, buffer := uint32(2048), 3<<20
 	if queue >= parallelDNSQueue {
-		depth, buffer = 2048, 5<<20
+		buffer = 5 << 20
 	}
 
 	q, err := netlink.Dial(unix.NETLINK_NETFILTER, nil)

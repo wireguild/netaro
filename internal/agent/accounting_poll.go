@@ -12,6 +12,7 @@ import (
 // Build the source list only when applying the routing configuration.
 // Polling costs one read per engine, independent of the number of policies.
 type meterSources struct {
+	charged    time.Time
 	generation uint32
 	timed      map[uuid.UUID]bool
 	index      map[uuid.UUID]domain.Resource

@@ -17,6 +17,7 @@ import (
 	"github.com/wireguild/netaro/internal/boundedjson"
 	"github.com/wireguild/netaro/internal/buildinfo"
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/membudget"
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/settings"
 	"github.com/wireguild/netaro/internal/syncwire"
@@ -182,7 +183,10 @@ func (n *Master) pollReleases(ctx context.Context) {
 	defer ticker.Stop()
 
 	for {
-		_ = n.checkRelease(ctx, false)
+		if membudget.Current().Level < membudget.Defer {
+			_ = n.checkRelease(ctx, false)
+		}
+
 		select {
 		case <-ctx.Done():
 			return

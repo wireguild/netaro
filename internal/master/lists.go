@@ -18,6 +18,7 @@ import (
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/membudget"
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/routelist"
 	"github.com/wireguild/netaro/internal/syncwire"
@@ -57,9 +58,14 @@ type listSink struct {
 	seen map[string]struct{}
 }
 
-func (s *listSink) append(name string) {
+func (s *listSink) append(name string) error {
 	if _, ok := s.seen[name]; ok {
-		return
+		return nil
+	}
+	// Bound normalized output as well as downloaded bytes (including
+	// compressed feeds and subscriptions assembled from several sources).
+	if len(s.seen)%1024 == 0 && (int64(s.text.Len())+int64(len(s.seen))*48 > listBudget() || membudget.Current().Level == membudget.Critical) {
+		return domain.ErrInvalid
 	}
 
 	if s.seen == nil {
@@ -72,6 +78,8 @@ func (s *listSink) append(name string) {
 	}
 
 	s.text.WriteString(name)
+
+	return nil
 }
 
 func (s *listSink) add(line string) error {
@@ -110,9 +118,7 @@ func (s *listSink) add(line string) error {
 		}
 	}
 
-	s.append(name)
-
-	return nil
+	return s.append(name)
 }
 
 func (s *listSink) result() (string, error) {
@@ -139,9 +145,16 @@ func listEntries(raw string) (string, error) {
 func readListEntries(input io.Reader) (string, error) {
 	var s listSink
 
-	reader := bufio.NewReader(input)
+	bounded := &io.LimitedReader{R: input, N: listBudget() + 1}
+
+	reader := bufio.NewReader(bounded)
 	for {
 		line, err := reader.ReadString('\n')
+
+		if bounded.N == 0 {
+			return "", domain.ErrInvalid
+		}
+
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", listDownloadError(err)
 		}
@@ -227,10 +240,14 @@ func (n *Master) fetchList(ctx context.Context, source string) (string, error) {
 
 	var result listSink
 
-	appendPart := func(part string) {
+	appendPart := func(part string) error {
 		for entry := range strings.SplitSeq(part, "\n") {
-			result.append(entry)
+			if err := result.append(entry); err != nil {
+				return err
+			}
 		}
+
+		return nil
 	}
 
 	remote := false
@@ -248,7 +265,9 @@ func (n *Master) fetchList(ctx context.Context, source string) (string, error) {
 				return "", &listError{Code: "list.source.invalid", Line: i}
 			}
 
-			appendPart(normalized)
+			if err := appendPart(normalized); err != nil {
+				return "", err
+			}
 
 			continue
 		}
@@ -271,7 +290,9 @@ func (n *Master) fetchList(ctx context.Context, source string) (string, error) {
 
 		remote = true
 
-		appendPart(part)
+		if err := appendPart(part); err != nil {
+			return "", err
+		}
 	}
 
 	if !remote {
@@ -442,11 +463,47 @@ func (n *Master) lists(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.Method != http.MethodPost || r.ParseForm() != nil {
+	if r.Method != http.MethodPost {
 		http.Error(w, "invalid", 400)
 		return
 	}
 
+	// Keep small administrative actions (including delete and scheduling)
+	// available even while an import is consuming the memory budget.
+	large := r.ContentLength < 0 || r.ContentLength > 64<<10
+	if large {
+		if !n.admitList(w) {
+			return
+		}
+		defer n.endImport()
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, listBudget())
+	if err := r.ParseForm(); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			http.Error(w, "list exceeds memory budget", http.StatusRequestEntityTooLarge)
+			return
+		}
+
+		http.Error(w, "invalid", 400)
+
+		return
+	}
+
+	if !large {
+		switch r.PostForm.Get("action") {
+		case saveAction, restoreList, feedCountry, impactAction, "expand":
+			if !n.admitList(w) {
+				return
+			}
+			defer n.endImport()
+		}
+	}
+
+	n.listAction(w, r)
+}
+
+func (n *Master) listAction(w http.ResponseWriter, r *http.Request) {
 	f := r.PostForm.Get
 
 	// Remote downloads can outlast the panel's normal response deadline.
@@ -605,10 +662,22 @@ func (n *Master) writeList(ctx context.Context, v routeList, op string) error {
 
 // Refresh only the catalogue. Publishing changes to active policies requires review.
 func (n *Master) refreshLists(ctx context.Context) {
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 
 	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+
+		if membudget.Current().Level >= membudget.Defer {
+			timer.Reset(time.Minute)
+			continue
+		}
+
+		delay := time.Hour
 		prefs, prefErr := nodestore.ReadPreferences(ctx, n.DB)
 
 		lists, err := n.listSummaries(ctx)
@@ -620,7 +689,21 @@ func (n *Master) refreshLists(ctx context.Context) {
 					continue
 				}
 
-				if n.writeList(batch, v, saveAction) != nil {
+				state := membudget.Current()
+				if !n.beginImport(state) {
+					delay = time.Minute
+					break
+				}
+
+				if state.Level >= membudget.Trim {
+					cleanup()
+					batch, cleanup = cacheFeeds(ctx)
+				}
+
+				err = n.writeList(batch, v, saveAction)
+				n.endImport()
+
+				if err != nil && membudget.Current().Level < membudget.Defer {
 					_, _ = n.MarkListFailed(ctx, v.ID, v.Updated)
 				}
 			}
@@ -628,11 +711,7 @@ func (n *Master) refreshLists(ctx context.Context) {
 			cleanup()
 		}
 
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
+		timer.Reset(delay)
 	}
 }
 

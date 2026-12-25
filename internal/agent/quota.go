@@ -189,6 +189,36 @@ func writeMeters(b *strings.Builder, table, family string, keys []meterKey) {
 type meterPlan struct{ create, rules string }
 
 func (w *router) meter(index map[uuid.UUID]domain.Resource, now time.Time) (meterPlan, error) {
+	return w.meterPass(index, now, false)
+}
+
+// During a burst, cumulative kernel counters cover the whole interval.
+// Keep the last durable baseline until the next regular pass or 100 ms.
+// Never coalesce a timed, metered, changed or uncertain source.
+func (w *router) deferDNSCharge(next meterSources, values map[uuid.UUID]reading, now time.Time) bool {
+	old := &w.sources
+	if old.generation == 0 || len(old.timed)+len(next.timed)+len(old.proxies)+len(next.proxies) != 0 ||
+		len(values) == 0 || len(old.last) != len(values) || len(next.tunnels) != len(values) ||
+		now.Unix() != old.charged.Unix() || now.Before(old.charged) || now.Sub(old.charged) >= 100*time.Millisecond {
+		return false
+	}
+
+	for id, r := range values {
+		previous, ok := old.last[id]
+		v, p := next.index[id], old.index[id]
+
+		status, known := w.usage[id]
+		if !ok || !known || status.Missing || status.Blocked != "" || previous.missing || previous.gap || r.missing || r.gap ||
+			r.rx < previous.rx || r.tx < previous.tx || p.ProfileConfig != v.ProfileConfig || p.Disabled != v.Disabled ||
+			p.Generation != v.Generation || p.Address != v.Address || p.Address6 != v.Address6 || old.tunnels[id] != next.tunnels[id] {
+			return false
+		}
+	}
+
+	return true
+}
+
+func (w *router) meterPass(index map[uuid.UUID]domain.Resource, now time.Time, waiting bool) (meterPlan, error) {
 	table := iface(w.n.Link.ID) + "acct"
 
 	var generation uint32
@@ -260,12 +290,17 @@ func (w *router) meter(index map[uuid.UUID]domain.Resource, now time.Time) (mete
 	writeMeters(&b, table, "ip", v4)
 	writeMeters(&b, table, "ip6", v6)
 
+	if waiting && raw == "" && generation != 0 && generation == w.sources.generation && create.Len() == 0 && w.deferDNSCharge(sources, values, now) {
+		return meterPlan{rules: b.String()}, nil
+	}
+
 	w.usage, e = w.n.charge(index, values, now)
 	if e == nil {
 		if !gap && w.measureRules > 0 && len(sources.tunnels) > 0 {
 			sources.generation = generation
 		}
 
+		sources.charged = now
 		sources.last = values
 		w.sources = sources
 

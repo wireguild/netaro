@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"uuid"
 )
@@ -565,45 +566,71 @@ func (p PolicyWriter) WritePolicy(b *strings.Builder, match string, id uuid.UUID
 
 	p.writeDNSGuard(b, match, familyFilter, addr, reply)
 
+	// Reuse the profile label across all counters in this direction.
+	label := ""
+	if IsID(id) {
+		label = id.String()
+	}
+
 	for t := range p.destinations {
 		r, destination := t.rule, t.destination
 		ipv6 := t.family == NftIPv6 || IsIPv6(destination)
+
+		family := "ip"
+		if ipv6 {
+			family = NftIPv6
+		}
+
+		if destination != "" && familyFilter != "" && familyFilter != family {
+			continue
+		}
 
 		action := p.actionForFamily(r.Rule, id, index, failed, proxy, ipv6)
 		if reply && action != verdictDrop {
 			action = "accept"
 		}
 
-		allowed := action != verdictDrop
-		if IsID(id) {
-			action = fmt.Sprintf("counter %s comment \"netaro:%s:%d:%t\"", action, id, r.position, reply)
-		}
+		if destination != "" {
+			if bind != nil && t.family == "" {
+				destination = bind(family, destination)
+			}
 
-		if destination == "" {
-			fmt.Fprintln(b, match, action)
+			if position := r.position; position > 0 && len(p.RuleSets) > 0 && action != verdictDrop {
+				key := p.Rules[position-1].Destination
+				if set, ok := p.RuleSets[key]; ok {
+					prefix := strings.Join([]string{match, family, addr, destination}, " ")
+					set.writeLimits(b, prefix, RuleMeter(index[id].Policy, key), reply)
+				}
+			}
+
+			b.WriteString(match)
+			b.WriteByte(' ')
+			b.WriteString(family)
+			b.WriteByte(' ')
+			b.WriteString(addr)
+			b.WriteByte(' ')
+			b.WriteString(destination)
 		} else {
-			family := "ip"
-			if ipv6 {
-				family = NftIPv6
-			}
-
-			if familyFilter == "" || familyFilter == family {
-				if bind != nil && t.family == "" {
-					destination = bind(family, destination)
-				}
-
-				prefix := strings.Join([]string{match, family, addr, destination}, " ")
-
-				if position := r.position; position > 0 && len(p.RuleSets) > 0 && allowed {
-					key := p.Rules[position-1].Destination
-					if set, ok := p.RuleSets[key]; ok {
-						set.writeLimits(b, prefix, RuleMeter(index[id].Policy, key), reply)
-					}
-				}
-
-				fmt.Fprintln(b, prefix, action)
-			}
+			b.WriteString(match)
 		}
+
+		b.WriteByte(' ')
+
+		if label != "" {
+			b.WriteString("counter ")
+			b.WriteString(action)
+			b.WriteString(" comment \"netaro:")
+			b.WriteString(label)
+			b.WriteByte(':')
+			b.WriteString(strconv.Itoa(r.position))
+			b.WriteByte(':')
+			b.WriteString(strconv.FormatBool(reply))
+			b.WriteByte('"')
+		} else {
+			b.WriteString(action)
+		}
+
+		b.WriteByte('\n')
 	}
 }
 

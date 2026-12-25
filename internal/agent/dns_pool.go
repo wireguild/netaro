@@ -12,6 +12,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/membudget"
 )
 
 const dnsConnections = 16
@@ -121,7 +122,7 @@ func (p *resolverPool) put(c net.Conn) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.closed {
+	if p.closed || membudget.Current().Level >= membudget.Trim && len(p.idle) >= 1 {
 		_ = c.Close()
 		return
 	}

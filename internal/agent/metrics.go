@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wireguild/netaro/internal/membudget"
 	"github.com/wireguild/netaro/internal/rollout"
 
 	"github.com/wireguild/netaro/internal/buildinfo"
@@ -63,7 +64,7 @@ func (m *hostMeter) measure(stat, mem, uptime string) *syncwire.HostMetrics {
 	first, _, _ := strings.Cut(uptime, ".")
 	h.Uptime, _ = strconv.ParseInt(first, 10, 64)
 
-	total, available := memoryKiB(mem)
+	total, available := membudget.MemoryKiB(mem)
 	if total > 0 && available >= 0 && available <= total {
 		h.Total = total * 1024
 		h.Used = (total - available) * 1024
@@ -130,32 +131,8 @@ func (m *hostMeter) engineUpdates(h *syncwire.HostMetrics) {
 		}
 	}
 
-	if due && now.After(m.nextEngineCheck) {
+	if due && now.After(m.nextEngineCheck) && membudget.Current().Level < membudget.Defer {
 		m.nextEngineCheck = now.Add(time.Hour)
 		_, _ = runTool("", "systemd-run", "--no-block", "--quiet", "--collect", "--unit=netaro-engines-check", "/opt/netaro/netaro", "engines", "check")
 	}
-}
-
-func memoryKiB(mem string) (int64, int64) {
-	var total int64
-
-	available := int64(-1)
-
-	for line := range strings.SplitSeq(mem, "\n") {
-		f := strings.Fields(line)
-		if len(f) != 3 || f[2] != "kB" {
-			continue
-		}
-
-		switch f[0] {
-		case "MemTotal:":
-			total, _ = strconv.ParseInt(f[1], 10, 64)
-		case "MemAvailable:":
-			if value, err := strconv.ParseInt(f[1], 10, 64); err == nil {
-				available = value
-			}
-		}
-	}
-
-	return total, available
 }

@@ -215,3 +215,49 @@ func TestIdleDNSExitChange(t *testing.T) {
 		t.Fatal("missed policy update")
 	}
 }
+
+func TestDNSChargeBoundaries(t *testing.T) {
+	now := time.Unix(100, 0)
+	idx := example().ByID()
+	id := fixtureClientID
+	p := idx[id]
+	p.Global, p.Expires, p.Quota = 0, 0, 0
+	idx[id] = p
+	w := router{sources: newMeterSources(idx), hostRuntime: &hostRuntime{usage: map[uuid.UUID]domain.Status{id: {}}}}
+	w.sources.charged = now
+	w.sources.generation = 3
+	w.sources.last = map[uuid.UUID]reading{id: {rx: 20, tx: 30}}
+	values := map[uuid.UUID]reading{id: {rx: 40, tx: 50}}
+	next := newMeterSources(idx)
+	if !w.deferDNSCharge(next, values, now.Add(99*time.Millisecond)) || w.deferDNSCharge(next, values, now.Add(100*time.Millisecond)) || w.deferDNSCharge(next, values, now.Add(-time.Millisecond)) {
+		t.Fatal("write window")
+	}
+	if w.sources.last[id].rx != 20 {
+		t.Fatal("uncommitted baseline advanced")
+	}
+	for _, edit := range []func(*domain.Resource){
+		func(v *domain.Resource) { v.Expires = 101 },
+		func(v *domain.Resource) { v.Global = 1 },
+		func(v *domain.Resource) { v.Quota = 1 },
+		func(v *domain.Resource) { v.Disabled = true },
+		func(v *domain.Resource) { v.Generation++ },
+		func(v *domain.Resource) { v.Owner = domain.NewID() },
+	} {
+		changed := example().ByID()
+		v := p
+		edit(&v)
+		changed[id] = v
+		if w.deferDNSCharge(newMeterSources(changed), values, now) {
+			t.Fatal("changed profile skipped")
+		}
+	}
+	for _, r := range []reading{{rx: 19, tx: 50}, {rx: 40, tx: 29}, {rx: 40, tx: 50, gap: true}, {rx: 40, tx: 50, missing: true}} {
+		if w.deferDNSCharge(next, map[uuid.UUID]reading{id: r}, now) {
+			t.Fatal("bad counter skipped", r)
+		}
+	}
+	w.usage[id] = domain.Status{Blocked: domain.BlockedMonthlyLimit}
+	if w.deferDNSCharge(next, values, now) {
+		t.Fatal("blocked profile skipped")
+	}
+}

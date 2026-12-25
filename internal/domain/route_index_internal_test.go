@@ -111,3 +111,29 @@ func TestRouteHashChunks(t *testing.T) {
 		}
 	}
 }
+
+func TestPolicyWriterClientCounters(t *testing.T) {
+	id := NewID()
+	direct := matchedRule{Rule{Exit: Route(RouteDirect)}, 123}
+	deny := matchedRule{Rule{Exit: Route(RouteDeny)}, 0}
+	w := PolicyWriter{targets: []compiledTarget{
+		{"ip", direct, "@addresses4"},
+		{NftIPv6, direct, "@addresses6"},
+		{"", deny, ""},
+	}}
+	for _, tc := range []struct {
+		match, first, suffix string
+		reply                bool
+	}{
+		{"iifname wg ip saddr 10.1.1.1", "ip daddr @addresses4 counter meta mark set 0 accept", "false", false},
+		{"oifname wg ip6 daddr ::1", "ip6 saddr @addresses6 counter accept", "true", true},
+	} {
+		var out strings.Builder
+		w.WritePolicy(&out, tc.match, id, nil, nil, false, tc.reply, nil)
+		label := " comment \"netaro:" + id.String() + ":"
+		want := tc.match + " " + tc.first + label + "123:" + tc.suffix + "\"\n" + tc.match + " counter drop" + label + "0:" + tc.suffix + "\"\n"
+		if out.String() != want {
+			t.Fatalf("got %q, want %q", out.String(), want)
+		}
+	}
+}

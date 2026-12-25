@@ -3,60 +3,26 @@ package agent
 import (
 	"io/fs"
 	"os"
-	"path"
 	"runtime"
-	"strconv"
-	"strings"
+
+	"github.com/wireguild/netaro/internal/membudget"
 )
 
-// The kernel may double socket
-// buffer requests, and queued packets also retain memory outside the socket.
-// Keep requests (at most 28 MiB) below 4% of available memory. Use at most
+// The kernel may double socket buffer requests (up to 32 MiB requested).
+// Queued packets also retain memory outside the socket. Use at most
 // one worker per available CPU, capped at the tested four workers per class.
 func inspectionCapacity() uint16 {
 	return queueCapacity(os.DirFS("/"), min(runtime.NumCPU(), runtime.GOMAXPROCS(0)))
-}
-
-type inspectionBudget struct {
-	cpus  int64
-	bytes int64
-}
-
-func availableBudget(root fs.FS, cpus int) inspectionBudget {
-	mem, err := fs.ReadFile(root, "proc/meminfo")
-	if err != nil {
-		return inspectionBudget{}
-	}
-
-	_, available := memoryKiB(string(mem))
-	if available <= 0 {
-		return inspectionBudget{}
-	}
-
-	budget := inspectionBudget{int64(cpus), available << 10}
-
-	groups, err := fs.ReadFile(root, "proc/self/cgroup")
-	if err != nil {
-		return inspectionBudget{}
-	}
-
-	for line := range strings.SplitSeq(string(groups), "\n") {
-		fields := strings.SplitN(line, ":", 3)
-		if len(fields) != 3 {
-			continue
-		}
-
-		budget.limit(root, fields[1], fields[2])
-	}
-
-	return budget
 }
 
 func learnedCapacity() int { n, _ := learnedLimits(); return n }
 func learnedLimits() (int, int) {
 	// Allow about 2.5% of available memory for DNS bindings, including the
 	// working copy for routing and sync. Keep room in the shared report.
-	available := availableBudget(os.DirFS("/"), 1).bytes
+	return limitsFor(membudget.Read(os.DirFS("/"), 1).Available)
+}
+
+func limitsFor(available int64) (int, int) {
 	generic := int(max(1024, min(65536, available/40/2048)))
 	// Compact entries include both indexes, the committed copy and a kernel element.
 	// Limit the estimate to a third of available RAM, charging extra IPs separately.
@@ -66,9 +32,25 @@ func learnedLimits() (int, int) {
 }
 
 func queueCapacity(root fs.FS, cpus int) uint16 {
-	budget := availableBudget(root, cpus)
+	return workerLimit(membudget.Read(root, cpus), 0, membudget.Normal)
+}
+
+// Opening a queue requires headroom. Once its buffers are charged, avoid
+// moving a busy DNS stream onto fewer sockets simply because the cache
+// has grown. Idle queues still drain through the normal scaling policy.
+func workerLimit(budget membudget.Budget, active uint16, pressure membudget.Level) uint16 {
 	for n := int64(8); n >= 2; n /= 2 {
-		if budget.cpus >= n && budget.bytes >= n*(96<<20) {
+		perQueue := int64(96 << 20)
+		if pressure == membudget.Normal && n <= int64(active) {
+			perQueue /= 2
+			// The last pair services both directions of DNS. Keep these
+			// already charged sockets until pressure or the 64 MiB reserve.
+			if n == 2 {
+				perQueue = 32 << 20
+			}
+		}
+
+		if budget.CPUs >= n && budget.Available >= n*perQueue {
 			return uint16(n)
 		}
 	}
@@ -76,81 +58,26 @@ func queueCapacity(root fs.FS, cpus int) uint16 {
 	return 1
 }
 
-// Walk visible ancestors as systemd slices and container parents can impose
-// tighter limits than the process's own cgroup.
-func (b *inspectionBudget) limit(root fs.FS, controllers, group string) {
-	base := "sys/fs/cgroup"
-
-	memory := strings.Contains(","+controllers+",", ",memory,")
-	cpu := strings.Contains(","+controllers+",", ",cpu,")
-
-	if controllers != "" {
-		if !memory && !cpu {
-			return
-		}
-
-		base = path.Join(base, controllers)
+// Charge only new bindings against free memory. At pressure reduce the
+// admission ceiling and let existing grants drain at their original TTL.
+func adaptiveLimits(s membudget.State, used int) (int, int) {
+	generic, compact := limitsFor(s.Total)
+	switch s.Level {
+	case membudget.Normal:
+		// Grow in steps while headroom permits, bounded by half the machine.
+		compact = min(524288, int(s.Total/2/960), used+int(s.Available/3/960))
+	case membudget.Trim:
+		generic /= 2
+		compact /= 2
+	default:
+		generic /= 4
+		compact /= 4
 	}
 
-	dir := path.Join(base, path.Clean("/"+group))
-
-	for {
-		if controllers == "" {
-			b.memoryLimit(root, dir, "memory.max", "memory.current")
-			b.memoryLimit(root, dir, "memory.high", "memory.current")
-			b.cpuLimit(readLimit(root, dir, "cpu.max"))
-		}
-
-		if memory {
-			b.memoryLimit(root, dir, "memory.limit_in_bytes", "memory.usage_in_bytes")
-		}
-
-		if cpu {
-			b.cpuLimit(readLimit(root, dir, "cpu.cfs_quota_us") + " " + readLimit(root, dir, "cpu.cfs_period_us"))
-		}
-
-		if dir == base {
-			break
-		}
-
-		dir = path.Dir(dir)
-	}
+	return max(1, generic), max(1, compact)
 }
 
-func readLimit(root fs.FS, dir, name string) string {
-	raw, _ := fs.ReadFile(root, path.Join(dir, name))
-
-	return strings.TrimSpace(string(raw))
-}
-
-func (b *inspectionBudget) cpuLimit(value string) {
-	quota, period, ok := strings.Cut(value, " ")
-	if !ok || quota == "max" || quota == "-1" {
-		return
-	}
-
-	q, e := strconv.ParseInt(quota, 10, 64)
-
-	p, err := strconv.ParseInt(period, 10, 64)
-	if e == nil && err == nil && q > 0 && p > 0 {
-		b.cpus = min(b.cpus, max(1, q/p))
-	}
-}
-
-func (b *inspectionBudget) memoryLimit(root fs.FS, dir, limit, current string) {
-	raw := readLimit(root, dir, limit)
-	if raw == "" || raw == "max" {
-		return
-	}
-
-	ceiling, e := strconv.ParseInt(raw, 10, 64)
-
-	used, err := strconv.ParseInt(readLimit(root, dir, current), 10, 64)
-	if e != nil || err != nil || ceiling < 0 || used < 0 {
-		b.bytes = 0
-
-		return
-	}
-
-	b.bytes = min(b.bytes, ceiling-used)
+func (i *inspection) workerCapacity() uint16 {
+	budget := membudget.Read(os.DirFS("/"), min(runtime.NumCPU(), runtime.GOMAXPROCS(0)))
+	return workerLimit(budget, i.queueCount, membudget.Current().Level)
 }

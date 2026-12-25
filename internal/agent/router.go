@@ -116,7 +116,7 @@ func (w *router) applyRouting(prepared map[uuid.UUID]domain.Resource, down, fail
 	index, failed = prepared, down
 	now := time.Now()
 
-	meter, err := w.meter(index, now)
+	meter, err := w.meterPass(index, now, waiting)
 	if err != nil {
 		return err
 	}
@@ -253,7 +253,7 @@ func (w *router) commitRules(index map[uuid.UUID]domain.Resource, failed map[uui
 	key := template
 	// Element-only updates preserve the chains and their traffic counters.
 
-	reuse := sameSlots && w.rulesHash != "" && w.structureHash == structure && w.canReuseRules(now, waiting)
+	reuse := sameSlots && w.rulesHash != "" && w.structureHash == structure && w.canReuseRules(time.Now(), waiting)
 	if !same && reuse {
 		leases := w.permissions(table, index, failed, now)
 		updates, changes := sets.plan(w.installedTargets)
@@ -356,7 +356,9 @@ func (w *router) canReuseRules(now time.Time, waiting bool) bool {
 		w.refresh = now.Add(30 * time.Second)
 	}
 
-	return waiting || time.Now().Before(w.refresh)
+	// Use the same timestamp for the generation check and the decision.
+	// Crossing refresh in between must not force a full table rebuild.
+	return waiting || now.Before(w.refresh)
 }
 
 func (w *router) installRules(table, base, leases string, inspecting, repair, track bool, now time.Time) error {

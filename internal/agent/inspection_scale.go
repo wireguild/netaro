@@ -132,7 +132,7 @@ func (w *router) adjustQueues(table string, now time.Time) {
 		return
 	}
 
-	i.balance(now, sample, inspectionCapacity(), startInspection, func(q queueDispatch) error {
+	i.balance(now, sample, i.workerCapacity(), startInspection, func(q queueDispatch) error {
 		return w.updateRules(q.rules(table, true))
 	})
 }
@@ -269,7 +269,10 @@ func (i *inspection) balance(now time.Time, sample queueSample, capacity uint16,
 	// Let DNS bursts from many independent clients use idle web workers.
 	// Preserve the flow hash for ongoing TCP DNS and avoid switching back
 	// and forth when the number of active profiles fluctuates.
-	if reserve == 8 {
+	// With just two queues the whole DNS stream otherwise lands on
+	// one socket. Borrow the idle web worker on a sustained UDP burst.
+	dual := count == 2 && capacity == 2
+	if reserve == 8 || dual && i.queueCount == 2 && s.busyDNS(now, sample, webPackets) {
 		s.shareUntil = now.Add(15 * time.Second)
 	}
 
@@ -280,7 +283,7 @@ func (i *inspection) balance(now time.Time, sample queueSample, capacity uint16,
 	web, dns := queueRanges(count)
 	if stream {
 		dns = current.dns
-	} else if count == 8 && !now.Before(s.webBusyUntil) && (now.Before(s.shareUntil) || reducing) {
+	} else if (count == 8 || dual) && !now.Before(s.webBusyUntil) && (now.Before(s.shareUntil) || reducing) {
 		dns.first = inspectionQueue
 	}
 
@@ -367,4 +370,19 @@ func (i *inspection) drain(sample queueSample) {
 	}
 
 	s.draining = true
+}
+
+func (s *queueScaling) busyDNS(now time.Time, sample queueSample, web uint64) bool {
+	if s.last.IsZero() || !now.After(s.last) {
+		return false
+	}
+
+	arrivals := uint64(sample[1].sequence - s.previous[1].sequence)
+
+	if s.active.dns.first == inspectionQueue {
+		arrivals += uint64(sample[0].sequence - s.previous[0].sequence)
+		arrivals -= min(arrivals, web)
+	}
+
+	return sample[1].pending >= 64 || float64(arrivals) >= 12000*now.Sub(s.last).Seconds()
 }

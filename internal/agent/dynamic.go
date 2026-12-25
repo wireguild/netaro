@@ -13,6 +13,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/membudget"
 )
 
 // Slots are local to one immutable matcher. Collisions evict a result and
@@ -658,6 +659,11 @@ func (i *inspection) learnAnswer(c clientPolicy, key connection, msg dnsmessage.
 	stored, exists := i.learned[slot]
 
 	old := stored.read()
+	if membudget.Current().Level == membudget.Critical && (old.until <= now || !old.matches(ips)) {
+		i.cacheDrops++
+		return dnsBinding{}, false
+	}
+
 	if m.live != nil && len(ips) > len(old.ips) && len(i.learned)+i.extraIPs+len(ips)-len(old.ips) > i.cacheLimit {
 		i.expireAnswers(now)
 

@@ -8,6 +8,7 @@ import (
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/membudget"
 )
 
 // Addresses are immutable after insertion. Only DNS packets, the generic
@@ -126,7 +127,7 @@ func (i *inspection) storeAnswer(k answerKey, a learnedAnswer) {
 	}
 
 	if i.dirty == nil {
-		i.dirty = make(map[answerKey]struct{})
+		i.dirty = make(map[cacheKey]struct{})
 	}
 
 	key := i.key(k)
@@ -164,7 +165,7 @@ func (i *inspection) storeAnswer(k answerKey, a learnedAnswer) {
 		i.learned[key] = storeIPs(a)
 	}
 
-	i.dirty[k] = struct{}{}
+	i.dirty[key] = struct{}{}
 }
 
 func (i *inspection) expireAnswers(now int64) {
@@ -189,7 +190,7 @@ func (i *inspection) expireAnswers(now int64) {
 				delete(i.learned, key)
 				k := key.question()
 				delete(i.confirmed, k)
-				i.dirty[k] = struct{}{}
+				i.dirty[key] = struct{}{}
 			}
 		}
 	}
@@ -295,7 +296,11 @@ func (l *liveDNS) publish() {
 		}
 	}
 
-	clear(l.pending)
+	if len(l.pending) > 2048 {
+		l.pending = make(map[dnsHost]*storedAnswer)
+	} else {
+		clear(l.pending)
+	}
 
 	for _, set := range l.groups {
 		set.commit()
@@ -373,7 +378,9 @@ func (w *router) collectChanges(index map[uuid.UUID]domain.Resource, now time.Ti
 	i := &w.inspection
 
 	scopes, next := w.livePolicies(index)
-	if i.cacheLimit == 0 && len(scopes) > 0 {
+	if state := membudget.Current(); state.Total > 0 && len(scopes) > 0 {
+		i.baseLimit, i.compactLimit = adaptiveLimits(state, len(i.learned)+i.extraIPs)
+	} else if i.cacheLimit == 0 && len(scopes) > 0 {
 		i.baseLimit, i.compactLimit = learnedLimits()
 	}
 
@@ -401,7 +408,7 @@ func (w *router) collectChanges(index map[uuid.UUID]domain.Resource, now time.Ti
 			if scopes[k.Scope.Policy] != k.Scope {
 				i.storeAnswer(k, learnedAnswer{})
 			} else {
-				i.dirty[k] = struct{}{}
+				i.dirty[key] = struct{}{}
 			}
 		}
 
@@ -409,8 +416,10 @@ func (w *router) collectChanges(index map[uuid.UUID]domain.Resource, now time.Ti
 		w.live = next
 	}
 
-	for k := range i.dirty {
-		a := i.learned[i.key(k)]
+	for key := range i.dirty {
+		k := key.question()
+
+		a := i.learned[key]
 		if scopes[k.Scope.Policy] != k.Scope {
 			i.storeAnswer(k, learnedAnswer{})
 			delete(w.learned, k)
@@ -428,7 +437,13 @@ func (w *router) collectChanges(index map[uuid.UUID]domain.Resource, now time.Ti
 		}
 	}
 
-	clear(i.dirty)
+	// One second of expirations can dwarf normal batches. Do not scan
+	// that high-water mark on every subsequent routing transaction.
+	if len(i.dirty) > 2048 {
+		i.dirty = make(map[cacheKey]struct{})
+	} else {
+		clear(i.dirty)
+	}
 
 	for scope := range i.scopeKeys {
 		if scopes[scope.Policy] != scope {

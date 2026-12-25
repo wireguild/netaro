@@ -19,6 +19,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
+	"github.com/wireguild/netaro/internal/membudget"
 	"github.com/wireguild/netaro/internal/syncwire"
 	"github.com/wireguild/netaro/internal/testsession"
 )
@@ -29,6 +30,9 @@ func TestLiveCatalogGateway(t *testing.T) {
 	dir := os.Getenv("NETARO_CATALOG_FILES")
 	if os.Getenv("NETARO_ISOLATED") != "yes" || dir == "" {
 		t.Skip("requires isolated gateway and catalog fixtures")
+	}
+	if os.Getenv("NETARO_MEMORY_TEST") == "yes" {
+		membudget.Start(t.Context())
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.entries"))
 	if err != nil || len(files) == 0 {
@@ -396,8 +400,14 @@ func verifyCatalogNetworks(t *testing.T, rules string, expected []string, direct
 			_, body, found := strings.Cut(rules, "set "+name+" {")
 			body, _, _ = strings.Cut(body, "}")
 			_, values, ok = strings.Cut(body, "elements = {")
-			if !found || !ok {
-				t.Fatalf("missing elements for %s", name)
+			if !found {
+				t.Fatalf("missing set %s", name)
+			}
+			// A mixed rule also references reserved DNS sets, which are
+			// empty before the first answer. Verify every expected prefix
+			// against the union of the populated sets below.
+			if !ok {
+				continue
 			}
 		}
 		for tok := range strings.FieldsSeq(values) {

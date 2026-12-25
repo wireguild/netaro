@@ -17,12 +17,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 	"uuid"
 
 	"github.com/liustack/sqlite"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/membudget"
 	"github.com/wireguild/netaro/internal/privatefile"
 )
 
@@ -211,6 +213,13 @@ func database(dir, role string, create bool) (*sql.DB, error) {
 	}
 
 	u := url.URL{Scheme: domain.FormatFile, Path: path, RawQuery: "mode=rw&_pragma=foreign_keys%281%29&_pragma=synchronous%28FULL%29"}
+
+	// This connection also serves migrations and backups. Limit the page
+	// cache without imposing a hard heap limit on writes or transactions.
+	if total := membudget.Current().Total; total > 0 {
+		kib := max(512, min(2048, total>>19))
+		u.RawQuery += "&_pragma=cache_size%28-" + strconv.FormatInt(kib, 10) + "%29"
+	}
 
 	db, err := sqlite.Open(u.String())
 	if err != nil {

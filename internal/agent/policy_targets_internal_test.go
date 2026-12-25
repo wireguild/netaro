@@ -396,3 +396,15 @@ func TestLiveDNSSelectorRotation(t *testing.T) {
 		}
 	}
 }
+
+func TestRuleRefreshBoundary(t *testing.T) {
+	// Both instants are in the past to expose any second wall clock read.
+	deadline := time.Now().Add(-time.Second)
+	w := router{refresh: deadline}
+	if !w.canReuseRules(deadline.Add(-time.Nanosecond), false) {
+		t.Fatal("premature full repair")
+	}
+	if w.canReuseRules(deadline, false) {
+		t.Fatal("unverified generation after deadline")
+	}
+}

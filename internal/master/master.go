@@ -13,6 +13,7 @@ import (
 // Master holds the active web sessions and outstanding profile requests.
 type Master struct {
 	*nodestore.Store
+	imports      atomic.Int32
 	restarting   atomic.Bool
 	inputs       sync.Map
 	traces       sync.Map

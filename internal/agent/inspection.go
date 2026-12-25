@@ -60,7 +60,7 @@ type (
 type inspection struct {
 	deadlines                         map[expiry]map[dnsHost]struct{}
 	scopeKeys                         map[domain.LearnedScope]*domain.LearnedScope
-	dirty                             map[answerKey]struct{}
+	dirty                             map[cacheKey]struct{}
 	scopes                            map[uuid.UUID]domain.LearnedScope
 	baseLimit, compactLimit, extraIPs int
 	queueCount                        uint16

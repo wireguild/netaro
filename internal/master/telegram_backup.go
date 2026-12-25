@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/membudget"
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/telegram"
 )
@@ -170,7 +171,9 @@ func (n *Master) scheduledBackups(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case t := <-ticker.C:
-			n.runBackup(ctx, t.Unix(), n.sendArchive)
+			if membudget.Current().Level < membudget.Defer {
+				n.runBackup(ctx, t.Unix(), n.sendArchive)
+			}
 		}
 	}
 }

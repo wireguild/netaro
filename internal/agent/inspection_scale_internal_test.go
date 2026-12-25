@@ -256,3 +256,22 @@ func TestInspectionDNSBurst(t *testing.T) {
 		t.Fatal("did not restore separate workers")
 	}
 }
+
+func TestBusyTwoQueueDNS(t *testing.T) {
+	i := inspection{queueCount: 2, adaptive: true}
+	now := time.Now()
+	publish := func(queueDispatch) error { return nil }
+	var sample queueSample
+	i.balance(now, sample, 2, nil, publish)
+	sample[1].sequence = 16000
+	i.balance(now.Add(time.Second), sample, 2, nil, publish)
+	if i.currentDispatch().dns.first != inspectionQueue {
+		t.Fatal("busy DNS did not borrow idle socket")
+	}
+	i.webPackets.Add(9000)
+	sample[0].sequence = 9000
+	i.balance(now.Add(2*time.Second), sample, 2, nil, publish)
+	if i.currentDispatch().dns.first != inspectionQueue+1 {
+		t.Fatal("busy web socket not returned")
+	}
+}
