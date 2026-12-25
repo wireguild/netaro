@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/wireguild/netaro/internal/dnswire"
 )
 
 // Only the isolated test network trusts this disposable endpoint.
@@ -59,20 +61,20 @@ func startTestServices(t *testing.T) {
 			go func() {
 				defer c.Close()
 				_ = c.SetDeadline(time.Now().Add(4 * time.Second))
-				b, err := readDNSFrame(c)
+				b, err := dnswire.ReadFrame(c)
 				if err == nil {
 					if a := fixtureAnswer(b); a != nil {
-						_ = writeDNSFrame(c, a)
+						_ = dnswire.WriteFrame(c, a)
 					}
 				}
 			}()
 		}
 	}()
 	srv := &http.Server{ReadHeaderTimeout: 4 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/dns-query" && r.Method == "POST" && r.Header.Get("Content-Type") == dnsMedia {
+		if r.URL.Path == "/dns-query" && r.Method == "POST" && r.Header.Get("Content-Type") == dnswire.Media {
 			b, err := io.ReadAll(io.LimitReader(r.Body, 65536))
 			if a := fixtureAnswer(b); err == nil && a != nil {
-				w.Header().Set("Content-Type", dnsMedia)
+				w.Header().Set("Content-Type", dnswire.Media)
 				_, _ = w.Write(a)
 				return
 			}

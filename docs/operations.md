@@ -587,7 +587,8 @@ For console WARP registration read and accept the provider's terms. The provider
 
 ## Console administration
 
-- In general cluster settings enter the master DNS server's public IP. For DNS over TLS add the resolver certificate name. TLS failures never retry on port 53. An empty address selects system DNS.
+- In general cluster settings, edit the master DNS and select a preset or enter public IP addresses manually. The fallback server is optional. To restore system DNS, disable the fallback and clear the primary address.
+- Both servers use the selected transport — UDP or TCP on port 53, DoT on 853, or DoH on 443 (POST to `/dns-query`). For DoT and DoH, specify each server’s certificate hostname or leave it blank to verify the certificate against the IP address. If the primary server is unavailable, the master retries with the fallback over the same transport. TLS failures never trigger a plaintext retry.
 - Configure release channel and check interval under cluster maintenance. Zero disables automatic checks.
 - Under VPN server DNS select the desired policy. With no existing policy, saving creates one with direct routing. To use another route create the policy under routing first.
 - Save the Telegram token and choose a chat. Route messages and backups via a gateway WG, AWG or WARP exit or a SOCKS5 endpoint. The master uses unauthenticated SOCKS5 directly. Authenticated SOCKS5 runs through the gateway agent. The agent connects to `api.telegram.org:443` through the selected tunnel. The master establishes HTTPS. Direct fallback requires explicit opt-in and is possible only before TCP connects. Once transmission begins there is no direct replay. Send a test message first. Backups need a separate recipient and ready snapshot set.

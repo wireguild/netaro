@@ -16,7 +16,15 @@ import { Picker, PickerOption } from "@/components/ui/picker"
 import { JournalView } from "./security-journal"
 import { ItemGroup, ItemSeparator } from "@/components/ui/item"
 import { routingSections } from "./routing-sections"
-import { ArrowLeft, ListFilter, X } from "lucide-react"
+import {
+  ArrowLeft,
+  Copy,
+  Download,
+  ListFilter,
+  Loader2,
+  QrCode,
+  X,
+} from "lucide-react"
 import { Address, PageSections } from "./page-tools"
 import { Overview } from "./overview"
 import {
@@ -373,63 +381,184 @@ function shareProfile(gateway: string, id: string): DialogSpec {
 }
 
 function Downloads({
+  compact,
   g,
   item: r,
   show,
 }: {
+  compact?: boolean
   g: Gateway
   item: Item
   show: Props["show"]
 }) {
-  return g.Downloads[r.ID] ? (
+  const [copying, setCopying] = useState(false)
+  const formats = g.Downloads[r.ID]
+  if (!formats?.length) return null
+
+  function request(format: string) {
+    return {
+      method: "POST",
+      body: new URLSearchParams({ gateway: g.ID, id: r.ID, format }),
+    }
+  }
+
+  async function vpnLink() {
+    const response = await panelRequest("/export", request("vpn"))
+    if (!response.ok) throw Error()
+    const link = (await response.text()).trim()
+    if (!/^vpn:\/\/[^\s]+$/.test(link)) throw Error()
+    return link
+  }
+
+  async function copyLink() {
+    setCopying(true)
+    try {
+      // Start the clipboard write during the click, before the export resolves.
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        const data = vpnLink().then(
+          (link) => new Blob([link], { type: "text/plain" })
+        )
+        await navigator.clipboard.write([
+          new ClipboardItem({ "text/plain": data }),
+        ])
+      } else {
+        await navigator.clipboard.writeText(await vpnLink())
+      }
+      toast.success(tr("Скопировано"))
+    } catch {
+      toast.error(tr("Не удалось скопировать ссылку"))
+    } finally {
+      setCopying(false)
+    }
+  }
+
+  const standard = formats.filter((f) => f.ID !== "vpn" && f.ID !== "vpn-qr")
+  const amnezia = formats.filter((f) => f.ID === "vpn" || f.ID === "vpn-qr")
+
+  function openQR(format: string) {
+    show({
+      title: g.Names?.[r.ID] || r.ID,
+      wide: true,
+      content: (
+        <Suspense fallback={<Loading />}>
+          <ProfileQR gateway={g.ID} id={r.ID} format={format} />
+        </Suspense>
+      ),
+    })
+  }
+
+  const copyLabel = (
+    <>
+      {copying ? <Loader2 className="animate-spin" /> : <Copy />}
+      {tr("Копировать ссылку")} vpn://
+    </>
+  )
+  const canCopy = amnezia.some((f) => f.ID === "vpn")
+  const isQR = (id: string) => id === "qr" || id === "vpn-qr"
+
+  if (compact && amnezia.length) {
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="sm" variant="outline">
+            <Download />
+            {tr("Скачать")}
+            <ChevronDown />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto">
+          {formats.map((f) => (
+            <DropdownMenuItem
+              key={f.ID}
+              onSelect={() => {
+                if (isQR(f.ID)) openQR(f.ID)
+                else void downloadSigned("/export", request(f.ID))
+              }}
+            >
+              {isQR(f.ID) ? <QrCode /> : <Download />}
+              {f.Label}
+            </DropdownMenuItem>
+          ))}
+          {canCopy && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={copying} onSelect={copyLink}>
+                {copyLabel}
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
+  }
+
+  function actions(group: typeof formats) {
+    return (
+      <div className="grid auto-cols-fr grid-flow-col gap-1.5">
+        {group.map((f) => {
+          const qr = isQR(f.ID)
+          return (
+            <Button
+              key={f.ID}
+              type={qr ? "button" : "submit"}
+              variant="outline"
+              name="format"
+              value={f.ID}
+              aria-label={qr ? f.Label : tr("Скачать") + " " + f.Label}
+              onClick={qr ? () => openQR(f.ID) : undefined}
+            >
+              {qr ? <QrCode /> : <Download />}
+              {qr ? "QR" : f.ID === "vpn" ? ".vpn" : f.Label}
+            </Button>
+          )
+        })}
+      </div>
+    )
+  }
+
+  return (
     <form
-      className="flex flex-wrap gap-1"
+      className="grid gap-3"
       method="post"
       action="/export"
       onSubmit={(event) => {
         event.preventDefault()
         const submitter = (event.nativeEvent as SubmitEvent).submitter
-        if (!(submitter instanceof HTMLButtonElement)) return
-        void downloadSigned("/export", {
-          method: "POST",
-          body: new URLSearchParams({
-            gateway: g.ID,
-            id: r.ID,
-            format: submitter.value,
-          }),
-        })
+        if (submitter instanceof HTMLButtonElement)
+          void downloadSigned("/export", request(submitter.value))
       }}
     >
-      <input type="hidden" name="gateway" value={g.ID} />
-      <input type="hidden" name="id" value={r.ID} />
-      {g.Downloads[r.ID].map((f) => (
-        <Button
-          key={f.ID}
-          type={f.ID === "qr" || f.ID === "vpn-qr" ? "button" : "submit"}
-          onClick={
-            f.ID === "qr" || f.ID === "vpn-qr"
-              ? () =>
-                  show({
-                    title: g.Names?.[r.ID] || r.ID,
-                    wide: true,
-                    content: (
-                      <Suspense fallback={<Loading />}>
-                        <ProfileQR gateway={g.ID} id={r.ID} format={f.ID} />
-                      </Suspense>
-                    ),
-                  })
-              : undefined
-          }
-          size="sm"
-          variant="outline"
-          name="format"
-          value={f.ID}
-        >
-          {f.Label}
-        </Button>
-      ))}
+      {standard.length > 0 && (
+        <fieldset className="min-w-0">
+          {amnezia.length > 0 && (
+            <legend className="mb-1.5 text-xs font-medium text-muted-foreground">
+              {tr("Конфигурация")}
+            </legend>
+          )}
+          {actions(standard)}
+        </fieldset>
+      )}
+      {amnezia.length > 0 && (
+        <fieldset className="min-w-0">
+          <legend className="mb-1.5 text-xs font-medium text-muted-foreground">
+            AmneziaVPN
+          </legend>
+          {actions(amnezia)}
+          {canCopy && (
+            <Button
+              className="mt-1.5 w-full"
+              type="button"
+              variant="secondary"
+              disabled={copying}
+              onClick={copyLink}
+            >
+              {copyLabel}
+            </Button>
+          )}
+        </fieldset>
+      )}
     </form>
-  ) : null
+  )
 }
 function Table<T extends RecordData>({
   searchName,
@@ -2267,7 +2396,7 @@ export function MasterPages(props: Props) {
             archive ? (
               <span className="font-mono text-xs wrap-anywhere">{r.ID}</span>
             ) : g.Downloads[r.ID] ? (
-              <Downloads g={g} item={r} show={show} />
+              <Downloads compact g={g} item={r} show={show} />
             ) : (
               "—"
             ),
@@ -2284,7 +2413,7 @@ export function MasterPages(props: Props) {
       create={create}
       state={state}
       downloads={(gateway, item) => (
-        <Downloads g={gateway} item={item} show={show} />
+        <Downloads compact g={gateway} item={item} show={show} />
       )}
     />
   )

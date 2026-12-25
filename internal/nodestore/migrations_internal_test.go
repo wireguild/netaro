@@ -16,7 +16,7 @@ func checkVersion(t *testing.T, db *sql.DB, want int) {
 }
 
 func TestMigrationVersions(t *testing.T) {
-	for role, want := range map[string]int{RoleMaster: 3, RoleAgent: 2} {
+	for role, want := range map[string]int{RoleMaster: 4, RoleAgent: 2} {
 		t.Run(role, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := Init(dir, role, Invitation{}); err != nil {
@@ -90,12 +90,15 @@ func TestLegacyUpdateChannel(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			if _, err = db.ExecContext(ctx, `ALTER TABLE panel_network DROP COLUMN prerelease;
+			if _, err = db.ExecContext(ctx, `ALTER TABLE panel_network DROP COLUMN dns_transport;
+ ALTER TABLE panel_network DROP COLUMN fallback;
+ ALTER TABLE panel_network DROP COLUMN fallback_tls_name;
+ ALTER TABLE panel_network DROP COLUMN prerelease;
  ALTER TABLE panel_network DROP COLUMN github_latest;
  PRAGMA user_version=2;`); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = db.ExecContext(ctx, `INSERT INTO panel_network(id,resolver,tls_name,channel,hours,checked,latest) VALUES(1,'','',?,8,123,'cached')`, old); err != nil {
+			if _, err = db.ExecContext(ctx, `INSERT INTO panel_network(id,resolver,tls_name,channel,hours,checked,latest) VALUES(1,'1.1.1.1','one.one.one.one',?,8,123,'cached')`, old); err != nil {
 				t.Fatal(err)
 			}
 			store := Store{DB: db, Role: RoleMaster}
@@ -107,7 +110,7 @@ func TestLegacyUpdateChannel(t *testing.T) {
 				t.Fatalf("migrated channel = %q, want %q: %v", channel, want, err)
 			}
 			net, err := ReadNetwork(ctx, db)
-			if err != nil || net.Hours != 8 || net.Checked != 123 || net.Latest != "cached" || old == "unstable" && net.Branch != "master" {
+			if err != nil || net.Transport != "dot" || net.Resolver != "1.1.1.1" || net.TLSName != "one.one.one.one" || net.Hours != 8 || net.Checked != 123 || net.Latest != "cached" || old == "unstable" && net.Branch != "master" {
 				t.Fatal(net, err)
 			}
 			// A new explicit release selection must survive subsequent startups.
@@ -138,6 +141,9 @@ func TestMasterMigrationRollback(t *testing.T) {
 	// An initial snapshot without several lookup indexes. A
 	// conflicting table deliberately breaks the totals index.
 	if _, err = db.ExecContext(t.Context(), `PRAGMA user_version=1;
+ ALTER TABLE panel_network DROP COLUMN dns_transport;
+ ALTER TABLE panel_network DROP COLUMN fallback;
+ ALTER TABLE panel_network DROP COLUMN fallback_tls_name;
  ALTER TABLE panel_network DROP COLUMN prerelease;
  ALTER TABLE panel_network DROP COLUMN github_latest;
  DROP INDEX activity_time; DROP INDEX incident_time;
@@ -167,7 +173,7 @@ func TestMasterMigrationRollback(t *testing.T) {
 	}
 	defer s.Close()
 	checkObjects(3)
-	checkVersion(t, db, 3)
+	checkVersion(t, db, 4)
 }
 
 func TestMasterReadContracts(t *testing.T) {

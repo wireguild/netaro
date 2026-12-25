@@ -40,7 +40,8 @@ import {
   type DialogSpec,
   type FormField,
 } from "./ui"
-import { dnsPresets, plainDnsOnly } from "./dns-presets"
+import { dnsServerFields } from "./dns-fields"
+import { dnsPresets } from "./dns-presets"
 import {
   routingDefault,
   routingPolicies,
@@ -54,7 +55,6 @@ import {
   routeLabel,
   protocolNames,
   ruleExitLabel,
-  dnsParameters,
   section,
   serverEndpoint,
   type Gateway,
@@ -438,7 +438,6 @@ export default function GatewaySettings({
     }
     const serversSection = tr("DNS-серверы")
     const clientsSection = tr("Клиенты VPN")
-    const plainDNS = tr("Порт 53 · без шифрования")
     show({
       title: tr("DNS для клиентов"),
       description: policy
@@ -451,60 +450,7 @@ export default function GatewaySettings({
         [clientsSection]: <Network aria-hidden="true" />,
       },
       fields: [
-        {
-          section: serversSection,
-          key: "dns",
-          label: tr("Основной DNS"),
-          required: true,
-          placeholder: tr("Публичный IP, например 1.1.1.1"),
-        },
-        {
-          section: serversSection,
-          key: "fallback",
-          label: tr("Резервный DNS"),
-          type: "switch",
-        },
-        {
-          section: serversSection,
-          key: "dnsfallback",
-          label: tr("Адрес резервного DNS"),
-          required: true,
-          placeholder: "9.9.9.9",
-          visibleWhen: (v) => !!v.fallback,
-        },
-        {
-          section: serversSection,
-          key: "transport",
-          type: "segments",
-          label: tr("Транспорт от шлюза до DNS-сервера"),
-          options: [
-            { value: "udp", label: "UDP", help: plainDNS },
-            { value: "tcp", label: "TCP", help: plainDNS },
-            {
-              value: "dot",
-              disabledWhen: plainDnsOnly,
-              label: "DoT",
-              help: tr("DNS over TLS · порт 853"),
-            },
-            {
-              value: "doh",
-              label: "DoH",
-              disabledWhen: plainDnsOnly,
-              help: tr("DNS over HTTPS · порт 443 · /dns-query"),
-            },
-          ],
-        },
-        ...dnsParameters.map((field) => ({
-          ...field,
-          section: serversSection,
-          ...(field.key === "dnstlsname" && {
-            help: tr("Без имени сертификат проверяется по IP."),
-          }),
-          ...(field.type === "number" && {
-            label: field.key === "dnsttl" ? tr("Кэш, с") : tr("Таймаут, мс"),
-            help: tr("От {0} до {1}", field.min, field.max),
-          }),
-        })),
+        ...dnsServerFields(serversSection, "gateway"),
         {
           section: clientsSection,
           key: "clientdns",

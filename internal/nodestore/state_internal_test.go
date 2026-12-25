@@ -285,6 +285,9 @@ func TestOpenAddsMasterIndexes(t *testing.T) {
 	}
 	// Simulate a database created before the lookup indexes were added.
 	_, err = db.ExecContext(t.Context(), `PRAGMA user_version=1;
+ ALTER TABLE panel_network DROP COLUMN dns_transport;
+ ALTER TABLE panel_network DROP COLUMN fallback;
+ ALTER TABLE panel_network DROP COLUMN fallback_tls_name;
  ALTER TABLE panel_network DROP COLUMN prerelease;
  ALTER TABLE panel_network DROP COLUMN github_latest;
  DROP INDEX IF EXISTS jobs_gateway;

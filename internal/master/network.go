@@ -2,7 +2,6 @@ package master
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -24,10 +23,18 @@ import (
 
 func parseNetwork(r *http.Request) (settings.Network, error) {
 	f := r.PostForm.Get
-	p := settings.Network{Resolver: strings.TrimSpace(f("resolver")), TLSName: strings.TrimSpace(f("tls_name")), Channel: f("channel"), Branch: strings.TrimSpace(f("branch"))}
+	p := settings.Network{
+		Resolver:        strings.TrimSpace(f("resolver")),
+		TLSName:         strings.TrimSpace(f("tls_name")),
+		Transport:       f("dns_transport"),
+		Fallback:        strings.TrimSpace(f("fallback")),
+		FallbackTLSName: strings.TrimSpace(f("fallback_tls_name")),
+		Channel:         f("channel"),
+		Branch:          strings.TrimSpace(f("branch")),
+	}
 
 	hours, err := strconv.ParseInt(f("update_hours"), 10, 64)
-	if err != nil || !validPanelResolver(p.Resolver, p.TLSName) {
+	if err != nil || !normalizePanelDNS(&p) {
 		return settings.Network{}, domain.ErrInvalid
 	}
 
@@ -52,7 +59,7 @@ func (n *Master) panelResolver(ctx context.Context) (*net.Resolver, error) {
 		return nil, err
 	}
 
-	if !validPanelResolver(p.Resolver, p.TLSName) {
+	if !normalizePanelDNS(&p) {
 		return nil, domain.ErrInvalid
 	}
 
@@ -60,17 +67,7 @@ func (n *Master) panelResolver(ctx context.Context) (*net.Resolver, error) {
 		return net.DefaultResolver, nil
 	}
 
-	return &net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		d := &net.Dialer{Timeout: 3 * time.Second}
-		if p.TLSName == "" {
-			return d.DialContext(ctx, network, net.JoinHostPort(p.Resolver, strconv.Itoa(domain.DNSPort)))
-		}
-
-		config := syncwire.HTTPSConfig()
-		config.ServerName = p.TLSName
-
-		return (&tls.Dialer{NetDialer: d, Config: config}).DialContext(ctx, "tcp", net.JoinHostPort(p.Resolver, "853"))
-	}}, nil
+	return newPanelResolver(p, (&net.Dialer{}).DialContext, syncwire.HTTPSConfig()), nil
 }
 
 func (n *Master) panelTransport() *http.Transport {

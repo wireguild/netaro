@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/wireguild/netaro/internal/dnswire"
 	"github.com/wireguild/netaro/internal/domain"
 )
 
@@ -30,10 +31,10 @@ func TestSecureDNSForward(t *testing.T) {
 	check(t, err)
 	h := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(r.Body)
-		if err != nil || !bytes.Equal(b, query) || r.Method != "POST" || r.URL.Path != "/dns-query" || r.Header.Get("Content-Type") != dnsMedia {
+		if err != nil || !bytes.Equal(b, query) || r.Method != "POST" || r.URL.Path != "/dns-query" || r.Header.Get("Content-Type") != dnswire.Media {
 			t.Error("wrong DoH request")
 		}
-		w.Header().Set("Content-Type", dnsMedia)
+		w.Header().Set("Content-Type", dnswire.Media)
 		_, _ = w.Write(reply)
 	}))
 	defer h.Close()
@@ -49,9 +50,9 @@ func TestSecureDNSForward(t *testing.T) {
 				return
 			}
 			_ = c.SetDeadline(time.Now().Add(2 * time.Second))
-			b, err := readDNSFrame(c)
+			b, err := dnswire.ReadFrame(c)
 			if err == nil && bytes.Equal(b, query) {
-				_ = writeDNSFrame(c, reply)
+				_ = dnswire.WriteFrame(c, reply)
 			}
 			_ = c.Close()
 		}
@@ -208,19 +209,19 @@ func TestDoHLookupLifetime(t *testing.T) {
 func TestDNSFrameLimit(t *testing.T) {
 	var frame bytes.Buffer
 	data := bytes.Repeat([]byte{0x41}, 65535)
-	check(t, writeDNSFrame(&frame, data))
+	check(t, dnswire.WriteFrame(&frame, data))
 	if frame.Len() != 65537 || !bytes.Equal(frame.Bytes()[:2], []byte{0xff, 0xff}) {
 		t.Fatal("wrong DNS stream length prefix")
 	}
-	got, err := readDNSFrame(&frame)
+	got, err := dnswire.ReadFrame(&frame)
 	check(t, err)
 	if !bytes.Equal(got, data) || frame.Len() != 0 {
 		t.Fatal("maximum frame did not round-trip")
 	}
-	if err := writeDNSFrame(&frame, append(data, 0)); !errors.Is(err, domain.ErrInvalid) || frame.Len() != 0 {
+	if err := dnswire.WriteFrame(&frame, append(data, 0)); !errors.Is(err, domain.ErrInvalid) || frame.Len() != 0 {
 		t.Fatalf("oversized frame: err %v, wrote %d bytes", err, frame.Len())
 	}
-	if _, err := readDNSFrame(bytes.NewReader([]byte{0, 2, 1})); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if _, err := dnswire.ReadFrame(bytes.NewReader([]byte{0, 2, 1})); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("truncated frame: %v", err)
 	}
 }
@@ -251,7 +252,7 @@ func TestDoTCancelAfterQuery(t *testing.T) {
 	check(t, err)
 	defer conn.Close()
 	check(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
-	_, err = readDNSFrame(conn)
+	_, err = dnswire.ReadFrame(conn)
 	check(t, err)
 
 	cancel()

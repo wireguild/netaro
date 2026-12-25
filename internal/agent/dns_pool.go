@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/wireguild/netaro/internal/dnswire"
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/membudget"
 )
@@ -149,7 +150,7 @@ func (e resolverEndpoint) pooledQuery(ctx context.Context, data []byte, q *dnsme
 
 	c := p.take()
 	if c != nil {
-		reply, err := exchangeFrame(ctx, c, data)
+		reply, err := dnswire.ExchangeFrame(ctx, c, data)
 		if err == nil {
 			return p.checked(c, reply, q)
 		}
@@ -166,7 +167,7 @@ func (e resolverEndpoint) pooledQuery(ctx context.Context, data []byte, q *dnsme
 		return nil, err
 	}
 
-	reply, err := exchangeFrame(ctx, c, data)
+	reply, err := dnswire.ExchangeFrame(ctx, c, data)
 	if err != nil {
 		_ = c.Close()
 		return nil, err
@@ -177,7 +178,7 @@ func (e resolverEndpoint) pooledQuery(ctx context.Context, data []byte, q *dnsme
 
 func (p *resolverPool) checked(c net.Conn, reply []byte, q *dnsmessage.Message) ([]byte, error) {
 	var r dnsmessage.Message
-	if !validDNSReply(reply, q, &r) {
+	if !dnswire.ValidReply(reply, q, &r) {
 		_ = c.Close()
 		return nil, domain.ErrInvalid
 	}

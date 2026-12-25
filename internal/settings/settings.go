@@ -25,16 +25,19 @@ type Preferences struct {
 }
 
 type Network struct {
-	Resolver     string
-	TLSName      string
-	Channel      string
-	Branch       string
-	Latest       string
-	GitHubLatest string
-	Prerelease   bool
-	Hours        int64
-	Checked      int64
-	Failed       bool
+	Transport       string
+	Fallback        string
+	FallbackTLSName string
+	Resolver        string
+	TLSName         string
+	Channel         string
+	Branch          string
+	Latest          string
+	GitHubLatest    string
+	Prerelease      bool
+	Hours           int64
+	Checked         int64
+	Failed          bool
 }
 
 var branchName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)

@@ -1,3 +1,5 @@
+import { dnsServerFields } from "./dns-fields"
+import { dnsPresets } from "./dns-presets"
 import { ReleaseVersion } from "./release-version"
 import { newerRelease, sameVersion } from "./update-version"
 import type { Plan } from "./agent-rollout"
@@ -1873,6 +1875,9 @@ export function HistorySettings({
   const { data, error } = useMonitor<{
     MasterVersion: string
     Network: {
+      Transport: string
+      Fallback: string
+      FallbackTLSName: string
       Resolver: string
       TLSName: string
       Channel: string
@@ -1920,20 +1925,26 @@ export function HistorySettings({
     }
   }
   const p = data.Preferences
+  const dnsSection = tr("DNS-серверы")
+  const dnsFields = dnsServerFields(dnsSection, "master")
   const [title, keys]: [string, string[]] = {
     updates: [
       tr("Обновления Netaro"),
       ["channel", "sourceBuild", "branch", "update_hours"],
     ],
-    network: [tr("DNS мастера"), ["resolver", "tls_name"]],
+    network: [tr("DNS мастера"), dnsFields.map((f) => f.key)],
     lists: [tr("Обновление подписок"), ["hours", "versions"]],
     history: [tr("Хранение истории"), ["limit", "raw", "exits"]],
   }[scope] as [string, string[]]
   const values = {
     hours: p.ListHours,
     versions: p.ListVersions || 5,
-    resolver: net.Resolver,
-    tls_name: net.TLSName,
+    dns: net.Resolver,
+    transport: net.Transport || (net.TLSName ? "dot" : "udp"),
+    fallback: !!net.Fallback,
+    dnsfallback: net.Fallback,
+    dnstlsname: net.TLSName,
+    dnsfallbacktlsname: net.FallbackTLSName,
     channel: net.Channel,
     sourceBuild: Boolean(net.Branch),
     branch: net.Branch || "master",
@@ -1943,20 +1954,7 @@ export function HistorySettings({
     exits: p.ExitHistory,
   }
   const fields: FormField[] = [
-    {
-      key: "resolver",
-      label: tr("DNS мастера · публичный IP"),
-      help: tr(
-        "Пустое поле оставляет системный DNS. Используется для подписок, обновлений, WARP и прямой связи с Telegram."
-      ),
-    },
-    {
-      key: "tls_name",
-      label: tr("Имя сервера TLS"),
-      help: tr(
-        "Укажите имя из сертификата для подключения по TLS на порту 853. Без имени используется порт 53."
-      ),
-    },
+    ...dnsFields,
     {
       key: "channel",
       type: "select",
@@ -2032,6 +2030,7 @@ export function HistorySettings({
       title,
       values,
       fields: selected,
+      sectionAction: scope === "network" ? dnsPresets(dnsSection) : undefined,
       action: tr("Сохранить"),
       description:
         scope === "lists"
@@ -2041,6 +2040,9 @@ export function HistorySettings({
           : undefined,
       submit: async (draft, signal) => {
         const v: RecordData = { ...values, ...draft }
+        const resolver = String(v.dns ?? "").trim()
+        const secure = v.transport === "dot" || v.transport === "doh"
+        if (!resolver && v.fallback) throw Error(tr("Укажите основной DNS."))
         await post(
           "lists",
           {
@@ -2049,8 +2051,12 @@ export function HistorySettings({
             hours: String(v.hours),
             versions: String(v.versions),
             channel: scope === "lists" ? "" : String(v.channel),
-            resolver: String(v.resolver ?? ""),
-            tls_name: String(v.tls_name ?? ""),
+            resolver,
+            dns_transport: resolver ? String(v.transport) : "",
+            tls_name: resolver && secure ? String(v.dnstlsname ?? "") : "",
+            fallback: v.fallback ? String(v.dnsfallback ?? "") : "",
+            fallback_tls_name:
+              v.fallback && secure ? String(v.dnsfallbacktlsname ?? "") : "",
             branch:
               v.channel === "unstable" && v.sourceBuild
                 ? String(v.branch || "master")
@@ -2086,10 +2092,23 @@ export function HistorySettings({
       }
     >
       <dl className="divide-y">
-        {selected.map(({ key, label }) => {
+        {selected.map(({ key, label, visibleWhen, options }) => {
+          if (
+            scope === "network" &&
+            ((!net.Resolver && key !== "dns") ||
+              key === "fallback" ||
+              (visibleWhen && !visibleWhen(values)))
+          )
+            return null
           if (key === "sourceBuild" && net.Channel !== "unstable") return null
           if (key === "branch" && !net.Branch) return null
-          const value = values[key as keyof typeof values]
+          const raw = values[key as keyof typeof values]
+          const value =
+            key === "dns" && !raw
+              ? tr("Системный DNS")
+              : key === "transport"
+                ? options?.find((o) => o.value === raw)?.label
+                : raw
           return (
             <div key={key} className="flex justify-between gap-4 py-2 text-sm">
               <dt className="text-muted-foreground">{label}</dt>

@@ -1049,9 +1049,10 @@ export const coreMessages = {
     "通过面板安装需要网关具备 netaro-awg 服务和 APT。",
   ],
   "Проверить версию Netaro": ["Check Netaro version", "检查 Netaro 版本"],
-  "DNS мастера · публичный IP": [
-    "Master DNS · public IP",
-    "主节点 DNS · 公网 IP",
+  "Системный DNS": ["System DNS", "系统 DNS"],
+  "Укажите основной DNS.": [
+    "Enter the primary DNS server.",
+    "请输入主 DNS 服务器。",
   ],
   "Пустое поле оставляет системный DNS. Используется для подписок, обновлений, WARP и прямой связи с Telegram.":
     [
@@ -1059,11 +1060,6 @@ export const coreMessages = {
       "留空使用系统 DNS。用于订阅、更新、WARP 和直连 Telegram。",
     ],
   "Имя сервера TLS": ["TLS server name", "TLS 服务器名称"],
-  "Укажите имя из сертификата для подключения по TLS на порту 853. Без имени используется порт 53.":
-    [
-      "Use the certificate hostname for TLS on port 853. Without a hostname, port 53 is used.",
-      "填写证书主机名以通过端口 853 使用 TLS。留空使用端口 53。",
-    ],
   "Ветка GitHub": ["GitHub branch", "GitHub 分支"],
   "Канал версий Netaro": ["Netaro update channel", "Netaro 更新渠道"],
   "Проверять версии каждые N часов · 0 отключает проверку": [
@@ -2520,6 +2516,8 @@ export const coreMessages = {
   "Удалить запись?": ["Delete entry?", "要删除此记录吗？"],
   Удалить: ["Delete", "删除"],
   "Запись удалена": ["Entry deleted", "记录已删除"],
+  "Копировать ссылку": ["Copy link", "复制链接"],
+  "Не удалось скопировать ссылку": ["Could not copy the link", "无法复制链接"],
   Копировать: ["Copy", "复制"],
   Скопировано: ["Copied", "已复制"],
   "Открыть операцию в журнале": ["Open operation in log", "在日志中查看操作"],

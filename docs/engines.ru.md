@@ -24,7 +24,7 @@
 
 ## Клиентские форматы
 
-- WireGuard и AmneziaWG — файл `.conf` или QR-код с конфигурацией. Для AmneziaVPN выберите «AmneziaVPN .vpn» для импорта файла или «AmneziaVPN QR» для сканирования в приложении.
+- WireGuard и AmneziaWG — файл `.conf` или QR-код с конфигурацией. В разделе AmneziaVPN можно скачать файл `.vpn`, открыть QR-код или скопировать ссылку `vpn://` для импорта в приложение.
 - OpenVPN — файл `.ovpn`.
 - IKEv2 — архив `swanctl.zip`. Перед использованием распакуйте его.
 - VLESS Reality и Shadowsocks — конфигурация Xray в JSON, URI или QR-код со ссылкой. Для AmneziaVPN выбирайте JSON. Сканер приложения может не распознать ссылки `vless://` и `ss://`, а импорт `ss://` зависит от кодировки учётных данных Shadowsocks 2022.

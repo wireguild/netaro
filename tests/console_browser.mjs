@@ -790,6 +790,25 @@ try {
  await shown('form[action="/export"] button[value="qr"]')
  await wait(()=>location.hash.startsWith("#/profiles/"))
  await textIn("main","Средняя скорость")
+ // Keep profile credentials out of the system clipboard and test logs.
+ await evaluate(()=>{
+   Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+     async write([item]){
+       const link=await (await item.getType("text/plain")).text()
+       window.copiedVPN=/^vpn:\/\/[A-Za-z0-9_-]+={0,2}$/.test(link)
+     }
+   }})
+ })
+ try{
+   await button("Копировать ссылку vpn://",'form[action="/export"]')
+   await wait(()=>window.copiedVPN!==undefined)
+   assert.equal(await evaluate(()=>window.copiedVPN),true)
+ }finally{
+   await evaluate(()=>{
+     delete navigator.clipboard
+     delete window.copiedVPN
+   })
+ }
  await click('form[action="/export"] button[value="qr"]')
  await shown('[role="dialog"] img[alt="QR"]')
  await click('[role="dialog"] button[aria-label="Увеличить QR-код"]')

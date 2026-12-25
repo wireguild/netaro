@@ -12,6 +12,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/wireguild/netaro/internal/dnswire"
 	"github.com/wireguild/netaro/internal/domain"
 )
 
@@ -194,7 +195,7 @@ func (l *dnsListener) serveTCP(ctx context.Context) {
 
 				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 				for {
-					q, err := readDNSFrame(c)
+					q, err := dnswire.ReadFrame(c)
 					if err != nil {
 						return
 					}
@@ -205,7 +206,7 @@ func (l *dnsListener) serveTCP(ctx context.Context) {
 					}
 
 					reply := l.forward(ctx, peer.AddrPort(), q)
-					if reply == nil || writeDNSFrame(c, reply) != nil {
+					if reply == nil || dnswire.WriteFrame(c, reply) != nil {
 						return
 					}
 				}

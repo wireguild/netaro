@@ -24,7 +24,7 @@ The agent accepts Linux amd64 and arm64 image IDs from the [release packages](..
 
 ## Client formats
 
-- WireGuard and AmneziaWG use a `.conf` file or a QR code containing the configuration. For AmneziaVPN, choose “AmneziaVPN .vpn” to import a file or “AmneziaVPN QR” to scan with the app.
+- WireGuard and AmneziaWG use a `.conf` file or a QR code containing the configuration. Under AmneziaVPN, download a `.vpn` file, display a QR code or copy the `vpn://` link to import the profile into the app.
 - OpenVPN uses an `.ovpn` file.
 - IKEv2 uses a `swanctl.zip` archive. Extract it before use.
 - VLESS Reality and Shadowsocks support Xray JSON, a URI or a QR code containing the URI. For AmneziaVPN, choose JSON. Its scanner may not recognize `vless://` or `ss://` links, and `ss://` import depends on how the Shadowsocks 2022 credentials are encoded.

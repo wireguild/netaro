@@ -127,7 +127,7 @@ func (c *Change) addClientParents(f func(string) string) error {
 
 func readPolicy(v *domain.Resource, f func(string) string) error {
 	switch f("transport") {
-	case "", "udp", "tcp", "dot", "doh":
+	case "", domain.TransportUDP, domain.TransportTCP, transportDoT, transportDoH:
 	default:
 		return domain.ErrInvalid
 	}
@@ -142,11 +142,11 @@ func readPolicy(v *domain.Resource, f func(string) string) error {
 	v.DNSHistory = f("dnshistory") == "on"
 	v.DNSFallback = strings.TrimSpace(f("dnsfallback"))
 
-	v.DNSTCP = f("dnstcp") == "on" || f("transport") == "tcp"
+	v.DNSTCP = f("dnstcp") == "on" || f("transport") == domain.TransportTCP
 
-	v.DNSTLS = f("transport") == "dot"
+	v.DNSTLS = f("transport") == transportDoT
 
-	v.DNSHTTPS = f("transport") == "doh"
+	v.DNSHTTPS = f("transport") == transportDoH
 	if v.EncryptedDNS() {
 		v.DNSTLSName = strings.TrimSpace(f("dnstlsname"))
 		if v.DNSFallback != "" {

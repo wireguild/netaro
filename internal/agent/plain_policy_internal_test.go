@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wireguild/netaro/internal/dnswire"
 	"github.com/wireguild/netaro/internal/domain"
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -22,7 +23,7 @@ func TestPlainPolicyDNSPartialFailure(t *testing.T) {
 				return
 			}
 			_ = c.SetDeadline(time.Now().Add(time.Second))
-			data, err := readDNSFrame(c)
+			data, err := dnswire.ReadFrame(c)
 			var msg dnsmessage.Message
 			if err != nil || msg.Unpack(data) != nil || len(msg.Questions) != 1 {
 				c.Close()
@@ -38,7 +39,7 @@ func TestPlainPolicyDNSPartialFailure(t *testing.T) {
 			}
 			reply, err := msg.Pack()
 			if err == nil {
-				_ = writeDNSFrame(c, reply)
+				_ = dnswire.WriteFrame(c, reply)
 			}
 			c.Close()
 		}

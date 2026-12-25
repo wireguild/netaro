@@ -13,6 +13,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/wireguild/netaro/internal/dnswire"
 	"github.com/wireguild/netaro/internal/domain"
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -31,7 +32,7 @@ func TestClientAAAAForward(t *testing.T) {
 	raw, err := m.Pack()
 	check(t, err)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", dnsMedia)
+		w.Header().Set("Content-Type", dnswire.Media)
 		_, _ = w.Write(raw)
 	}))
 	defer server.Close()
@@ -73,8 +74,8 @@ func TestClientAAAAForward(t *testing.T) {
 		}
 		defer conn.Close()
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-		if data, err := readDNSFrame(conn); err == nil && bytes.Equal(data, query) {
-			_ = writeDNSFrame(conn, raw)
+		if data, err := dnswire.ReadFrame(conn); err == nil && bytes.Equal(data, query) {
+			_ = dnswire.WriteFrame(conn, raw)
 		}
 	}()
 	e.https = false
