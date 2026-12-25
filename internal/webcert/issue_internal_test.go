@@ -24,16 +24,18 @@ import (
 
 func TestLocalOrder(t *testing.T) {
 	for _, method := range []string{HTTP, DNS, ALPN} {
-		t.Run(method, func(t *testing.T) { testOrder(t, method, false) })
+		t.Run(method, func(t *testing.T) { testOrder(t, method, "dns", false) })
 	}
 }
 
-func TestOrderCleanupFailure(t *testing.T) { testOrder(t, DNS, true) }
+func TestOrderCleanupFailure(t *testing.T) { testOrder(t, DNS, "dns", true) }
 
-func testOrder(t *testing.T, method string, failCleanup bool) {
-	host, identifier := "panel.example.org", "dns"
-	if method == ALPN {
-		host, identifier = "192.0.2.12", "ip"
+func TestIPOrder(t *testing.T) { testOrder(t, ALPN, "ip", false) }
+
+func testOrder(t *testing.T, method, identifier string, failCleanup bool) {
+	host, profile := "panel.example.org", ""
+	if identifier == "ip" {
+		host, profile = "192.0.2.12", "shortlived"
 	}
 
 	dir := t.TempDir()
@@ -75,8 +77,8 @@ func testOrder(t *testing.T, method string, failCleanup bool) {
 				_ = json.NewDecoder(r.Body).Decode(&envelope)
 				raw, _ := base64.RawURLEncoding.DecodeString(envelope.Payload)
 				_ = json.Unmarshal(raw, &order)
-				if order.Profile != "shortlived" || len(order.Identifiers) != 1 || order.Identifiers[0].Type != identifier || order.Identifiers[0].Value != host {
-					t.Error("expected short-lived order for the IP identifier")
+				if order.Profile != profile || len(order.Identifiers) != 1 || order.Identifiers[0].Type != identifier || order.Identifiers[0].Value != host {
+					t.Error("unexpected order profile or identifier")
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
@@ -96,14 +98,14 @@ func testOrder(t *testing.T, method string, failCleanup bool) {
 			if method == ALPN {
 				pair := challenge.Load()
 				if pair == nil {
-					t.Error("IP challenge certificate missing")
+					t.Error("ALPN challenge certificate missing")
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
 
 				leaf, err := x509.ParseCertificate(pair.Certificate[0])
 				if err != nil || leaf.VerifyHostname(host) != nil {
-					t.Error("challenge certificate does not cover the IP")
+					t.Error("challenge certificate does not cover the host")
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
@@ -125,8 +127,8 @@ func testOrder(t *testing.T, method string, failCleanup bool) {
 			b, _ := base64.RawURLEncoding.DecodeString(payload.CSR)
 			req, e := x509.ParseCertificateRequest(b)
 			if e != nil || req.CheckSignature() != nil ||
-				method == ALPN && (len(req.IPAddresses) != 1 || req.IPAddresses[0].String() != host || len(req.DNSNames) != 0) ||
-				method != ALPN && (len(req.DNSNames) != 1 || req.DNSNames[0] != host) {
+				identifier == "ip" && (len(req.IPAddresses) != 1 || req.IPAddresses[0].String() != host || len(req.DNSNames) != 0) ||
+				identifier != "ip" && (len(req.DNSNames) != 1 || req.DNSNames[0] != host) {
 				t.Error("bad request")
 				w.WriteHeader(400)
 				return

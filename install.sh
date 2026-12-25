@@ -2,13 +2,548 @@
 # Linux installation. The local-agent mode enrolls beside an existing master.
 set -euo pipefail
 umask 077
-fail() { printf '%s\n' "$*" >&2; exit 1; }
+# Keep progress on stderr and the copyable installation summary on stdout.
+accent='' success='' attention='' highlight='' url_highlight='' reset=''
+if [[ -t 1 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+  accent=$'\033[1;36m'
+  success=$'\033[1;32m'
+  attention=$'\033[1;33m'
+  highlight=$'\033[1;30;103m'
+  url_highlight=$'\033[1;30;106m'
+  reset=$'\033[0m'
+fi
+cyan='' red='' plain=''
+if [[ -t 2 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+  cyan=$'\033[1;36m' red=$'\033[1;31m' plain=$'\033[0m'
+fi
+header() { printf '\n%s  NETARO  //  %s%s\n  --------------------------------------------------------\n' "$cyan" "$*" "$plain" >&2; }
+step() { printf '  %s[%s]%s  %s\n' "$cyan" "$1" "$plain" "$2" >&2; }
+fail() { printf '  %s[ERROR]%s  %s\n' "$red" "$plain" "$*" >&2; exit 1; }
+
+# The wizard only collects arguments. The usual installer validates and applies them.
+ask() {
+  printf '  %s> %s%s ' "$cyan" "$1" "$plain" >&2
+  IFS= read -r answer || fail 'Cancelled.'
+}
+
+choose_engines() {
+  local answer item name
+  printf '\n%s  Gateway engines%s   WireGuard is always included\n' "$cyan" "$plain" >&2
+  printf '%s\n' '    1  All engines (default)' '    2  WireGuard only' \
+    '    3  AmneziaWG' '    4  VLESS Reality, Shadowsocks' \
+    '    5  OpenVPN UDP/TCP, IKEv2' '    6  SOCKS5, WARP' >&2
+  while :; do
+    ask 'Engines [1]  (e.g. 3,4)'
+    answer=${answer//[[:space:]]/}
+    case $answer in
+      ''|1|all) selection=all; return ;;
+      2|wireguard) selection=wireguard; return ;;
+    esac
+    if [[ $answer =~ ^(3|4|5|6|awg|xray|pki|egress)(,(3|4|5|6|awg|xray|pki|egress))*$ ]]; then
+      selection=
+      for item in ${answer//,/ }; do
+        case $item in
+          3) name=awg ;; 4) name=xray ;; 5) name=pki ;; 6) name=egress ;; *) name=$item ;;
+        esac
+        if [[ ,$selection, != *",$name,"* ]]; then selection+=${selection:+,}$name; fi
+      done
+      return
+    fi
+    echo '  Choose 1, 2 or a comma-separated list from 3 to 6.' >&2
+  done
+}
+
+valid_domain() {
+  local name=$1 label
+  local -a labels
+  [[ $name =~ ^[a-z0-9.-]+$ && ${#name} -le 253 && $name != netaro.internal && $name == *.* && $name != *. &&
+     ${name##*.} =~ [a-z] ]] || return 1
+  IFS=. read -r -a labels <<<"$name"
+  for label in "${labels[@]}"; do
+    [[ $label =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || return 1
+  done
+}
+
+ask_panel_domain() {
+  local answer
+  while :; do
+    ask 'Domain (e.g. panel.example.org)'
+    if valid_domain "${answer,,}"; then
+      panel_domain=${answer,,}
+      return
+    fi
+    echo '  Enter a full DNS name without https://, a path or a port.' >&2
+  done
+}
+
+show_dns_error() {
+  local status=$1 targets=$2 answers=$3 title ip type
+  local -a addresses
+  case $status in
+    mismatch) title='DNS address mismatch' ;;
+    missing) title='No A or AAAA records found' ;;
+    unavailable) title='DNS lookup failed. Try again later.' ;;
+    no-address) title='No public IP found for the panel listener' ;;
+    *) fail 'Cannot check panel DNS. Check the listener and Netaro version.' ;;
+  esac
+  printf '\n  %s[ERROR] %s%s\n\n' "$red" "$title" "$plain"
+  printf '  Domain       %s\n' "$panel_domain"
+  case $status in
+    mismatch)
+      printf '  DNS IP       %s%s%s\n' "$red" "${answers//,/, }" "$plain"
+      printf '  Server IP    %s%s%s\n\n' "$cyan" "${targets//,/, }" "$plain"
+      echo '  Update any A or AAAA records that point to another server.' ;;
+    missing)
+      echo
+      if [[ $targets == *,* ]]; then echo '  Add one of these DNS records:'
+      else echo '  Add this DNS record:'; fi
+      IFS=, read -r -a addresses <<<"$targets"
+      for ip in "${addresses[@]}"; do
+        type=A
+        if [[ $ip == *:* ]]; then type=AAAA; fi
+        printf '    %s%-5s  %s  %s%s\n' "$cyan" "$type" "$panel_domain" "$ip" "$plain"
+      done ;;
+  esac
+}
+
+check_panel_dns() {
+  local checker=$1 listen=$2 interactive=$3 report status targets answers answer
+  while :; do
+    step ... "Checking A and AAAA records for $panel_domain"
+    report=$("$checker" check-panel-dns "$listen" "$panel_domain" --report 2>/dev/null) ||
+      fail 'Cannot check DNS. Update Netaro and try again.'
+    read -r status targets answers <<<"$report"
+    if [[ $status == ok ]]; then
+      dns_checked=$panel_domain
+      step OK "DNS matches the panel listener"
+      return
+    fi
+    show_dns_error "$status" "$targets" "$answers" >&2
+    [[ $interactive == yes ]] || fail 'Panel DNS check failed. No certificate requested.'
+    printf '\n    1  Check again\n    2  Enter another domain\n' >&2
+    if [[ -n $targets ]]; then echo '    3  Use server IP instead' >&2; fi
+    echo '    4  Skip local DNS check this time' >&2
+    printf '    0  Cancel\n\n' >&2
+    while :; do
+      ask 'Action [1]'
+      case $answer in
+        ''|1) break ;;
+        2) ask_panel_domain; break ;;
+        3) if [[ -n $targets ]]; then panel_domain=''; return 0; fi ;;
+        4)
+          echo "  Let's Encrypt still validates the domain. Issuance may fail." >&2
+          ask 'Continue without local DNS verification? [y/N]'
+          case ${answer,,} in
+            y|yes) dns_skipped=$panel_domain; return 0 ;;
+            *) continue ;;
+          esac ;;
+        0) echo '  Cancelled.' >&2; exit 0 ;;
+      esac
+      echo '  Choose one of the listed actions.' >&2
+    done
+  done
+}
+
+# Feed PEM bytes through a pipe, never a command argument or temporary file.
+panel_bundle() {
+  cat -- "$1" && printf '\n' && cat -- "$2"
+}
+
+select_panel_certificate() {
+  local checker=$1 dir chain key answer interactive=$2
+  cert_chain='' cert_key=''
+  if [[ -n ${NETARO_PANEL_CHAIN:-} || -n ${NETARO_PANEL_KEY:-} ]]; then
+    cert_chain=${NETARO_PANEL_CHAIN:-} cert_key=${NETARO_PANEL_KEY:-}
+    [[ $cert_chain == /* && $cert_key == /* && -f $cert_chain && -f $cert_key ]] ||
+      fail 'Set NETARO_PANEL_CHAIN and NETARO_PANEL_KEY to absolute PEM file paths.'
+    panel_bundle "$cert_chain" "$cert_key" | "$checker" check-panel-cert "$panel_domain" ||
+      fail 'Cannot import the supplied panel certificate.'
+    return
+  fi
+  for dir in "/etc/letsencrypt/live/$panel_domain" "/etc/letsencrypt/live/$panel_domain"-[0-9][0-9][0-9][0-9] \
+             "/root/.acme.sh/${panel_domain}_ecc" "/root/.acme.sh/$panel_domain"; do
+    if [[ $dir == /root/.acme.sh/* ]]; then
+      chain=$dir/fullchain.cer key=$dir/$panel_domain.key
+    else
+      chain=$dir/fullchain.pem key=$dir/privkey.pem
+    fi
+    [[ -f $chain && -f $key ]] || continue
+    step ... "Checking $chain"
+    if panel_bundle "$chain" "$key" | "$checker" check-panel-cert "$panel_domain"; then
+      cert_chain=$chain cert_key=$key
+      break
+    fi
+  done
+  if [[ -n $cert_chain ]]; then
+    echo '  A valid certificate was found. The original files will stay in place.' >&2
+    [[ $interactive == yes ]] || fail 'Set NETARO_PANEL_CHAIN and NETARO_PANEL_KEY to import this certificate, or use interactive setup.'
+    ask 'Import an encrypted copy of the key and let Netaro renew it? [y/N]'
+    case ${answer,,} in y|yes) return ;; *) echo '  Cancelled.' >&2; exit 0 ;; esac
+  fi
+  [[ $interactive == yes ]] || return 0
+  while :; do
+    ask "Certificate: 1 Request from Let's Encrypt, 2 Import PEM files [1]"
+    case $answer in
+      ''|1) return ;;
+      2)
+        ask 'Full chain PEM (absolute path)'
+        chain=$answer
+        ask 'Private key PEM (absolute path)'
+        key=$answer
+        if [[ $chain == /* && $key == /* && -f $chain && -f $key ]] &&
+           panel_bundle "$chain" "$key" | "$checker" check-panel-cert "$panel_domain"; then
+          cert_chain=$chain cert_key=$key
+          return
+        fi
+        echo '  Cannot use this certificate and key. Check both PEM files.' >&2 ;;
+      *) echo '  Choose 1 or 2.' >&2 ;;
+    esac
+  done
+}
+
+choose_https() {
+  local listen=$1 checker=$2 answer previous=$panel_domain
+  printf "\n%s  Panel HTTPS%s   Let's Encrypt  /  TCP 443\n" "$cyan" "$plain" >&2
+  printf '%s\n' '    1  Server IP (automatic detection)' '    2  Domain name' >&2
+  while :; do
+    ask 'Panel address [1]'
+    case $answer in
+      ''|1) panel_domain=''; return ;;
+      2) break ;;
+      *) echo '  Choose 1 or 2.' >&2 ;;
+    esac
+  done
+  echo '  Point DNS A/AAAA records to this server. Allow direct inbound TCP 443.' >&2
+  ask_panel_domain
+  if [[ -n $checker ]]; then
+    check_panel_dns "$checker" "$listen" yes
+    [[ -n $panel_domain ]] || return 0
+  fi
+  if [[ $previous == "$panel_domain" && $cert_status == valid ]]; then
+    step OK "Keeping the current panel certificate"
+  elif [[ -n $checker ]]; then
+    select_panel_certificate "$checker" yes
+  else
+    echo '  DNS and existing certificates will be checked after downloading Netaro.' >&2
+  fi
+  ask "Accept Let's Encrypt terms (https://letsencrypt.org/repository/)? [y/N]"
+  case ${answer,,} in y|yes) ;; *) echo '  Cancelled.' >&2; exit 0 ;; esac
+}
+
+panel_https() {
+  local result target
+  local -a command=(runuser -u netaro -- "$base/netaro" panel-https "$base/master")
+  if [[ $# == 1 && -n $cert_chain ]]; then
+    result=$(panel_bundle "$cert_chain" "$cert_key" | "${command[@]}" "$1" --import) || return 1
+  elif [[ $# == 1 && $1 == "$dns_skipped" ]]; then
+    result=$("${command[@]}" "$1" --skip-dns-once) || return 1
+  else
+    result=$("${command[@]}" "$@") || return 1
+  fi
+  read -r target cert_status <<<"$result"
+  if [[ $target == ip ]]; then panel_domain=''
+  elif valid_domain "$target"; then panel_domain=$target
+  else fail 'Invalid panel HTTPS settings.'; fi
+}
+
+# Use the same direct HTTPS address for installation and later maintenance.
+panel_address() {
+  local listen=$1 port=${1##*:} host path
+  valid_endpoint "$listen" master || fail 'Invalid panel listen address.'
+  path=$(runuser -u netaro -- cat "$base/master/panel.path")
+  [[ $path =~ ^[0-9a-f]{10}$ ]] || fail 'Invalid panel path.'
+  if [[ -n $panel_domain ]]; then
+    panel_url="https://$panel_domain/$path/login"
+    return
+  fi
+  public_ip=$("$base/netaro" public-ip "$listen")
+  host=${public_ip:-netaro.internal}
+  if [[ $host == *:* ]]; then host="[$host]"; fi
+  if (( 10#$port != 443 )); then host+=:$port; fi
+  panel_url="https://$host/$path/login"
+}
+
+show_access() {
+  local password=${1:-} label=${2:-Initial} rule='============================================================'
+  printf '\n%s%s\n  NETARO  /  PANEL ACCESS\n%s%s\n' "$accent" "$rule" "$rule" "$reset"
+  if [[ -n $panel_domain ]]; then
+    if [[ $cert_status == valid ]]; then
+      echo "Automatic HTTPS enabled for $panel_domain."
+    else
+      printf '%sCertificate request: %s. Check DNS and TCP 443.%s\n' "$attention" "$cert_status" "$reset"
+      echo 'Wait for trusted HTTPS before signing in. Netaro retries automatically.'
+    fi
+  elif [[ -z $public_ip ]]; then
+    echo "Map netaro.internal to the master's private IP on your computer."
+    echo "Internal TLS certificate: $base/master/master.pem."
+  elif [[ ! -s $base/master/public-ip.pem ]]; then
+    printf '%sPublic HTTPS certificate pending. Netaro will retry automatically.%s\n' "$attention" "$reset"
+    echo 'Wait for trusted HTTPS before signing in.'
+  fi
+  echo "Panel path: $base/master/panel.path"
+  if [[ -t 1 ]]; then
+    printf '\n  %sPANEL URL%s\n  %s %s %s\n' "$accent" "$reset" "$url_highlight" "$panel_url" "$reset"
+    if [[ -n $password ]]; then
+      printf '\n  %s%s ADMIN PASSWORD  /  SHOWN ONCE%s\n' "$attention" "${label^^}" "$reset"
+      printf '  %s %s %s\n\n' "$highlight" "$password" "$reset"
+      echo '  Save the password now. No username is required.'
+    fi
+  else
+    printf '\nPanel URL: %s\n' "$panel_url"
+    if [[ -n $password ]]; then printf '%s admin password (shown once): %s\n' "$label" "$password"; fi
+  fi
+  printf '%s%s%s\n' "$accent" "$rule" "$reset"
+}
+
+panel_action() (
+  local action=$1 answer line listen='' public_ip panel_url password help
+  local prefix="ExecStart=$base/netaro master $base/master "
+  exec 9<"$base"
+  flock -n 9 || fail 'Another Netaro maintenance command is running.'
+  while IFS= read -r line; do
+    if [[ $line == "$prefix"* ]]; then listen=${line#"$prefix"}; fi
+  done <"$unit_dir/netaro.service"
+  help=$("$base/netaro" --help)
+  if [[ $help == *panel-https* ]]; then panel_https; fi
+  if [[ $action == https ]]; then
+    [[ $help == *check-panel-dns* ]] || fail 'Update Netaro before changing panel HTTPS.'
+    [[ ${listen##*:} == 443 ]] || fail 'Automatic HTTPS requires the panel listener on TCP 443.'
+    printf '  Current selection: %s\n' "${panel_domain:-Server IP}" >&2
+    choose_https "$listen" "$base/netaro"
+    if [[ -z $panel_domain && -z $("$base/netaro" public-ip "$listen") ]]; then
+      fail 'No public IP detected. Choose a domain or keep the current settings.'
+    fi
+    ask "Use ${panel_domain:-the server IP} and restart the panel? [y/N]"
+    case ${answer,,} in y|yes) ;; *) echo '  Cancelled.' >&2; exit 0 ;; esac
+    panel_https "${panel_domain:-ip}"
+    systemctl restart netaro.service
+    systemctl is-active --quiet netaro.service
+  fi
+  panel_address "$listen"
+  if [[ $action != reset ]]; then
+    show_access
+    exit 0
+  fi
+
+  [[ $help == *reset-admin-password* ]] || fail 'Update Netaro before resetting the password.'
+  printf '  This signs out all panel sessions. Two-factor settings and passkeys stay unchanged.\n' >&2
+  ask 'Type RESET to replace the admin password:'
+  [[ $answer == RESET ]] || { echo '  Cancelled.' >&2; exit 0; }
+
+  # The running master keeps sessions in memory. Restore its previous state on failure.
+  case $(systemctl show -p ActiveState --value netaro.service) in
+    active)
+      trap 'systemctl start netaro.service || fail "Could not start netaro.service."' EXIT
+      systemctl stop netaro.service ;;
+    inactive|failed) ;;
+    *) fail 'Cannot determine a stable panel service state.' ;;
+  esac
+  password=$(runuser -u netaro -- "$base/netaro" reset-admin-password "$base/master" --offline)
+  [[ -n $password ]] || fail 'No new password returned.'
+  show_access "$password" New
+)
+
+# Run maintenance through the installed CLI, which checks its own script paths.
+maintenance_menu() {
+  local answer path mode_bits version channel gateway='' role remove=3
+  [[ -d $base && -f $base/promote && -f $base/netaro && -x $base/netaro ]] ||
+    fail "Incomplete installation at $base. Check the existing files before continuing."
+  for path in "${base%/*}" "$base" "$base/netaro"; do
+    mode_bits=$(stat -c '%u:%a' "$path")
+    [[ ! -L $path && $mode_bits =~ ^0:[0-7]?[0-7][0145][0145]$ ]] ||
+      fail "Unsafe installation path: $path"
+  done
+  if [[ -d $base/gateway ]]; then
+    gateway=$base/gateway
+    role='Panel and local gateway'
+  elif [[ -d $base/agent ]]; then
+    gateway=$base
+    role='Remote gateway'
+  elif [[ -d $base/master ]]; then
+    role='Panel only'
+  else
+    fail "No panel or gateway found in $base."
+  fi
+  if [[ -d $base/master ]]; then remove=6; fi
+  version=$("$base/netaro" version)
+  while :; do
+    header "Maintenance  /  $version"
+    printf '  %s  /  %s\n\n' "$role" "$base" >&2
+    echo '    1  Update Netaro' >&2
+    if [[ -n $gateway ]]; then echo '    2  Manage gateway engines' >&2
+    else echo '    2  Add a local gateway' >&2; fi
+    if [[ $remove == 6 ]]; then
+      printf '%s\n' '    3  Show panel URL' '    4  Reset admin password' '    5  Panel HTTPS (IP or domain)' >&2
+    fi
+    printf '    %s%s  Uninstall Netaro%s\n    0  Exit\n' "$red" "$remove" "$plain" >&2
+    ask 'Action [0]'
+    case $answer in
+      ''|0) exit 0 ;;
+      1)
+        channel=$("$base/netaro" update channel)
+        ask "Update from $channel and restart services? [y/N]"
+        case ${answer,,} in y|yes) exec "$base/netaro" update ;; esac
+        ;;
+      2)
+        if [[ -z $gateway ]]; then
+          configure_install local-agent 'Local gateway'
+          return
+        fi
+        engine_menu "$gateway"
+        if (( ${#wizard_args[@]} )); then return; fi
+        ;;
+      "$remove") exec "$base/netaro" uninstall ;;
+      3) panel_action view; exit ;;
+      4|5)
+        if [[ $remove == 6 ]]; then
+          if [[ $answer == 4 ]]; then panel_action reset >&2; else panel_action https; fi
+          exit
+        fi
+        echo '  This gateway has no local panel.' >&2 ;;
+      *) echo '  Choose one of the listed actions.' >&2 ;;
+    esac
+  done
+}
+
+engine_menu() {
+  local gateway=$1 answer op group
+  while :; do
+    header 'Gateway engines'
+    printf '%s\n' '    1  List installed engines' '    2  Check for updates' \
+      '    3  Update engines' '    4  Roll back engines' \
+      '    5  Add engines' '    0  Back' >&2
+    ask 'Action [0]'
+    case $answer in
+      ''|0) return ;;
+      1) op=list ;;
+      2) op=check ;;
+      3) op=update ;;
+      4) op=rollback ;;
+      5) configure_install engines 'Additional engines'; return ;;
+      *) echo '  Choose a number from 0 to 5.' >&2; continue ;;
+    esac
+    if ! grep -qsE '^NETARO_(AWG|XRAY|PKI|EXIT)_IMAGE=' "$gateway/environment"; then
+      echo '  WireGuard only. Choose 5 to add optional engines.' >&2
+      continue
+    fi
+    if [[ $op == list || $op == check ]]; then
+      "$base/netaro" engines "$op" || echo '  Engine command failed.' >&2
+      continue
+    fi
+    printf '%s\n' '    1  All installed engines' '    2  AmneziaWG' \
+      '    3  Xray' '    4  OpenVPN, IKEv2' '    5  SOCKS5, WARP' '    0  Back' >&2
+    ask 'Engine group [0]'
+    case $answer in
+      ''|0) continue ;;
+      1) group=all ;; 2) group=awg ;; 3) group=xray ;; 4) group=pki ;; 5) group=egress ;;
+      *) echo '  Invalid engine group.' >&2; continue ;;
+    esac
+    ask "Run $op for $group? The gateway may restart. [y/N]"
+    case ${answer,,} in y|yes) exec "$base/netaro" engines "$op" "$group" ;; esac
+  done
+}
+
+wizard() {
+  local answer
+  wizard_args=()
+  if [[ -e $base || -L $base ]]; then
+    maintenance_menu
+    return
+  fi
+  header "Setup  /  linux/$arch"
+  printf '%s\n' '  What would you like to install?' \
+    '    1  Panel and local gateway (default)' '    2  Panel only' \
+    '    3  Gateway for a remote panel' >&2
+  while :; do
+    ask 'Installation [1]'
+    case $answer in
+      ''|1) configure_install standalone 'Panel and local gateway'; return ;;
+      2) configure_install master 'Panel only'; return ;;
+      3) configure_install agent 'Remote gateway'; return ;;
+      *) echo '  Choose a number from 1 to 3.' >&2 ;;
+    esac
+  done
+}
+
+configure_install() {
+  local role=$1 label=$2 answer address='' selection='' default='[::]:443'
+  case $role in
+    agent) default='' ;;
+    local-agent) default=127.0.0.1:443 ;;
+  esac
+  if [[ $role != engines ]]; then
+    while :; do
+      case $role in
+        agent) ask 'Panel address (HOST:PORT)' ;;
+        local-agent) ask "Local panel [$default]" ;;
+        *) ask "HTTPS port or HOST:PORT (default $default)" ;;
+      esac
+      address=${answer:-$default}
+      if [[ $address =~ ^[0-9]{1,5}$ && -n $default ]]; then address=${default%:*}:$address; fi
+      if valid_endpoint "$address" "$role"; then break; fi
+      echo '  Check the host and port. Panels require port 443 or 1024-65535.' >&2
+    done
+  fi
+  if [[ ( $role == standalone || $role == master ) && ${address##*:} == 443 ]]; then
+    local checker=''
+    if [[ $bundle == local ]]; then checker=${NETARO_BINARY:-$root/build/release-bin/netaro-linux-$arch}; fi
+    choose_https "$address" "$checker"
+    if [[ -n $panel_domain ]]; then wizard_args+=(--panel-domain "$panel_domain"); fi
+  fi
+  if [[ $role == agent ]]; then
+    while :; do
+      ask 'Invitation file path'
+      if [[ -f $answer && -r $answer ]]; then invitation=$answer; break; fi
+      echo '  Enter the path to a readable invitation file.' >&2
+    done
+  fi
+  if [[ $role != master ]]; then
+    choose_engines
+    wizard_args+=(--engines "$selection")
+  fi
+  wizard_args+=("$role")
+  printf '\n%s  Review%s\n  Install    %s\n' "$cyan" "$plain" "$label" >&2
+  if [[ -n $address ]]; then
+    wizard_args+=("$address")
+    printf '  Address    %s\n' "$address" >&2
+  fi
+  if [[ $role == standalone || $role == master ]]; then
+    if [[ ${address##*:} == 443 ]]; then
+      printf '  HTTPS      %s\n' "${panel_domain:-Server IP (internal TLS if no public IP)}" >&2
+    else
+      echo '  HTTPS      Internal certificate (automatic issuance requires port 443)' >&2
+    fi
+  fi
+  case $selection in
+    all) echo '  Engines    WireGuard + all optional engines' >&2 ;;
+    wireguard) echo '  Engines    WireGuard only' >&2 ;;
+    ?*) printf '  Engines    WireGuard + %s\n' "$selection" >&2 ;;
+  esac
+  if [[ $bundle == download ]]; then echo '  Release    Latest stable from GitHub' >&2; fi
+  ask 'Install now? [y/N]'
+  case ${answer,,} in y|yes) ;; *) echo '  Cancelled.' >&2; exit 0 ;; esac
+}
+
+endpoint_pattern='^([a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\]):([0-9]{1,5})$'
+valid_endpoint() {
+  [[ $1 =~ $endpoint_pattern ]] || return 1
+  local h=${BASH_REMATCH[1]} p=$((10#${BASH_REMATCH[2]}))
+  (( p >= 1 && p <= 65535 )) || return 1
+  case $2 in
+    standalone|master) (( p == 443 || p >= 1024 )) ;;
+    local-agent) [[ $h == 127.0.0.1 || $h == '[::1]' ]] ;;
+  esac
+}
+
 usage() {
-  printf '%s\n' 'Usage: install.sh [standalone [LISTEN_IP:PORT]]' \
+  printf '%s\n' 'Run ./install.sh without arguments for interactive setup or maintenance.' \
+    'Usage: install.sh [standalone [LISTEN_IP:PORT]]' \
     '       install.sh master [LISTEN_IP:PORT]' \
     '       install.sh agent MASTER_HOST:PORT < invitation' \
     '       install.sh local-agent [LOOPBACK_IP:PORT]' \
     '       install.sh engines [all|awg,xray,pki,egress]' \
+    'To import an existing certificate set NETARO_PANEL_CHAIN and NETARO_PANEL_KEY to absolute PEM paths.' \
+    'Use --panel-domain NAME before --engines for automatic domain HTTPS on port 443.' \
     'Prefix any gateway mode with --engines all|wireguard|awg,xray,pki,egress' \
     'Standalone installs the panel and a local VPN gateway.' \
     '       install.sh --source [--tag TAG | --master] [OPTIONS]' \
@@ -111,6 +646,7 @@ ensure_build_dependencies() {
   fi
   if (( ${#packages[@]} || need_docker || need_buildx )); then
     [[ -x /usr/bin/apt-get ]] || fail "Source builds need Docker with Buildx, jq and standard Linux tools. Missing packages: ${packages[*]}. Automatic installation requires APT."
+    step ... "Installing build dependencies"
     /usr/bin/apt-get update </dev/null
     if (( need_docker )); then
       if apt_candidate docker-ce; then
@@ -155,7 +691,7 @@ build_source() {
     version=$tag
     ref=refs/tags/$tag
   fi
-  echo "Building Netaro $version for linux/$arch..." >&2
+  step ... "Building Netaro $version for linux/$arch"
   curl -q --proto '=https' -fsSL --retry 2 -o source.tar.gz "https://codeload.github.com/wireguild/netaro/tar.gz/$ref"
   mkdir netaro
   tar -xzf source.tar.gz --strip-components=1 -C netaro
@@ -198,10 +734,15 @@ download_release() (
     url=https://github.com/wireguild/netaro/releases/download/$tag
     shift 2
   fi
+  local -a options=("$@")
+  if [[ ${1:-} == --panel-domain ]]; then
+    valid_domain "${2:-}" || fail 'Invalid panel domain.'
+    shift 2
+  fi
   mode=${1:-}
   if [[ $mode == --engines ]]; then selection=${2:-}; mode=${3:-}; fi
   case $mode in ''|standalone|master|agent|local-agent|engines) ;; *) usage >&2; exit 1 ;; esac
-  [[ $mode != agent || -n ${BASH_SOURCE[0]:-} ]] || fail 'Run agent from an extracted release with an invitation on stdin.'
+  [[ $mode != agent || -n ${BASH_SOURCE[0]:-} || -n $invitation ]] || fail 'Run agent from an extracted release with an invitation on stdin.'
   [[ $(uname -s) == Linux && $(id -u) == 0 ]] || fail 'Run as root on Linux.'
   detect_arch
   if (( source )); then ensure_build_dependencies; fi
@@ -214,7 +755,7 @@ download_release() (
   if (( source )); then
     build_source </dev/null
   else
-    echo "Downloading Netaro ${tag:-latest}..." >&2
+    step ... "Downloading Netaro ${tag:-latest} for linux/$arch"
     for file in "$archive.sha256" "$archive"; do
       curl -q --proto '=https' -fsSL --retry 2 -o "$file" "$url/$file"
     done
@@ -226,21 +767,57 @@ download_release() (
     if [[ -n $tag && $(<build/VERSION) != "$tag" ]]; then fail 'Release tag mismatch.'; fi
   fi
   unset NETARO_BINARY
-  bash install.sh "$@"
+  if [[ ${options[0]:-} == --panel-domain && -n $panel_domain ]]; then
+    # The standalone bootstrap has no binary until the release is extracted.
+    bash install.sh "${options[@]}" </dev/tty
+  else
+    bash install.sh "${options[@]}"
+  fi
 )
 
+base=/opt/netaro
+unit_dir=/etc/systemd/system
+bundle=local
+panel_domain=''
+dns_checked=''
+dns_skipped=''
+cert_chain='' cert_key=''
+cert_status=pending
+invitation=''
 if [[ -z ${BASH_SOURCE[0]:-} ]]; then
-  # Drain the remaining script before handing off to avoid closing curl's pipe early.
+  # Drain the script before reading answers from the controlling terminal.
   cat >/dev/null
   case ${1:-} in -h|--help) usage; exit 0 ;; esac
-  download_release "$@" </dev/null
+  bundle=download
+  if [[ $# == 0 && -z ${NETARO_ENGINES:-} && -t 1 && -t 2 ]] && ( : </dev/tty ) 2>/dev/null; then
+    [[ $(uname -s) == Linux && $(id -u) == 0 ]] || fail 'Run as root on Linux.'
+    detect_arch
+    wizard </dev/tty
+    set -- "${wizard_args[@]}"
+  fi
+  if [[ -n $invitation ]]; then download_release "$@" <"$invitation"
+  else download_release "$@" </dev/null; fi
   exit
 elif [[ ${1:-} == --source ]]; then
   download_release "$@"
   exit
+elif [[ $# == 0 && -z ${NETARO_ENGINES:-} && -t 0 && -t 2 ]]; then
+  [[ $(uname -s) == Linux && $(id -u) == 0 ]] || fail 'Run as root on Linux.'
+  detect_arch
+  root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+  if [[ -z ${NETARO_BINARY:-} && ! -e $root/build/release-bin/netaro-linux-$arch ]]; then bundle=download; fi
+  wizard
+  set -- "${wizard_args[@]}"
+  if [[ -n $invitation ]]; then exec <"$invitation"; fi
+  if [[ $bundle == download ]]; then download_release "$@"; exit; fi
 fi
 
 selection=${NETARO_ENGINES:-}
+if [[ ${1:-} == --panel-domain ]]; then
+  valid_domain "${2:-}" || fail 'Invalid panel domain.'
+  panel_domain=$2
+  shift 2
+fi
 if [[ ${1:-} == --engines ]]; then
   [[ -n ${2:-} ]] || fail 'Missing engine list.'
   selection=$2
@@ -261,27 +838,25 @@ case $mode in
 esac
 endpoint=${2-[::]:443}
 if [[ $mode == local-agent ]]; then endpoint=${2-127.0.0.1:443}; fi
-[[ $endpoint =~ ^([a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\]):([0-9]{1,5})$ ]] || fail 'Expected HOST:PORT or [IPv6]:PORT.'
+[[ $endpoint =~ $endpoint_pattern ]] || fail 'Expected HOST:PORT or [IPv6]:PORT.'
 host=${BASH_REMATCH[1]}
 port=${BASH_REMATCH[2]}
 (( 10#$port >= 1 && 10#$port <= 65535 )) || fail 'Invalid port.'
+if [[ -n $panel_domain ]]; then
+  [[ ( $mode == master || $mode == standalone ) && $port == 443 ]] || fail 'Domain HTTPS requires a panel on port 443.'
+fi
 [[ $(uname -s) == Linux && $(id -u) == 0 ]] || fail 'Run as root on Linux.'
 detect_arch
-base=/opt/netaro
-unit_dir=/etc/systemd/system
 cli=/usr/local/bin/netaro
 if [[ -e $cli || -L $cli ]]; then
   [[ -L $cli && $(readlink "$cli") == "$base/netaro" ]] || fail "Existing command: $cli"
 fi
 command -v systemctl >/dev/null && [[ -d /run/systemd/system ]] || fail 'A running systemd is required.'
+header "Install  /  $mode  /  linux/$arch"
 engines=
 if [[ $mode != master ]]; then
-  if [[ -z $selection && -t 0 && $mode != agent ]]; then
-    printf '%s\n' 'WireGuard included. Choose additional engines (comma-separated):' \
-      '  awg     AmneziaWG' '  xray    VLESS Reality, Shadowsocks' \
-      '  pki     OpenVPN UDP/TCP, IKEv2' '  egress  SOCKS5, WARP' \
-      '  all     All engines (default)' '  wireguard  No additional engines' >&2
-    read -r -p 'Engines [all]: ' selection || fail 'Cancelled.'
+  if [[ -z $selection && -t 0 && -t 2 && $mode != agent ]]; then
+    choose_engines
   fi
   case ${selection:-all} in
     all) engines='awg xray pki egress' ;;
@@ -298,7 +873,10 @@ if [[ $mode == engines ]]; then
   if [[ -d $base/gateway ]]; then agent_home=$base/gateway; agent_unit=netaro-agent.service; fi
   [[ -f $agent_home/agent/identity && ! -L $agent_home && -x $agent_home/netaro ]] ||
     fail 'No installed gateway.'
-  [[ -n $engines ]] || exit 0
+  if [[ -z $engines ]]; then
+    printf '%s[OK] WireGuard is included. No changes needed.%s\n' "$success" "$reset"
+    exit 0
+  fi
   exec 9<"$base"
   flock -n 9 || fail 'Another installer or uninstall is running.'
 else
@@ -357,7 +935,15 @@ if [[ $mode != engines && $mode != local-agent ]]; then
 fi
 binary=${NETARO_BINARY:-$root/build/release-bin/netaro-linux-$arch}
 [[ -f $binary && -x $binary ]] || fail "Missing executable: $binary. Extract the release archive or set NETARO_BINARY."
-"$binary" version
+version=$("$binary" version)
+if [[ -n $panel_domain && $dns_checked != "$panel_domain" && $dns_skipped != "$panel_domain" ]]; then
+  interactive=no
+  if [[ -t 0 && -t 2 ]]; then interactive=yes; fi
+  check_panel_dns "$binary" "$endpoint" "$interactive"
+  if [[ -n $panel_domain ]]; then select_panel_certificate "$binary" "$interactive"; fi
+fi
+if [[ $mode == engines ]]; then total=2; else total=4; fi
+step "1/$total" "Checking Netaro $version and selected packages"
 if [[ $mode == engines ]]; then
   cmp -s "$binary" "$agent_home/netaro" || fail 'Update the gateway to this release before adding engines.'
 fi
@@ -385,6 +971,7 @@ if [[ $mode != master ]]; then
   fi
   if (( ${#packages[@]} )); then
     [[ -x /usr/bin/apt-get ]] || fail "Install the gateway dependencies: ${packages[*]}"
+    step ... "Installing gateway dependencies: ${packages[*]}"
     /usr/bin/apt-get update </dev/null
     DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get -y --no-remove --no-install-recommends install "${packages[@]}" </dev/null
   fi
@@ -411,6 +998,7 @@ remove_new_images() {
   for tag in "${owned[@]}"; do docker image rm "$tag" >/dev/null || true; done
 }
 if [[ -n $engines ]]; then
+  step ... "Preparing gateway engines: $engines"
   if [[ $engines =~ awg|pki|egress && ! -c /dev/net/tun ]]; then
     modprobe tun && [[ -c /dev/net/tun ]] || fail 'Gateway requires /dev/net/tun.'
   fi
@@ -501,6 +1089,7 @@ if [[ $mode == engines ]]; then
     remove_new_images
   }
   trap rollback_engines EXIT
+  step 2/2 "Applying engines and restarting $agent_unit"
   configure_engines
   ensure_awg
   if ! systemctl restart "$agent_unit" || ! systemctl is-active --quiet "$agent_unit"; then
@@ -509,7 +1098,7 @@ if [[ $mode == engines ]]; then
   trap - EXIT
   rm -f -- "$backup/environment" "$backup/engine-images"
   rmdir "$backup"
-  echo "Gateway engines installed: $engines"
+  printf '\n%s[OK] Gateway engines installed: %s%s\n' "$success" "$engines" "$reset"
   exit 0
 fi
 
@@ -707,6 +1296,7 @@ wait_for_local_master() {
   fail 'The local master did not start listening. Check the listen address and port.'
 }
 
+step 2/4 "Installing Netaro $version in $install_root"
 install_payload "$install_root"
 if [[ $install_root == "$base" ]]; then
   mkdir -m 0755 "$base/scripts"
@@ -716,6 +1306,7 @@ if [[ $install_root == "$base" ]]; then
 fi
 if (( install_master_role )); then
   install_master
+  if [[ -n $panel_domain ]]; then panel_https "$panel_domain"; fi
   write_service netaro.service master "$base" "$endpoint"
 fi
 if [[ $mode != master ]]; then
@@ -728,6 +1319,7 @@ if [[ $mode != master ]]; then
   write_service "$agent_unit" agent "$agent_home" "$agent_endpoint"
 fi
 
+step 3/4 "Starting services"
 systemctl daemon-reload
 ensure_awg
 if (( install_master_role )); then
@@ -746,6 +1338,7 @@ elif [[ $mode == agent ]]; then
   "$agent_home/netaro" join "$agent_home/agent" "$agent_endpoint"
 fi
 if [[ $mode != master ]]; then
+  if (( ! install_master_role )); then step 4/4 "Starting gateway"; fi
   start_service "$agent_unit"
 fi
 systemctl enable "${services[@]}"
@@ -755,30 +1348,30 @@ if [[ ! -L $cli ]]; then
 fi
 trap - EXIT INT TERM
 
-echo "Netaro $mode installed at $base."
-if [[ $mode == standalone || $mode == local-agent ]]; then
-  echo "Local VPN gateway enrolled. Services: netaro.service and netaro-agent.service."
-fi
 if (( install_master_role )); then
-  echo "Panel path: $base/master/panel.path"
-  panel_host=netaro.internal
-  panel_port=
-  if (( 10#$port != 443 )); then panel_port=:$port; fi
-  public_ip=$("$base/netaro" public-ip "$endpoint")
-  if [[ -n $public_ip ]]; then
-    panel_host=$public_ip
-    if [[ $public_ip == *:* ]]; then panel_host="[$public_ip]"; fi
+  step 4/4 "Checking panel HTTPS"
+  panel_address "$endpoint"
+  if [[ -n $panel_domain && $cert_status == valid ]]; then
+    step OK "Using existing HTTPS certificate for $panel_domain"
+  elif [[ -n $panel_domain ]]; then
+    step ... "Requesting HTTPS certificate for $panel_domain"
+    for (( attempt=0; attempt<15; attempt++ )); do
+      sleep 2
+      panel_https || break
+      [[ $cert_status == pending || $cert_status == running ]] || break
+    done
+  elif [[ -n $public_ip ]]; then
     for (( attempt=0; attempt<30; attempt++ )); do
       [[ ! -s $base/master/public-ip.pem ]] || break
       sleep 1
     done
-    if [[ ! -s $base/master/public-ip.pem ]]; then
-      echo 'Public HTTPS certificate pending. Netaro will retry automatically.'
-    fi
   fi
-  printf 'Panel URL: https://%s%s/%s/login\n' "$panel_host" "$panel_port" "$(cat "$base/master/panel.path")"
-  printf 'Initial admin password (shown once): %s\n' "$admin_password"
-  if [[ -z $public_ip ]]; then
-    echo "Internal TLS certificate: $base/master/master.pem."
-  fi
+fi
+
+printf '\n%s[OK] Netaro %s installed at %s.%s\n' "$success" "$mode" "$install_root" "$reset"
+if [[ $mode == standalone || $mode == local-agent ]]; then
+  echo "     Services: netaro.service and netaro-agent.service"
+fi
+if (( install_master_role )); then
+  show_access "$admin_password"
 fi

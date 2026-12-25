@@ -10,6 +10,8 @@ import (
 	"github.com/wireguild/netaro/internal/nodestore"
 )
 
+const listDNSRequired = "list.dns.required"
+
 // Only the console uses references. Stored policies and gateway snapshots
 // retain the reviewed targets independently of refresh, deletion and history.
 func compactPolicyLists(p *domain.Resource) {
@@ -94,33 +96,41 @@ func resolvePolicyLists(tx *sql.Tx, c *Change) error {
 			}
 		}
 
-		if !set.Disabled && p.DNS == "" && slices.ContainsFunc(set.Parts, func(part domain.RoutePart) bool { return part.Names }) {
-			return &listError{Code: "list.dns.required"}
-		}
-
-		set.ManagedDomains = nil
-		for _, name := range set.Targets {
-			if _, err := netip.ParsePrefix(name); err == nil {
-				continue
-			}
-
-			if !set.Disabled && p.DNS == "" && len(p.Domains[name]) == 0 {
-				return &listError{Code: "list.dns.required"}
-			}
-
-			if p.Domains == nil {
-				p.Domains = map[string][]string{}
-			}
-
-			if len(p.Domains[name]) == 0 {
-				set.ManagedDomains = append(set.ManagedDomains, name)
-				if !set.Disabled {
-					p.Domains[name] = []string{}
-				}
-			}
+		if err := resolveManagedDomains(p, &set); err != nil {
+			return err
 		}
 
 		p.RuleSets[r.Destination] = set
+	}
+
+	return nil
+}
+
+func resolveManagedDomains(p *domain.Resource, set *domain.RuleSet) error {
+	if !set.Disabled && p.DNS == "" && slices.ContainsFunc(set.Parts, func(part domain.RoutePart) bool { return part.Names }) {
+		return &listError{Code: listDNSRequired}
+	}
+
+	set.ManagedDomains = nil
+	for _, name := range set.Targets {
+		if _, err := netip.ParsePrefix(name); err == nil {
+			continue
+		}
+
+		if !set.Disabled && p.DNS == "" && len(p.Domains[name]) == 0 {
+			return &listError{Code: listDNSRequired}
+		}
+
+		if p.Domains == nil {
+			p.Domains = map[string][]string{}
+		}
+
+		if len(p.Domains[name]) == 0 {
+			set.ManagedDomains = append(set.ManagedDomains, name)
+			if !set.Disabled {
+				p.Domains[name] = []string{}
+			}
+		}
 	}
 
 	return nil

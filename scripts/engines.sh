@@ -4,7 +4,18 @@ umask 077
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 base=/opt/netaro
 usage='Usage: netaro engines list|check|update|rollback [all|awg|xray|pki|egress]'
-fail() { echo "$*" >&2; exit 1; }
+cyan='' red='' plain=''
+if [[ -t 2 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+  cyan=$'\033[1;36m' red=$'\033[1;31m' plain=$'\033[0m'
+fi
+header() { printf '\n%s  NETARO  //  %s%s\n  --------------------------------------------------------\n' "$cyan" "$*" "$plain" >&2; }
+step() { printf '  %s[%s]%s  %s\n' "$cyan" "$1" "$plain" "$2" >&2; }
+fail() { printf '  %s[ERROR]%s  %s\n' "$red" "$plain" "$*" >&2; exit 1; }
+success='' reset=''
+if [[ -t 1 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+  success=$'\033[1;32m' reset=$'\033[0m'
+fi
+
 op=${1:-list}
 group=${2:-all}
 case $op in -h|--help) echo "$usage"; exit 0 ;; list|check|update|rollback) ;; *) fail "$usage" ;; esac
@@ -166,6 +177,7 @@ probe() {
   [[ $(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$2") == "linux/$arch" ]] || fail 'Wrong architecture.'
   timeout 30 docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /bin/sh "$2" -ec "$cmd" >/dev/null
 }
+header "Engines  /  $op  /  $group"
 found=0
 failed_checks=()
 for engine in awg xray pki egress; do
@@ -236,8 +248,13 @@ if (( ${#changed[@]} )); then
   env -i PATH="$PATH" "${settings[@]}" "$gateway/netaro" check-engines "${keys[@]}"
   for i in 0 1 3; do mv "$work/new$i" "${files[i]}"; done
   restart=1
+  step ... "Restarting $unit and checking containers"
   systemctl restart "$unit"
   healthy activate
 elif [[ $op == rollback ]]; then fail 'No rollback available.'; fi
 status OK
-cat "$base/engine-status"
+if [[ -t 1 ]]; then
+  printf '\n%s[OK] Engines  /  %s  /  %s%s\n' "$success" "$op" "$group" "$reset"
+else
+  cat "$base/engine-status"
+fi

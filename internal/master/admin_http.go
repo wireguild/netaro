@@ -246,14 +246,16 @@ func (n *Master) writeChangeError(w http.ResponseWriter, r *http.Request, c Chan
 			_ = json.NewEncoder(w).Encode(detail)
 		} else {
 			message := "Список пуст или содержит недопустимые записи."
+
 			switch detail.Code {
-			case "list.dns.required":
+			case listDNSRequired:
 				message = "Для доменных правил укажите основной DNS политики."
 			case "policy.dns.invalid":
 				message = "Укажите публичный IP-адрес основного DNS."
 			case listStale:
 				message = "Список изменён или удалён. Обновите страницу."
 			}
+
 			http.Error(w, message, http.StatusConflict)
 		}
 

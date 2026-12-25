@@ -39,7 +39,7 @@ Set `TAG` to a release with a native installer for your architecture and put `--
 curl -q -fsSL https://raw.githubusercontent.com/wireguild/netaro/master/install.sh | sudo bash -s -- --tag "${TAG:?Set TAG first}"
 ```
 
-The script downloads `netaro-install-linux-ARCH.tar.gz` with the prebuilt binary and engines for the host (amd64 or arm64), without Netaro sources. It verifies SHA-256 and removes temporary files after installation. All engines are installed by default. For WireGuard only, append `-s -- --engines wireguard` to `sudo bash`. To enroll an agent with an invitation or verify the release manually, download the archive as described below.
+The script downloads `netaro-install-linux-ARCH.tar.gz` with the prebuilt binary and engines for the host (amd64 or arm64), without Netaro sources. It verifies SHA-256 and removes temporary files after installation. With a terminal and no arguments, the installer opens a menu. Without a terminal, all engines are installed by default. For WireGuard only, append `-s -- --engines wireguard` to `sudo bash`. To enroll an agent with an invitation or verify the release manually, download the archive as described below.
 
 ### Install from source
 
@@ -71,13 +71,15 @@ sha256sum -c netaro.tar.gz.sha256 && tar -xzf netaro.tar.gz && cd netaro
 ### Install on one host
 
 ```sh
-sudo bash install.sh
+sudo ./install.sh
 sudo systemctl status netaro.service netaro-agent.service
 ```
 
 The installer starts the panel, creates a one-time invitation and registers the local gateway automatically. On APT-based hosts it installs missing tools. On other distributions install iproute2, nftables, wireguard-tools and curl first. Use `install.sh standalone LISTEN_IP:PORT` to choose another listener.
 
-Press Enter to install all engines. Non-interactive installs use the same default. WireGuard is always included. Select `awg` (AmneziaWG), `xray` (VLESS Reality and Shadowsocks), `pki` (OpenVPN and IKEv2) or `egress` (SOCKS5 and WARP). Use `--engines wireguard` for WireGuard alone.
+Run `./install.sh` as root without arguments. If you have only the script and no binary, it downloads the latest stable GitHub release after confirmation. Choose `1` for the panel and local gateway, enter a port or listen address (default `[::]:443`), choose IP or domain on port 443, then select engines. For example, `2` installs WireGuard alone and `3,4` adds AmneziaWG and Xray. Review the settings and enter `y`. Pressing Enter at the confirmation prompt cancels installation.
+
+Press Enter at the engine prompt to install all engines. Non-interactive installs use the same default. WireGuard is always included. Select `awg` (AmneziaWG), `xray` (VLESS Reality and Shadowsocks), `pki` (OpenVPN and IKEv2) or `egress` (SOCKS5 and WARP). Use `--engines wireguard` for WireGuard alone.
 
 Add engines from the same release archive. The `engines` command preserves other engines and enrollment. Restarting the gateway may briefly interrupt connections. The panel stays online.
 
@@ -101,6 +103,18 @@ For separate hosts, replace `10.0.0.10` with a master address reachable from the
 sudo bash install.sh master 10.0.0.10:443
 sudo systemctl status netaro.service
 ```
+
+### Run the installer again
+
+Run `sudo ./install.sh` without arguments in a terminal. On an existing installation, the maintenance menu shows the installed version and host role.
+
+- **1. Update Netaro.** Review the selected channel and confirm the update and service restart.
+- **2. Manage gateway engines.** List engines, check for updates, add engines, or update or roll back one group or all groups. Use the same release archive to add engines. On a panel-only host, this option adds a local gateway instead.
+- **3. Show panel URL.** On a panel host this prints the direct login URL with the current path. It never displays a password. An external reverse proxy may use a different address.
+- **4. Reset admin password.** Type `RESET`. The installer stops a running panel, changes the password and starts the service again. All sessions end. Two-factor settings and passkeys stay unchanged. Save the new password when it appears, as it is shown only once. Update Netaro first if the installed version lacks this command.
+- **5. Panel HTTPS.** Select an IP or domain and confirm the panel restart. This ends current sessions and preserves the login path and password. If Cloudflare or an external ACME helper already manages renewals, review the HTTPS settings in the panel first.
+- **6. Uninstall Netaro (3 on a gateway-only host).** Type `DELETE` to remove local services, settings and data.
+- **0 or Enter.** Exit the main menu or return from a submenu.
 
 ### Independent engine updates
 
@@ -149,7 +163,20 @@ Run `sudo netaro uninstall` and type `DELETE`. For automation use `sudo netaro u
 
 The installer creates the `netaro` system user and refuses an existing account of that name. By default the master listens on all interfaces over HTTPS on port 443. To limit where it listens, pass an explicit address such as `127.0.0.1:8443`. The master accepts port 443 or ports from 1024 to 65535.
 
-If the server has a public IP and accepts inbound TCP connections on port 443, Netaro automatically obtains and renews a Let's Encrypt certificate. Open the `Panel URL` printed by the installer, including the random 10-character path, and enter the password shown once. If issuance is pending, wait for trusted HTTPS. Netaro retries automatically on failure.
+On port 443, the installer offers two HTTPS options. Netaro requests and renews a Let's Encrypt certificate for the selected address.
+
+- **1. Server IP.** Netaro detects a public address automatically. Without one, installation falls back to the internal certificate for `netaro.internal`.
+- **2. Domain name.** Point any DNS A and AAAA records at the server. Enter a hostname without a scheme or port, such as `panel.example.org`, and confirm the terms. For unattended installation from an archive after accepting the terms, use `sudo ./install.sh --panel-domain panel.example.org --engines all standalone`.
+
+Both options require inbound TCP/443 to reach Netaro without TLS termination at an intermediary. On other ports the installer uses the internal certificate. Open the `Panel URL` printed by the installer, including the random 10-character path, and enter the password shown once. If issuance is pending, wait for trusted HTTPS. Netaro retries automatically on failure.
+
+#### Domain checks and existing certificates
+
+Before ordering a certificate, Netaro checks every A and AAAA address returned by the system resolver against the public interfaces served by the panel listener. The installer shows mismatched addresses or suggests a record if none exist. Press Enter to retry, 2 to change the domain, 3 to use an available server IP, or 0 to cancel. Option 4 lets you skip the local check after confirmation, even when addresses differ or DNS records are missing. This applies only to the first order. Let’s Encrypt still validates the domain. Retries and renewals check DNS again. Behind NAT or a proxy without a local public address, use [another validation method](docs/operations.md#console-certificate-issuance).
+
+The installer looks for the domain certificate in `/etc/letsencrypt/live/` and `/root/.acme.sh/`. You can also enter absolute paths to a leaf-first PEM chain and unencrypted private key. The panel requires a current, trusted ECDSA P-384 certificate with an ECDSA SHA-384 signature for this domain. Netaro encrypts the imported key and schedules renewal. The original files and external renewal client are left untouched.
+
+For unattended import, set `NETARO_PANEL_CHAIN` and `NETARO_PANEL_KEY` to absolute file paths. If a compatible certificate is found without explicit paths, unattended installation stops before ordering a duplicate. Uninstalling Netaro deletes its internal certificate store.
 
 #### Sign in with the internal certificate
 

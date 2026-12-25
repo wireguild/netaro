@@ -87,3 +87,39 @@ func TestConfirmCLI(t *testing.T) {
 		t.Fatalf("pending marker: %v", err)
 	}
 }
+
+func TestPanelDNSOverrideCLI(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "master")
+	if _, err := nodestore.InitMaster(dir); err != nil {
+		t.Fatal(err)
+	}
+	const host = "panel.example.org"
+	for _, args := range [][]string{
+		{"panel-https", dir, host, "--unknown"},
+		{"panel-https", dir, "ip", "--skip-dns-once"},
+		{"reset-admin-password", dir},
+		{"check-panel-dns", "[::]:443"},
+	} {
+		if Run(ctx, args) == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"panel-https", dir, host, "--skip-dns-once"},
+		{"panel-https", dir},
+	} {
+		if err := Run(ctx, args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	store, err := nodestore.Open(dir, nodestore.RoleMaster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	order, err := store.Renewal(ctx)
+	if err != nil || order.Host != host || order.Status != nodestore.PendingSkipDNS {
+		t.Fatalf("order %+v: %v", order, err)
+	}
+}

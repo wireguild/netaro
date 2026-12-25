@@ -6,6 +6,7 @@ bash -n install.sh
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/bin" "$work/systemd"
+unset NETARO_ENGINES NETARO_BINARY NETARO_PANEL_CHAIN NETARO_PANEL_KEY
 export FIXTURE="$work" PATH="$work/bin:$PATH"
 sed -e 's|^base=/opt/netaro$|base="$FIXTURE/netaro"|' \
     -e 's|^cli=/usr/local/bin/netaro$|cli="$FIXTURE/bin/netaro"|' \
@@ -14,6 +15,8 @@ sed -e 's|^base=/opt/netaro$|base="$FIXTURE/netaro"|' \
     -e 's|/etc/ssl/certs/ca-certificates.crt|"$FIXTURE/ca-certificates.crt"|g' \
     -e 's|/sys/module/apparmor/parameters/enabled|"$FIXTURE/apparmor-enabled"|g' \
     -e 's|command -v apparmor_parser|command -v "$FIXTURE/bin/apparmor_parser"|' \
+    -e 's|/etc/letsencrypt/live|$FIXTURE/live|g' \
+    -e 's|/root/.acme.sh|$FIXTURE/acme|g' \
     -e 's|/dev/net/tun|/dev/null|g' \
     -e 's|/run/systemd/system|"$FIXTURE/systemd"|' \
     -e 's|/var/lib/netaro|"$FIXTURE/previous"|' install.sh >"$work/install"
@@ -38,6 +41,7 @@ case ${0##*/} in
       exit 1
     fi
     if [[ $1 == show && $* == *User* ]]; then echo netaro
+    elif [[ $1 == show && $* == *ActiveState* ]]; then echo active
     elif [[ $1 != cat ]]; then echo "$*" >>"$FIXTURE/systemctl"
     else exit 1
     fi
@@ -71,16 +75,34 @@ done
   tar -czf netaro-install-linux-amd64.tar.gz netaro
   sha256sum netaro-install-linux-amd64.tar.gz >netaro-install-linux-amd64.tar.gz.sha256
 )
-cat install.sh | bash
+cat install.sh | bash >"$work/bootstrap-output"
 grep -Fxq 'https://github.com/wireguild/netaro/releases/latest/download/netaro-install-linux-amd64.tar.gz' "$work/urls"
 bash -s -- --tag v1.2.3 --engines wireguard <install.sh
 grep -Fxq 'https://github.com/wireguild/netaro/releases/download/v1.2.3/netaro-install-linux-amd64.tar.gz' "$work/urls"
 grep -q ' --engines wireguard$' "$work/invoked"
+# Simulate terminal input without requiring a PTY in CI.
+sed -e 's/\&\& -t 0 \&\& -t 2/\&\& true/' \
+    -e 's/\&\& -t 1 \&\& -t 2/\&\& true/' \
+    -e 's/stat -c /fixture_stat -c /' \
+    -e 's|/dev/tty|"$FIXTURE/answers"|g' "$work/install" >"$work/menu"
+cat >"$work/bin/fixture_stat" <<'STUB'
+#!/usr/bin/env bash
+echo "${TEST_OWNER:-0:755}"
+STUB
+chmod +x "$work/bin/fixture_stat"
+printf '\n\n\n\nn\n' | bash "$work/menu" >"$work/cancelled" 2>&1
+grep -q 'Cancelled.' "$work/cancelled"
+[[ $(wc -l <"$work/invoked") -eq 2 ]]
+printf '9\n1\n80\n8443\n2,3\n3, 4,3\ny\n' | bash "$work/menu" >"$work/choices" 2>&1
+grep -Fq ' --engines awg,xray standalone [::]:8443' "$work/invoked"
+printf '2\n\n2\nhttps://bad.example\nPanel.Example.org\ny\ny\n' >"$work/answers"
+bash <"$work/menu" >"$work/piped" 2>&1
+grep -Fq ' --panel-domain panel.example.org master [::]:443' "$work/invoked"
 while read -r dir _; do [[ ! -d $dir ]]; done <"$work/invoked"
 if bash -s -- --tag v2 <install.sh; then exit 1; fi
 echo corrupt >>"$work/release/netaro-install-linux-amd64.tar.gz"
-if bash <install.sh; then exit 1; fi
-[[ $(wc -l <"$work/invoked") -eq 2 ]]
+if bash <install.sh >"$work/corrupt-output"; then exit 1; fi
+[[ $(wc -l <"$work/invoked") -eq 4 ]]
 # Source builds use only GitHub source archives, even for pinned releases.
 cat >"$work/bin/docker" <<'STUB'
 #!/usr/bin/env bash
@@ -144,6 +166,43 @@ cat >"$NETARO_BINARY" <<'STUB'
 #!/usr/bin/env bash
 case $1 in
   version) echo test ;;
+  --help) echo 'check-panel-dns LISTEN HOST; panel-https DIR; reset-admin-password DIR --offline' ;;
+  check-panel-dns)
+    echo "$*" >>"$FIXTURE/dns-checks"
+    [[ $4 == --report ]] || exit 1
+    case $3 in
+      timeout.example.org) echo 'unavailable 198.51.100.10' ;;
+      nat.example.org) echo 'no-address' ;;
+      wrong.example.org) echo 'mismatch 198.51.100.10 203.0.113.25' ;;
+      missing.example.org) echo 'missing 198.51.100.10,2001:db8::1' ;;
+      *) echo ok ;;
+    esac ;;
+  check-panel-cert)
+    [[ $(cat) == $'chain\nprivate' ]] ;;
+
+  panel-https)
+    [[ $2 == "$FIXTURE/netaro/master" ]] || exit 1
+    if [[ $# == 4 && $4 == --skip-dns-once ]]; then
+      echo "$3" >>"$FIXTURE/skipped"
+    elif [[ $# == 4 ]]; then
+      [[ $4 == --import && $(cat) == $'chain\nprivate' ]] || exit 1
+      echo "$3" >>"$FIXTURE/imports"
+    fi
+    if [[ $# -ge 3 ]]; then echo "$3" >"$2/test-host"; fi
+    if [[ -f $2/test-host ]]; then echo "$(cat "$2/test-host") valid"; else echo "ip auto"; fi ;;
+  reset-admin-password)
+    [[ $2 == "$FIXTURE/netaro/master" && $3 == --offline ]] || exit 1
+    echo reset >>"$FIXTURE/systemctl"
+    [[ ${FAIL_RESET:-} != 1 ]] || exit 1
+    echo 'Replacement-Password_42' ;;
+  update|engines|uninstall)
+    echo "$*" >>"$FIXTURE/commands"
+    if [[ $* == 'update channel' ]]; then echo stable; fi
+    if [[ $1 == uninstall ]]; then
+      [[ $# == 1 ]] || exit 1
+      read -r answer && [[ $answer == DELETE ]] || exit 1
+    fi
+    ;;
   check-engines) [[ $2 == NETARO_XRAY_IMAGE && $NETARO_XRAY_IMAGE == sha256:$(printf '%064d' 1) ]] ;;
   public-ip)
     if [[ -n ${TEST_PUBLIC_IP:-} ]]; then
@@ -167,6 +226,12 @@ chmod +x "$NETARO_BINARY"
 reject() {
   if bash "$work/install" "$@" >/dev/null 2>&1; then echo "Accepted invalid installation: $*" >&2; exit 1; fi
 }
+reject --panel-domain example.org master 127.0.0.1:8443
+reject --panel-domain example.org agent 127.0.0.1:443
+reject --panel-domain https://example.org master
+reject --panel-domain wrong.example.org master </dev/null
+reject --panel-domain missing.example.org master </dev/null
+reject --panel-domain timeout.example.org master </dev/null
 reject master 'localhost:8443 --extra'
 reject master 'localhost:99999'
 reject master 127.0.0.1:80
@@ -195,8 +260,77 @@ check_scripts() {
   done
   test ! -e "$work/netaro/gateway/scripts"
 }
+run_menu() {
+  printf '%b' "$1" | NETARO_ENGINES='' bash "$work/menu" >"$work/menu-output" 2>&1
+}
 TEST_PUBLIC_IP=192.0.2.1 bash "$work/install" master >"$work/master-output"
 check_scripts
+run_menu '\n'
+grep -Fq 'Add a local gateway' "$work/menu-output"
+test ! -e "$work/commands"
+if TEST_OWNER=1000:755 run_menu '1\ny\n'; then exit 1; fi
+if TEST_OWNER=0:775 run_menu '1\ny\n'; then exit 1; fi
+test ! -e "$work/commands"
+run_menu '1\nn\n0\n'
+[[ $(cat "$work/commands") == 'update channel' ]]
+: >"$work/commands"
+printf '1\ny\n' >"$work/answers"
+NETARO_ENGINES='' bash <"$work/menu" >"$work/piped" 2>&1
+[[ $(cat "$work/commands") == $'update channel\nupdate' ]]
+: >"$work/commands"
+if run_menu '6\nno\n'; then exit 1; fi
+[[ $(cat "$work/commands") == uninstall ]]
+TEST_PUBLIC_IP=192.0.2.1 run_menu '3\n'
+grep -Fxq "Panel URL: https://192.0.2.1/$(cat "$work/netaro/master/panel.path")/login" "$work/menu-output"
+if grep -qi 'password_42' "$work/menu-output"; then exit 1; fi
+mkdir -p "$work/live/panel.example.org"
+printf 'chain' >"$work/live/panel.example.org/fullchain.pem"
+printf 'private' >"$work/live/panel.example.org/privkey.pem"
+run_menu '5\n2\npanel.example.org\nn\n'
+test ! -f "$work/imports"
+test ! -f "$work/netaro/master/test-host"
+run_menu '5\n2\nmissing.example.org\n\n0\n'
+[[ $(grep -Fc 'No A or AAAA records found' "$work/menu-output") == 2 ]]
+grep -Eq 'A +missing.example.org +198.51.100.10' "$work/menu-output"
+grep -Eq 'AAAA +missing.example.org +2001:db8::1' "$work/menu-output"
+test ! -f "$work/netaro/master/test-host"
+for name in nat missing wrong; do
+  run_menu "5\n2\n$name.example.org\n4\n\n0\n"
+  grep -Fq 'Skip local DNS' "$work/menu-output"
+  grep -Fq 'Continue without local DNS verification? [y/N]' "$work/menu-output"
+  test ! -f "$work/skipped"
+  test ! -f "$work/netaro/master/test-host"
+done
+for name in timeout missing wrong; do
+  run_menu "5\n2\n$name.example.org\n4\ny\n1\ny\ny\n"
+  grep -Fxq "$name.example.org" "$work/skipped"
+  grep -Fq "https://$name.example.org/" "$work/menu-output"
+done
+run_menu '5\n2\nnetaro.internal\n192.0.2.1\nwrong.example.org\n2\nPanel.Example.org\ny\ny\ny\n'
+grep -Fxq 'check-panel-dns [::]:443 wrong.example.org --report' "$work/dns-checks"
+grep -Fxq 'check-panel-dns [::]:443 panel.example.org --report' "$work/dns-checks"
+grep -Fxq 'panel.example.org' "$work/imports"
+if grep -Fxq 'private' "$work/menu-output"; then exit 1; fi
+grep -Fxq "Panel URL: https://panel.example.org/$(cat "$work/netaro/master/panel.path")/login" "$work/menu-output"
+run_menu '3\n'
+grep -Fq 'https://panel.example.org/' "$work/menu-output"
+TEST_PUBLIC_IP=192.0.2.1 run_menu '5\n2\nwrong.example.org\n3\ny\n'
+grep -Fq 'DNS address mismatch' "$work/menu-output"
+grep -Fq '203.0.113.25' "$work/menu-output"
+grep -Fq '198.51.100.10' "$work/menu-output"
+grep -Fq 'https://192.0.2.1/' "$work/menu-output"
+cp "$work/systemctl" "$work/before-reset"
+run_menu '4\nno\n'
+cmp "$work/systemctl" "$work/before-reset"
+if FAIL_RESET=1 run_menu '4\nRESET\n'; then exit 1; fi
+[[ $(tail -3 "$work/systemctl") == $'stop netaro.service\nreset\nstart netaro.service' ]]
+run_menu '4\nRESET\n'
+[[ $(tail -3 "$work/systemctl") == $'stop netaro.service\nreset\nstart netaro.service' ]]
+[[ $(grep -Fc 'Replacement-Password_42' "$work/menu-output") == 1 ]]
+if grep -Fq 'Dummy-Password_42' "$work/menu-output"; then exit 1; fi
+grep -Fq 'NETARO  /  PANEL ACCESS' "$work/master-output"
+if grep -q $'\033' "$work/master-output"; then exit 1; fi
+grep -Fxq 'Initial admin password (shown once): Dummy-Password_42' < <(tail -n 2 "$work/master-output")
 grep -Fxq "Panel URL: https://192.0.2.1/$(cat "$work/netaro/master/panel.path")/login" "$work/master-output"
 test "$(readlink "$work/bin/netaro")" = "$work/netaro/netaro"
 test "$(grep -Fc 'Dummy-Password_42' "$work/master-output")" = 1
@@ -230,7 +364,14 @@ mv "$work/netaro" "$work/old"
 reject master
 mv "$work/netaro.service" "$work/old.service"
 test ! -e "$work/netaro-awg.service"
-echo invitation | bash "$work/install" agent '[2001:db8::1]:8443'
+echo invitation >"$work/invitation file"
+printf '3\n[2001:db8::1]:8443\n%s\n2\ny\n' "$work/invitation file" |
+  NETARO_ENGINES='' bash "$work/menu" >"$work/enroll" 2>&1
+if grep -Fxq invitation "$work/enroll"; then exit 1; fi
+run_menu '2\n1\n0\n0\n'
+grep -Fq 'Remote gateway' "$work/menu-output"
+if grep -Eq 'Show panel URL|Reset admin password' "$work/menu-output"; then exit 1; fi
+grep -Fq 'WireGuard only' "$work/menu-output"
 test -x "$work/netaro/awg-install"
 grep -Fxq "ExecStart=$work/netaro/awg-install" "$work/netaro-awg.service"
 touch "$work/module"
@@ -272,7 +413,9 @@ grep -Fxq 'userdel netaro' "$work/systemctl"
 test -z "$(grep -Fx 'start netaro-agent.service' "$work/systemctl" || true)"
 
 : >"$work/systemctl"
-bash "$work/install"
+bash "$work/install" >"$work/standalone-output"
+grep -Fxq "Panel URL: https://netaro.internal/$(cat "$work/netaro/master/panel.path")/login" "$work/standalone-output"
+grep -Fq 'Internal TLS certificate:' "$work/standalone-output"
 test -x "$work/netaro/netaro"
 test -x "$work/netaro/gateway/netaro"
 test -d "$work/netaro/gateway/agent"
@@ -304,7 +447,9 @@ bash "$work/install" master 127.0.0.1:8443
 cp "$work/netaro.service" "$work/before-attach.service"
 cp "$work/netaro/master/panel.path" "$work/before-attach.path"
 : >"$work/systemctl"
-bash "$work/install" local-agent 127.0.0.1:8443
+run_menu '2\n8443\n2\ny\n'
+run_menu '3\n'
+grep -Fxq "Panel URL: https://netaro.internal:8443/$(cat "$work/netaro/master/panel.path")/login" "$work/menu-output"
 cmp "$work/before-attach.service" "$work/netaro.service"
 cmp "$work/before-attach.path" "$work/netaro/master/panel.path"
 test -f "$work/netaro/gateway/agent/identity"
@@ -348,7 +493,11 @@ test ! -e "$work/netaro/gateway/engine-images"
 test ! -e "$work/pki-amd64"
 test "$(cat "$envfile")" = EXISTING=yes
 echo Y >"$work/apparmor-enabled"
-bash "$work/install" engines xray
+run_menu '2\n5\n4\ny\n'
+: >"$work/commands"
+run_menu '2\n1\n2\n3\n3\ny\n'
+run_menu '2\n4\n1\ny\n'
+[[ $(cat "$work/commands") == $'engines list\nengines check\nengines update xray\nengines rollback all' ]]
 grep -q 'install .*apparmor' "$work/apt-requests"
 grep -q '^NETARO_XRAY_IMAGE=' "$envfile"
 test ! -e "$work/pki-amd64"
@@ -386,7 +535,10 @@ rm "$work/xray-amd64"
 rm "$work/netaro.service" "$work/netaro-agent.service" "$work/netaro-awg.service"
 rm "$work/module"
 : >"$work/systemctl"
-bash "$work/install" </dev/null
+NETARO_PANEL_CHAIN="$work/live/panel.example.org/fullchain.pem" NETARO_PANEL_KEY="$work/live/panel.example.org/privkey.pem" \
+  bash "$work/install" --panel-domain vpn.example.org </dev/null >"$work/domain-install"
+grep -Fxq vpn.example.org "$work/imports"
+grep -Fxq "Panel URL: https://vpn.example.org/$(cat "$work/netaro/master/panel.path")/login" "$work/domain-install"
 grep -Fxq 'start netaro-awg.service' "$work/systemctl"
 test "$(grep -c '^NETARO_.*_IMAGE=' "$envfile")" = 4
 check_scripts

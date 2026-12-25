@@ -125,6 +125,16 @@ func TestFactorReplay(t *testing.T) {
 	}
 }
 
+func TestTrafficWithoutResource(t *testing.T) {
+	n := testPanel(t)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/console/traffic?gateway="+fixtureGID.String()+"&id=&range=24h", nil)
+	w := httptest.NewRecorder()
+	n.serveConsole(w, req)
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Fatalf("traffic without resource: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestTrafficRetention(t *testing.T) {
 	n := testPanel(t)
 	tx, err := n.DB.BeginTx(t.Context(), nil)

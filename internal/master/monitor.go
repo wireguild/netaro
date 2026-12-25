@@ -113,6 +113,14 @@ func (n *Master) monitor(r *http.Request) (any, error) {
 	case "/console/metrics":
 		return n.metrics(ctx, domain.LookupID(q.Get("gateway")), q.Get("range"))
 	case "/console/traffic":
+		gateway := domain.LookupID(q.Get("gateway"))
+		// Older consoles poll with an empty selection on gateways without resources.
+		if domain.IsID(gateway) && q.Get("id") == "" {
+			return []sample{}, nil
+		}
+
+		id := domain.LookupID(q.Get("id"))
+
 		minutes, step := chartWindow(q.Get("range"))
 		switch q.Get("range") {
 		case "":
@@ -128,9 +136,9 @@ func (n *Master) monitor(r *http.Request) (any, error) {
 			err  error
 		)
 		if step == 1 {
-			rows, err = n.Traffic(ctx, domain.LookupID(q.Get("gateway")), domain.LookupID(q.Get("id")), minutes)
+			rows, err = n.Traffic(ctx, gateway, id, minutes)
 		} else {
-			rows, err = n.SampledTraffic(ctx, domain.LookupID(q.Get("gateway")), domain.LookupID(q.Get("id")), minutes, step)
+			rows, err = n.SampledTraffic(ctx, gateway, id, minutes, step)
 		}
 
 		if err != nil {

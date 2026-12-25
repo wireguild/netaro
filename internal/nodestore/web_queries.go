@@ -69,14 +69,27 @@ func SaveDNSCredentials(ctx context.Context, tx *sql.Tx, encrypted []byte) (sql.
 	return tx.ExecContext(ctx, "INSERT INTO web_dns(id,encrypted) VALUES(1,?)", encrypted)
 }
 
-func ConfigureRenewal(ctx context.Context, tx *sql.Tx, host string, method string) (sql.Result, error) {
-	return tx.ExecContext(ctx, "INSERT OR REPLACE INTO web_auto(id,host,method,status,next) VALUES(1,?,?,'pending',0)", host, method)
+// PendingSkipDNS is consumed atomically when BeginRenewal sets status to running.
+const PendingSkipDNS = "pending-skip-dns"
+
+func ConfigureRenewal(ctx context.Context, tx *sql.Tx, host string, method string, skipDNS bool) (sql.Result, error) {
+	status := "pending"
+	if skipDNS {
+		status = PendingSkipDNS
+	}
+
+	return tx.ExecContext(ctx, "INSERT OR REPLACE INTO web_auto(id,host,method,status,next) VALUES(1,?,?,?,0)", host, method, status)
 }
 
-func (n *Store) BeginRenewal(ctx context.Context, started int64, host string, method string, next int64) (sql.Result, error) {
-	return n.DB.ExecContext(ctx, "UPDATE web_auto SET status='running',next=? WHERE host=? AND method=? AND next=?", started, host, method, next)
+func (n *Store) BeginRenewal(ctx context.Context, started int64, record RenewalRecord) (sql.Result, error) {
+	return n.DB.ExecContext(ctx, "UPDATE web_auto SET status='running',next=? WHERE host=? AND method=? AND next=? AND status=?", started, record.Host, record.Method, record.Next, record.Status)
 }
 
 func (n *Store) FailRenewal(ctx context.Context, started int64) (sql.Result, error) {
 	return n.DB.ExecContext(ctx, "UPDATE web_auto SET status='failed' WHERE next=? AND status='running'", started)
+}
+
+func SchedulePanelRenewal(ctx context.Context, tx *sql.Tx, host, method string, next int64) error {
+	_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO web_auto(id,host,method,status,next) VALUES(1,?,?,'valid',?)", host, method, next)
+	return err
 }

@@ -92,11 +92,12 @@ func PublicListenIP(endpoint string) netip.Addr {
 	return ipv6
 }
 
-type publicIPACME struct {
-	address   netip.Addr
-	reverse   string
-	cached    bool
-	challenge atomic.Pointer[tls.Config]
+type directACME struct {
+	listen        string
+	address       netip.Addr
+	challengeName string
+	cached        bool
+	challenge     atomic.Pointer[tls.Config]
 }
 
 func reverseIP(ip netip.Addr) string {
@@ -117,8 +118,17 @@ func reverseIP(ip netip.Addr) string {
 	return reverse.String()
 }
 
-func (n *Master) configurePublicIP(addr string) {
+func (n *Master) configureDirectHTTPS(addr string) {
 	if n.panelBase == "" {
+		return
+	}
+
+	if a := n.automation(context.Background()); a.Method == webcert.ALPN {
+		if validPanelDomain(a.Host) && strings.HasSuffix(addr, ":443") {
+			n.web.directACME.listen = addr
+			n.web.directACME.challengeName = a.Host
+		}
+
 		return
 	}
 
@@ -127,8 +137,8 @@ func (n *Master) configurePublicIP(addr string) {
 		return
 	}
 
-	n.web.ipACME.address = ip
-	n.web.ipACME.reverse = reverseIP(ip)
+	n.web.directACME.address = ip
+	n.web.directACME.challengeName = reverseIP(ip)
 
 	root, err := os.OpenRoot(n.Dir)
 	if err != nil {
@@ -155,25 +165,25 @@ func (n *Master) configurePublicIP(addr string) {
 	}
 
 	n.web.publicIP.Store(pair)
-	n.web.ipACME.cached = true
+	n.web.directACME.cached = true
 }
 
-func (n *Master) ipChallengeConfig(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+func (n *Master) acmeChallengeConfig(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 	if len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == acme.ALPNProto &&
-		strings.EqualFold(hello.ServerName, n.web.ipACME.reverse) {
-		return n.web.ipACME.challenge.Load(), nil
+		strings.EqualFold(hello.ServerName, n.web.directACME.challengeName) {
+		return n.web.directACME.challenge.Load(), nil
 	}
 
 	return nil, nil
 }
 
 func (n *Master) renewPublicIP(ctx context.Context) {
-	if !n.web.ipACME.address.IsValid() {
+	if !n.web.directACME.address.IsValid() {
 		return
 	}
 
 	var delay time.Duration
-	if n.web.ipACME.cached {
+	if n.web.directACME.cached {
 		delay = renewalDelay(n.web.publicIP.Load())
 	}
 
@@ -193,14 +203,14 @@ func (n *Master) renewPublicIP(ctx context.Context) {
 				return
 			}
 
-			log.Printf("automatic HTTPS for %s: %v", n.web.ipACME.address, err)
+			log.Printf("automatic HTTPS for %s: %v", n.web.directACME.address, err)
 
 			delay = time.Hour
 
 			continue
 		}
 
-		log.Printf("automatic HTTPS certificate installed for %s", n.web.ipACME.address)
+		log.Printf("automatic HTTPS certificate installed for %s", n.web.directACME.address)
 
 		delay = renewalDelay(pair)
 	}
@@ -217,8 +227,8 @@ func (n *Master) issuePublicIP(ctx context.Context) (*tls.Certificate, error) {
 	client := n.acmeClient()
 	defer client.CloseIdleConnections()
 
-	ip := n.web.ipACME.address.String()
-	config := webcert.Config{Client: client, Host: ip, State: n.Dir, Method: webcert.ALPN, ChallengeCert: n.setIPChallenge}
+	ip := n.web.directACME.address.String()
+	config := webcert.Config{Client: client, Host: ip, State: n.Dir, Method: webcert.ALPN, ChallengeCert: n.setChallenge}
 
 	chain, key, err := config.Issue(ctx)
 	defer clear(key)
@@ -248,13 +258,13 @@ func (n *Master) issuePublicIP(ctx context.Context) (*tls.Certificate, error) {
 	return pair, nil
 }
 
-func (n *Master) setIPChallenge(cert *tls.Certificate) {
+func (n *Master) setChallenge(cert *tls.Certificate) {
 	if cert == nil {
-		n.web.ipACME.challenge.Store(nil)
+		n.web.directACME.challenge.Store(nil)
 		return
 	}
 
-	n.web.ipACME.challenge.Store(&tls.Config{
+	n.web.directACME.challenge.Store(&tls.Config{
 		Certificates: []tls.Certificate{*cert},
 		NextProtos:   []string{acme.ALPNProto},
 		MinVersion:   tls.VersionTLS12,

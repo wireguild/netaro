@@ -3,7 +3,13 @@ set -euo pipefail
 umask 077
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 base=/opt/netaro
-fail() { printf '%s\n' "$*" >&2; exit 1; }
+cyan='' red='' plain=''
+if [[ -t 2 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+  cyan=$'\033[1;36m' red=$'\033[1;31m' plain=$'\033[0m'
+fi
+header() { printf '\n%s  NETARO  //  %s%s\n  --------------------------------------------------------\n' "$cyan" "$*" "$plain" >&2; }
+step() { printf '  %s[%s]%s  %s\n' "$cyan" "$1" "$plain" "$2" >&2; }
+fail() { printf '  %s[ERROR]%s  %s\n' "$red" "$plain" "$*" >&2; exit 1; }
 usage='Usage: netaro update [stable|unstable [BRANCH]|ARCHIVE.tar.gz|channel [stable|unstable [BRANCH]]]'
 case ${1:-} in -h|--help) echo "$usage"; exit 0 ;; esac
 (( $# <= 3 )) || fail "$usage"
@@ -57,13 +63,15 @@ case ${1:-} in
 esac
 if [[ $source != archive ]]; then validate "$source"; fi
 
+header "Update  /  $source"
 # Fetch exactly once. The target version owns asset selection and rollback.
 if [[ $source == unstable* ]]; then
   branch=master
   if [[ $source == unstable:* ]]; then branch=${source#*:}; fi
+  step 1/4 "Resolving branch $branch"
   sha=$(git ls-remote --exit-code https://github.com/wireguild/netaro.git "refs/heads/$branch" | cut -f1)
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || fail 'Branch not found.'
-  echo "Building $branch at $sha"
+  step 2/4 "Building $branch at $sha"
   curl -q --proto '=https' -fsSL --retry 2 -o "$work/source.tar.gz" "https://codeload.github.com/wireguild/netaro/tar.gz/$sha"
   mkdir "$work/src"
   tar -xzf "$work/source.tar.gz" --strip-components=1 -C "$work/src"
@@ -71,10 +79,12 @@ if [[ $source == unstable* ]]; then
   apply=$work/src/scripts/apply-update.sh
 else
   if [[ $source == archive ]]; then
+    step 1/4 "Reading local archive"
     cp -- "$1" "$work/release"
     cp -- "$1.sha256" "$work/checksum"
   else
     command -v curl >/dev/null || fail "Install curl or provide a local release archive."
+    step 1/4 "Downloading the latest stable release"
     url=https://github.com/wireguild/netaro/releases/latest/download/netaro.tar.gz
     for file in checksum release; do
       suffix=
@@ -82,9 +92,10 @@ else
       curl -q --proto '=https' -fsSL --retry 2 -o "$work/$file" "$url$suffix"
     done
   fi
+  step 2/4 "Verifying release checksum"
   read -r digest _ <"$work/checksum"
   [[ $digest =~ ^[0-9a-f]{64}$ ]] || fail 'Invalid release checksum.'
-  echo "$digest  $work/release" | sha256sum -c -
+  echo "$digest  $work/release" | sha256sum -c - >/dev/null
   tar -tzf "$work/release" | awk '/^(netaro\/)?scripts\/apply-update[.]sh$/ { print }' >"$work/entry"
   [[ $(wc -l <"$work/entry") -eq 1 ]] || fail 'Expected one update installer in the release.'
   apply=$work/apply-update.sh

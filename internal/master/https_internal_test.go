@@ -30,7 +30,7 @@ func TestPublicIPTLSKeepsClusterCertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m.configurePublicIP(net.JoinHostPort(publicIP, "443"))
+	m.configureDirectHTTPS(net.JoinHostPort(publicIP, "443"))
 
 	var config net.ListenConfig
 

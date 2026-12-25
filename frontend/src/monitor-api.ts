@@ -6,7 +6,7 @@ import { tr } from "./locale"
 
 const failed = () => tr("Не удалось выполнить операцию")
 
-export function useMonitor<T>(url: string, revision = 0) {
+export function useMonitor<T>(url: string | null, revision = 0) {
   const [state, set] = useState<{
     url: string
     revision: number
@@ -14,10 +14,11 @@ export function useMonitor<T>(url: string, revision = 0) {
     error?: string
   }>()
   useEffect(() => {
+    if (url === null) return
     const controller = new AbortController()
     const signal = controller.signal
     let timer: number
-    async function poll() {
+    const poll = async () => {
       try {
         const response = await panelRequest(url, { signal, cache: "no-store" })
         if (!response.ok) throw Error(failed())

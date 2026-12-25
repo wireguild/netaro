@@ -9,6 +9,8 @@ import { panelRequest } from "./browser-session"
 import { toast } from "sonner"
 import { useEffect, useId, useState, type ReactNode } from "react"
 import {
+  ArrowDownLeft,
+  ArrowUpRight,
   GripVertical,
   Trash2,
   Globe2,
@@ -850,13 +852,10 @@ export default function GatewaySettings({
     return (
       <>
         {addresses}
-        <Button
-          disabled={g.Stale}
-          variant="outline"
-          onClick={() => show(assignments(g))}
-        >
-          {tr("Назначения адресов")}
-        </Button>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <AddressSection g={g} go={go} show={show} direction="Inbound" />
+          <AddressSection g={g} go={go} show={show} direction="Outbound" />
+        </div>
       </>
     )
   return (
@@ -1445,61 +1444,150 @@ function RuleList({
   )
 }
 
-function assignments(g: Gateway): DialogSpec {
-  const profiles = g.Items.filter((i) => i.Kind === "profile" && !i.Disabled)
-  const { only } = routingPolicies(g.Items)
-  const exits = g.Items.filter(
-    (i) =>
-      i.Kind === "policy" ||
-      (i.Kind.endsWith("-exit") && i.Kind !== "socks5-exit")
+function AddressSection({
+  g,
+  go,
+  show,
+  direction,
+}: Pick<Props, "g" | "go" | "show"> & { direction: "Inbound" | "Outbound" }) {
+  const inbound = direction === "Inbound"
+  const items = g.Items.filter((i) =>
+    inbound
+      ? i.Kind === "profile" && !i.Disabled
+      : i.Kind === "policy" ||
+        (i.Kind.endsWith("-exit") && i.Kind !== "socks5-exit")
   )
-  const options = (items: Item[], key: string) =>
-    items.map((i) => ({
-      value: i.ID,
-      label:
-        (i === only ? tr("Прямой выход") : g.Names?.[i.ID] || i.ID) +
-        " · " +
-        (i[key] || tr("По умолчанию")),
-    }))
+  const title = inbound
+    ? tr("Адрес подключения клиентов")
+    : tr("Исходящий IP шлюза")
+  const assigned = items.filter((i) => i[direction]).length
+  return (
+    <SectionCard
+      icon={inbound ? ArrowDownLeft : ArrowUpRight}
+      title={title}
+      description={
+        inbound
+          ? tr(
+              "Клиенты подключаются к шлюзу по IP или домену из своего профиля."
+            )
+          : tr(
+              "Для прямых маршрутов и туннельных выходов можно выбрать, с какого IP шлюз отправляет трафик."
+            )
+      }
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+        {items.length ? (
+          <>
+            <span className="text-sm text-muted-foreground">
+              {inbound
+                ? tr(
+                    "Активные профили со своим адресом — {0} из {1}",
+                    assigned,
+                    items.length
+                  )
+                : tr(
+                    "Маршруты и выходы со своим IP — {0} из {1}",
+                    assigned,
+                    items.length
+                  )}
+            </span>
+            <Button
+              disabled={g.Stale}
+              variant="outline"
+              onClick={() => show(assignments(g, items, direction, title))}
+            >
+              {inbound
+                ? tr("Изменить адрес подключения")
+                : tr("Изменить исходящий IP")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <span className="text-sm text-muted-foreground">
+              {inbound
+                ? tr("Нет активных профилей. Выдайте профиль клиенту.")
+                : tr(
+                    "Нет прямых маршрутов или туннельных выходов. Добавьте туннельный выход."
+                  )}
+            </span>
+            <Button
+              variant="outline"
+              onClick={() => go(inbound ? "profiles" : "exits")}
+            >
+              {inbound ? tr("Открыть профили") : tr("Открыть выходы")}
+            </Button>
+          </>
+        )}
+      </div>
+    </SectionCard>
+  )
+}
+
+function assignments(
+  g: Gateway,
+  items: Item[],
+  direction: "Inbound" | "Outbound",
+  title: string
+): DialogSpec {
+  const inbound = direction === "Inbound"
+  const { only } = routingPolicies(g.Items)
   return {
-    title: tr("Назначения адресов"),
-    description: tr(
-      "Пустое поле сбрасывает назначение. После замены входного адреса обновите профили. Для выхода укажите IP интерфейса шлюза."
-    ),
+    title,
+    description: inbound
+      ? tr(
+          "Выберите профили, для которых изменится адрес подключения. После сохранения обновите профили на устройствах клиентов."
+        )
+      : tr(
+          "Выберите маршруты и выходы, которые будут использовать один IP сетевого интерфейса шлюза."
+        ),
     fields: [
       {
-        key: "profiles",
+        key: "targets",
         type: "multiple",
-        label: tr("Профили"),
-        options: options(profiles, "Inbound"),
+        label: inbound
+          ? tr("Профили")
+          : tr("Прямые маршруты и туннельные выходы"),
+        options: items.map((i) => ({
+          value: i.ID,
+          label:
+            (i === only ? tr("Прямой выход") : g.Names?.[i.ID] || i.ID) +
+            " · " +
+            (i[direction] || tr("По умолчанию")),
+        })),
       },
-      { key: "host", label: tr("IP или домен") },
       {
-        key: "outputs",
-        type: "multiple",
-        label: tr("Прямые маршруты и туннельные выходы"),
-        options: options(exits, "Outbound"),
+        key: "useDefault",
+        type: "checkbox",
+        label: tr("Использовать адрес по умолчанию"),
       },
-      { key: "ip", label: tr("Исходящий IP прямого маршрута") },
+      {
+        key: "address",
+        label: inbound
+          ? tr("IP или домен")
+          : tr("IP сетевого интерфейса шлюза"),
+        placeholder: inbound ? "vpn.example.com" : "192.0.2.10",
+        visibleWhen: (values) => !values.useDefault,
+        required: true,
+      },
     ],
     action: tr("Применить"),
     submit: async (v, signal) => {
-      const actions = [
-        ...profiles
-          .filter((i) => Array.isArray(v.profiles) && v.profiles.includes(i.ID))
-          .map((i) => ({
-            Action: "assign-inbound",
-            Resource: { ID: i.ID, Inbound: String(v.host ?? "").trim() },
-          })),
-        ...exits
-          .filter((i) => Array.isArray(v.outputs) && v.outputs.includes(i.ID))
-          .map((i) => ({
-            Action: "assign-outbound",
-            Resource: { ID: i.ID, Outbound: String(v.ip ?? "").trim() },
-          })),
-      ]
-      const [first, ...Batch] = actions
-      if (!first) throw Error(tr("Выберите хотя бы один объект"))
+      const address = v.useDefault ? "" : String(v.address ?? "").trim()
+      const targets = items.filter(
+        (i) => Array.isArray(v.targets) && v.targets.includes(i.ID)
+      )
+      if (!targets.length)
+        throw Error(
+          inbound
+            ? tr("Выберите хотя бы один профиль.")
+            : tr("Выберите маршрут или выход.")
+        )
+      if (!v.useDefault && !address)
+        throw Error(tr("Введите адрес или выберите адрес по умолчанию."))
+      const [first, ...Batch] = targets.map((i) => ({
+        Action: inbound ? "assign-inbound" : "assign-outbound",
+        Resource: { ID: i.ID, [direction]: address },
+      }))
       const res = await panelRequest("/api", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

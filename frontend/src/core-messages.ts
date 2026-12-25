@@ -833,18 +833,70 @@ export const coreMessages = {
     ],
   Профили: ["Profiles", "配置"],
   "Исходящий IP прямого маршрута": ["Direct route source IP", "直连源 IP"],
-  "Пустое поле сбрасывает назначение. После замены входного адреса обновите профили. Для выхода укажите IP интерфейса шлюза.":
+  "Адрес подключения клиентов": ["Client connection address", "客户端连接地址"],
+  "Исходящий IP шлюза": ["Gateway source IP", "网关出站 IP"],
+  "Клиенты подключаются к шлюзу по IP или домену из своего профиля.": [
+    "Clients connect to the gateway using the IP or domain in their profile.",
+    "客户端使用配置中的 IP 或域名连接到网关。",
+  ],
+  "Для прямых маршрутов и туннельных выходов можно выбрать, с какого IP шлюз отправляет трафик.":
     [
-      "Leave blank to reset. Refresh profiles after changing the inbound address. Use a gateway interface IP for outbound traffic.",
-      "留空以重置。更改入站地址后请更新配置。出站请使用网关接口 IP。",
+      "Choose the gateway source IP for direct routes and tunnel exits.",
+      "可为直连路由和隧道出口选择网关发送流量时使用的源 IP。",
     ],
+  "Активные профили со своим адресом — {0} из {1}": [
+    "Custom address on {0} of {1} active profiles",
+    "{1} 个活动配置中有 {0} 个使用自定义地址",
+  ],
+  "Маршруты и выходы со своим IP — {0} из {1}": [
+    "Custom IP on {0} of {1} routes and exits",
+    "{1} 个路由和出口中有 {0} 个使用自定义 IP",
+  ],
+  "Изменить адрес подключения": ["Change connection address", "更改连接地址"],
+  "Изменить исходящий IP": ["Change source IP", "更改源 IP"],
+  "Нет активных профилей. Выдайте профиль клиенту.": [
+    "No active profiles. Issue a profile to a client.",
+    "没有活动配置。请向客户端下发配置。",
+  ],
+  "Нет прямых маршрутов или туннельных выходов. Добавьте туннельный выход.": [
+    "No direct routes or tunnel exits. Add a tunnel exit.",
+    "没有直连路由或隧道出口。请添加隧道出口。",
+  ],
+  "Открыть профили": ["Open profiles", "打开配置"],
+  "Открыть выходы": ["Open exits", "打开出口"],
+  "Выберите профили, для которых изменится адрес подключения. После сохранения обновите профили на устройствах клиентов.":
+    [
+      "Select the profiles to change. After saving, update the profiles on client devices.",
+      "选择要更改连接地址的配置。保存后，请更新客户端设备上的配置。",
+    ],
+  "Выберите маршруты и выходы, которые будут использовать один IP сетевого интерфейса шлюза.":
+    [
+      "Select the routes and exits that will share an IP from a gateway network interface.",
+      "选择共用同一个网关网络接口 IP 的路由和出口。",
+    ],
+  "Использовать адрес по умолчанию": [
+    "Use the default address",
+    "使用默认地址",
+  ],
+  "IP сетевого интерфейса шлюза": [
+    "Gateway network interface IP",
+    "网关网络接口 IP",
+  ],
+  "Выберите хотя бы один профиль.": [
+    "Select at least one profile.",
+    "请至少选择一个配置。",
+  ],
+  "Выберите маршрут или выход.": [
+    "Select a route or exit.",
+    "请选择路由或出口。",
+  ],
+  "Введите адрес или выберите адрес по умолчанию.": [
+    "Enter an address or select the default address.",
+    "请输入地址或选择默认地址。",
+  ],
   "Прямые маршруты и туннельные выходы": [
     "Direct routes and tunnel exits",
     "直连路由和隧道出口",
-  ],
-  "Выберите хотя бы один объект": [
-    "Select at least one item",
-    "请至少选择一项",
   ],
   "Переключить на модуль ядра": ["Switch to kernel module", "切换至内核模块"],
   "Движки шлюза": ["Gateway engines", "网关引擎"],
@@ -2406,6 +2458,10 @@ export const coreMessages = {
   Входящий: ["Inbound", "入站"],
   Исходящий: ["Outbound", "出站"],
   "Настройки сервера": ["Server settings", "服务器设置"],
+  "На шлюзе нет ресурсов для измерения трафика": [
+    "This gateway has no resources to monitor for traffic",
+    "此网关没有可监测流量的资源",
+  ],
   "История трафика": ["Traffic history", "流量历史记录"],
   "Карточка выхода": ["Exit details", "出口详情"],
   "Шлюзы ещё не подключены": ["No gateways connected yet", "尚未连接网关"],

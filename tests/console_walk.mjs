@@ -198,7 +198,7 @@ export async function walk({
     "account/access": ["Выключить WebAuthn", "Добавить ключ"],
     "settings/list-sources": ["Своя подписка", "Изменить адрес"],
     "routing/clients": ["Сменить политику"],
-    "routing/addresses": ["Назначения адресов"],
+    "routing/addresses": ["Изменить адрес подключения", "Изменить исходящий IP"],
     "routing/catalog": ["Своя подписка"],
     "routing/sources": ["Своя подписка"],
     "server/dns": ["Расширенные настройки DNS"],
@@ -325,6 +325,17 @@ export async function walk({
             () => !!document.querySelector('[role="dialog"] h2')?.textContent,
           );
           await settle();
+          if (path === "routing/addresses") {
+            const field = '[role="dialog"] input[name="address"]';
+            assert.equal(await evaluate((selector) => {
+              const input = document.querySelector(selector);
+              return input.required && !input.disabled;
+            }, field), true);
+            await evaluate(() => document.querySelector(
+              '[role="dialog"] [id$="-useDefault"]',
+            ).click());
+            await wait((selector) => document.querySelector(selector).disabled, field);
+          }
           const issues = await evaluate(() => {
             const d = document.querySelector('[role="dialog"]');
             return [...d.querySelectorAll("label[for]")]

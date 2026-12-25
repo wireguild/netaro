@@ -2,6 +2,7 @@ package master
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -16,13 +17,24 @@ import (
 	"github.com/wireguild/netaro/internal/webcert"
 )
 
-const autoWeb = "automatic"
+const (
+	autoWeb              = "automatic"
+	automaticHTTPSAction = "admin.https-automatic"
+)
 
 type automation struct {
 	Host   string
 	Method string
 	Status string
 	Next   int64
+}
+
+func publicRenewalStatus(status string) string {
+	if status == nodestore.PendingSkipDNS {
+		return "pending"
+	}
+
+	return status
 }
 
 func approvedDomain() string {
@@ -92,11 +104,11 @@ func (n *Master) scheduleCertificate(r *http.Request) error {
 		}
 	}
 
-	if _, err = nodestore.ConfigureRenewal(r.Context(), tx, host, method); err != nil {
+	if _, err = nodestore.ConfigureRenewal(r.Context(), tx, host, method, false); err != nil {
 		return err
 	}
 
-	return commitChanges(tx, uuid.Nil(), []Change{{Action: "admin.https-automatic"}})
+	return commitChanges(tx, uuid.Nil(), []Change{{Action: automaticHTTPSAction}})
 }
 
 func (n *Master) renewCertificates(ctx context.Context) {
@@ -109,7 +121,15 @@ func (n *Master) renewCertificates(ctx context.Context) {
 			return
 		case now := <-ticker.C:
 			a := n.automation(ctx)
-			if a.Host == "" || a.Method != cloudDNS && a.Host != approvedDomain() || a.Next > now.Unix() {
+			if a.Host == "" || a.Next > now.Unix() {
+				continue
+			}
+
+			if a.Method == webcert.ALPN {
+				if a.Host != n.web.directACME.challengeName || n.web.directACME.address.IsValid() {
+					continue
+				}
+			} else if a.Method != cloudDNS && a.Host != approvedDomain() {
 				continue
 			}
 
@@ -136,7 +156,7 @@ func (n *Master) issueCertificate(ctx context.Context, a automation) {
 
 	started := time.Now().Unix() + 3600
 
-	res, err := n.BeginRenewal(ctx, started, a.Host, a.Method, a.Next)
+	res, err := n.BeginRenewal(ctx, started, nodestore.RenewalRecord(a))
 	if err != nil {
 		return
 	}
@@ -150,7 +170,20 @@ func (n *Master) issueCertificate(ctx context.Context, a automation) {
 
 	config := webcert.Config{Client: client, Host: a.Host, Method: a.Method, Directory: os.Getenv("NETARO_ACME_DIRECTORY"), State: n.Dir, Helper: os.Getenv("NETARO_ACME_HELPER")}
 
-	if a.Method == cloudDNS {
+	switch a.Method {
+	case webcert.ALPN:
+		if a.Status != nodestore.PendingSkipDNS {
+			if err := CheckPanelDNS(ctx, n.web.directACME.listen, a.Host); err != nil {
+				log.Printf("skipping panel certificate order: %v", err)
+
+				_, _ = n.FailRenewal(context.WithoutCancel(ctx), started)
+
+				return
+			}
+		}
+
+		config.ChallengeCert = n.setChallenge
+	case cloudDNS:
 		config.Method = webcert.DNS
 		config.Helper = ""
 		config.Challenge = n.dnsChallenge(ctx, a.Host)

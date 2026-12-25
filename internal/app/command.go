@@ -35,6 +35,10 @@ const cliUsage = `usage: netaro COMMAND [arguments]
   demo PORT                        Start an isolated loopback demo
   init DIR                         Create a master and print its initial password once
   master DIR LISTEN                Serve the panel and gateway API over HTTPS
+  check-panel-dns LISTEN DOMAIN [--report]  Check A and AAAA against local public addresses
+  check-panel-cert DOMAIN          Validate the PEM chain and key on stdin
+  panel-https DIR [ip|DOMAIN [--import|--skip-dns-once]]  Read or select automatic panel HTTPS
+  reset-admin-password DIR --offline  Rotate the password with the master stopped
   public-ip LISTEN                 Print the public IP selected for automatic HTTPS
   invite DIR                       Write a single-use invitation to stdout
   invite-local DIR                 Invite a gateway running on the master host
@@ -74,15 +78,37 @@ func Run(ctx context.Context, args []string) error {
 		return printInfo(args[0])
 	}
 
-	usage := errors.New(cliUsage)
 	if len(args) < 2 {
-		return usage
+		return errors.New(cliUsage)
 	}
+
+	return runCommand(ctx, args)
+}
+
+// runCommand handles commands with at least one argument.
+func runCommand(ctx context.Context, args []string) error {
+	usage := errors.New(cliUsage)
 
 	cmd, dir := args[0], args[1]
 	switch cmd {
+	case "check-panel-cert":
+		if len(args) != 2 {
+			return usage
+		}
+
+		return master.CheckPanelCertificate(dir, stdin(ctx))
+	case "panel-https":
+		if !validPanelHTTPSArgs(args) {
+			return usage
+		}
+	case "reset-admin-password":
+		if len(args) != 3 || args[2] != "--offline" {
+			return usage
+		}
 	case "cleanup-agent":
 		return cleanupAgent(ctx, args)
+	case "check-panel-dns":
+		return checkPanelDNSCommand(ctx, args)
 	case "public-ip":
 		if len(args) != 2 {
 			return usage
@@ -133,6 +159,34 @@ func Run(ctx context.Context, args []string) error {
 	}
 
 	return runRole(ctx, args)
+}
+
+func validPanelHTTPSArgs(args []string) bool {
+	switch len(args) {
+	case 2:
+		return true
+	case 3:
+		return args[2] != ""
+	case 4:
+		return args[2] != "" && (args[3] == "--import" || args[3] == "--skip-dns-once")
+	default:
+		return false
+	}
+}
+
+func checkPanelDNSCommand(ctx context.Context, args []string) error {
+	if len(args) == 4 && args[3] == "--report" {
+		report := master.PanelDNSReport(master.CheckPanelDNS(ctx, args[1], args[2]))
+		_, err := fmt.Println(report)
+
+		return err
+	}
+
+	if len(args) != 3 {
+		return errors.New(cliUsage)
+	}
+
+	return master.CheckPanelDNS(ctx, args[1], args[2])
 }
 
 // Invitations contain a single node certificate and a short enrollment token.
@@ -187,6 +241,38 @@ func runRole(ctx context.Context, args []string) error {
 	m := &master.Master{Store: store, Recover: recovery.Attach(offlineGateway).Recover}
 
 	switch cmd {
+	case "panel-https":
+		var host, status string
+
+		switch len(args) {
+		case 2:
+			host, status, err = m.PanelHTTPS(ctx, "")
+		case 3:
+			host, status, err = m.PanelHTTPS(ctx, args[2])
+		case 4:
+			if args[3] == "--skip-dns-once" {
+				host, status, err = m.PanelHTTPSWithoutDNSOnce(ctx, args[2])
+			} else {
+				host, status, err = m.ImportPanelHTTPS(ctx, args[2], stdin(ctx))
+			}
+		}
+
+		if err != nil {
+			return err
+		}
+
+		_, err = fmt.Fprintln(os.Stdout, host, status)
+
+		return err
+	case "reset-admin-password":
+		password, err := m.ResetAdminPassword(ctx)
+		if err != nil {
+			return err
+		}
+
+		_, err = fmt.Fprintln(os.Stdout, password)
+
+		return err
 	case syncwire.CommandInvite:
 		return writeInvitation(m.Invite())
 	case cmdInviteLocal:

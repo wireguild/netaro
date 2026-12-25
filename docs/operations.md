@@ -476,7 +476,11 @@ For a group scenario choose lists and one policy per gateway. Select direct acce
 
 ## Console certificate issuance
 
-On an installed master with a public IP on port 443, Netaro automatically requests and renews a Let's Encrypt certificate for that IP using TLS-ALPN-01. Allow inbound TCP connections to port 443 so the CA can validate the address. Netaro applies renewed certificates without restarting and keeps the pinned certificate for gateway connections. Installations without a public IP use the internal certificate for `netaro.internal`.
+The installer and maintenance menu offer a direct HTTPS choice on port 443. For a domain, point the A and AAAA records at this master and let TLS-ALPN-01 reach Netaro directly. The master queues domain issuance in the existing certificate scheduler, stores the private key encrypted, and suspends the automatic IP order. Selecting IP again disables the direct domain renewal. To use a different renewal method, manage it under HTTPS in the panel. Selecting a direct domain does not change public URLs used for Telegram or client links.
+
+The direct domain installer checks that every resolved address belongs to a public interface covered by the listener. The renewal worker rechecks DNS before each direct domain order and defers a failed check for an hour. A valid certificate already stored for the selected hostname can be reused after switching back from IP mode. External PEM imports must pass the console certificate checks and system chain verification. The installer copies the key into encrypted storage and does not follow subsequent changes to the source files.
+
+In IP mode on an installed master with a public IP on port 443, Netaro automatically requests and renews a Let's Encrypt certificate for that IP using TLS-ALPN-01. Allow inbound TCP connections to port 443 so the CA can validate the address. Netaro applies renewed certificates without restarting and keeps the pinned certificate for gateway connections. Installations without a public IP use the internal certificate for `netaro.internal`.
 
 When Nginx connects to the master over `127.0.0.1`, set `NETARO_TRUSTED_PROXY=127.0.0.1` for the master. In Nginx overwrite the incoming address with `proxy_set_header X-Real-IP $remote_addr;`. Use the actual loopback peer and keep the proxied master listener on loopback.
 

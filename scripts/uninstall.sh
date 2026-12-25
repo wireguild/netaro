@@ -5,15 +5,27 @@ base=/opt/netaro
 binary=$base/netaro
 cli=/usr/local/bin/netaro
 units=/etc/systemd/system
-fail() { printf '%s\n' "$*" >&2; exit 1; }
+cyan='' red='' plain=''
+if [[ -t 2 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+  cyan=$'\033[1;36m' red=$'\033[1;31m' plain=$'\033[0m'
+fi
+header() { printf '\n%s  NETARO  //  %s%s\n  --------------------------------------------------------\n' "$cyan" "$*" "$plain" >&2; }
+step() { printf '  %s[%s]%s  %s\n' "$cyan" "$1" "$plain" "$2" >&2; }
+fail() { printf '  %s[ERROR]%s  %s\n' "$red" "$plain" "$*" >&2; exit 1; }
+success='' reset=''
+if [[ -t 1 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+  success=$'\033[1;32m' reset=$'\033[0m'
+fi
 
 case ${1:-} in -h|--help) echo 'Usage: netaro uninstall [--yes]'; exit 0 ;; esac
 [[ $EUID == 0 && -d /run/systemd/system ]] || fail 'Run as root on a systemd host.'
 [[ -d $base && ! -L $base && -x $base/netaro && ! -L $base/netaro && -f $base/promote ]] ||
   fail 'Expected a Netaro systemd installation under /opt/netaro.'
 [[ $# == 0 || ( $# == 1 && $1 == --yes ) ]] || fail 'Usage: netaro uninstall [--yes]'
+header "Uninstall"
 if (( $# == 0 )); then
-  printf 'Delete all local Netaro services, settings and data in /opt/netaro? Type DELETE to confirm: '
+  printf 'This permanently deletes all local Netaro services, settings and data in /opt/netaro.\n'
+  printf 'Type DELETE to confirm: '
   read -r answer && [[ $answer == DELETE ]] || fail 'Uninstall cancelled.'
 fi
 
@@ -34,6 +46,7 @@ if [[ -d $base/master ]] && account=$(getent passwd netaro); then
   remove_user=1
 fi
 
+step 1/2 "Stopping services and cleaning up gateway resources"
 for name in "${installed[@]}"; do
   systemctl stop "$name"
 done
@@ -80,6 +93,7 @@ for manifest in "$base/engine-previous" "$base/gateway/engine-images" "$base/eng
     fi
   done < "$manifest"
 done
+step 2/2 "Removing services and local data"
 if (( remove_user )); then userdel netaro; fi
 for name in "${installed[@]}"; do
   if [[ $name != netaro-awg.service ]]; then systemctl disable "$name"; fi
@@ -89,4 +103,4 @@ done
 systemctl daemon-reload
 if [[ -L $cli && $(readlink "$cli") == "$base/netaro" ]]; then rm -- "$cli"; fi
 rm -rf --one-file-system -- "$base"
-echo 'Netaro removed.'
+printf '\n%s[OK] Netaro removed.%s\n' "$success" "$reset"

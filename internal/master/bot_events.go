@@ -284,7 +284,7 @@ func (b botSettings) activityLabel(action string) (string, string) {
 		return eventTls, b.message("Изменён адрес панели", "Panel address changed", "面板地址已更改")
 	case "admin.https-manual":
 		return eventTls, b.message("Автовыпуск отключён", "Automatic issuance disabled", "已关闭自动签发")
-	case "admin.https-automatic":
+	case automaticHTTPSAction:
 		return eventTls, b.message("Настроен автоматический выпуск", "Automatic issuance configured", "已配置自动签发")
 	case "admin.finish-release":
 		return eventUpdate, b.message("Прекращено ожидание подтверждения обновления шлюза", "Stopped waiting for gateway update confirmation", "已停止等待网关更新确认")

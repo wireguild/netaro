@@ -524,10 +524,28 @@ export function TrafficHistory({
   const check = item && probe(item)
   const range = hour ? "detail" : period
   const { data, error } = useMonitor<Sample[]>(
-    "/console/traffic?" +
-      new URLSearchParams({ gateway: g.ID, id: item?.ID ?? "", range }),
+    item?.ID
+      ? "/console/traffic?" +
+          new URLSearchParams({ gateway: g.ID, id: item.ID, range })
+      : null,
     attempt
   )
+  if (!item?.ID) {
+    return (
+      <>
+        <Card>
+          <CardHeader>
+            <CardTitle>{tr("История трафика")}</CardTitle>
+            <CardDescription>
+              {tr("На шлюзе нет ресурсов для измерения трафика")}
+            </CardDescription>
+            <Periods value={period} change={change} />
+          </CardHeader>
+        </Card>
+        <HostHistory g={g} period={period} />
+      </>
+    )
+  }
   const points = sampleRates(data ?? [], hour ? "1h" : period)
     .filter(
       (p) => end === undefined || (p.time >= Number(hour) && p.time < end)
@@ -542,12 +560,10 @@ export function TrafficHistory({
     <>
       <div className="flex flex-wrap items-center gap-2">
         <Picker
-          disabled={!item}
           aria-label={tr("Ресурс")}
-          value={item?.ID ?? ""}
+          value={item.ID}
           onValueChange={select}
         >
-          {!item && <PickerOption value="">{tr("Нет данных")}</PickerOption>}
           {options.map((i) => (
             <PickerOption key={i.ID} value={i.ID}>
               {g.Names?.[i.ID] || i.ID}
@@ -568,12 +584,8 @@ export function TrafficHistory({
       <TrafficView
         title={tr("История трафика")}
         latencyLabel={tr("Ответ мастера")}
-        exit={item?.ID ?? g.ID}
-        description={
-          item
-            ? tr("Средняя скорость между измерениями шлюза")
-            : tr("За этот период нет измерений")
-        }
+        exit={item.ID}
+        description={tr("Средняя скорость между измерениями шлюза")}
         history={{
           pending: !data && !error,
           error,
@@ -593,7 +605,7 @@ export function TrafficHistory({
         anchor={anchor}
         retry={() => retry((x) => x + 1)}
       />
-      {item?.Kind === "profile" && <RuleUsage g={g} id={item.ID} />}
+      {item.Kind === "profile" && <RuleUsage g={g} id={item.ID} />}
       <HostHistory g={g} period={period} />
     </>
   )

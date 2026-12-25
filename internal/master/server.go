@@ -322,7 +322,7 @@ func (n *Master) Server(addr string) *http.Server {
 	}
 
 	config.GetCertificate = n.webCertificate
-	config.GetConfigForClient = n.ipChallengeConfig
+	config.GetConfigForClient = n.acmeChallengeConfig
 	config.ClientAuth = tls.RequestClientCert
 
 	return &http.Server{Addr: addr, Handler: n.proxyClient(mux), ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, TLSConfig: config}
@@ -341,7 +341,7 @@ func (n *Master) Serve(ctx context.Context, addr string) error {
 
 	n.panelBase = "/" + string(path)
 
-	n.configurePublicIP(addr)
+	n.configureDirectHTTPS(addr)
 
 	if value := os.Getenv("NETARO_TRUSTED_PROXY"); value != "" {
 		proxy, err := netip.ParseAddr(value)

@@ -33,9 +33,9 @@ type webIdentity struct {
 }
 
 type webSettings struct {
-	identity atomic.Pointer[webIdentity]
-	publicIP atomic.Pointer[tls.Certificate]
-	ipACME   publicIPACME
+	identity   atomic.Pointer[webIdentity]
+	publicIP   atomic.Pointer[tls.Certificate]
+	directACME directACME
 }
 
 type webInfo struct {
@@ -197,7 +197,9 @@ func (n *Master) loadWebIdentity() error {
 
 func (n *Master) webInfo() webInfo {
 	info := webInfo{Proxy: proxyEnabled(), Approved: approvedDomain(), Automatic: n.automation(context.Background()), Address: n.publicAddress()}
-	if ip := n.web.ipACME.address; ip.IsValid() {
+
+	info.Automatic.Status = publicRenewalStatus(info.Automatic.Status)
+	if ip := n.web.directACME.address; ip.IsValid() {
 		info.ManagedIP = ip.String()
 	}
 
@@ -238,6 +240,19 @@ func (n *Master) changeWeb(r *http.Request) error {
 	return n.storeWeb(r, 0)
 }
 
+func (n *Master) sealWebKey(host string, key []byte) ([]byte, error) {
+	box, err := n.storageBox()
+	if err != nil {
+		return nil, err
+	}
+
+	return box.Seal(nil, nil, key, []byte(httpsPath+host)), nil // #nosec G407 -- NewGCMWithRandomNonce requires a nil nonce.
+}
+
+func renewalTime(expires time.Time) int64 {
+	return max(time.Now().Add(time.Hour).Unix(), expires.Add(-30*24*time.Hour).Unix())
+}
+
 func (n *Master) storeWeb(r *http.Request, started int64) error {
 	f := r.PostForm.Get
 	op := f("action")
@@ -265,12 +280,10 @@ func (n *Master) storeWeb(r *http.Request, started int64) error {
 
 		identity = v
 
-		box, err := n.storageBox()
+		encrypted, err = n.sealWebKey(host, key)
 		if err != nil {
 			return err
 		}
-
-		encrypted = box.Seal(nil, nil, key, []byte(httpsPath+host)) // #nosec G407 -- NewGCMWithRandomNonce requires a nil nonce.
 	case removeAction, manualWeb:
 	default:
 		return domain.ErrInvalid
@@ -308,12 +321,9 @@ func (n *Master) storeWeb(r *http.Request, started int64) error {
 	}
 
 	if started != 0 {
-		next := identity.cert.Leaf.NotAfter.Add(-30 * 24 * time.Hour)
-		if minimum := time.Now().Add(time.Hour); next.Before(minimum) {
-			next = minimum
-		}
+		next := renewalTime(identity.cert.Leaf.NotAfter)
 
-		result, e := nodestore.CompleteRenewal(ctx, tx, next.Unix(), started, host)
+		result, e := nodestore.CompleteRenewal(ctx, tx, next, started, host)
 		if e != nil {
 			return e
 		}

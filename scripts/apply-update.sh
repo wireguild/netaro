@@ -108,6 +108,11 @@ chmod 755 "$candidate"
 version=$("$candidate" version)
 [[ -n $version ]] || fail 'Missing version.'
 
+# Earlier installed updaters provide fail but no formatting helpers.
+if ! declare -F step >/dev/null; then
+  step() { printf '  [%s]  %s\n' "$1" "$2" >&2; }
+fi
+step 3/4 "Checking Netaro $version for linux/$arch"
 maintenance=(update.sh engines.sh uninstall.sh)
 [[ -d $scripts && ! -L $scripts ]] || fail 'Missing maintenance scripts in update.'
 if [[ -e $base/scripts || -L $base/scripts ]]; then
@@ -222,6 +227,7 @@ fi
 for i in "${!homes[@]}"; do
   replace "$work/new-$i" "${homes[i]}/netaro"
 done
+step 4/4 "Restarting and verifying services"
 restart=1
 for unit in "${units[@]}"; do systemctl restart "$unit"; done
 sleep 3
@@ -230,7 +236,12 @@ for unit in "${units[@]}"; do
   pid=$(systemctl show -p MainPID --value "$unit")
   cmp -s "$candidate" "/proc/$pid/exe" || fail "$unit did not start the expected binary."
 done
-echo "Netaro $version installed: ${units[*]}"
+success='' reset=''
+if [[ -t 1 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+  success=$'\033[1;32m' reset=$'\033[0m'
+fi
+
+printf '\n%s[OK] Netaro %s installed%s\n     Services: %s\n' "$success" "$version" "$reset" "${units[*]}"
 # Read by scripts/update.sh after this file returns.
 # shellcheck disable=SC2034
 update_applied=1
