@@ -26,20 +26,15 @@ Use a clean Linux host (amd64 or arm64) with systemd. The default installation r
 
 ### Quick install on one host
 
-To install the panel and gateway from the latest GitHub release, run this on a clean Linux host with systemd, curl, tar and sha256sum.
+To test v1 on a clean Linux host with systemd, curl, tar and sha256sum, specify a pre-release tag. Without a tag the installer selects the latest stable release.
 
 ```sh
 set -o pipefail
-curl -q -fsSL https://raw.githubusercontent.com/wireguild/netaro/master/install.sh | sudo bash
+TAG=v1.0.0
+curl -q -fsSL "https://raw.githubusercontent.com/wireguild/netaro/$TAG/install.sh" | sudo bash -s -- --tag "$TAG"
 ```
 
-Set `TAG` to a release with a native installer for your architecture and put `--tag` before any other options.
-
-```sh
-curl -q -fsSL https://raw.githubusercontent.com/wireguild/netaro/master/install.sh | sudo bash -s -- --tag "${TAG:?Set TAG first}"
-```
-
-The script downloads `netaro-install-linux-ARCH.tar.gz` with the prebuilt binary and engines for the host (amd64 or arm64), without Netaro sources. It verifies SHA-256 and removes temporary files after installation. With a terminal and no arguments, the installer opens a menu. Without a terminal, all engines are installed by default. For WireGuard only, append `-s -- --engines wireguard` to `sudo bash`. To enroll an agent with an invitation or verify the release manually, download the archive as described below.
+The script downloads `netaro-install-linux-ARCH.tar.gz` with the prebuilt binary and engines for the host (amd64 or arm64), without Netaro sources. It verifies SHA-256 and removes temporary files after installation. With a terminal and no arguments, the installer opens a menu. Without a terminal, all engines are installed by default. For WireGuard only, append `--engines wireguard` after `--tag "$TAG"`. To enroll an agent with an invitation or verify the release manually, download the archive as described below.
 
 ### Install from source
 
@@ -48,11 +43,8 @@ Use `--source` to build Netaro and the panel on the host. Before building, the i
 ```bash
 URL=https://raw.githubusercontent.com/wireguild/netaro/master/install.sh
 
-# Latest GitHub release
-curl -q -fsSL "$URL" | sudo bash -s -- --source
-
 # Specific tag
-curl -q -fsSL "$URL" | sudo bash -s -- --source --tag v1.0.0-rc.1
+curl -q -fsSL "$URL" | sudo bash -s -- --source --tag v1.0.0-rc.5
 
 # Current commit on the master branch
 curl -q -fsSL "$URL" | sudo bash -s -- --source --master

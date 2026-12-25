@@ -30,9 +30,7 @@ func TestEgress(t *testing.T) {
 		t.Skip("requires isolated Docker network")
 	}
 	pinFixture(t, domain.ExitImage, "netaro-egress")
-	if tag := os.Getenv("NETARO_TEST_AWG_TAG"); tag != "" {
-		pinFixture(t, domain.AwgImage, tag)
-	}
+	pinAWGFixture(t)
 	for _, kind := range []string{"wg-import", "warp-import", "socks5-import", "wg-exit", "awg-exit", domain.KindAWG15, domain.KindAWG20, "awg3.1", "warp-exit", "socks5-exit"} {
 		t.Run(kind, func(t *testing.T) {
 			version := kind

@@ -239,7 +239,19 @@ export async function walk({
         if (path === "users") await textIn("main", prefix + "_phone");
         if (path === "routing/lists") await textIn("main", prefix + "_list");
         if (path === "server") await textIn("main", prefix + "_wg");
-        if (path === "events") await textIn("main", prefix + "_client");
+        if (path === "events") {
+          await textIn("main", prefix + "_client");
+          if (width === 390) {
+            const counts = await evaluate(() =>
+              [...document.querySelectorAll("main [data-table-panel] dl")].map((card) => {
+                const time = card.querySelector("dd code")?.innerText;
+                return time ? card.innerText.split(time).length - 1 : 0;
+              })
+            );
+            assert.ok(counts.length > 0 && counts.every((count) => count === 1),
+              "Each mobile event card must show its timestamp once");
+          }
+        }
         if (path === "settings/compatibility") {
           await textIn("main", "Часть функций недоступна");
           await textIn("main", "Нужна служба systemd с поддержкой отката");

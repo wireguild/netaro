@@ -27,3 +27,10 @@ func pinFixture(t *testing.T, engine, tag string) {
 	pins[engine] = fixture
 	t.Cleanup(func() { pins[engine] = original })
 }
+
+func pinAWGFixture(t *testing.T) {
+	t.Helper()
+	if tag := os.Getenv("NETARO_TEST_AWG_TAG"); tag != "" {
+		pinFixture(t, domain.AwgImage, tag)
+	}
+}

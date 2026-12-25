@@ -9,7 +9,7 @@ Run these commands from the repository root. `make check` runs without the panel
 - `make docker && bash tests/control.sh netaro:ci` checks registration, backup and role isolation in Docker.
 - `make integration` builds the master image, runs the control checks and exercises IPv4 and IPv6, the VPN engines, proxies, Linux networking and guest reboot.
 
-For trusted local builds of Xray, PKI and egress, run `NETARO_TEST_LOCAL_BUILDS=yes make integration`. This selects the local fixture IDs for this run only. Use plain `make integration` to test against the release pins. Both modes enforce the AWG pins.
+For trusted local builds of Xray, PKI and egress, run `NETARO_TEST_LOCAL_BUILDS=yes make integration`. This selects the local fixture IDs for this run only. Use plain `make integration` to test against the release pins. For a trusted local AWG build, run `NETARO_TEST_LOCAL_BUILDS=yes NETARO_TEST_AWG_TAG=netaro-local:awg make integration`. The tests verify the image ID against the specified tag.
 
 Prepare the local Docker images and QEMU fixtures described in the [operations guide](../docs/operations.md) before running integration tests. Use an isolated test host with the required network capabilities.
 
@@ -43,6 +43,6 @@ Each run measures the first and repeat visit. `load.ready` measures two frames p
 
 - `NETARO_LIVE_RELEASE=yes bash tests/console.sh netaro:ci` requires access to the public GitHub release API from the master. It checks the response and the rendered release link.
 - `go test -tags nofrontend,live_dns -count=1 -run '^TestPublicResolvers$' ./internal/agent` sends A queries for example.org to Cloudflare and Google over DoH and DoT with the agent's certificate checks.
-- `NETARO_TEST_LOCAL_BUILDS=yes bash tests/dual-stack.sh` selects the local Docker test fixtures. Only the Xray, PKI and egress tests replace their image pins after verifying the local tags. AWG still requires a permitted image ID under `netaro-local:awg`. Production pins remain unchanged.
+- `NETARO_TEST_LOCAL_BUILDS=yes bash tests/dual-stack.sh` selects the local Docker test fixtures. By default, only the Xray, PKI and egress tests replace their image pins after verifying the local tags. Without `NETARO_TEST_AWG_TAG`, AWG requires a permitted image ID under `netaro-local:awg`. Production pins remain unchanged.
 - `bash tests/awg-kernel.sh` runs the kernel switch test in a guest. `bash tests/awg-dkms.sh` checks installation in a separate guest. `bash tests/acme-nginx.sh` checks HTTP-01 publication and cleanup locally.
 - Run `make frontend` first. The command `go test -tags live_telegram -v -count=1 -run '^TestTelegramLiveBundle$' ./internal/agent` starts a temporary master and waits up to eight minutes for delivery. Configure a test bot and chat. The test supplies a temporary backup key. From the console send one encrypted test bundle to the authorized chat. The automated test checks the delivery response. Verify receipt in the chat separately.

@@ -9,7 +9,7 @@
 - `make docker && bash tests/control.sh netaro:ci` проверяет регистрацию, резервное копирование и изоляцию ролей в Docker.
 - `make integration` собирает образ мастера, запускает контрольные проверки и тестирует IPv4 и IPv6, движки VPN, прокси, сеть Linux и перезагрузку гостевой системы.
 
-Для доверенных локальных сборок Xray, PKI и egress запускайте `NETARO_TEST_LOCAL_BUILDS=yes make integration`. Команда выбирает ID локальных тестовых образов только на время прогона. Для сверки с релизным списком используйте обычный `make integration`. В обоих режимах AWG проверяется по списку разрешённых образов.
+Для доверенных локальных сборок Xray, PKI и egress запускайте `NETARO_TEST_LOCAL_BUILDS=yes make integration`. Команда выбирает ID локальных тестовых образов только на время прогона. Для сверки с релизным списком используйте обычный `make integration`. Для проверенной локальной сборки AWG укажите обе переменные в команде `NETARO_TEST_LOCAL_BUILDS=yes NETARO_TEST_AWG_TAG=netaro-local:awg make integration`. Тесты сверяют ID образа с указанным тегом.
 
 Перед интеграционными тестами подготовьте локальные образы Docker и стенды QEMU по [руководству](../docs/operations.ru.md). Используйте изолированный хост с нужными сетевыми правами.
 
@@ -43,7 +43,7 @@ kill "$pid"
 
 - `NETARO_LIVE_RELEASE=yes bash tests/console.sh netaro:ci` требует доступа мастера к публичному API выпусков GitHub. Проверяет ответ и отображаемую ссылку.
 - `go test -tags nofrontend,live_dns -count=1 -run '^TestPublicResolvers$' ./internal/agent` отправляет запросы A для example.org в Cloudflare и Google по DoH и DoT с проверкой сертификатов агентом.
-- `NETARO_TEST_LOCAL_BUILDS=yes bash tests/dual-stack.sh` выбирает локальные тестовые образы Docker. Только тесты Xray, PKI и egress заменяют разрешённые ID после сверки с локальными тегами. Для AWG по-прежнему нужен образ с разрешённым ID под тегом `netaro-local:awg`. Рабочий список не меняется.
+- `NETARO_TEST_LOCAL_BUILDS=yes bash tests/dual-stack.sh` выбирает локальные тестовые образы Docker. По умолчанию только тесты Xray, PKI и egress заменяют разрешённые ID после сверки с локальными тегами. Без `NETARO_TEST_AWG_TAG` для AWG нужен образ с разрешённым ID под тегом `netaro-local:awg`. Рабочий список не меняется.
 - `bash tests/awg-kernel.sh` проверяет переключение движка в гостевой системе. `bash tests/awg-dkms.sh` проверяет установку в отдельной системе. `bash tests/acme-nginx.sh` локально проверяет публикацию и очистку HTTP-01.
 - Сначала выполните `make frontend`. Команда `go test -tags live_telegram -v -count=1 -run '^TestTelegramLiveBundle$' ./internal/agent` запускает временный мастер и ждёт отправки до восьми минут. Настройте в панели тестового бота и чат. Тест создаёт временный ключ для копий. Отправьте один зашифрованный комплект в разрешённый чат. Тест проверит ответ о доставке. Отдельно убедитесь, что документ пришёл в чат.
 

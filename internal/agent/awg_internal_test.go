@@ -69,6 +69,7 @@ func TestManaged(t *testing.T) {
 	if os.Getenv("NETARO_AWG_IMAGE") == "" {
 		t.Skip("requires local Docker image")
 	}
+	pinAWGFixture(t)
 	for _, kind := range []string{"awg1.5", "awg2.0", "awg3.1"} {
 		t.Run(kind, func(t *testing.T) { managedPair(t, kind) })
 	}

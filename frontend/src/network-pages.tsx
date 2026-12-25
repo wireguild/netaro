@@ -774,12 +774,7 @@ export function ExitsPage(tools: PageTools) {
                     className="h-auto justify-start px-0 text-start whitespace-normal"
                     onClick={() => tools.go("exits", str(row.id))}
                   >
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <TableText value={str(row.name, str(row.id))} />
-                      <span className="text-xs text-muted-foreground md:hidden">
-                        {protocol(row.kind)}
-                      </span>
-                    </span>
+                    <TableText value={str(row.name, str(row.id))} />
                   </Button>
                 ),
               },
@@ -1048,12 +1043,7 @@ export function NodesPage(
                 tools.go("server")
               }}
             >
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <TableText value={str(row.name, str(row.id))} />
-                <code className="text-xs text-muted-foreground md:hidden">
-                  {str(object(row.shape).interface)}
-                </code>
-              </span>
+              <TableText value={str(row.name, str(row.id))} />
             </Button>
           ),
         },
@@ -1693,13 +1683,8 @@ export function EventsPage(tools: PageTools) {
                           })
                     }
                   >
-                    <span className="flex min-w-0 flex-col items-start gap-1">
-                      <span className="text-xs text-muted-foreground md:hidden">
-                        {dateTime(row.t)}
-                      </span>
-                      <span className="max-w-prose wrap-anywhere whitespace-normal">
-                        {operationEventMessage(row)}
-                      </span>
+                    <span className="max-w-prose wrap-anywhere whitespace-normal">
+                      {operationEventMessage(row)}
                     </span>
                   </Button>
                 ),
@@ -1751,13 +1736,8 @@ export function EventsPage(tools: PageTools) {
                       )
                     }
                   >
-                    <span className="flex min-w-0 flex-col items-start gap-1">
-                      <span className="text-xs text-muted-foreground md:hidden">
-                        {dateTime(row.startedAt ?? row.submittedAt)}
-                      </span>
-                      <span className="max-w-prose wrap-anywhere whitespace-normal">
-                        {operationTitle(row)}
-                      </span>
+                    <span className="max-w-prose wrap-anywhere whitespace-normal">
+                      {operationTitle(row)}
                     </span>
                   </Button>
                 ),

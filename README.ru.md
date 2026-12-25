@@ -26,20 +26,15 @@ bin/netaro demo 18444
 
 ### Быстрая установка на один сервер
 
-Для установки панели и шлюза из последнего релиза GitHub выполните на чистом сервере Linux с systemd, curl, tar и sha256sum.
+Для проверки v1 на чистом Linux-хосте с systemd, curl, tar и sha256sum укажите тег предварительного выпуска. Без тега установщик выбирает последний стабильный релиз.
 
 ```sh
 set -o pipefail
-curl -q -fsSL https://raw.githubusercontent.com/wireguild/netaro/master/install.sh | sudo bash
+TAG=v1.0.0
+curl -q -fsSL "https://raw.githubusercontent.com/wireguild/netaro/$TAG/install.sh" | sudo bash -s -- --tag "$TAG"
 ```
 
-Для установки по тегу укажите в `TAG` релиз с архивом для вашей архитектуры и добавьте `--tag` перед остальными параметрами.
-
-```sh
-curl -q -fsSL https://raw.githubusercontent.com/wireguild/netaro/master/install.sh | sudo bash -s -- --tag "${TAG:?Set TAG first}"
-```
-
-Скрипт скачивает `netaro-install-linux-ARCH.tar.gz` с готовым бинарником и движками для архитектуры сервера (amd64 или arm64), без исходников Netaro, проверяет SHA-256 и удаляет временные файлы после установки. В терминале без параметров откроется меню. При запуске без терминала по умолчанию устанавливаются все движки. Для одного WireGuard добавьте `-s -- --engines wireguard` после `sudo bash`. Для установки агента с приглашением или ручной проверки скачайте архив по инструкции ниже.
+Скрипт скачивает `netaro-install-linux-ARCH.tar.gz` с готовым бинарником и движками для архитектуры сервера (amd64 или arm64), без исходников Netaro, проверяет SHA-256 и удаляет временные файлы после установки. В терминале без параметров откроется меню. При запуске без терминала по умолчанию устанавливаются все движки. Для одного WireGuard добавьте `--engines wireguard` после `--tag "$TAG"`. Для установки агента с приглашением или ручной проверки скачайте архив по инструкции ниже.
 
 ### Установка из исходников
 
@@ -48,11 +43,8 @@ curl -q -fsSL https://raw.githubusercontent.com/wireguild/netaro/master/install.
 ```bash
 URL=https://raw.githubusercontent.com/wireguild/netaro/master/install.sh
 
-# Последний релиз GitHub
-curl -q -fsSL "$URL" | sudo bash -s -- --source
-
 # Конкретный тег
-curl -q -fsSL "$URL" | sudo bash -s -- --source --tag v1.0.0-rc.1
+curl -q -fsSL "$URL" | sudo bash -s -- --source --tag v1.0.0-rc.5
 
 # Текущий коммит ветки master
 curl -q -fsSL "$URL" | sudo bash -s -- --source --master

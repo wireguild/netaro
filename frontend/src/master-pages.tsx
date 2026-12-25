@@ -990,17 +990,12 @@ function ActivityLog({
                   })
                 }
               >
-                <span className="flex min-w-0 flex-col items-start gap-1">
-                  <span className="text-xs text-muted-foreground md:hidden">
-                    {dateTime(r.At)}
-                  </span>
-                  <span className="max-w-prose wrap-anywhere whitespace-normal">
-                    {r.Started
-                      ? incidentReason(r) +
-                        " · " +
-                        (r.Closed ? tr("Инцидент закрыт") : tr("Открыт"))
-                      : r.Action}
-                  </span>
+                <span className="max-w-prose wrap-anywhere whitespace-normal">
+                  {r.Started
+                    ? incidentReason(r) +
+                      " · " +
+                      (r.Closed ? tr("Инцидент закрыт") : tr("Открыт"))
+                    : r.Action}
                 </span>
               </Button>
             ),
