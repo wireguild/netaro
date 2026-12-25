@@ -6,6 +6,7 @@ import { panelRequest } from "./browser-session"
 import { TrafficChart, TrafficView } from "./traffic-card"
 import { Picker, PickerOption } from "@/components/ui/picker"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { Shield, Globe2, Database, Pencil } from "lucide-react"
 import { SectionCard, SettingRow } from "./admin-pages"
 import { ItemGroup, ItemSeparator } from "@/components/ui/item"
@@ -470,6 +471,7 @@ type Sample = {
 const periodLabels: Record<Period, string> = {
   "15m": tr("15 минут"),
   "1h": tr("1 час"),
+  "3h": tr("3 часа"),
   "6h": tr("6 часов"),
   "24h": tr("24 часа"),
   "7d": tr("7 дней"),
@@ -514,6 +516,7 @@ export function TrafficHistory({
   ) => { label: string; disabled?: boolean; act: () => void } | undefined
 }) {
   const [period, change] = useState<Period>("24h")
+  const [showResources, setShowResources] = useState(false)
   const { hour, setHour, anchor, end } = useHistoryHour()
   const [attempt, retry] = useState(0)
   const options = g.Items.filter(
@@ -530,6 +533,17 @@ export function TrafficHistory({
       : null,
     attempt
   )
+  const resourceToggle = (
+    <div className="flex items-center text-sm font-medium">
+      <Switch
+        name="show-resources"
+        label={tr("Ресурсы шлюза")}
+        checked={showResources}
+        onChange={(event) => setShowResources(event.currentTarget.checked)}
+      />
+    </div>
+  )
+  const resources = showResources && <HostHistory g={g} period={period} />
   if (!item?.ID) {
     return (
       <>
@@ -539,10 +553,11 @@ export function TrafficHistory({
             <CardDescription>
               {tr("На шлюзе нет ресурсов для измерения трафика")}
             </CardDescription>
-            <Periods value={period} change={change} />
+            {resourceToggle}
+            {showResources && <Periods value={period} change={change} />}
           </CardHeader>
         </Card>
-        <HostHistory g={g} period={period} />
+        {resources}
       </>
     )
   }
@@ -570,6 +585,7 @@ export function TrafficHistory({
             </PickerOption>
           ))}
         </Picker>
+        {resourceToggle}
         {check && (
           <Button
             className="sm:ms-auto"
@@ -606,7 +622,7 @@ export function TrafficHistory({
         retry={() => retry((x) => x + 1)}
       />
       {item.Kind === "profile" && <RuleUsage g={g} id={item.ID} />}
-      <HostHistory g={g} period={period} />
+      {resources}
     </>
   )
 }
@@ -897,7 +913,7 @@ export function HostHistory({ g, period }: { g: Gateway; period?: Period }) {
     <Card data-host-history="" className="@container gap-3">
       <CardHeader className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <CardTitle>{tr("Ресурсы шлюза")}</CardTitle>
+          {period && <CardTitle>{tr("Ресурсы шлюза")}</CardTitle>}
           <CardDescription className="mt-1 wrap-anywhere">
             {g.Name || g.ID}
             {last && " · " + tr("Замер · {0} UTC", dateTime(last.At))}

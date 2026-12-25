@@ -2149,7 +2149,10 @@ export const coreMessages = {
   Шлюз: ["Gateway", "网关"],
   Мониторинг: ["Monitoring", "监控"],
   Управление: ["Management", "管理"],
-  "Движок и ресурсы": ["Engine and resources", "引擎和资源"],
+  "Загрузка процессора, занятая память и время ответа мастера.": [
+    "CPU usage, memory usage and master response time.",
+    "CPU 使用率、内存占用和主控响应时间。",
+  ],
 
   "Резервные копии": ["Backups", "备份"],
   Обслуживание: ["Maintenance", "维护"],
@@ -2401,6 +2404,7 @@ export const coreMessages = {
   ],
   " · Демотрафик": [" · Demo traffic", " · 演示流量"],
   "Период трафика": ["Traffic period", "流量统计时段"],
+  "3 часа": ["3 hours", "3 小时"],
   "6 часов": ["6 hours", "6 小时"],
   "{0} д {1} ч": ["{0} d {1} h", "{0} 天 {1} 小时"],
   "{0} ч {1} мин": ["{0} h {1} min", "{0} 小时 {1} 分钟"],

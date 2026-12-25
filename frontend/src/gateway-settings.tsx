@@ -66,7 +66,6 @@ type Props = {
   g: Gateway
   refresh: () => void
   tab: string
-  children: ReactNode
   stop: (item: Item) => void
   editListener: (item: Item) => void
   configureIPv6: (item: Item) => void
@@ -77,7 +76,6 @@ export default function GatewaySettings({
   g,
   tab,
   refresh,
-  children,
   editListener,
   configureIPv6,
   stop,
@@ -787,13 +785,8 @@ export default function GatewaySettings({
   }
 
   if (tab === "engine")
-    return (
-      <>
-        <EngineCatalog key={g.ID} g={g} show={show} refresh={refresh} />
-        {children}
-      </>
-    )
-  if (tab !== "addresses") return children
+    return <EngineCatalog key={g.ID} g={g} show={show} refresh={refresh} />
+  if (tab !== "addresses") return null
   const addresses = servers.length ? (
     <SectionCard
       icon={Globe2}

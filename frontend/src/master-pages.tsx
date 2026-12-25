@@ -1,4 +1,3 @@
-import { Compatibility } from "./compatibility"
 import { keepaliveValue } from "./awg-options"
 import type { ResourceAction } from "./exit-summary"
 import { Obfuscation, obfuscationDialog, withServerAWG } from "./obfuscation"
@@ -141,6 +140,9 @@ import {
 } from "./access-model"
 const GatewayTable = lazyView(() => import("./gateway-table"))
 const ExitSummary = lazyView(() => import("./exit-summary"))
+const Compatibility = lazyView(async () => ({
+  default: (await import("./compatibility")).Compatibility,
+}))
 const AccessDirectory = lazyView(() => import("./access-directory"))
 const GatewaySettings = lazyView(() => import("./gateway-settings"))
 const HostProtection = lazyView(async () => ({
@@ -742,7 +744,7 @@ const settingsTabs = [
 const serverTabs = [
   ["network", tr("Интерфейсы")],
   ["dns", "DNS"],
-  ["engine", tr("Движок и ресурсы")],
+  ["engine", tr("Движки шлюза")],
   ["protection", tr("Защита сервера")],
   ["security-log", tr("Журнал безопасности")],
 ] as const
@@ -2469,7 +2471,7 @@ export function MasterPages(props: Props) {
           ) : page === "routing" || page === "server" ? (
             <ResourceSections page={page} id={id} go={go} title={title}>
               {(tab) => {
-                const wrap = (children?: ReactNode) => (
+                const settings = () => (
                   <GatewaySettings
                     configureIPv6={(item) =>
                       show(
@@ -2495,11 +2497,9 @@ export function MasterPages(props: Props) {
                         i
                       ).act()
                     }
-                  >
-                    {children}
-                  </GatewaySettings>
+                  />
                 )
-                if (tab === "engine") return wrap(<HostHistory g={g} />)
+                if (tab === "engine") return settings()
                 if (tab === "security-log")
                   return <ActivityLog security g={g} refresh={refresh} />
                 if (["sources", "catalog", "lists"].includes(tab))
@@ -2562,7 +2562,7 @@ export function MasterPages(props: Props) {
                       />
                     </>
                   )
-                if (page === "routing" || tab !== "network") return wrap()
+                if (page === "routing" || tab !== "network") return settings()
                 return !items.length ? (
                   <div className="flex flex-col items-center gap-3 rounded-lg border bg-card px-5 py-10 text-center">
                     <h2 className="font-heading font-semibold">
@@ -2668,6 +2668,7 @@ export function MasterPages(props: Props) {
             </Tabs>
           </div>
         )}
+        {page === "resources" && <HostHistory g={g} />}
         {page === "traffic" && (
           <>
             <TrafficHistory g={g} probe={probeAction} />

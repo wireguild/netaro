@@ -55,6 +55,7 @@ export function historyHourEnd(anchor: number, start: number) {
 export const hostWindows = {
   "15m": { minutes: 15, step: 1, divisions: 5 },
   "1h": { minutes: 60, step: 1, divisions: 6 },
+  "3h": { minutes: 180, step: 1, divisions: 6 },
   "6h": { minutes: 360, step: 1, divisions: 6 },
   "24h": { minutes: 1440, step: 5, divisions: 6 },
   "7d": { minutes: 10080, step: 30, divisions: 7 },

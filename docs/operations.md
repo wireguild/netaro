@@ -539,7 +539,7 @@ For AmneziaWG 1.5 and 2.0 the agent advertises `kernel-awg` when `awg` and the `
 
 The installer checks the active `awg` executable separately from the module. If APT leaves it missing or older than `3.1.20260812`, Netaro verifies the pinned tools archive using SHA-256, builds the CLI and installs it at `/usr/local/bin/awg`. It keeps recognized current or newer releases. The agent still checks protocol support on the running module.
 
-Under VPN server → Engine and resources → AmneziaWG, select the target engine next to the server. The agent restarts running servers automatically with a brief interruption. Stopped servers stay stopped. The `awg-engine` action changes only `KernelAWG`, preserving the server ID, key and port. If the new engine fails to start, the agent automatically restores the last working engine and reports the result in the panel. If both engines fail, the panel shows an error.
+Under VPN server → Gateway engines → AmneziaWG, select the target engine next to the server. The agent restarts running servers automatically with a brief interruption. Stopped servers stay stopped. The `awg-engine` action changes only `KernelAWG`, preserving the server ID, key and port. If the new engine fails to start, the agent automatically restores the last working engine and reports the result in the panel. If both engines fail, the panel shows an error.
 
 ## Telegram backups
 

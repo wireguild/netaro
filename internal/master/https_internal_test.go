@@ -191,7 +191,7 @@ func TestHostMetricsHistory(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	for period, limit := range map[string]int{"1h": 61, "24h": 289, "7d": 337} {
+	for period, limit := range map[string]int{"1h": 61, "3h": 181, "24h": 289, "7d": 337} {
 		points, e := n.metrics(t.Context(), fixtureGatewayID, period)
 		if e != nil || len(points) > limit || len(points) < limit-1 || points[len(points)-1].Used != 99 {
 			t.Fatalf("%s %d %v", period, len(points), e)

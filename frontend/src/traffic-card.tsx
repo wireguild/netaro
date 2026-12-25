@@ -29,6 +29,7 @@ const rate = (value: number) => bytes(value, tr("/s"))
 const ranges = [
   ["15m", tr("15 минут")],
   ["1h", tr("1 час")],
+  ["3h", tr("3 часа")],
   ["24h", tr("24 часа")],
   ["7d", tr("7 дней")],
   ["30d", tr("30 дней")],

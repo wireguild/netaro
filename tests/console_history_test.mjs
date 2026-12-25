@@ -99,6 +99,12 @@ test("host metrics break at a missing UTC bucket even when samples are only 61 s
   assert.deepEqual(sparse.points.map(p => p.time), [300000, 899000, 900000, 1200000]);
 });
 
+test("three hours of host metrics have half-hour ticks", () => {
+  const { ticks, domain } = hostHistory([], "3h", 10800);
+  assert.deepEqual(domain, [0, 10800000]);
+  assert.deepEqual(ticks, [0, 1800000, 3600000, 5400000, 7200000, 9000000, 10800000]);
+});
+
 test("one host sample keeps the whole period and missing values stay unknown", () => {
   const { points, ticks, domain } = hostHistory([{ At: 1200, CPU: null, Used: 0, Total: 0, SyncMicros: 0 }], "15m", 1260);
   assert.deepEqual(domain, [360000, 1260000]);

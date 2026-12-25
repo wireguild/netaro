@@ -183,6 +183,7 @@ export async function walk({
     profiles: "",
     exits: "",
     traffic: "",
+    resources: "",
     server: "dns engine protection security-log",
     routing: "clients lists catalog sources addresses trace",
     events: "operations",

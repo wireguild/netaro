@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react"
 import {
   Activity,
   Bell,
+  Cpu,
   Globe2,
   Layers,
   LayoutGrid,
@@ -113,6 +114,14 @@ const destinations = {
     icon: Activity,
     description: tr("Скорость и объём по выходам."),
   },
+  resources: {
+    id: "resources",
+    name: tr("Ресурсы шлюза"),
+    icon: Cpu,
+    description: tr(
+      "Загрузка процессора, занятая память и время ответа мастера."
+    ),
+  },
   events: {
     id: "events",
     name: tr("Журнал"),
@@ -153,7 +162,7 @@ const navigation = [
   },
   {
     title: tr("Мониторинг"),
-    items: [destinations.traffic, destinations.events],
+    items: [destinations.traffic, destinations.resources, destinations.events],
   },
   {
     title: tr("Управление"),
@@ -172,6 +181,7 @@ const nodePages = [
   "exits",
   "routing",
   "traffic",
+  "resources",
   "events",
   "server",
   "settings",

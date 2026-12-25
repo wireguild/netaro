@@ -49,6 +49,8 @@ func chartWindow(period string) (int, int) {
 		return 15, 1
 	case "1h":
 		return 60, 1
+	case "3h":
+		return 180, 1
 	case "6h":
 		return 360, 1
 	case "7d":

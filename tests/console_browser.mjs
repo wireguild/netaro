@@ -21,6 +21,7 @@ socket.addEventListener("close", () => {
   commands.clear();
 });
 const responses = [];
+let metricsRequests = 0;
 const errors = [];
 let sequence = 0;
 socket.addEventListener("message", ({ data }) => {
@@ -31,6 +32,7 @@ socket.addEventListener("message", ({ data }) => {
     if (error) command.reject(error);
     else command.resolve(result);
   }
+  if (method === "Network.requestWillBeSent" && new URL(params.request.url).pathname === panelBase+"/console/metrics") metricsRequests++;
   if (method === "Network.responseReceived") {
     const response = params.response;
     const url = new URL(response.url);
@@ -379,13 +381,19 @@ try {
    const [service,agent]=document.querySelectorAll('#main [data-slot="card"]')
    return service?.textContent.includes("Применить правила") && !service.textContent.includes("При остановке агента") && agent?.textContent.includes("При остановке агента")
  }),true)
- await openTab("server/engine")
+ await openTab("resources")
+ await heading("Ресурсы шлюза")
+ await fill('[data-host-history] [role="combobox"]',"3h")
+ await textIn('[data-host-history] [role="combobox"]',"3 часа")
+ await wait(()=>performance.getEntriesByType("resource").some(r=>r.name.includes("/console/metrics?")&&new URL(r.name).searchParams.get("range")==="3h"&&r.responseStatus===200))
  await fill('[data-host-history] [role="combobox"]',"6h")
  await textIn('[data-host-history] [role="combobox"]',"6 часов")
  await click('[data-host-history] [data-metric="memory"]')
  await shown('[data-host-history] [data-metric="memory"][aria-pressed="false"]')
  await shown('[data-host-history] [data-metric="cpu"][aria-pressed="true"]')
+ await openTab("server/engine")
  await textIn("[data-engine-catalog] h3","AmneziaWG")
+ assert.equal(await evaluate(()=>!!document.querySelector("[data-host-history]")),false)
  await textIn("[data-engine-catalog]","Серверы AmneziaWG")
  await textIn("[data-awg-kernel] h4","Модуль ядра")
  await textIn("[data-engine-catalog]","AmneziaWG Go")
@@ -671,7 +679,7 @@ try {
  await button("Проверить маршрут","main")
  await textIn('form:has(#trace-address) [role="status"] li',"8.8.8.8/32")
  }
- for(const [key,label] of [["profiles","Профили"],["traffic","Трафик"],["events","Журнал"],["settings","Настройки шлюза"],["server","VPN-сервер"]]) await section(key,label)
+ for(const [key,label] of [["profiles","Профили"],["traffic","Трафик"],["resources","Ресурсы шлюза"],["events","Журнал"],["settings","Настройки шлюза"],["server","VPN-сервер"]]) await section(key,label)
  if(process.env.NETARO_TEST_WG==="yes"&&process.env.NETARO_DISPOSABLE==="yes"){
  await button("Добавить сервер")
  await accountItem("WireGuard")
@@ -771,16 +779,28 @@ try {
  await wait(name=>document.querySelector("main input[placeholder]")?.value===name+"_phone"&&document.activeElement?.textContent===name+"_client",prefix)
  await fill("main input[placeholder]","")
  console.log("Missing record, list query and focus restoration PASS")
+ const beforeTraffic=metricsRequests
+ await evaluate(()=>performance.clearResourceTimings())
  await section("traffic","Трафик")
  await textIn("main","Средняя скорость")
  await textIn("main","Ресурсы шлюза")
- const period=async value=>{
+ const toggleResources='main label:has(input[name="show-resources"])'
+ await wait(()=>performance.getEntriesByType("resource").some(r=>r.name.includes("/console/traffic?")))
+ assert.equal(metricsRequests,beforeTraffic)
+ assert.equal(await evaluate(()=>!!document.querySelector("[data-host-history]")),false)
+ await click(toggleResources)
+ await shown("[data-host-history]")
+ const period=async (value,endpoint="metrics")=>{
  await evaluate(()=>performance.clearResourceTimings())
  const picker='.traffic-range-select [role="combobox"]'
  if(await evaluate(s=>!!document.querySelector(s)?.getClientRects().length,picker))await fill(picker,value)
  else await button(value,"main")
- await wait(v=>performance.getEntriesByType("resource").some(r=>r.name.includes("/console/metrics?")&&new URL(r.name).searchParams.get("range")===v),value)
+ await wait((v,path)=>performance.getEntriesByType("resource").some(r=>r.name.includes("/console/"+path+"?")&&new URL(r.name).searchParams.get("range")===v),value,endpoint)
  }
+ await period("3h")
+ await wait(()=>["traffic","metrics"].every(path=>performance.getEntriesByType("resource").some(r=>r.name.includes("/console/"+path+"?")&&new URL(r.name).searchParams.get("range")==="3h"&&r.responseStatus===200)))
+ await textIn("[data-host-history]","3 часа")
+ await shown("[data-host-history] svg.recharts-surface")
  await period("3mo")
  await textIn("main","Ресурсы шлюза")
  await period("7d")
@@ -792,6 +812,12 @@ try {
  await shown('[data-host-history] [data-metric="cpu"][aria-pressed="false"]')
  await shown('[data-host-history] [data-metric="latency"][aria-pressed="true"]')
  await shown('[data-host-history] svg.recharts-surface')
+ await click(toggleResources)
+ await wait(()=>!document.querySelector("[data-host-history]"))
+ const afterHide=metricsRequests
+ await period("3mo","traffic")
+ assert.equal(metricsRequests,afterHide)
+ console.log("Gateway resources toggle, request suppression and shared 3h range PASS")
  await section("events","Журнал")
  await textIn("main",prefix+"_client")
  await section("settings","Настройки шлюза")

@@ -2597,7 +2597,7 @@ export function ServerPage(tools: PageTools) {
               sections={[
                 ["network", tr("Интерфейс")],
                 ["dns", "DNS"],
-                ["engine", tr("Движок и ресурсы")],
+                ["engine", tr("Движки шлюза")],
                 ["protection", tr("Защита сервера")],
                 ["security-log", tr("Журнал безопасности")],
               ]}
