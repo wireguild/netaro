@@ -26,6 +26,13 @@ func TestPublishedListVersion(t *testing.T) {
 	_, err = n.DB.ExecContext(ctx, "INSERT INTO route_lists VALUES(?,?,?,1,0)", nodestore.IDKey(id), "", "site.example\ndomain:example.org\n8.8.8.0/24")
 	must(err)
 	p := domain.Resource{ID: fixturePID, Kind: domain.KindPolicy, Direct: true, DNS: "1.1.1.1", Rules: []domain.Rule{{Destination: key, Exit: domain.Route("deny")}}, RuleSets: map[string]domain.RuleSet{key: {Lists: []domain.RuleList{{ID: id.String(), Updated: 1}}}}}
+	for dns, code := range map[string]string{"": "list.dns.required", "localhost": "policy.dns.invalid", "10.0.0.1": "policy.dns.invalid", "::1": "policy.dns.invalid"} {
+		draft := p
+		draft.DNS = dns
+		if e := n.Change(Change{Gateway: fixtureGwID, Action: domain.ActionCreate, Resource: draft}); e == nil || e.Error() != code {
+			t.Fatalf("DNS %q: expected %s, got %v", dns, code, e)
+		}
+	}
 	must(n.Change(Change{Gateway: fixtureGwID, Action: domain.ActionCreate, Resource: p}))
 	read := func() domain.Resource {
 		var stored domain.Resource

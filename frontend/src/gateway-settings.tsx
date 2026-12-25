@@ -1,6 +1,6 @@
 import { RouteResult } from "./route-result"
 import { traceAddress, traceError, traceGroups } from "./route-trace"
-import { listError } from "./list-error"
+import { policyError, RuleDNSError } from "./list-error"
 import type { RecordData } from "./api"
 import { RoutingRuleForm } from "./routing-rule-form"
 import { saveTargets } from "./routing-rule"
@@ -140,7 +140,11 @@ export default function GatewaySettings({
         Resource: resource,
       }),
     })
-    if (!res.ok) throw Error(featureError(res) || (await listError(res)))
+    if (!res.ok) {
+      const feature = featureError(res)
+      if (feature) throw Error(feature)
+      throw await policyError(res)
+    }
     refresh()
   }
   const [savingStrict, setSavingStrict] = useState(false)
@@ -288,7 +292,7 @@ export default function GatewaySettings({
   function ruleForm(
     index: number | undefined,
     cancel: () => void,
-    submit: (v: RecordData) => void,
+    submit: (v: RecordData) => Promise<string | undefined>,
     busy: boolean
   ) {
     const current = index === undefined ? undefined : route.rules[index]
@@ -312,7 +316,8 @@ export default function GatewaySettings({
     const initial = current ? ruleSets(policy)[current.Destination] : undefined
     return (
       <RoutingRuleForm
-        create={!policy}
+        policyDNS={String(policy?.DNS ?? "")}
+        domains={policy?.Domains as Record<string, string[]> | undefined}
         current={!!current}
         initial={initial}
         manual={initial ? (initial.Manual ?? "") : (current?.Destination ?? "")}
@@ -376,7 +381,13 @@ export default function GatewaySettings({
     )
     if (policy)
       return savePolicy(
-        { ...policy, ...changes, RuleSets: sets, Domains: domains },
+        {
+          ...policy,
+          ...changes,
+          DNS: policy.DNS || v.dns || "",
+          RuleSets: sets,
+          Domains: domains,
+        },
         signal
       )
     await newPolicy.submit?.(
@@ -1096,7 +1107,7 @@ function RuleList({
   ruleForm: (
     index: number | undefined,
     cancel: () => void,
-    submit: (v: RecordData) => void,
+    submit: (v: RecordData) => Promise<string | undefined>,
     busy: boolean
   ) => ReactNode
   saveRule: (
@@ -1202,6 +1213,7 @@ function RuleList({
         e instanceof Error
           ? e.message
           : tr("Проверьте адрес и состояние шлюза.")
+      if (editor && e instanceof RuleDNSError) return message
       if (editor) report(message)
       else toast.error(message)
     } finally {

@@ -50,6 +50,11 @@ func compactPolicyLists(p *domain.Resource) {
 
 func resolvePolicyLists(tx *sql.Tx, c *Change) error {
 	p := &c.Resource
+	if p.DNS != "" {
+		if ip, err := netip.ParseAddr(p.DNS); err != nil || !domain.ValidDNSAddress(ip) {
+			return &listError{Code: "policy.dns.invalid"}
+		}
+	}
 
 	// References are server-generated. Never trust a client-supplied digest.
 	for k, v := range p.RuleSets {

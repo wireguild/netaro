@@ -240,12 +240,21 @@ func (n *Master) submitChange(w http.ResponseWriter, r *http.Request) {
 
 func (n *Master) writeChangeError(w http.ResponseWriter, r *http.Request, c Change, e error) {
 	if detail, ok := errors.AsType[*listError](e); ok {
-		if r.URL.Path == apiPath {
+		if r.URL.Path == apiPath || r.Header.Get("Accept") == jsonType {
 			w.Header().Set("Content-Type", jsonType)
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(detail)
 		} else {
-			http.Error(w, "Проверьте версию списка и DNS в политике.", http.StatusConflict)
+			message := "Список пуст или содержит недопустимые записи."
+			switch detail.Code {
+			case "list.dns.required":
+				message = "Для доменных правил укажите основной DNS политики."
+			case "policy.dns.invalid":
+				message = "Укажите публичный IP-адрес основного DNS."
+			case listStale:
+				message = "Список изменён или удалён. Обновите страницу."
+			}
+			http.Error(w, message, http.StatusConflict)
 		}
 
 		return

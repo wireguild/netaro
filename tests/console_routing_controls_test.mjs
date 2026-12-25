@@ -39,3 +39,18 @@ test("catalog matching uses the safe identity when the API summary omits source 
   assert.equal(catalogSubscriptionMatches(summary, source, addresses), false);
   assert.equal(catalogSubscriptionMatches(summary, source, addresses, await subscriptionFingerprint("geosite:telegram @feed", addresses)), false);
 });
+
+test("only domain destinations and known unfiltered dynamic domain lists require DNS up front", async () => {
+  const { isDomainTarget, normalizeDestination, needsListDNS } = await import("../frontend/src/routing-dns.ts");
+  for (const address of ["", " 192.0.2.1 ", "192.0.2.0/24", "2001:db8::1", "2001:db8::/32"])
+    assert.equal(isDomainTarget(normalizeDestination(address)), false, address);
+  for (const address of ["example.com", "domain:example.org", "regexp:a/b"])
+    assert.equal(isDomainTarget(normalizeDestination(address)), true, address);
+  const ref = { ID: "a", Updated: 7 };
+  const domains = [{ ...ref, NetworksOnly: false }];
+  assert.equal(needsListDNS([ref], domains), true);
+  assert.equal(needsListDNS([ref], [{ ...ref, NetworksOnly: true }]), false);
+  assert.equal(needsListDNS([ref], undefined), false);
+  for (const change of [{ Static: true }, { Filter: "192." }, { Updated: 5 }, { ID: "b" }])
+    assert.equal(needsListDNS([{ ...ref, ...change }], domains), false);
+});

@@ -139,3 +139,21 @@ func TestListManySources(t *testing.T) {
 		t.Fatalf("expected validation of source 8, got %#v", err)
 	}
 }
+
+func TestPolicyListChangeError(t *testing.T) {
+	n := new(Master)
+	for _, path := range []string{"/change", apiPath} {
+		for _, code := range []string{"list.dns.required", "policy.dns.invalid", listStale, listEntriesError} {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
+			if path == "/change" {
+				r.Header.Set("Accept", jsonType)
+			}
+			w := httptest.NewRecorder()
+			n.writeChangeError(w, r, Change{}, &listError{Code: code})
+			var detail listError
+			if w.Code != http.StatusConflict || w.Header().Get("Content-Type") != jsonType || json.Unmarshal(w.Body.Bytes(), &detail) != nil || detail.Code != code {
+				t.Fatalf("%s %s: %d %s", path, code, w.Code, w.Body.String())
+			}
+		}
+	}
+}

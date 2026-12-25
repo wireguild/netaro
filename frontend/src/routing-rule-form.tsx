@@ -1,3 +1,8 @@
+import {
+  normalizeDestination,
+  isDomainTarget,
+  needsListDNS,
+} from "./routing-dns"
 import { useState, useRef, useEffect } from "react"
 import {
   RefreshCw,
@@ -26,10 +31,12 @@ type Source = List & {
   NetworksOnly?: boolean
 }
 type Option = { value: string; label: string }
-function Selection({
+function useSelection({
+  clearError,
   initial,
   manual,
 }: {
+  clearError: () => void
   initial: List[]
   manual?: () => void
 }) {
@@ -59,6 +66,7 @@ function Selection({
         (l) => l.ID === row.ID
       )
       if (!latest) throw Error()
+      clearError()
       set((prev) =>
         prev.map((l) =>
           l.ID === row.ID
@@ -82,22 +90,22 @@ function Selection({
       mark("")
     }
   }
-  const rows = selected
-  return (
+  const needsDNS = needsListDNS(selected, data)
+  const fields = (
     <div className="flex flex-wrap items-center gap-2">
       <span className="w-full font-medium">{tr("Списки и IP-адреса")}</span>
       <input
         type="hidden"
         name="lists"
-        value={JSON.stringify(rows.map(reference))}
+        value={JSON.stringify(selected.map(reference))}
       />
       {busy && <input type="hidden" name="refreshing" value="yes" />}
-      {rows.map((l) => {
+      {selected.map((l) => {
         const source = data?.find((x) => x.ID === l.ID)
         return (
           <div
             key={l.ID}
-            className="flex max-w-full items-center gap-1 rounded-md border bg-muted ps-2"
+            className="flex w-full flex-wrap items-center gap-1 rounded-md border bg-muted ps-2"
             title={
               tr("Записей") +
               " · " +
@@ -106,12 +114,13 @@ function Selection({
               new Date(l.Updated * 1000).toLocaleString(locale)
             }
           >
-            <strong className="wrap-anywhere">{l.Name || l.ID}</strong>
+            <strong className="me-auto wrap-anywhere">{l.Name || l.ID}</strong>
             {source && !source.NetworksOnly && (
               <Switch
                 label={tr("Динамические шаблоны DNS")}
                 checked={!l.Static}
                 onChange={(event) => {
+                  clearError()
                   const dynamic = event.currentTarget.checked
                   set(
                     selected.map((item) =>
@@ -147,7 +156,10 @@ function Selection({
               variant="ghost"
               size="icon-sm"
               aria-label={tr("Убрать список")}
-              onClick={() => set(selected.filter((s) => s.ID !== l.ID))}
+              onClick={() => {
+                clearError()
+                set(selected.filter((s) => s.ID !== l.ID))
+              }}
             >
               <X />
             </Button>
@@ -168,6 +180,7 @@ function Selection({
           }
           onValueChange={(id) => {
             const item = available.find((l) => l.ID === id)
+            clearError()
             if (item) set([...selected, reference(item)])
           }}
         >
@@ -191,14 +204,16 @@ function Selection({
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   )
+  return { fields, needsDNS }
 }
 type Props = {
   initial?: RuleSet
   manual: string
   current: boolean
-  create: boolean
+  policyDNS: string
+  domains?: Record<string, string[]>
   cancel: () => void
-  submit: (v: RecordData) => void
+  submit: (v: RecordData) => Promise<string | undefined>
   busy: boolean
   reserves: Option[]
   exits: Option[]
@@ -212,7 +227,8 @@ export function RoutingRuleForm({
   initial,
   manual,
   current,
-  create,
+  policyDNS,
+  domains,
   cancel,
   submit,
   busy,
@@ -249,6 +265,18 @@ export function RoutingRuleForm({
     .join(" · ")
   const [enabled, enable] = useState(!initial?.Disabled)
   const [manualVisible, showManual] = useState(!!manual)
+  const [dnsError, setDNSError] = useState("")
+  const selection = useSelection({
+    clearError: () => setDNSError(""),
+    initial: initial?.Lists ?? [],
+    manual: manualVisible ? undefined : () => showManual(true),
+  })
+  const [address, setAddress] = useState(manual)
+  const dns = useRef<HTMLInputElement>(null)
+  const destination = normalizeDestination(address)
+  const manualDNS =
+    isDomainTarget(destination) && !domains?.[destination]?.length
+  const required = !policyDNS && enabled && (selection.needsDNS || manualDNS)
   const reserves = [
     { value: "deny", label: tr("Блокировать") },
     { value: "direct", label: tr("Напрямую") },
@@ -276,9 +304,17 @@ export function RoutingRuleForm({
     <form
       ref={form}
       className="scroll-my-20"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault()
-        submit(readRule(new FormData(e.currentTarget)))
+        const values = readRule(new FormData(e.currentTarget))
+        const error =
+          required && !values.dns
+            ? tr("Для доменных правил укажите основной DNS политики.")
+            : await submit(values)
+        if (error) {
+          setDNSError(error)
+          requestAnimationFrame(() => dns.current?.focus())
+        }
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape" && !e.defaultPrevented && !busy) cancel()
@@ -293,30 +329,17 @@ export function RoutingRuleForm({
             <Switch
               name="enabled"
               checked={enabled}
-              onChange={() => enable(!enabled)}
+              onChange={() => {
+                setDNSError("")
+                enable(!enabled)
+              }}
               label={tr("Правило включено")}
             />
           ) : (
             <input type="hidden" name="enabled" value="yes" />
           )}
         </div>
-        <div className="grid gap-4 md:grid-cols-[1.3fr_1fr]">
-          {create && (
-            <label className="grid gap-1.5 font-medium">
-              {tr("Основной DNS")}
-              <Input name="dns" placeholder={tr("Для доменных списков")} />
-            </label>
-          )}
-          <label className="grid gap-1.5 font-medium">
-            {tr("Имя правила")}
-            <Input
-              autoFocus
-              name="ruleName"
-              maxLength={128}
-              defaultValue={initial?.Name}
-              placeholder={tr("Необязательно")}
-            />
-          </label>
+        <div className="grid items-start gap-4 md:grid-cols-3">
           <div className="grid gap-1.5">
             <span className="font-medium">{tr("Выход")}</span>
             <Picker
@@ -333,18 +356,64 @@ export function RoutingRuleForm({
               ))}
             </Picker>
           </div>
+          <label className="grid min-w-0 gap-1.5 font-medium">
+            <span>
+              {tr("Основной DNS")}
+              {required && " *"}
+            </span>
+            <Input
+              ref={dns}
+              onChange={() => setDNSError("")}
+              name="dns"
+              defaultValue={policyDNS}
+              readOnly={!!policyDNS}
+              aria-required={required}
+              aria-invalid={!!dnsError}
+              aria-describedby="rule-dns-help"
+              placeholder={tr("Публичный IP, например 1.1.1.1")}
+            />
+            {dnsError ? (
+              <span
+                id="rule-dns-help"
+                role="alert"
+                className="text-xs text-destructive"
+              >
+                {dnsError}
+              </span>
+            ) : (
+              <span
+                id="rule-dns-help"
+                className="text-xs font-normal text-muted-foreground"
+              >
+                {policyDNS
+                  ? tr("Общий для политики. Изменить можно в разделе «DNS».")
+                  : tr("Будет использоваться для всей политики.")}
+              </span>
+            )}
+          </label>
+          <label className="grid gap-1.5 font-medium">
+            {tr("Имя правила")}
+            <Input
+              autoFocus
+              name="ruleName"
+              maxLength={128}
+              defaultValue={initial?.Name}
+              placeholder={tr("Необязательно")}
+            />
+          </label>
         </div>
         <div className="grid gap-2">
-          <Selection
-            initial={initial?.Lists ?? []}
-            manual={manualVisible ? undefined : () => showManual(true)}
-          />
+          {selection.fields}
           {manualVisible ? (
             <label className="grid gap-1.5 font-medium">
               {tr("Назначение / CIDR")}
               <Input
                 name="destination"
-                defaultValue={manual}
+                value={address}
+                onChange={(e) => {
+                  setDNSError("")
+                  setAddress(e.target.value)
+                }}
                 placeholder="192.0.2.0/24"
               />
             </label>

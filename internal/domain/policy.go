@@ -810,6 +810,12 @@ func (p PolicyConfig) TraceResolver(ip netip.Addr, index map[uuid.UUID]Resource,
 			continue
 		}
 
+		// Report the matched network, not the rule set's internal key.
+		// Exit selection still uses the original policy rule below.
+		if target.prefix.IsValid() && strings.HasPrefix(r.Destination, "@") {
+			r.Destination = target.prefix.String()
+		}
+
 		return func(profile uuid.UUID) TraceDecision {
 			result := TraceDecision{Rule: r.Rule}
 			switch r.Exit.Name {
@@ -878,6 +884,10 @@ func (p PolicyConfig) validEncryptedDNS() bool {
 	return p.DNSTLS != p.DNSHTTPS && p.DNS != "" && !p.DNSTCP && validTLSName(p.DNSTLSName) && validTLSName(p.DNSFallbackTLSName) && (p.DNSFallback != "" || p.DNSFallbackTLSName == "")
 }
 
+func ValidDNSAddress(ip netip.Addr) bool {
+	return ValidIP(ip) && ip.IsGlobalUnicast() && !ip.IsPrivate()
+}
+
 func (p PolicyConfig) validDNS() bool {
 	if !p.validEncryptedDNS() {
 		return false
@@ -896,13 +906,13 @@ func (p PolicyConfig) validDNS() bool {
 	}
 
 	primary, err := netip.ParseAddr(p.DNS)
-	if err != nil || !ValidIP(primary) || !primary.IsGlobalUnicast() || primary.IsPrivate() {
+	if err != nil || !ValidDNSAddress(primary) {
 		return false
 	}
 
 	if p.DNSFallback != "" {
 		ip, e := netip.ParseAddr(p.DNSFallback)
-		if e != nil || !ValidIP(ip) || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.String() != p.DNSFallback || ip == primary {
+		if e != nil || !ValidDNSAddress(ip) || ip.String() != p.DNSFallback || ip == primary {
 			return false
 		}
 	}

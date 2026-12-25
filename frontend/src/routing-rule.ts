@@ -1,3 +1,5 @@
+import { normalizeDestination, isDomainTarget } from "./routing-dns"
+import { RuleDNSError } from "./list-error"
 import { tr } from "./locale"
 import { uuidV7, type RecordData } from "./api"
 import type { Item } from "./master"
@@ -16,6 +18,7 @@ export function reference({
 export function readRule(form: FormData): RecordData {
   return {
     ...Object.fromEntries(form),
+    dns: String(form.get("dns") ?? "").trim(),
     members: form.getAll("members"),
     enabled: form.has("enabled"),
     lists: JSON.parse(String(form.get("lists"))),
@@ -64,15 +67,20 @@ export async function saveTargets(
     return { sets, domains }
   }
   if (v.toggle && old && previous) {
+    if (
+      v.enabled &&
+      !policy?.DNS &&
+      old.ManagedDomains?.some((name) => !domains[name]?.length)
+    )
+      throw new RuleDNSError(
+        tr("Для доменных правил укажите основной DNS политики.")
+      )
     sets[previous] = { ...old, Disabled: !v.enabled }
     syncDomains()
     return { Destination: previous, sets, domains }
   }
   const ManagedDomains: string[] = []
-  let Manual = String(v.destination ?? "").trim()
-  if (/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(Manual)) Manual += "/32"
-  else if (/^[a-f0-9:]+$/i.test(Manual) && Manual.includes(":"))
-    Manual += "/128"
+  const Manual = normalizeDestination(String(v.destination ?? ""))
   const Lists = v.lists as List[]
   const Name = String(v.ruleName ?? "").trim()
   const targets = new Set<string>()
@@ -85,9 +93,12 @@ export async function saveTargets(
       throw Error(
         tr("Для маршрута по умолчанию выберите выход в строке «По умолчанию».")
       )
-    if (!d.includes("/") || d.startsWith("regexp:")) {
+    if (isDomainTarget(d)) {
       if (!Object.hasOwn(domains, d)) {
-        if (!policy?.DNS && !v.dns) throw Error(tr("Укажите DNS для клиентов."))
+        if (v.enabled && !policy?.DNS && !v.dns)
+          throw new RuleDNSError(
+            tr("Для доменных правил укажите основной DNS политики.")
+          )
         ManagedDomains.push(d)
       }
     }

@@ -32,7 +32,7 @@ export async function walk({
           ),
         ),
     );
-  const escape = async () => {
+  const escape = async ({ discard = false } = {}) => {
     for (const type of ["keyDown", "keyUp"])
       await send("Input.dispatchKeyEvent", {
         type,
@@ -40,7 +40,11 @@ export async function walk({
         code: "Escape",
         windowsVirtualKeyCode: 27,
       });
-    await wait(() => !document.querySelector('[role="dialog"],[role="menu"]'));
+    if (discard) {
+      await textIn('[role="alertdialog"]', "Закрыть без сохранения изменений?");
+      await button("Закрыть без сохранения", '[role="alertdialog"]');
+    }
+    await wait(() => !document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"]'));
   };
   await openTab("exits");
   await button("Добавить выход", "main");
@@ -329,7 +333,10 @@ export async function walk({
           });
           if (issues.length) problems.push([width, path, label, issues]);
           dialogs++;
-          await escape();
+          const discard = path === "routing/addresses" && await evaluate(() =>
+            !!document.querySelector('[role="dialog"] [id$="-useDefault"][aria-checked="true"]'),
+          );
+          await escape({ discard });
         }
         const state = await evaluate(() => {
           const main = document.querySelector("main");

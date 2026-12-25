@@ -699,6 +699,27 @@ export const coreMessages = {
     "HTTPS 地址、国家代码或 ASN",
   ],
 
+  "Для доменных правил укажите основной DNS политики.": [
+    "Set the policy’s primary DNS for domain rules.",
+    "请为域名规则设置策略的主 DNS。",
+  ],
+  "Укажите публичный IP-адрес основного DNS.": [
+    "Enter a public IP address for the primary DNS server.",
+    "请输入主 DNS 服务器的公网 IP 地址。",
+  ],
+  "Общий для политики. Изменить можно в разделе «DNS».": [
+    "Shared by the policy. Change it in the DNS section.",
+    "此策略共用。可在 DNS 部分更改。",
+  ],
+  "Будет использоваться для всей политики.": [
+    "Applies to the entire policy.",
+    "将应用于整个策略。",
+  ],
+  "Не удалось сохранить политику. Проверьте настройки и обновите данные (HTTP {0}).":
+    [
+      "Could not save the policy. Check the settings and refresh the data (HTTP {0}).",
+      "无法保存策略。请检查设置并刷新数据 (HTTP {0})。",
+    ],
   "Основной DNS": ["Primary DNS", "主 DNS"],
   "После сохранения трафик по умолчанию пойдёт напрямую.": [
     "Traffic will go directly by default after saving.",
@@ -729,7 +750,6 @@ export const coreMessages = {
     "Wait for the list to refresh.",
     "请等待列表更新。",
   ],
-  "Для доменных списков": ["For domain lists", "用于域名列表"],
   "Новое правило": ["New rule", "新建规则"],
   "Имя правила": ["Rule name", "规则名称"],
   Необязательно: ["Optional", "可选"],

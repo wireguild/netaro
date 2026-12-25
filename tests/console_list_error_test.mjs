@@ -15,3 +15,18 @@ test("unknown panel responses do not expose raw error details", async () => {
     assert.equal(await listError(new Response(body, { status: 502 })), "Панель отклонила запрос списка (HTTP 502).");
   }
 });
+
+test("policy errors distinguish missing DNS, invalid addresses and list failures", async () => {
+  const { policyError, RuleDNSError } = await import("../frontend/src/list-error.ts");
+  for (const [code, message, dns] of [
+    ["list.dns.required", /укажите основной DNS политики/, true],
+    ["policy.dns.invalid", /публичный IP-адрес/, true],
+    ["list.stale", /изменён или удалён/, false],
+    ["list.entries", /недопустимые записи/, false],
+    ["unknown", /сохранить политику/, false],
+  ]) {
+    const error = await policyError(Response.json({code}, {status: 409}));
+    assert.match(error.message, message);
+    assert.equal(error instanceof RuleDNSError, dns);
+  }
+});

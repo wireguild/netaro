@@ -51,6 +51,35 @@ func TestRouteSectionIntegrity(t *testing.T) {
 	}
 }
 
+func TestTraceMatchedListPrefix(t *testing.T) {
+	var b IndexBuilder
+	b.Add("8.8.8.8/32")
+	b.Add("2001:db8::/32")
+	idx, err := DecodeRouteIndex(b.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := PolicyConfig{
+		Direct: true,
+		Rules:  []Rule{{"@list", Route(RouteDeny)}, {"8.8.8.0/24", Route(RouteDirect)}},
+		RuleSets: map[string]RuleSet{"@list": {
+			Targets: []string{"9.9.9.0/24"},
+			Parts:   []RoutePart{{Index: idx}},
+		}},
+	}
+	for ip, want := range map[string]Rule{
+		"8.8.8.8":     {"8.8.8.8/32", Route(RouteDeny)},
+		"2001:db8::1": {"2001:db8::/32", Route(RouteDeny)},
+		"9.9.9.9":     {"9.9.9.0/24", Route(RouteDeny)},
+		"8.8.8.4":     {"8.8.8.0/24", Route(RouteDirect)},
+		"1.1.1.1":     {"", Route(RouteDirect)},
+	} {
+		if got := p.Trace(netip.MustParseAddr(ip), uuid.Nil(), nil, nil); got != want {
+			t.Errorf("trace %s: got %+v, want %+v", ip, got, want)
+		}
+	}
+}
+
 func TestPackedRouteNamesCanonical(t *testing.T) {
 	for _, name := range []string{"UPPER.example", "-a.example", "a-.example", "a..example", "а.example", "bad\rname", strings.Repeat("x", 64) + ".org", strings.Repeat("abc.", 63) + "xx"} {
 		if _, err := DecodeRouteIndex("NRI1" + name + "\n\x00\x00" + string(make([]byte, 8))); err == nil {
