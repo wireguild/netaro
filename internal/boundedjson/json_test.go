@@ -10,6 +10,7 @@ import (
 	"testing/iotest"
 
 	"github.com/wireguild/netaro/internal/boundedjson"
+	"github.com/wireguild/netaro/internal/domain"
 )
 
 func TestDecodeBoundedChecksSizeAndWholeDocument(t *testing.T) {
@@ -64,5 +65,29 @@ func TestDecodeBoundedReader(t *testing.T) {
 				t.Fatalf("DecodeBounded = %#v, %v, want nil and %v", got, err, tc.readErr)
 			}
 		})
+	}
+}
+
+// A reader may return the final bytes and a transport error in one call.
+type interruptedBody struct{ *strings.Reader }
+
+func (r interruptedBody) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 && r.Len() == 0 {
+		return n, io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+func TestDecodeInterruptedBody(t *testing.T) {
+	const input = `{"ok":true}`
+	got, err := boundedjson.Decode[map[string]bool](interruptedBody{strings.NewReader(input)}, 128)
+	if got != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("got %v, %v, want nil and unexpected EOF", got, err)
+	}
+
+	var msg map[string]bool
+	if domain.DecodeMessage(interruptedBody{strings.NewReader(input)}, &msg) == nil {
+		t.Fatal("accepted an interrupted sync message")
 	}
 }

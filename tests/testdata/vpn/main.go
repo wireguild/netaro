@@ -13,9 +13,14 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-const endpoint = "198.18.5.4:8080"
-const probe = "198.18.5.5:8080"
-const dns = "198.18.5.4:53"
+const (
+	gatewayIP = "198.18.5.2"
+	serverIP  = "198.18.5.4"
+	echoPort  = ":8080"
+	endpoint  = serverIP + echoPort
+	probe     = "198.18.5.5" + echoPort
+	dns       = serverIP + ":53"
+)
 
 func must(err error) {
 	if err != nil {
@@ -23,13 +28,13 @@ func must(err error) {
 	}
 }
 func serve() {
-	l, err := net.Listen("tcp4", ":8080")
+	l, err := net.Listen("tcp4", echoPort)
 	must(err)
 	go func() {
 		for {
 			c, e := l.Accept()
 			must(e)
-			if c.RemoteAddr().(*net.TCPAddr).IP.String() != "198.18.5.2" {
+			if c.RemoteAddr().(*net.TCPAddr).IP.String() != gatewayIP {
 				c.Close()
 				continue
 			}
@@ -42,7 +47,7 @@ func serve() {
 	for {
 		n, peer, e := u.ReadFrom(buf)
 		must(e)
-		if peer.(*net.UDPAddr).IP.String() != "198.18.5.2" {
+		if peer.(*net.UDPAddr).IP.String() != gatewayIP {
 			continue
 		}
 		var msg dnsmessage.Message

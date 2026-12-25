@@ -124,7 +124,7 @@ func exchange(ctx context.Context, c *http.Client, addr string, h syncwire.Hello
 		return result, errSyncForbidden
 	}
 
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		return result, fmt.Errorf("sync refused (%d)", resp.StatusCode)
 	}
 

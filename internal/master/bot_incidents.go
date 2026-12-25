@@ -11,10 +11,17 @@ import (
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
 const releaseNotice = "release"
+
+const (
+	securityFailureThreshold = 5
+	securityWindowSeconds    = 5 * 60
+	securityQuietSeconds     = 15 * 60
+)
 
 type incident struct {
 	Since     int64
@@ -93,7 +100,7 @@ func (n *Master) activityMessages(ctx context.Context, b botSettings, w *botWatc
 		return
 	}
 
-	if w.Incidents[notice("security")].Announced && now.Unix()-w.QuietSince >= 900 {
+	if w.Incidents[notice("security")].Announced && now.Unix()-w.QuietSince >= securityQuietSeconds {
 		w.resolve(notice("security"), b.message("За 15 минут новых отказов во входе и блокировок не было.", "No further rejected sign-ins or blocks for 15 minutes.", "过去 15 分钟没有新的登录拒绝或封锁。"))
 		w.Failures = nil
 	}
@@ -107,11 +114,11 @@ func (w *botWatch) securityEvent(b botSettings, at int64, now time.Time, blockLa
 	w.QuietSince = at
 	if blockLabel == "" {
 		w.Failures = append(w.Failures, at)
-		if len(w.Failures) > 5 {
+		if len(w.Failures) > securityFailureThreshold {
 			w.Failures = w.Failures[1:]
 		}
 
-		if len(w.Failures) < 5 || at-w.Failures[0] > 300 {
+		if len(w.Failures) < securityFailureThreshold || at-w.Failures[0] > securityWindowSeconds {
 			return
 		}
 	}
@@ -198,7 +205,7 @@ func (w *botWatch) certificateAlert(b botSettings, now time.Time, until int64, s
 		return
 	}
 
-	if until > now.Unix() && status != "running" && status != statePending {
+	if until > now.Unix() && status != nodestore.RenewalRunning && status != nodestore.RenewalPending {
 		if w.Incidents[notice("certificate")].Announced {
 			delete(w.Summary, notice("admin.https-install"))
 		}
@@ -303,7 +310,7 @@ func (w *botWatch) activity(b botSettings, now time.Time, event botActivity) {
 	case deniedEvent, keyDeniedEvent, apiBlockEvent, "admin.login-block":
 		block := strings.HasSuffix(action, "-block")
 		if !block {
-			month := time.Unix(at, 0).UTC().Format("2006-01")
+			month := time.Unix(at, 0).UTC().Format(domain.AccountingMonthLayout)
 			if month == w.Month {
 				w.Stats.Denied++
 			} else if pending, ok := w.Reports[month]; ok {

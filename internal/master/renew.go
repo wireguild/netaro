@@ -31,7 +31,7 @@ type automation struct {
 
 func publicRenewalStatus(status string) string {
 	if status == nodestore.PendingSkipDNS {
-		return "pending"
+		return nodestore.RenewalPending
 	}
 
 	return status

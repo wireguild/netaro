@@ -235,7 +235,7 @@ func (n *Master) registerWarp(w http.ResponseWriter, r *http.Request, client *ht
 
 	port, err := strconv.Atoi(f("port"))
 	if e != nil || err != nil || f("terms") != formYes || !domain.ValidID(f("gateway")) {
-		http.Error(w, "invalid registration", 400)
+		http.Error(w, "invalid registration", http.StatusBadRequest)
 		return
 	}
 
@@ -254,7 +254,7 @@ func (n *Master) registerWarp(w http.ResponseWriter, r *http.Request, client *ht
 
 		c.displayName = f("name")
 		if !validName(c.displayName) {
-			http.Error(w, "invalid name", 400)
+			http.Error(w, "invalid name", http.StatusBadRequest)
 			return
 		}
 	}

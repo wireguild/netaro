@@ -15,7 +15,7 @@ import (
 )
 
 func TestLivePolicyTargets(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	a := freshAgent(t, nodestore.Invitation{ID: uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916"), Epoch: 1})
@@ -111,7 +111,7 @@ func TestLargeTargetsSharedByTwoProfiles(t *testing.T) {
 }
 
 func TestLiveElements(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	_, err := runTool("table inet test_dns {\nset addresses { type ipv4_addr; }\n}\n", "nft", "-f", "-")
@@ -164,7 +164,7 @@ func TestFirstDNSReplyKeepsSetLayout(t *testing.T) {
 }
 
 func TestLiveSelectiveTraffic(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	const table = "test_dns_stats"
@@ -192,7 +192,7 @@ func TestLiveSelectiveTraffic(t *testing.T) {
 }
 
 func TestLiveQueueGeneration(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	const table = "queue_generation"
@@ -266,7 +266,7 @@ func TestDNSRuleKeepsChains(t *testing.T) {
 }
 
 func TestLiveDNSRuleRotation(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
@@ -310,7 +310,7 @@ func TestLiveDNSRuleRotation(t *testing.T) {
 }
 
 func TestLiveLargeDNSDeltaAtomic(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	const table = "test_dns_batch"
@@ -357,7 +357,7 @@ func TestDNSDeltaOrder(t *testing.T) {
 }
 
 func TestLiveDNSSelectorRotation(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})

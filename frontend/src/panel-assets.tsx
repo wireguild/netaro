@@ -1,3 +1,4 @@
+import { RippleQR } from "@/components/ui/ripple-qr"
 import { Maximize2, Minimize2 } from "lucide-react"
 import { Toggle } from "@/components/ui/toggle"
 import { tr } from "./locale"
@@ -29,7 +30,8 @@ function loadAsset(path: string) {
 type QR = {
   addData: (value: string, mode: string) => void
   make: () => void
-  createDataURL: (cell: number, margin: number) => string
+  getModuleCount(): number
+  isDark(row: number, col: number): boolean
 }
 declare global {
   interface Window {
@@ -45,7 +47,7 @@ export function ProfileQR({
   expandable?: boolean
 }) {
   const [large, setLarge] = useState(false)
-  const [image, setImage] = useState<{ value: string; url: string }>()
+  const [image, setImage] = useState<{ value: string; matrix: QR | null }>()
 
   useEffect(() => {
     if (!value) return
@@ -58,16 +60,16 @@ export function ProfileQR({
             const code = window.qrcode(0, level)
             code.addData(value, "Byte")
             code.make()
-            setImage({ value, url: code.createDataURL(4, 16) })
+            setImage({ value, matrix: code })
             return
           } catch {
             /* Retry longer profiles with lower correction. */
           }
         }
-        setImage({ value, url: "" })
+        setImage({ value, matrix: null })
       })
       .catch(() => {
-        if (!cancelled) setImage({ value, url: "" })
+        if (!cancelled) setImage({ value, matrix: null })
       })
     return () => {
       cancelled = true
@@ -86,16 +88,16 @@ export function ProfileQR({
       data-large={large || undefined}
     >
       {image?.value === value ? (
-        image.url ? (
+        image.matrix ? (
           <>
-            <img
+            <RippleQR
               className={
                 expandable
-                  ? "w-full max-w-[clamp(20rem,64dvh,36rem)] rounded-md [image-rendering:pixelated]"
-                  : "w-56 max-w-full [image-rendering:pixelated]"
+                  ? "w-full max-w-[clamp(20rem,64dvh,36rem)]"
+                  : "w-56 max-w-full"
               }
-              src={image.url}
-              alt={tr("QR-код профиля подключения")}
+              matrix={image.matrix}
+              label={tr("QR-код профиля подключения")}
             />
             {expandable && (
               <Toggle

@@ -5,6 +5,9 @@ import (
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/wireguild/netaro/internal/ascii"
+	"github.com/wireguild/netaro/internal/domain"
 )
 
 // Decode preserves domain selectors until the administrator expands the list.
@@ -37,9 +40,9 @@ func DecodeInto(raw io.Reader, format, category string, emit func(string) error)
 		name := v
 		if kind, value, ok := strings.Cut(v, ":"); ok {
 			switch kind {
-			case "keyword", "regexp", "domain", "subdomain", "suffix":
+			case domain.PatternKeyword, domain.PatternRegexp, domain.PatternDomain, domain.PatternSubdomain, domain.PatternSuffix:
 				name = value
-			case "exact":
+			case domain.PatternExact:
 				name = value
 				// The list reader skips comments and empty names after trimming a final dot.
 				if strings.TrimSuffix(name, ".") == "" || strings.TrimSpace(name) != name || strings.HasPrefix(name, "!") || strings.ContainsAny(name, "/:") {
@@ -50,7 +53,7 @@ func DecodeInto(raw io.Reader, format, category string, emit func(string) error)
 			}
 		}
 
-		if len(name) == 0 || len(name) > 253 || !utf8.ValidString(v) || strings.ContainsAny(v, "#\r\n\t ") {
+		if len(name) == 0 || len(name) > ascii.MaxDomainNameBytes || !utf8.ValidString(v) || strings.ContainsAny(v, "#\r\n\t ") {
 			return errFormat
 		}
 

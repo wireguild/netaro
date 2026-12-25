@@ -264,7 +264,7 @@ func (n *Master) integrations(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method != http.MethodPost || r.ParseForm() != nil {
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 

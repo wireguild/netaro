@@ -118,10 +118,10 @@ func canSwitchAWG(tx *sql.Tx, gateway uuid.UUID, kind string, kernel bool) bool 
 	for _, c := range caps {
 		if c.Engine == kind && c.Unavailable == "" {
 			if kernel {
-				return slices.Contains(c.Features, "kernel-awg")
+				return slices.Contains(c.Features, syncwire.FeatureKernelAWG)
 			}
 
-			return c.Build != "" && c.Build != "kernel"
+			return c.Build != "" && c.Build != domain.KernelBuild
 		}
 	}
 
@@ -137,10 +137,10 @@ func engineSupported(tx *sql.Tx, gateway uuid.UUID, kind string, kernel bool) bo
 	for _, c := range caps {
 		if c.Engine == kind {
 			if kernel {
-				return c.Unavailable == "" && slices.Contains(c.Features, "kernel-awg")
+				return c.Unavailable == "" && slices.Contains(c.Features, syncwire.FeatureKernelAWG)
 			}
 
-			return strings.TrimSpace(c.Unavailable) == "" && (c.Build != "kernel" || !slices.Contains(c.Features, "kernel-awg"))
+			return strings.TrimSpace(c.Unavailable) == "" && (c.Build != domain.KernelBuild || !slices.Contains(c.Features, syncwire.FeatureKernelAWG))
 		}
 	}
 

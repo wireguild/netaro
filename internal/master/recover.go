@@ -27,7 +27,7 @@ func (n *Master) restore(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := r.MultipartReader()
 	if err != nil {
-		http.Error(w, "multipart required", 400)
+		http.Error(w, "multipart required", http.StatusBadRequest)
 		return
 	}
 
@@ -64,7 +64,7 @@ func (n *Master) restore(w http.ResponseWriter, r *http.Request) {
 		if e == nil && part.FormName() == archivePassword && len(files) == 0 && pass == "" {
 			pass, e = readArchivePassword(part)
 			if e != nil {
-				http.Error(w, "invalid password", 400)
+				http.Error(w, "invalid password", http.StatusBadRequest)
 				return
 			}
 
@@ -72,7 +72,7 @@ func (n *Master) restore(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if e != nil || !validBackupPart(part.FormName(), len(files), bundle) {
-			http.Error(w, "unexpected archive", 400)
+			http.Error(w, "unexpected archive", http.StatusBadRequest)
 			return
 		}
 
@@ -95,7 +95,7 @@ func (n *Master) restore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(files) == 0 {
-		http.Error(w, "master required", 400)
+		http.Error(w, "master required", http.StatusBadRequest)
 		return
 	}
 

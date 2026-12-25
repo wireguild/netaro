@@ -16,6 +16,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/wireguild/netaro/internal/ascii"
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 )
@@ -49,12 +50,12 @@ type webInfo struct {
 }
 
 func validHost(name string) bool {
-	if name == "" || len(name) > 253 || name == clusterHost || !strings.Contains(name, ".") {
+	if name == "" || len(name) > ascii.MaxDomainNameBytes || name == clusterHost || !strings.Contains(name, ".") {
 		return false
 	}
 
 	for label := range strings.SplitSeq(name, ".") {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		if label == "" || len(label) > ascii.MaxDomainLabelBytes || label[0] == '-' || label[len(label)-1] == '-' {
 			return false
 		}
 
@@ -74,7 +75,7 @@ func validAddress(raw string) bool {
 	}
 
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || !validHost(u.Hostname()) || raw != "https://"+u.Host || strings.HasSuffix(u.Host, ":") {
+	if err != nil || u.Scheme != httpsScheme || !validHost(u.Hostname()) || raw != "https://"+u.Host || strings.HasSuffix(u.Host, ":") {
 		return false
 	}
 
@@ -357,14 +358,14 @@ func (n *Master) httpsSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method != http.MethodPost || r.ParseForm() != nil {
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 
 	if n.changeWeb(r) != nil {
-		http.Error(w, "invalid settings", 400)
+		http.Error(w, "invalid settings", http.StatusBadRequest)
 		return
 	}
 
-	w.WriteHeader(204)
+	w.WriteHeader(http.StatusNoContent)
 }

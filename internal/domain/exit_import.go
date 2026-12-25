@@ -52,6 +52,10 @@ func (p *ExitProfile) reserved(value string) bool {
 	return true
 }
 
+func validSOCKSCredential(value string) bool {
+	return value != "" && len(value) <= 255 && utf8.ValidString(value) && strings.IndexFunc(value, unicode.IsControl) < 0
+}
+
 func socksProfile(raw string) (ExitProfile, error) {
 	var p ExitProfile
 
@@ -74,7 +78,7 @@ func socksProfile(raw string) (ExitProfile, error) {
 		user := u.User.Username()
 
 		pass, ok := u.User.Password()
-		if !ok || user == "" || pass == "" || len(user) > 255 || len(pass) > 255 || !utf8.ValidString(user+pass) || strings.IndexFunc(user+pass, unicode.IsControl) >= 0 {
+		if !ok || !validSOCKSCredential(user) || !validSOCKSCredential(pass) {
 			return p, ErrInvalid
 		}
 
@@ -385,7 +389,7 @@ func (p ExitProfile) RoutesIPv4() bool {
 		}
 	}
 
-	return coverage[netip.MustParsePrefix("0.0.0.0/0")]
+	return coverage[netip.MustParsePrefix(DefaultIPv4)]
 }
 
 func (p *ExitProfile) validTunnel() bool {

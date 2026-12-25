@@ -12,6 +12,8 @@ import (
 	"github.com/wireguild/netaro/internal/domain"
 )
 
+const daemonCheckInterval = 5 * time.Minute
+
 type daemonState struct {
 	key   string
 	until time.Time
@@ -58,7 +60,7 @@ func (w *vpnEngine) ensureDaemon(v domain.LinkSpec, profiles []domain.PeerSpec) 
 		return e
 	}
 
-	w.configs[v.ID] = daemonState{key + info, time.Now().Add(5 * time.Minute)}
+	w.configs[v.ID] = daemonState{key + info, time.Now().Add(daemonCheckInterval)}
 
 	return nil
 }

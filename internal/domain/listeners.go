@@ -1,14 +1,16 @@
 package domain
 
 import (
+	"math"
 	"net/netip"
 	"slices"
 	"strings"
 )
 
 const (
-	ActionCreate = "create"
-	loopbackIP   = "127.0.0.1"
+	ListenerTrialSeconds = 2 * 60
+	ActionCreate         = "create"
+	loopbackIP           = "127.0.0.1"
 )
 
 // Bindings and fallback destinations are scoped to one gateway. Stopped
@@ -59,7 +61,7 @@ func (m *portManager) Reserve(v Resource) bool {
 	}
 
 	if v.MappedUDP() {
-		if v.LocalPort < 1 || v.LocalPort > 65535 {
+		if v.LocalPort < 1 || v.LocalPort > math.MaxUint16 {
 			return false
 		}
 	} else if v.LocalPort != 0 {

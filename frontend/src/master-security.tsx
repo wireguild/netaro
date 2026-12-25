@@ -1,14 +1,15 @@
+import { RippleQR } from "@/components/ui/ripple-qr"
 import { panelPath } from "./panel-path"
 import { panelRequest } from "./browser-session"
 import { SessionRows, SectionCard, SettingRow } from "./admin-pages"
 import { ItemGroup, ItemSeparator } from "@/components/ui/item"
 import { StatusBadge } from "@/components/status-badge"
-import { Monitor, Shield } from "lucide-react"
+import { Maximize2, Minimize2, Monitor, Shield } from "lucide-react"
 import { useEffect, useState } from "react"
 import { tr } from "./locale"
 import { Spinner } from "@/components/ui/spinner"
 import { Fingerprint } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Notice, type DialogSpec } from "./ui"
 import { post, useMonitor } from "./monitor-api"
@@ -253,7 +254,15 @@ export function Security({
   )
 }
 
-export function ProfileQR({ gateway, id }: { gateway: string; id: string }) {
+export function ProfileQR({
+  gateway,
+  id,
+  format,
+}: {
+  gateway: string
+  id: string
+  format: string
+}) {
   const [large, zoom] = useState(false)
   const [src, load] = useState("")
   const [error, set] = useState("")
@@ -264,7 +273,7 @@ export function ProfileQR({ gateway, id }: { gateway: string; id: string }) {
       try {
         const response = await panelRequest("/export", {
           method: "POST",
-          body: new URLSearchParams({ gateway, id, format: "qr" }),
+          body: new URLSearchParams({ gateway, id, format }),
           signal,
           redirect: "error",
         })
@@ -289,20 +298,34 @@ export function ProfileQR({ gateway, id }: { gateway: string; id: string }) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [gateway, id])
+  }, [gateway, id, format])
   if (error) return <Notice error={error} />
   if (!src) return <Spinner />
+  const ZoomIcon = large ? Minimize2 : Maximize2
+  const zoomLabel = large ? tr("Уменьшить QR-код") : tr("Увеличить QR-код")
   return (
     <div className="flex flex-col items-center gap-2">
       <button
         type="button"
-        className={
-          large ? "w-full cursor-zoom-out" : "w-72 max-w-full cursor-zoom-in"
-        }
-        aria-label={large ? tr("Уменьшить QR-код") : tr("Увеличить QR-код")}
+        className="flex w-full flex-col items-center gap-3 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        aria-label={zoomLabel}
         onClick={() => zoom(!large)}
       >
-        <img alt="QR" src={src} className="w-full" />
+        <RippleQR
+          label={tr("QR-код профиля подключения")}
+          src={src}
+          className={
+            large
+              ? "w-full max-w-[clamp(22rem,70dvh,42rem)] cursor-zoom-out"
+              : "w-4/5 max-w-72 cursor-zoom-in"
+          }
+        />
+        <span
+          className={buttonVariants({ variant: "outline", size: "default" })}
+        >
+          <ZoomIcon data-icon="inline-start" aria-hidden />
+          {zoomLabel}
+        </span>
       </button>
       <p className="text-sm">{tr("Отсканируйте QR-код в VPN-приложении.")}</p>
     </div>

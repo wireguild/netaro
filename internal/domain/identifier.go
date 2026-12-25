@@ -6,6 +6,9 @@ import (
 	"github.com/wireguild/netaro/internal/ascii"
 )
 
+// IDTextLen is the length of a canonical hyphenated UUID.
+const IDTextLen = 36
+
 //nolint:gochecknoglobals // Read-only decoding table. Uppercase is not canonical.
 var idHex = func() [256]byte {
 	var table [256]byte
@@ -23,7 +26,7 @@ var idHex = func() [256]byte {
 // ParseID decodes a canonical lowercase UUIDv7 in one pass. Accept the
 // JSON decoder’s bytes directly without allocating a temporary string.
 func ParseID[T string | []byte](s T) (uuid.UUID, bool) {
-	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' || s[14] != '7' {
+	if len(s) != IDTextLen || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' || s[14] != '7' {
 		return uuid.UUID{}, false
 	}
 

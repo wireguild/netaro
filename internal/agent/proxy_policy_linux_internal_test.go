@@ -17,7 +17,7 @@ import (
 // Exercise actual OUTPUT verdicts on an isolated veth. A marked packet must
 // never fall through to the host's default accept policy.
 func TestLiveProxyPolicyGroups(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	ip := func(args ...string) { _, err := runTool("", "ip", args...); check(t, err) }

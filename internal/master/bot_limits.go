@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"time"
 	"uuid"
+
+	"github.com/wireguild/netaro/internal/domain"
 )
 
 func scaledUsage(decimal string, scale int64) string {
@@ -26,14 +28,14 @@ type limitNotice struct {
 // Both global and gateway quotas are per owner, not per device. Ignore
 // uncertain counters until accounting is confirmed.
 func (n *Master) limitNotices(ctx context.Context, b botSettings, owner uuid.UUID, uid string, now time.Time) []limitNotice {
-	month := now.UTC().Format("2006-01")
+	month := now.UTC().Format(domain.AccountingMonthLayout)
 
 	alerts, err := n.LimitAlerts(ctx, owner, uid, month, now)
 	if err != nil {
 		return nil
 	}
 
-	next := time.Date(now.UTC().Year(), now.UTC().Month()+1, 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+	next := time.Date(now.UTC().Year(), now.UTC().Month()+1, 1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
 
 	var result []limitNotice
 
@@ -64,6 +66,6 @@ func (n *Master) limitNotices(ctx context.Context, b botSettings, owner uuid.UUI
 
 func (n *Master) markLimits(ctx context.Context, uid string, owner uuid.UUID, now time.Time, alerts []limitNotice) {
 	for _, a := range alerts {
-		_ = n.MarkLimit(ctx, a.key, now.UTC().Format("2006-01"), uid, owner)
+		_ = n.MarkLimit(ctx, a.key, now.UTC().Format(domain.AccountingMonthLayout), uid, owner)
 	}
 }

@@ -3,7 +3,6 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/wireguild/netaro/internal/nodestore"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
@@ -20,6 +19,7 @@ import (
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/master"
 	"github.com/wireguild/netaro/internal/membudget"
+	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/syncwire"
 	"github.com/wireguild/netaro/internal/testsession"
 )
@@ -28,7 +28,7 @@ import (
 // from TestCatalogFiles mounted read-only.
 func TestLiveCatalogGateway(t *testing.T) {
 	dir := os.Getenv("NETARO_CATALOG_FILES")
-	if os.Getenv("NETARO_ISOLATED") != "yes" || dir == "" {
+	if os.Getenv(isolatedTestEnv) != "yes" || dir == "" {
 		t.Skip("requires isolated gateway and catalog fixtures")
 	}
 	if os.Getenv("NETARO_MEMORY_TEST") == "yes" {

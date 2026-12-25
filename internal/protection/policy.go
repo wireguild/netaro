@@ -115,7 +115,7 @@ func (p Policy) Validate() error {
 		return err
 	}
 
-	if p.PanelPort < 0 || p.PanelPort > 65535 || p.PanelPort == p.SSHPort || p.VPNOnly || p.Isolate {
+	if p.PanelPort < 0 || p.PanelPort > math.MaxUint16 || p.PanelPort == p.SSHPort || p.VPNOnly || p.Isolate {
 		return errors.New("invalid host controls")
 	}
 

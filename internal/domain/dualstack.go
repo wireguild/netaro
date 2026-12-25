@@ -11,6 +11,7 @@ const (
 	DefaultIPv6 = "::/0"
 	FamilyIPv4  = "ipv4"
 	FamilyIPv6  = "ipv6"
+	NftIPv4     = "ip"
 	NftIPv6     = "ip6"
 )
 

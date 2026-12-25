@@ -115,7 +115,7 @@ func (s RuleSet) writeLimits(b *strings.Builder, match, meter string, reply bool
 	if s.MonthlyBytes > 0 {
 		action := "counter"
 		if s.Block {
-			action = "drop"
+			action = verdictDrop
 		}
 
 		fmt.Fprintf(b, "%s quota name q%s %s\n", match, meter+s.Month, action)

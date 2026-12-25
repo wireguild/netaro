@@ -1,7 +1,8 @@
+import { RippleQR } from "@/components/ui/ripple-qr"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Hint } from "@/components/ui/hint"
 import { NetaroLogo } from "@/components/netaro"
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
 import {
@@ -232,76 +233,15 @@ function matrix(text: string) {
 }
 
 function ProfileQr({ text, dark }: { text: string; dark: boolean }) {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const [code] = useState(() => matrix(text))
-  useLayoutEffect(() => {
-    const target = canvas.current
-    const box = target?.parentElement
-    if (!target || !box || typeof code === "string") return
-    const ctx = target.getContext("2d")
-    if (!ctx) {
-      target.hidden = true
-      toast.error(t("share.qr_error"))
-      return
-    }
-    const count = code.getModuleCount()
-    const margin = dark ? 6 : 4
-    const size = count + margin * 2
-    function draw() {
-      if (!target || !ctx || !box || typeof code === "string") return
-      // Render whole physical pixels. Preserve a quiet zone around the QR on dark screens.
-      const dpr = window.devicePixelRatio || 1
-      const room = box.clientWidth
-      if (!room) return
-      const scale = Math.max(
-        1,
-        Math.min(
-          Math.floor((room * dpr) / size),
-          Math.max(3, Math.floor((300 * dpr) / size))
-        )
-      )
-      const padding = dark
-        ? Math.max(
-            0,
-            Math.min(
-              Math.floor(64 * dpr),
-              Math.floor((room * dpr - size * scale) / 2)
-            )
-          )
-        : 0
-      target.width = target.height = size * scale + padding * 2
-      target.style.width = target.width / dpr + "px"
-      ctx.fillStyle = "#fff"
-      ctx.fillRect(0, 0, target.width, target.height)
-      ctx.fillStyle = "#000"
-      for (let y = 0; y < count; y++)
-        for (let x = 0; x < count; x++) {
-          if (code.isDark(y, x))
-            ctx.fillRect(
-              padding + (x + margin) * scale,
-              padding + (y + margin) * scale,
-              scale,
-              scale
-            )
-        }
-    }
-    const observer = new ResizeObserver(draw)
-    observer.observe(box)
-    window.addEventListener("resize", draw)
-    draw()
-    return () => {
-      observer.disconnect()
-      window.removeEventListener("resize", draw)
-    }
-  }, [code, dark])
+  const code = useMemo(() => matrix(text), [text])
   if (typeof code === "string") return <p>{t(code)}</p>
   return (
     <div id="qr-output" className="flex w-full justify-center pb-2">
-      <canvas
-        ref={canvas}
-        role="img"
-        aria-label={t("share.qr")}
-        className="max-w-full"
+      <RippleQR
+        matrix={code}
+        label={t("share.qr")}
+        margin={dark ? 6 : 4}
+        className="w-80 max-w-full"
       />
     </div>
   )

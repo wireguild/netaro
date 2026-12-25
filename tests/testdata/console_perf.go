@@ -13,6 +13,8 @@ import (
 )
 
 func main() {
+	const loginPath = "/login"
+
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		panic(err)
@@ -26,9 +28,9 @@ func main() {
 	m := new(master.Master)
 	s := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
-			r.URL.Path = "/login"
+			r.URL.Path = loginPath
 		}
-		if r.Method != "GET" || !(r.URL.Path == "/login" || strings.HasPrefix(r.URL.Path, "/console/assets/") || r.URL.Path == "/console/netaro.png") {
+		if r.Method != http.MethodGet || !(r.URL.Path == loginPath || strings.HasPrefix(r.URL.Path, "/console/assets/") || r.URL.Path == "/console/netaro.png") {
 			http.NotFound(w, r)
 			return
 		}

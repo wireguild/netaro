@@ -84,3 +84,14 @@ func TestExitCheckURL(t *testing.T) {
 		}
 	}
 }
+
+func TestSOCKSCredentialEncoding(t *testing.T) {
+	// A split UTF-8 character cannot be represented in two JSON fields.
+	if _, err := domain.ParseExitProfile(domain.ExitSOCKS, "socks5://a%C3:%A9b@proxy.example:1080"); err == nil {
+		t.Error("accepted a character split between username and password")
+	}
+	p, err := domain.ParseExitProfile(domain.ExitSOCKS, "socks5://a%C3%A9:%C3%A9b@proxy.example:1080")
+	if err != nil || p.Username != "aé" || p.Password != "éb" {
+		t.Error("did not preserve independently encoded credentials")
+	}
+}

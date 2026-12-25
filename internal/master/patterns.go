@@ -54,7 +54,7 @@ func expand(entries, names string) (string, error) {
 
 		kind, name, _ := strings.Cut(line, ":")
 		switch kind {
-		case "domain", "full", "exact":
+		case domain.PatternDomain, domain.PatternFull, domain.PatternExact:
 			name = strings.ToLower(name)
 			if validHost(name) && !matcher.Excluded(name) {
 				selected = append(selected, name)
@@ -100,7 +100,7 @@ func (n *Master) expandList(w http.ResponseWriter, r *http.Request, v routeList)
 
 	resolved, err := selectList(entries, r.PostForm.Get("filter"), v.Entries, r.PostForm.Get("dynamic") != formYes)
 	if err != nil {
-		http.Error(w, "no matches or invalid names", 400)
+		http.Error(w, "no matches or invalid names", http.StatusBadRequest)
 		return
 	}
 

@@ -45,14 +45,16 @@ func fetch(ctx context.Context, path string, out any) error {
 		return err
 	}
 
-	data, err := io.ReadAll(io.LimitReader(reader, (4<<20)+1))
+	const maxReleaseBytes = 4 << 20
+
+	data, err := io.ReadAll(io.LimitReader(reader, maxReleaseBytes+1))
 	_ = reader.Close()
 
 	if e := cmd.Wait(); e != nil {
 		return fmt.Errorf("%s: %w", path, e)
 	}
 
-	if err != nil || len(data) > 4<<20 {
+	if err != nil || len(data) > maxReleaseBytes {
 		return errMetadata
 	}
 

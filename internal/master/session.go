@@ -38,6 +38,13 @@ const (
 	securityPath  = "/console/security"
 )
 
+const (
+	totpStepSeconds          = 30
+	totpSecretBytes          = 32
+	securityChangeTTLSeconds = 5 * 60
+	maxAdminSessions         = 32
+)
+
 type session struct {
 	browser ed25519.PublicKey
 	KeyID   uuid.UUID
@@ -79,7 +86,7 @@ func (n *Master) password(p string) bool {
 }
 
 func otpStep(key []byte, code string, now, after int64) int64 {
-	for step := now/30 - 1; step <= now/30+1; step++ {
+	for step := now/totpStepSeconds - 1; step <= now/totpStepSeconds+1; step++ {
 		if step <= after || step < 0 {
 			continue
 		}
@@ -130,7 +137,7 @@ func (n *Master) factor(r *http.Request) ([]byte, int64, error) {
 	}
 
 	raw, err := box.Open(nil, nil, encrypted, []byte(sessionName))
-	if err != nil || len(raw) != 32 {
+	if err != nil || len(raw) != totpSecretBytes {
 		return nil, 0, domain.ErrInvalid
 	}
 
@@ -146,7 +153,7 @@ func (n *Master) authorize(w http.ResponseWriter, r *http.Request) bool {
 		switch r.URL.Path {
 		case templatesPath, maintenancePath, accessPath, "/console/invite", "/console/backup", "/console/cancel", "/console/share", integrationPath, httpsPath, loginPath, securityPath, passkeyPath:
 			if r.ParseForm() != nil {
-				http.Error(w, "invalid", 400)
+				http.Error(w, "invalid", http.StatusBadRequest)
 				return false
 			}
 		}
@@ -352,7 +359,7 @@ func (n *Master) login(w http.ResponseWriter, r *http.Request, secret []byte, st
 	if secret != nil {
 		code := r.PostForm.Get("code")
 		if code == "" {
-			w.WriteHeader(202)
+			w.WriteHeader(http.StatusAccepted)
 			return
 		}
 
@@ -390,7 +397,7 @@ func (n *Master) startSession(w http.ResponseWriter, r *http.Request, now int64,
 		a.sessions = make(map[string]session)
 	}
 
-	if len(a.sessions) >= 32 {
+	if len(a.sessions) >= maxAdminSessions {
 		var (
 			oldest string
 			expiry int64
@@ -420,7 +427,7 @@ func (n *Master) startSession(w http.ResponseWriter, r *http.Request, now int64,
 	token := rand.Text()
 	a.sessions[string(domain.Digest([]byte(token)))] = session{browser: browser, KeyID: id, ID: uuid.NewV7(), Client: r.UserAgent(), IP: remoteIP(r).String(), Issued: now, Expires: now + int64(lifetime)}
 	http.SetCookie(w, &http.Cookie{Name: sessionName, Value: token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: lifetime})
-	w.WriteHeader(204)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (n *Master) security(w http.ResponseWriter, r *http.Request, key string, secret []byte, step, now int64, requireTOTP bool) {
@@ -445,7 +452,7 @@ func (n *Master) security(w http.ResponseWriter, r *http.Request, key string, se
 	}
 
 	if r.Method != http.MethodPost || r.ParseForm() != nil {
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 
@@ -477,9 +484,9 @@ func (n *Master) security(w http.ResponseWriter, r *http.Request, key string, se
 		}
 
 		a.owner = key
-		a.pending = make([]byte, 32)
+		a.pending = make([]byte, totpSecretBytes)
 		_, _ = rand.Read(a.pending)
-		a.until = now + 300
+		a.until = now + securityChangeTTLSeconds
 		seed := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(a.pending)
 
 		png, err := qrcode.Encode("otpauth://totp/Netaro:admin?issuer=Netaro&algorithm=SHA256&secret="+seed, qrcode.Medium, 256)
@@ -521,12 +528,12 @@ func (n *Master) security(w http.ResponseWriter, r *http.Request, key string, se
 
 		return
 	default:
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 
 	n.accountEvent(r, op)
-	w.WriteHeader(204)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (n *Master) setFactor(r *http.Request, key []byte, step, now int64, op string) error {
@@ -535,7 +542,7 @@ func (n *Master) setFactor(r *http.Request, key []byte, step, now int64, op stri
 		return n.applyAdminChange(r, op, nodestore.DisableFactor())
 	}
 
-	if op != enableFactor || key != nil || n.auth.until <= now || len(n.auth.pending) != 32 {
+	if op != enableFactor || key != nil || n.auth.until <= now || len(n.auth.pending) != totpSecretBytes {
 		return domain.ErrInvalid
 	}
 
@@ -603,7 +610,7 @@ func (n *Master) rotateAdmin(w http.ResponseWriter, r *http.Request, key, op str
 		}
 
 		next := nodestore.NewAdminPassword()
-		a.proposed[key] = proposal{domain.Digest([]byte(next)), now + 300}
+		a.proposed[key] = proposal{domain.Digest([]byte(next)), now + securityChangeTTLSeconds}
 		_ = json.NewEncoder(w).Encode(next)
 
 		return
@@ -625,5 +632,5 @@ func (n *Master) rotateAdmin(w http.ResponseWriter, r *http.Request, key, op str
 
 	clear(a.sessions)
 	clear(a.proposed)
-	w.WriteHeader(204)
+	w.WriteHeader(http.StatusNoContent)
 }

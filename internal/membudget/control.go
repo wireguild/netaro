@@ -38,12 +38,19 @@ func Current() State {
 func level(prev Level, b Budget) Level {
 	// PSI "some" measures the percentage of time at least one task
 	// was stalled. Avoid denying DNS based on a transient stall alone.
+	const (
+		trimPercent     = 80
+		deferPercent    = 90
+		criticalPercent = 95
+		hysteresis      = 3
+	)
+
 	switch {
-	case b.UsedPercent >= 95 || prev == Critical && b.UsedPercent >= 92:
+	case b.UsedPercent >= criticalPercent || prev == Critical && b.UsedPercent >= criticalPercent-hysteresis:
 		return Critical
-	case b.UsedPercent >= 90 || b.Stall >= 10 || prev >= Defer && b.UsedPercent >= 87:
+	case b.UsedPercent >= deferPercent || b.Stall >= 10 || prev >= Defer && b.UsedPercent >= deferPercent-hysteresis:
 		return Defer
-	case b.UsedPercent >= 80 || b.Stall >= 2 || prev >= Trim && b.UsedPercent >= 77:
+	case b.UsedPercent >= trimPercent || b.Stall >= 2 || prev >= Trim && b.UsedPercent >= trimPercent-hysteresis:
 		return Trim
 	default:
 		return Normal

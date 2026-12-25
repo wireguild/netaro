@@ -257,8 +257,8 @@ func (n *Master) fetchList(ctx context.Context, source string) (string, error) {
 		i++
 
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "domain:") || strings.HasPrefix(line, "full:") {
-			entry := strings.TrimPrefix(line, "full:")
+		if strings.HasPrefix(line, domain.PatternDomain+":") || strings.HasPrefix(line, domain.PatternFull+":") {
+			entry := strings.TrimPrefix(line, domain.PatternFull+":")
 
 			normalized, err := listEntries(entry)
 			if err != nil {
@@ -382,7 +382,7 @@ func (n *Master) fetchFeed(ctx context.Context, source, provider string) (string
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != http.StatusOK {
 		return "", &listError{Code: "list.http", Status: resp.StatusCode}
 	}
 
@@ -464,7 +464,7 @@ func (n *Master) lists(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method != http.MethodPost {
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 
@@ -485,7 +485,7 @@ func (n *Master) lists(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 
 		return
 	}
@@ -552,7 +552,7 @@ func (n *Master) listAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		w.WriteHeader(204)
+		w.WriteHeader(http.StatusNoContent)
 
 		return
 	}
@@ -563,7 +563,7 @@ func (n *Master) listAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil || !domain.IsID(id) {
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 
@@ -590,7 +590,7 @@ func (n *Master) listAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.WriteHeader(204)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (n *Master) writeList(ctx context.Context, v routeList, op string) error {

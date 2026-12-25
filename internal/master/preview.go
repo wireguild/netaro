@@ -20,11 +20,13 @@ func (n *Master) countryList(w http.ResponseWriter, r *http.Request) {
 
 	providers, err := n.providers(r.Context())
 	if feed == "" || err != nil {
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 
-	source := providers.Addresses[feed] + "#geoip:" + code + "\ndomain:" + strings.Join(strings.Fields(zones[code]), "\ndomain:")
+	const zoneSeparator = "\n" + domain.PatternDomain + ":"
+
+	source := providers.Addresses[feed] + "#geoip:" + code + zoneSeparator + strings.Join(strings.Fields(zones[code]), zoneSeparator)
 
 	entries, err := n.fetchList(r.Context(), source)
 	if err == nil && r.PostForm.Get("dynamic") != formYes {
@@ -51,7 +53,7 @@ func (n *Master) previewPolicy(w http.ResponseWriter, r *http.Request) {
 
 	ip, e := netip.ParseAddr(strings.TrimSpace(r.PostForm.Get("address")))
 	if e != nil || !domain.ValidIP(ip) || json.Unmarshal([]byte(r.PostForm.Get("draft")), &c) != nil || c.Resource.Kind != domain.KindPolicy || c.Action != domain.KindPolicy {
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 

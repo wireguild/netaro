@@ -25,11 +25,12 @@ const (
 	formatMarker            = "netaro-argon2id-v1\x00"
 	saltSize                = 16
 	archivePassword         = "archive_password"
+	minArchivePasswordRunes = 12
 	maxArchivePasswordBytes = 1024
 )
 
 func validArchivePassword(password string) bool {
-	return utf8.RuneCountInString(password) >= 12 && len(password) <= maxArchivePasswordBytes
+	return utf8.RuneCountInString(password) >= minArchivePasswordRunes && len(password) <= maxArchivePasswordBytes
 }
 
 func passwordKey(dir, password string, salt []byte) (string, error) {
@@ -37,7 +38,15 @@ func passwordKey(dir, password string, salt []byte) (string, error) {
 		return "", domain.ErrInvalid
 	}
 
-	key := argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, 32)
+	// These parameters are part of the v1 archive format.
+	const (
+		iterations  = 3
+		memoryKiB   = 64 * 1024
+		parallelism = 4
+		keyBytes    = 32
+	)
+
+	key := argon2.IDKey([]byte(password), salt, iterations, memoryKiB, parallelism, keyBytes)
 	defer clear(key)
 
 	path := filepath.Join(dir, "archive.key")

@@ -79,7 +79,7 @@ func (n *Master) importProfile(w http.ResponseWriter, r *http.Request) {
 
 	replacing := f("action") == replaceExitProfile
 	if e != nil || !domain.ValidID(f("gateway")) || replacing && !domain.ValidID(f("id")) || !replacing && !validName(f("name")) {
-		http.Error(w, "invalid request", 400)
+		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
 
@@ -94,7 +94,7 @@ func (n *Master) importProfile(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Config-Line", strconv.Itoa(int(line)))
 		}
 
-		http.Error(w, "invalid exit profile", 400)
+		http.Error(w, "invalid exit profile", http.StatusBadRequest)
 
 		return
 	}

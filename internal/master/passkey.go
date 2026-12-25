@@ -203,7 +203,7 @@ func (n *Master) passkeys(w http.ResponseWriter, r *http.Request, k keyRing, own
 	}
 
 	clear(a.ceremonies)
-	w.WriteHeader(204)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (n *Master) keyAction(r *http.Request, k *keyRing, action, origin string, owner string, now int64) (any, error) {

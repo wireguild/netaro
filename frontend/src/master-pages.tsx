@@ -383,6 +383,7 @@ function Downloads({
 }) {
   return g.Downloads[r.ID] ? (
     <form
+      className="flex flex-wrap gap-1"
       method="post"
       action="/export"
       onSubmit={(event) => {
@@ -404,16 +405,16 @@ function Downloads({
       {g.Downloads[r.ID].map((f) => (
         <Button
           key={f.ID}
-          type={f.ID === "qr" ? "button" : "submit"}
+          type={f.ID === "qr" || f.ID === "vpn-qr" ? "button" : "submit"}
           onClick={
-            f.ID === "qr"
+            f.ID === "qr" || f.ID === "vpn-qr"
               ? () =>
                   show({
                     title: g.Names?.[r.ID] || r.ID,
                     wide: true,
                     content: (
                       <Suspense fallback={<Loading />}>
-                        <ProfileQR gateway={g.ID} id={r.ID} />
+                        <ProfileQR gateway={g.ID} id={r.ID} format={f.ID} />
                       </Suspense>
                     ),
                   })

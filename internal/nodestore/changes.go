@@ -129,7 +129,7 @@ func UsageAge(tx *sql.Tx, id uuid.UUID, now time.Time) (*int64, error) {
 
 	err := tx.QueryRowContext(context.Background(), `SELECT max(max(0,?-t.seen)) FROM totals t
  JOIN users u ON u.id=t.owner AND u.global_limit>0 WHERE t.gateway=? AND t.month=?
- AND t.owner IN (SELECT d.owner FROM profiles p JOIN devices d ON d.id=p.device WHERE p.gateway=?2)`, now.Unix(), id[:], now.UTC().Format("2006-01")).Scan(&age)
+ AND t.owner IN (SELECT d.owner FROM profiles p JOIN devices d ON d.id=p.device WHERE p.gateway=?2)`, now.Unix(), id[:], now.UTC().Format(domain.AccountingMonthLayout)).Scan(&age)
 
 	return age, err
 }

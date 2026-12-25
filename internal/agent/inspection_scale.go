@@ -44,16 +44,25 @@ func (q queueDispatch) rules(table string, replace bool) string {
 	return b.String()
 }
 
+const (
+	queueBacklogThreshold = 64
+	queueOverloadPPS      = 12_000
+	queueBusyPPS          = 6_000
+	queueAverageBusyPPS   = 2_000
+	queueRetryDelay       = 5 * time.Second
+	queueHoldTime         = 15 * time.Second
+)
+
 type queueStat struct {
 	pending, drops, missed, sequence uint32
 }
 
-type queueSample [8]queueStat
+type queueSample [maxInspectionQueues]queueStat
 
 func readQueues(data string, n int) (queueSample, bool) {
 	var sample queueSample
 
-	var seen [8]bool
+	var seen [maxInspectionQueues]bool
 
 	if n < 1 || n > len(sample) {
 		return sample, false
@@ -155,19 +164,19 @@ func (s *queueScaling) target(now time.Time, sample queueSample, count, capacity
 		arrivals := cur.sequence - prev.sequence
 		peak = max(peak, arrivals)
 		packets += uint64(arrivals)
-		pressure = pressure || cur.drops != prev.drops || cur.missed != prev.missed || cur.pending >= 64
+		pressure = pressure || cur.drops != prev.drops || cur.missed != prev.missed || cur.pending >= queueBacklogThreshold
 	}
 
 	// One busy DNS socket can overflow while the other class is idle.
 	seconds := now.Sub(s.last).Seconds()
 
 	busiest := float64(peak) / seconds
-	if capacity < count || pressure || busiest >= 12000 {
+	if capacity < count || pressure || busiest >= queueOverloadPPS {
 		s.quiet = time.Time{}
 		return capacity
 	}
 
-	if busiest >= 6000 || float64(packets)/seconds >= 2000*float64(count) {
+	if busiest >= queueBusyPPS || float64(packets)/seconds >= queueAverageBusyPPS*float64(count) {
 		s.quiet = time.Time{}
 		return count
 	}
@@ -176,7 +185,7 @@ func (s *queueScaling) target(now time.Time, sample queueSample, count, capacity
 		s.quiet = now
 	}
 
-	if now.Sub(s.quiet) >= 15*time.Second {
+	if now.Sub(s.quiet) >= queueHoldTime {
 		s.quiet = time.Time{}
 		return max(1, count/2)
 	}
@@ -189,7 +198,7 @@ func (s *queueScaling) target(now time.Time, sample queueSample, count, capacity
 // beyond four workers suffices to select the largest supported range.
 const (
 	profilesPerWorker = 32
-	maxActiveDNS      = 4*profilesPerWorker + 1
+	maxActiveDNS      = (maxInspectionQueues/2)*profilesPerWorker + 1
 )
 
 func (i *inspection) dnsReserve(capacity uint16) uint16 {
@@ -220,7 +229,7 @@ func (i *inspection) balance(now time.Time, sample queueSample, capacity uint16,
 		if publish(i.currentDispatch()) == nil {
 			s.uncertain = false
 		} else {
-			s.retry = now.Add(5 * time.Second)
+			s.retry = now.Add(queueRetryDelay)
 		}
 
 		return
@@ -240,8 +249,8 @@ func (i *inspection) balance(now time.Time, sample queueSample, capacity uint16,
 	pinned := webPackets > 0
 	// DNS may borrow idle web workers. Stop sharing when web traffic
 	// alone reaches the per-worker busy threshold, without moving web flows.
-	if elapsed := now.Sub(s.last).Seconds(); !s.last.IsZero() && elapsed > 0 && float64(webPackets) >= 6000*elapsed*float64(current.web.last-current.web.first+1) {
-		s.webBusyUntil = now.Add(15 * time.Second)
+	if elapsed := now.Sub(s.last).Seconds(); !s.last.IsZero() && elapsed > 0 && float64(webPackets) >= queueBusyPPS*elapsed*float64(current.web.last-current.web.first+1) {
+		s.webBusyUntil = now.Add(queueHoldTime)
 	}
 
 	stream := i.dnsStream.Swap(false)
@@ -258,7 +267,7 @@ func (i *inspection) balance(now time.Time, sample queueSample, capacity uint16,
 	if count > i.queueCount {
 		count = i.grow(count, open)
 		if count == i.queueCount {
-			s.retry = now.Add(5 * time.Second)
+			s.retry = now.Add(queueRetryDelay)
 
 			i.drain(sample)
 
@@ -272,18 +281,18 @@ func (i *inspection) balance(now time.Time, sample queueSample, capacity uint16,
 	// With just two queues the whole DNS stream otherwise lands on
 	// one socket. Borrow the idle web worker on a sustained UDP burst.
 	dual := count == 2 && capacity == 2
-	if reserve == 8 || dual && i.queueCount == 2 && s.busyDNS(now, sample, webPackets) {
-		s.shareUntil = now.Add(15 * time.Second)
+	if reserve == maxInspectionQueues || dual && i.queueCount == 2 && s.busyDNS(now, sample, webPackets) {
+		s.shareUntil = now.Add(queueHoldTime)
 	}
 
 	// If already counting down to a reduction, retire the extra DNS
 	// workers in the same transaction instead of restarting the timer.
-	reducing := !s.quiet.IsZero() && current.dns.first == inspectionQueue && i.queueCount == 8
+	reducing := !s.quiet.IsZero() && current.dns.first == inspectionQueue && i.queueCount == maxInspectionQueues
 
 	web, dns := queueRanges(count)
 	if stream {
 		dns = current.dns
-	} else if (count == 8 || dual) && !now.Before(s.webBusyUntil) && (now.Before(s.shareUntil) || reducing) {
+	} else if (count == maxInspectionQueues || dual) && !now.Before(s.webBusyUntil) && (now.Before(s.shareUntil) || reducing) {
 		dns.first = inspectionQueue
 	}
 
@@ -300,7 +309,7 @@ func (i *inspection) balance(now time.Time, sample queueSample, capacity uint16,
 	if publish(next) != nil {
 		s.draining = false
 		s.uncertain = true
-		s.retry = now.Add(5 * time.Second)
+		s.retry = now.Add(queueRetryDelay)
 
 		return
 	}
@@ -384,5 +393,5 @@ func (s *queueScaling) busyDNS(now time.Time, sample queueSample, web uint64) bo
 		arrivals -= min(arrivals, web)
 	}
 
-	return sample[1].pending >= 64 || float64(arrivals) >= 12000*now.Sub(s.last).Seconds()
+	return sample[1].pending >= queueBacklogThreshold || float64(arrivals) >= queueOverloadPPS*now.Sub(s.last).Seconds()
 }

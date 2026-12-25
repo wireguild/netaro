@@ -53,7 +53,7 @@ func TestDockerAccess(t *testing.T) {
 	if strings.Count(rules, " accept") != 4 || strings.Contains(rules, "@direct accept") {
 		t.Fatal(rules)
 	}
-	if os.Getenv("NETARO_ISOLATED") == "yes" {
+	if os.Getenv(isolatedTestEnv) == "yes" {
 		_, err := runTool("table inet docker_access_test {\nset gateways { type ifname; }\nset direct { type ifname . ipv4_addr; }\nset direct6 { type ifname . ipv6_addr; }\n"+rules+"}\n", "nft", "-c", "-f", "-")
 		check(t, err)
 	}

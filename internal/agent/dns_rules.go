@@ -41,12 +41,12 @@ func writeDNSRedirects(dst *strings.Builder, index map[uuid.UUID]domain.Resource
 				continue
 			}
 
-			family := "ip"
+			family := domain.NftIPv4
 			if domain.IsIPv6(source) {
 				family = domain.NftIPv6
 			}
 
-			fmt.Fprintf(&rules, "iifname %q %s saddr %s meta l4proto { tcp, udp } th dport 53 %s daddr != { %s } dnat %s to %s\n", iface(v.Instance), family, source, family, strings.Join(servers, ", "), family, servers[0])
+			fmt.Fprintf(&rules, "iifname %q %s saddr %s meta l4proto { tcp, udp } th dport %d %s daddr != { %s } dnat %s to %s\n", iface(v.Instance), family, source, domain.DNSPort, family, strings.Join(servers, ", "), family, servers[0])
 		}
 	}
 

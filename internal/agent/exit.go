@@ -3,11 +3,18 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
+)
+
+const (
+	exitRouteProtocol   = "246"
+	exitRuleProtocolArg = "protocol"
+	exitRulePriority    = "10500"
 )
 
 func field(line, key string) string {
@@ -36,7 +43,7 @@ func (w *router) exitReservation(id uuid.UUID, family string) (bool, bool, error
 		value, mask, masked := strings.Cut(field(line, "fwmark"), "/")
 		number, _ := strconv.ParseUint(value, 0, 32)
 
-		bits := uint64(0xffffffff)
+		bits := uint64(math.MaxUint32)
 		if masked {
 			bits, _ = strconv.ParseUint(mask, 0, 32)
 		}
@@ -45,7 +52,7 @@ func (w *router) exitReservation(id uuid.UUID, family string) (bool, bool, error
 			continue
 		}
 
-		expected := fmt.Sprintf("10500: from all fwmark 0x%x lookup %s proto 246", mark, table)
+		expected := fmt.Sprintf("%s: from all fwmark 0x%x lookup %s proto %s", exitRulePriority, mark, table, exitRouteProtocol)
 		if bound || strings.Join(strings.Fields(line), " ") != expected {
 			return false, false, errors.New("mark conflict")
 		}
@@ -63,7 +70,7 @@ func (w *router) exitReservation(id uuid.UUID, family string) (bool, bool, error
 			continue
 		}
 
-		if routed || !strings.HasPrefix(line, "default ") || field(line, "dev") != iface(id) || field(line, "proto") != "246" || field(line, "via") != "" {
+		if routed || !strings.HasPrefix(line, "default ") || field(line, "dev") != iface(id) || field(line, "proto") != exitRouteProtocol || field(line, "via") != "" {
 			return false, false, errors.New("routing table conflict")
 		}
 
@@ -92,7 +99,7 @@ func (w *router) bindFamily(v domain.EgressSpec, family string) error {
 	}
 
 	if !routed {
-		if _, e = w.local("", "ip", family, "route", "add", "default", "dev", dev, "table", table, "proto", "246"); e != nil {
+		if _, e = w.local("", "ip", family, "route", "add", "default", "dev", dev, "table", table, "proto", exitRouteProtocol); e != nil {
 			return e
 		}
 	}
@@ -101,9 +108,9 @@ func (w *router) bindFamily(v domain.EgressSpec, family string) error {
 		return nil
 	}
 
-	_, e = w.local("", "ip", family, "rule", "add", "priority", "10500", "fwmark", table, "lookup", table, domain.ProtocolField, "246")
+	_, e = w.local("", "ip", family, "rule", "add", "priority", exitRulePriority, "fwmark", table, "lookup", table, exitRuleProtocolArg, exitRouteProtocol)
 	if e != nil && !routed {
-		_, undo := w.local("", "ip", family, "route", "del", "default", "dev", dev, "table", table, "proto", "246")
+		_, undo := w.local("", "ip", family, "route", "del", "default", "dev", dev, "table", table, "proto", exitRouteProtocol)
 		return errors.Join(e, undo)
 	}
 
@@ -116,13 +123,13 @@ func (w *router) deleteExit(v domain.Resource, exists bool) error {
 	for _, address := range domain.AddressPair(v.Address, v.Address6) {
 		family := domain.IPFlag(address)
 
-		rules, e := w.local("", "ip", family, "rule", "show", "fwmark", table, domain.ProtocolField, "246")
+		rules, e := w.local("", "ip", family, "rule", "show", "fwmark", table, exitRuleProtocolArg, exitRouteProtocol)
 		if e != nil {
 			return e
 		}
 
 		if rules != "" {
-			if _, e = w.local("", "ip", family, "rule", "del", "priority", "10500", "fwmark", table, "lookup", table, domain.ProtocolField, "246"); e != nil {
+			if _, e = w.local("", "ip", family, "rule", "del", "priority", exitRulePriority, "fwmark", table, "lookup", table, exitRuleProtocolArg, exitRouteProtocol); e != nil {
 				return e
 			}
 		}

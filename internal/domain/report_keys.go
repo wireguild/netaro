@@ -66,21 +66,21 @@ type RuleUsageKey struct {
 }
 
 func (k RuleUsageKey) MarshalText() ([]byte, error) {
-	b, _ := k.Policy.AppendText(make([]byte, 0, 36+len(k.Rule)))
+	b, _ := k.Policy.AppendText(make([]byte, 0, IDTextLen+len(k.Rule)))
 	return append(b, k.Rule...), nil
 }
 
 func (k *RuleUsageKey) UnmarshalText(text []byte) error {
-	if len(text) <= 36 {
+	if len(text) <= IDTextLen {
 		return ErrInvalid
 	}
 
-	id, ok := ParseID(text[:36])
+	id, ok := ParseID(text[:IDTextLen])
 	if !ok {
 		return ErrInvalid
 	}
 
-	*k = RuleUsageKey{id, string(text[36:])}
+	*k = RuleUsageKey{id, string(text[IDTextLen:])}
 
 	return nil
 }

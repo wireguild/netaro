@@ -55,7 +55,7 @@ func (n *Store) PendingTotals(now time.Time, snapshot *domain.Snapshot) ([]Usage
 		return nil, domain.ErrInvalid
 	}
 
-	month := now.UTC().Format("2006-01")
+	month := now.UTC().Format(domain.AccountingMonthLayout)
 	// Keep reporting current limits, and retry final totals until acknowledged.
 	rows, e := tx.QueryContext(context.Background(), `WITH due AS (
  SELECT DISTINCT owner, ?1 month, 1 active FROM target_members WHERE owner IS NOT NULL

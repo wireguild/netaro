@@ -25,7 +25,7 @@ func TestSharedRuleLimit(t *testing.T) {
 		t.Fatal("invalid rule set")
 	}
 	now := time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)
-	live := os.Getenv("NETARO_ISOLATED") == "yes"
+	live := os.Getenv(isolatedTestEnv) == "yes"
 	if !live {
 		w.execute = func(string, string, ...string) (string, error) { return `{"nftables":[]}`, nil }
 	} else {

@@ -73,7 +73,7 @@ func TestParallelInspectionRules(t *testing.T) {
 			t.Fatal(line)
 		}
 	}
-	if os.Getenv("NETARO_ISOLATED") == "yes" {
+	if os.Getenv(isolatedTestEnv) == "yes" {
 		_, err := runTool("table inet test_parallel {\n"+rules+"}\n", "nft", "-c", "-f", "-")
 		check(t, err)
 	}
@@ -85,17 +85,17 @@ func TestInspectionHistoryOrder(t *testing.T) {
 	i.stop = func() {}
 	ip := netip.MustParseAddr("10.0.0.2")
 	clients := map[netip.Addr]clientPolicy{ip: {id: uuid.MustParse("018f0000-0000-7000-8000-b7216580e296"), history: true}}
-	for _, n := range []int{maxDNSHistory*3 + 7, 2} {
+	for _, n := range []int{domain.MaxDNSHistory*3 + 7, 2} {
 		for j := range n {
 			i.observe(domain.DNSObservation{Client: ip.String(), Profile: uuid.MustParse("018f0000-0000-7000-8000-b7216580e296"), Name: strconv.Itoa(j)})
 		}
 		check(t, w.installInspection(clients))
-		for j := range min(n, maxDNSHistory) {
+		for j := range min(n, domain.MaxDNSHistory) {
 			if got := w.history[len(w.history)-1-j].Name; got != strconv.Itoa(n-1-j) {
 				t.Fatal(n, j, got)
 			}
 		}
-		if len(w.history) != maxDNSHistory || len(i.pending) != 0 || i.pendingHead != 0 {
+		if len(w.history) != domain.MaxDNSHistory || len(i.pending) != 0 || i.pendingHead != 0 {
 			t.Fatal("history limit or reset")
 		}
 	}

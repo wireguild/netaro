@@ -39,7 +39,7 @@ func (n *Master) templates(w http.ResponseWriter, r *http.Request) {
 			return cbor.Unmarshal(row.Body, &v.Policy)
 		})
 		if err != nil {
-			http.Error(w, "invalid", 500)
+			http.Error(w, "invalid", http.StatusInternalServerError)
 			return
 		}
 
@@ -59,7 +59,7 @@ func (n *Master) templates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.WriteHeader(204)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (n *Master) changeTemplate(r *http.Request) error {

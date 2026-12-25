@@ -10,6 +10,13 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+
+	"github.com/wireguild/netaro/internal/domain"
+)
+
+const (
+	maxProtoFieldNumber = 1<<29 - 1
+	maxGeoFieldBytes    = 64 << 10
 )
 
 var errFormat = errors.New("invalid or unsupported routing data")
@@ -18,14 +25,14 @@ var errFormat = errors.New("invalid or unsupported routing data")
 // category, without materializing the millions of records in other tags.
 // Use string slices for length-delimited fields to avoid copying an entire
 // database per tag. A protobuf varint occupies at most ten bytes.
-func header(b string) []byte { return []byte(b[:min(10, len(b))]) }
+func header(b string) []byte { return []byte(b[:min(binary.MaxVarintLen64, len(b))]) }
 
 func fields(b string, visit func(int, string, uint64, bool) error) error {
 	for len(b) > 0 {
 		tag, n := binary.Uvarint(header(b))
 
 		key, t := tag>>3, tag&7
-		if n <= 0 || key == 0 || key > 1<<29-1 {
+		if n <= 0 || key == 0 || key > maxProtoFieldNumber {
 			return errFormat
 		}
 
@@ -123,7 +130,7 @@ func readGroupFields(r *bufio.Reader, ip bool, want func() bool, visit func(int,
 			return invalid, nil
 		}
 
-		if err != nil || key>>3 == 0 || key>>3 > 1<<29-1 {
+		if err != nil || key>>3 == 0 || key>>3 > maxProtoFieldNumber {
 			return false, errFormat
 		}
 
@@ -151,7 +158,7 @@ func readGroupFields(r *bufio.Reader, ip bool, want func() bool, visit func(int,
 			continue
 		}
 
-		if value > 64<<10 || field == 1 && (value == 0 || value > 1024) {
+		if value > maxGeoFieldBytes || field == 1 && (value == 0 || value > 1024) {
 			return false, errFormat
 		}
 
@@ -211,7 +218,7 @@ func scanGeoGroup(r *bufio.Reader, tag string, ip bool, attr string, add func(st
 			late = f
 		}
 
-		var header [10]byte
+		var header [binary.MaxVarintLen64]byte
 
 		n := binary.PutUvarint(header[:], uint64(len(item)))
 		if _, e := late.Write(header[:n]); e != nil {
@@ -242,7 +249,7 @@ func replayGeo(f *os.File, consume func([]byte) error) error {
 			return nil
 		}
 
-		if e != nil || n > 64<<10 {
+		if e != nil || n > maxGeoFieldBytes {
 			return errFormat
 		}
 
@@ -316,7 +323,7 @@ func readGeoItem(item string, ip bool, attr string, add func(string) error) erro
 		return errFormat
 	}
 
-	return add([...]string{"keyword:", "regexp:", "domain:", "exact:"}[number] + value)
+	return add([...]string{domain.PatternKeyword + ":", domain.PatternRegexp + ":", domain.PatternDomain + ":", domain.PatternExact + ":"}[number] + value)
 }
 
 func addGeoPrefix(addr netip.Addr, bits int, add func(string) error) error {

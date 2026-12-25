@@ -146,7 +146,7 @@ type gatewayOutage struct {
 
 func (n *Master) loadLedger(ctx context.Context, now time.Time, recipient string) (botLedger, error) {
 	l := botLedger{
-		Recipient: []byte(recipient), Start: now, Month: now.UTC().Format("2006-01"),
+		Recipient: []byte(recipient), Start: now, Month: now.UTC().Format(domain.AccountingMonthLayout),
 		Urgent: notices{}, Summary: notices{}, Alerted: map[noticeKey]time.Time{},
 		Outages: map[noticeKey]gatewayOutage{}, Incidents: map[noticeKey]incident{}, Gateways: map[noticeKey]string{},
 	}
@@ -342,7 +342,7 @@ func (b botSettings) notificationID() string {
 // Keep only allowlisted activity counts and the latest transition per resource.
 func (n *Master) watchBot(ctx context.Context, b botSettings, last *botWatch, now time.Time) {
 	identity := b.notificationID()
-	month := now.UTC().Format("2006-01")
+	month := now.UTC().Format(domain.AccountingMonthLayout)
 
 	if identity != last.recipient {
 		*last = botWatch{}

@@ -8,6 +8,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const netlinkQueryTimeout = 250 * time.Millisecond
+
 // Zero means the kernel could not confirm the ruleset generation.
 func nftGeneration() uint32 {
 	c, err := netlink.Dial(unix.NETLINK_NETFILTER, nil)
@@ -16,7 +18,7 @@ func nftGeneration() uint32 {
 	}
 	defer c.Close()
 
-	if c.SetDeadline(time.Now().Add(250*time.Millisecond)) != nil {
+	if c.SetDeadline(time.Now().Add(netlinkQueryTimeout)) != nil {
 		return 0
 	}
 

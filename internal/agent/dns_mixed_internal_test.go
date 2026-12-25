@@ -114,7 +114,7 @@ func TestDNSWideSelectors(t *testing.T) {
 }
 
 func TestLiveDNSWideTransaction(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	const count = 260

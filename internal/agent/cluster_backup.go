@@ -85,7 +85,7 @@ func (n *Agent) publishArchive(ctx context.Context, c *http.Client, addr, key st
 }
 
 func (n *Agent) startBackups(ctx context.Context, c *http.Client, cmd, addr string) func() {
-	if key := os.Getenv(nodestore.BackupKeyEnv); cmd == nodestore.RoleAgent && key != "" && os.Getenv("NETARO_SHARE_BACKUP") == "yes" {
+	if key := os.Getenv(nodestore.BackupKeyEnv); cmd == nodestore.RoleAgent && key != "" && os.Getenv("NETARO_SHARE_BACKUP") == envYes {
 		child, cancel := context.WithCancel(ctx)
 
 		done := make(chan struct{})

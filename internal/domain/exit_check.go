@@ -15,7 +15,9 @@ func ExitCheckURL(raw string) (string, error) {
 		return "", nil
 	}
 
-	if len(raw) > 512 || strings.ContainsAny(raw, "?#\\ \r\n\t") {
+	const maxURLBytes = 512
+
+	if len(raw) > maxURLBytes || strings.ContainsAny(raw, "?#\\ \r\n\t") {
 		return "", ErrInvalid
 	}
 
@@ -48,7 +50,7 @@ func ExitCheckURL(raw string) (string, error) {
 		return "", ErrInvalid
 	}
 
-	if len(u.String()) > 512 {
+	if len(u.String()) > maxURLBytes {
 		return "", ErrInvalid
 	}
 

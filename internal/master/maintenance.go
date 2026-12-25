@@ -104,7 +104,7 @@ func (n *Master) maintenance(w http.ResponseWriter, r *http.Request) {
 		}
 
 		n.accountEvent(r, rollout.Action)
-		w.WriteHeader(204)
+		w.WriteHeader(http.StatusNoContent)
 		n.restarting.Store(true)
 
 		return
@@ -162,7 +162,7 @@ func (n *Master) serveMaintenanceJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if result == nil {
-		w.WriteHeader(204)
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 

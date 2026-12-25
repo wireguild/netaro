@@ -12,6 +12,8 @@ import (
 
 var errBusyPort = errors.New("port occupied")
 
+const launchStabilityPeriod = 5 * time.Minute
+
 type lifecycle struct {
 	Good         domain.Resource
 	Image        string
@@ -261,7 +263,7 @@ func (l *lifecycle) recordFailure(timer *launchTimer, now time.Time, err error) 
 func (t *launchTimer) noteSuccess(l *lifecycle, now time.Time) {
 	if t.stable.IsZero() {
 		t.stable = now
-	} else if now.Sub(t.stable) >= 5*time.Minute {
+	} else if now.Sub(t.stable) >= launchStabilityPeriod {
 		l.Attempts = 0
 	}
 }
@@ -329,7 +331,7 @@ func (n *Agent) restoreAWG(host engine, v domain.Resource, index map[uuid.UUID]d
 }
 
 func (l *lifecycle) noteLaunch(timer *launchTimer, v domain.Resource, image string, now time.Time) bool {
-	if l.Good.Generation != v.Generation || timer.stable.IsZero() || l.Attempts > 0 && now.Sub(timer.stable) >= 5*time.Minute {
+	if l.Good.Generation != v.Generation || timer.stable.IsZero() || l.Attempts > 0 && now.Sub(timer.stable) >= launchStabilityPeriod {
 		timer.noteSuccess(l, now)
 
 		l.Good = v

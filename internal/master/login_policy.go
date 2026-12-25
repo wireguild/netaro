@@ -92,7 +92,17 @@ func (p loginPolicy) permits(ip netip.Addr) bool {
 }
 
 func (p loginPolicy) valid(ip netip.Addr) bool {
-	return p.Minutes >= 5 && p.Minutes <= 240 && p.WindowSeconds >= 30 && p.WindowSeconds <= 86400 && p.BanSeconds >= 30 && p.BanSeconds <= 86400 && p.LoginFailures >= 0 && p.LoginFailures <= 100 && p.APIFailures >= 0 && p.APIFailures <= 500 && p.permits(ip)
+	const (
+		minSessionMinutes, maxSessionMinutes   = 5, 4 * 60
+		minIntervalSeconds, maxIntervalSeconds = 30, 24 * 60 * 60
+		maxLoginFailures, maxAPIFailures       = 100, 500
+	)
+
+	return p.Minutes >= minSessionMinutes && p.Minutes <= maxSessionMinutes &&
+		p.WindowSeconds >= minIntervalSeconds && p.WindowSeconds <= maxIntervalSeconds &&
+		p.BanSeconds >= minIntervalSeconds && p.BanSeconds <= maxIntervalSeconds &&
+		p.LoginFailures >= 0 && p.LoginFailures <= maxLoginFailures &&
+		p.APIFailures >= 0 && p.APIFailures <= maxAPIFailures && p.permits(ip)
 }
 
 // Called with adminAuth held. Keep additional source-specific limits
@@ -192,5 +202,5 @@ func (n *Master) accessSettings(w http.ResponseWriter, r *http.Request, p loginP
 
 	n.auth.policyEpoch.Add(1)
 	clear(n.auth.attempts)
-	w.WriteHeader(204)
+	w.WriteHeader(http.StatusNoContent)
 }

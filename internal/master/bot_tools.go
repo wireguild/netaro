@@ -114,7 +114,7 @@ func (n *Master) botTool(w http.ResponseWriter, r *http.Request) {
 		if b.Via != "" {
 			endpoint, err := botProxy(r.Context(), n.DB, b.Via)
 			if err != nil || endpoint == "" {
-				http.Error(w, "invalid route", 400)
+				http.Error(w, "invalid route", http.StatusBadRequest)
 				return
 			}
 		}
@@ -184,7 +184,7 @@ func (n *Master) adminButton(w http.ResponseWriter, b botSettings, uid, command 
 
 	text := b.message("Вход в Netaro", "Sign in to Netaro", "登录 Netaro")
 	if owner := n.telegramOwner(uid); command == startCommand && !b.DisableClients && owner != uuid.Nil() && n.ownerActive(owner) {
-		buttons = append(buttons, []any{map[string]any{textField: b.message("Мои профили", "My profiles", "我的配置"), webAppField: map[string]string{urlField: base + "/app"}}})
+		buttons = append(buttons, []any{map[string]any{textField: b.message("Мои профили", "My profiles", "我的配置"), webAppField: map[string]string{urlField: base + appPath}}})
 		text += b.message("\nКод кабинета на минуту\n", "\nOne-minute profile code\n", "\n一分钟有效的验证码\n") + n.issueCode(uid, owner)
 	}
 

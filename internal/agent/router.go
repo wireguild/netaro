@@ -14,6 +14,11 @@ import (
 	"github.com/wireguild/netaro/internal/domain"
 )
 
+const (
+	rulesRefreshInterval = 30 * time.Second
+	maxRulesReuseAge     = 5 * time.Minute
+)
+
 const directIPv6Set = "direct6"
 
 func sortedIDs(index map[uuid.UUID]domain.Resource) []uuid.UUID {
@@ -310,7 +315,7 @@ func (w *router) commitRules(index map[uuid.UUID]domain.Resource, failed map[uui
 	w.installedTargets = sets.values
 	w.policyTemplate = template
 	w.structureHash = structure
-	w.rulesHash, w.refresh, w.lastLeases = key, now.Add(30*time.Second), leases
+	w.rulesHash, w.refresh, w.lastLeases = key, now.Add(rulesRefreshInterval), leases
 
 	return nil
 }
@@ -352,8 +357,8 @@ func (w *router) updateRules(script string) error {
 // The caller still verifies the transit chain and renews timed permissions.
 func (w *router) canReuseRules(now time.Time, waiting bool) bool {
 	if !now.Before(w.refresh) && !w.refresh.IsZero() && w.installedGeneration != 0 &&
-		now.Sub(w.installedAt) < 5*time.Minute && nftGeneration() == w.installedGeneration {
-		w.refresh = now.Add(30 * time.Second)
+		now.Sub(w.installedAt) < maxRulesReuseAge && nftGeneration() == w.installedGeneration {
+		w.refresh = now.Add(rulesRefreshInterval)
 	}
 
 	// Use the same timestamp for the generation check and the decision.

@@ -23,7 +23,7 @@ func writeAssignments(b *strings.Builder, index map[uuid.UUID]domain.Resource, f
 				continue
 			}
 
-			family := "ip"
+			family := domain.NftIPv4
 			if ep.Addr().Is6() {
 				family = domain.NftIPv6
 			}
@@ -38,7 +38,7 @@ func writeAssignments(b *strings.Builder, index map[uuid.UUID]domain.Resource, f
 			continue
 		}
 
-		family, addr, proto := "ip", v.Address, domain.FamilyIPv4
+		family, addr, proto := domain.NftIPv4, v.Address, domain.FamilyIPv4
 		if domain.IsIPv6(source) {
 			family, addr, proto = domain.NftIPv6, v.Address6, domain.FamilyIPv6
 		}

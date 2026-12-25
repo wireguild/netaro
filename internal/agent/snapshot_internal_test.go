@@ -75,7 +75,7 @@ func TestDeletionAck(t *testing.T) {
 }
 
 func TestLive(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires isolated Linux network")
 	}
 	dir := t.TempDir()

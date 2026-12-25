@@ -6,6 +6,12 @@ import (
 	"net/netip"
 )
 
+const (
+	DNSPort    = 53
+	ikePort    = 500
+	IKENATPort = 4500
+)
+
 type Binding struct {
 	Transport string
 	Address   string
@@ -13,7 +19,9 @@ type Binding struct {
 }
 
 func (v LinkSpec) APIPort() int {
-	return 20000 + int(binary.BigEndian.Uint16(Digest(v.ID[:])[:2])%10000)
+	const firstAPIPort, apiPortCount = 20_000, 10_000
+
+	return firstAPIPort + int(binary.BigEndian.Uint16(Digest(v.ID[:])[:2])%apiPortCount)
 }
 
 func (v LinkSpec) Bindings() []Binding {
@@ -44,7 +52,7 @@ func (v LinkSpec) Bindings() []Binding {
 	}
 
 	if p.Family == FamilyIKE {
-		list = append(list, Binding{TransportUDP, "*", 4500})
+		list = append(list, Binding{TransportUDP, "*", IKENATPort})
 	}
 
 	return list

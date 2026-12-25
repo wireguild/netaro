@@ -28,7 +28,7 @@ func (w *router) dockerAccess(chains *strings.Builder, index map[uuid.UUID]domai
 		}
 
 		for _, addr := range domain.AddressPair(v.Address, v.Address6) {
-			family, set := "ip", "direct"
+			family, set := domain.NftIPv4, domain.RouteDirect
 			if domain.IsIPv6(addr) {
 				family, set = domain.NftIPv6, directIPv6Set
 			}
@@ -170,7 +170,7 @@ func (w *router) dockerPorts(bridges map[string]string) []string {
 }
 
 func (s dockerNetworkSettings) portRules(bridge string, dst netip.Addr, hosts []netip.Addr) []string {
-	family := "ip"
+	family := domain.NftIPv4
 	if dst.Is6() {
 		family = domain.NftIPv6
 	}

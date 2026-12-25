@@ -70,7 +70,7 @@ func applyElements(table string, changes []elementChange) bool {
 		_ = c.SetReadBuffer(len(msgs) * 2048)
 	}
 
-	if c.SetDeadline(time.Now().Add(250*time.Millisecond)) != nil {
+	if c.SetDeadline(time.Now().Add(netlinkQueryTimeout)) != nil {
 		return false
 	}
 

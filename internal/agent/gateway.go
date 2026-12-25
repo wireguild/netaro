@@ -73,7 +73,10 @@ type gateway struct {
 	router
 }
 
-const envYes = "yes"
+const (
+	envYes = "yes"
+	envNo  = "no"
+)
 
 func newGateway(env hostRuntime) *gateway {
 	g := &gateway{wg: wgEngine{hostRuntime: &env, peers: map[uuid.UUID]map[string]string{}, publicKeys: map[uuid.UUID]peerPublicKey{}}, vpn: vpnEngine{&env, map[uuid.UUID]daemonState{}}, xray: xrayEngine{&env, map[uuid.UUID]daemonState{}, map[uuid.UUID]bool{}}}
@@ -84,10 +87,10 @@ func newGateway(env hostRuntime) *gateway {
 	parallel, split := os.Getenv("NETARO_PARALLEL_INSPECTION"), os.Getenv("NETARO_SEPARATE_DNS_QUEUE")
 	switch {
 	case parallel == envYes:
-		g.inspection.queueCount = 8
+		g.inspection.queueCount = maxInspectionQueues
 	case split == envYes:
 		g.inspection.queueCount = 2
-	case parallel == "no" || split == "no":
+	case parallel == envNo || split == envNo:
 		g.inspection.queueCount = 1
 	default:
 		g.inspection.adaptive = true

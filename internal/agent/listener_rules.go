@@ -63,7 +63,7 @@ func writeListenerRules(dst *strings.Builder, index map[uuid.UUID]domain.Resourc
 		}
 
 		if !v.Disabled && !failed[id] {
-			family, proto, target := "ip", domain.FamilyIPv4, v.Listen
+			family, proto, target := domain.NftIPv4, domain.FamilyIPv4, v.Listen
 			if domain.IsIPv6(v.Listen) {
 				family, proto, target = domain.NftIPv6, domain.FamilyIPv6, "["+v.Listen+"]"
 			}
@@ -111,14 +111,14 @@ func writeSourceFilters(dst *strings.Builder, index map[uuid.UUID]domain.Resourc
 		}
 
 		for j, binding := range v.Link().Bindings() {
-			if binding.Port != v.Port && (!v.IsIKE() || binding.Port != 4500) {
+			if binding.Port != v.Port && (!v.IsIKE() || binding.Port != domain.IKENATPort) {
 				continue
 			}
 			// The kernel expires the trial even when the agent or master is offline.
 			// Keep existing blocks active while the additional addresses are tested.
 			gate := ""
 
-			remaining := min(v.TrialUntil-now, int64(120))
+			remaining := min(v.TrialUntil-now, int64(domain.ListenerTrialSeconds))
 			if remaining > 0 {
 				name := fmt.Sprintf("trial_%d_%d", indexID, j)
 				token := fmt.Sprintf("%%trial-%d%%", v.TrialUntil)
@@ -175,7 +175,7 @@ func writeBlocks(rules *strings.Builder, binding domain.Binding, sources []strin
 	}
 
 	for _, name := range sources {
-		family := "ip"
+		family := domain.NftIPv4
 		if strings.Contains(name, ":") {
 			family = domain.NftIPv6
 		}

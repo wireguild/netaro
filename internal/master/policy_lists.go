@@ -227,7 +227,7 @@ func publishDynamic(tx *sql.Tx, set *domain.RuleSet, ref domain.RuleList, add fu
 			if strings.Contains(line, "/") {
 				i = 1
 			} else {
-				line = "exact:" + line
+				line = domain.PatternExact + ":" + line
 			}
 		}
 

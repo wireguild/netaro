@@ -18,7 +18,7 @@ func linkAlias(name string) (alias string, exists, ok bool) {
 
 	defer c.Close()
 
-	if c.SetDeadline(time.Now().Add(250*time.Millisecond)) != nil {
+	if c.SetDeadline(time.Now().Add(netlinkQueryTimeout)) != nil {
 		return "", false, false
 	}
 

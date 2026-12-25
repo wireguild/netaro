@@ -141,7 +141,7 @@ func TestDNSExitConnectionGeneration(t *testing.T) {
 }
 
 func TestLiveDNSImportedSets(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	idx := importedIndex(t)

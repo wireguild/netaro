@@ -13,6 +13,8 @@ const (
 	Unstable = "unstable"
 )
 
+const maxRawHours = 90 * 24
+
 type Preferences struct {
 	Revision     int64
 	ListHours    int64
@@ -68,7 +70,7 @@ func SplitSourceKey(source string) (channel, branch string) {
 }
 
 func (p Preferences) Validate() error {
-	if p.ListVersions < 0 || p.ListHours < 0 || p.DNSLimit < 1 || p.DNSLimit > 100 || p.RawHours < 1 || p.RawHours > 2160 {
+	if p.ListVersions < 0 || p.ListHours < 0 || p.DNSLimit < 1 || p.DNSLimit > domain.MaxDNSHistory || p.RawHours < 1 || p.RawHours > maxRawHours {
 		return domain.ErrInvalid
 	}
 
@@ -76,7 +78,9 @@ func (p Preferences) Validate() error {
 }
 
 func (p Network) Validate() error {
-	if p.Hours < 0 || p.Hours > 720 || p.Channel != Stable && p.Channel != Unstable || p.Channel == Unstable && p.Branch != "" && !ValidBranch(p.Branch) {
+	const maxRefreshHours = 30 * 24
+
+	if p.Hours < 0 || p.Hours > maxRefreshHours || p.Channel != Stable && p.Channel != Unstable || p.Channel == Unstable && p.Branch != "" && !ValidBranch(p.Branch) {
 		return domain.ErrInvalid
 	}
 

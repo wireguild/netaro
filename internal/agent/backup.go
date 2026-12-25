@@ -161,7 +161,7 @@ func (n *Agent) verifyResource(v domain.Resource, idx map[uuid.UUID]domain.Resou
 			return domain.ErrInvalid
 		}
 	default:
-		if keys[entityKey(v.ID)] != 1 || (v.Kind == "awg3.1" || v.Kind == domain.ExitAWG) && keys[scopedKey(v.ID, "header")] != max(1, v.HeaderVersion) {
+		if keys[entityKey(v.ID)] != 1 || (v.Kind == domain.KindAWG31 || v.Kind == domain.ExitAWG) && keys[scopedKey(v.ID, "header")] != max(1, v.HeaderVersion) {
 			return domain.ErrInvalid
 		}
 	}

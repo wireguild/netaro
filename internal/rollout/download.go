@@ -62,8 +62,10 @@ func Manifest(ctx context.Context, c *http.Client, tag string) (map[string]strin
 	}
 	defer body.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(body, 1025))
-	if err != nil || len(raw) > 1024 {
+	const maxManifestBytes = 1024
+
+	raw, err := io.ReadAll(io.LimitReader(body, maxManifestBytes+1))
+	if err != nil || len(raw) > maxManifestBytes {
 		return nil, errStage
 	}
 

@@ -125,7 +125,7 @@ func (n *Agent) accept(env *domain.Envelope) error {
 
 	update := nodestore.TargetUpdate{
 		Envelope: env, Revision: s.Revision, Applied: applied,
-		Items: s.Items, RemovedOwners: removed, Changed: changed, Month: time.Now().UTC().Format("2006-01"),
+		Items: s.Items, RemovedOwners: removed, Changed: changed, Month: time.Now().UTC().Format(domain.AccountingMonthLayout),
 	}
 	if found {
 		update.Previous = &previous.Revision

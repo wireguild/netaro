@@ -31,7 +31,7 @@ func TestInspectionReceiveErrors(t *testing.T) {
 }
 
 func TestInspectionBusyQueue(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	stop, err := startInspection(inspectionQueue+3, func(_ []byte, answer verdict) { answer(false) }, func() {})
@@ -48,7 +48,7 @@ func TestInspectionBusyQueue(t *testing.T) {
 }
 
 func TestInspectionBusyExpansion(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 
@@ -72,7 +72,7 @@ func TestInspectionBusyExpansion(t *testing.T) {
 }
 
 func TestInspectionRefresh(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 
@@ -126,7 +126,7 @@ func TestInspectionRefresh(t *testing.T) {
 }
 
 func TestInspectionLargeDatagram(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 

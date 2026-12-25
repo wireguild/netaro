@@ -18,7 +18,10 @@ import (
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
-const startRollout = "start-rollout"
+const (
+	startRollout       = "start-rollout"
+	rolloutStepSeconds = 10 * 60
+)
 
 type rolloutPlan struct {
 	ID         uuid.UUID
@@ -143,7 +146,7 @@ func (n *Master) managePlan(w http.ResponseWriter, r *http.Request) {
 			}
 
 			old.Phase = syncwire.UpdateWaiting
-			old.Deadline = now + 600
+			old.Deadline = now + rolloutStepSeconds
 		case "stop-rollout":
 			if old.Phase == syncwire.UpdateActivate || old.Phase == syncwire.UpdateCommit {
 				return domain.ErrInvalid
@@ -164,7 +167,7 @@ func (n *Master) managePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.WriteHeader(204)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (p *rolloutPlan) start(ctx context.Context, tx *sql.Tx, now int64) error {
@@ -205,7 +208,7 @@ func (p *rolloutPlan) start(ctx context.Context, tx *sql.Tx, now int64) error {
 		}
 	}
 
-	p.Deadline = now + 600
+	p.Deadline = now + rolloutStepSeconds
 
 	return p.save(ctx, tx, p.Order[0])
 }
@@ -290,7 +293,7 @@ func (p *rolloutPlan) next(h syncwire.Hello, ans *syncwire.Reply, now int64) {
 			p.Index++
 			p.Phase = syncwire.UpdateWaiting
 
-			p.Deadline = now + 600
+			p.Deadline = now + rolloutStepSeconds
 			if p.Index == 1 && p.Pause {
 				p.Phase = syncwire.UpdatePaused
 				p.Deadline = 0

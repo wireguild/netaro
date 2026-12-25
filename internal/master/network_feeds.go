@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wireguild/netaro/internal/boundedjson"
 	"github.com/wireguild/netaro/internal/domain"
 )
 
@@ -73,22 +74,30 @@ func (n *Master) fetchNetworks(ctx context.Context, kind, value string) (string,
 }
 
 func readNetworkEntries(input io.Reader, provider string) (string, error) {
-	var out strings.Builder
+	return readNetworkFeed(input, provider, listBudget())
+}
 
-	add := func(entry string) error {
+func readNetworkFeed(input io.Reader, provider string, limit int64) (string, error) {
+	bounded := &io.LimitedReader{R: input, N: limit + 1}
+
+	var out listSink
+
+	add := func(entry string, bits int) error {
 		p, e := netip.ParsePrefix(entry)
-		if e != nil || provider == feedCountry4 && !p.Addr().Is4() || provider == feedCountry6 && !p.Addr().Is6() {
+		if e != nil || bits != 0 && p.Addr().BitLen() != bits {
 			return domain.ErrInvalid
 		}
 
-		out.WriteString(entry)
-		out.WriteByte('\n')
-
-		return nil
+		return out.add(entry)
 	}
 
 	if provider == feedCountry4 || provider == feedCountry6 {
-		reader := bufio.NewReader(input)
+		bits := 32
+		if provider == feedCountry6 {
+			bits = 128
+		}
+
+		reader := bufio.NewReader(bounded)
 		for {
 			line, err := reader.ReadString('\n')
 			if err != nil && err != io.EOF {
@@ -96,7 +105,7 @@ func readNetworkEntries(input io.Reader, provider string) (string, error) {
 			}
 
 			line, _, _ = strings.Cut(line, "#")
-			if line = strings.TrimSpace(line); line != "" && add(line) != nil {
+			if line = strings.TrimSpace(line); line != "" && add(line, bits) != nil {
 				return "", domain.ErrInvalid
 			}
 
@@ -105,25 +114,41 @@ func readNetworkEntries(input io.Reader, provider string) (string, error) {
 			}
 		}
 	} else {
-		dec := json.NewDecoder(input)
+		dec := boundedjson.NewDecoder(bounded)
 		if err := prefixObject(dec, provider, add); err != nil {
 			return "", err
 		}
 
 		if _, err := dec.Token(); err != io.EOF {
+			if err != nil {
+				return "", err
+			}
+
 			return "", domain.ErrInvalid
 		}
 	}
 
-	return listEntries(out.String())
+	if bounded.N == 0 {
+		return "", domain.ErrInvalid
+	}
+
+	return out.result()
 }
 
-const prefixFamilies = "families"
+const (
+	prefixFamilies = "families"
+	prefixIPv4     = "ipv4"
+	prefixIPv6     = "ipv6"
+)
 
 // Descend only into known provider objects. Decode one prefix row at a time.
-func prefixObject(dec *json.Decoder, kind string, add func(string) error) error {
+func prefixObject(dec *json.Decoder, kind string, add func(string, int) error) error {
 	start, err := dec.Token()
-	if err != nil || start != json.Delim('{') {
+	if err != nil {
+		return err
+	}
+
+	if start != json.Delim('{') {
 		return domain.ErrInvalid
 	}
 
@@ -142,8 +167,8 @@ func prefixObject(dec *json.Decoder, kind string, add func(string) error) error 
 		switch {
 		case kind == feedASNBackup && field == "data":
 			err = prefixObject(dec, "backupData", add)
-		case kind == prefixFamilies && (field == "ipv4" || field == "ipv6"):
-			err = prefixRows(dec, kind, add)
+		case kind == prefixFamilies && (field == prefixIPv4 || field == prefixIPv6):
+			err = prefixRows(dec, field, add)
 		case field == "prefixes" && (kind == "" || kind == "backupData"):
 			err = prefixRows(dec, kind, add)
 		case field == "prefixes" && kind != feedASNBackup && kind != prefixFamilies:
@@ -164,20 +189,29 @@ func prefixObject(dec *json.Decoder, kind string, add func(string) error) error 
 	return err
 }
 
-func prefixRows(dec *json.Decoder, kind string, add func(string) error) error {
+func prefixRows(dec *json.Decoder, kind string, add func(string, int) error) error {
 	start, err := dec.Token()
-	if err != nil || start != json.Delim('[') {
+	if err != nil {
+		return err
+	}
+
+	if start != json.Delim('[') {
 		return domain.ErrInvalid
 	}
 
 	for dec.More() {
-		if kind == prefixFamilies {
+		if kind == prefixIPv4 || kind == prefixIPv6 {
+			bits := 32
+			if kind == prefixIPv6 {
+				bits = 128
+			}
+
 			var entry string
 			if err := dec.Decode(&entry); err != nil {
 				return err
 			}
 
-			if err := add(entry); err != nil {
+			if err := add(entry, bits); err != nil {
 				return err
 			}
 
@@ -190,17 +224,15 @@ func prefixRows(dec *json.Decoder, kind string, add func(string) error) error {
 		}
 
 		if kind == "backupData" {
-			if err := add(row.Prefix); err != nil {
+			if err := add(row.Prefix, 0); err != nil {
 				return err
 			}
 
 			continue
 		}
 
-		for _, entry := range []string{row.IPv4Prefix, row.IPv6Prefix} {
-			if entry != "" && add(entry) != nil {
-				return domain.ErrInvalid
-			}
+		if row.IPv4Prefix != "" && add(row.IPv4Prefix, 32) != nil || row.IPv6Prefix != "" && add(row.IPv6Prefix, 128) != nil {
+			return domain.ErrInvalid
 		}
 	}
 

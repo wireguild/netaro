@@ -11,7 +11,7 @@ import (
 )
 
 func TestLiveInterfaceIdentity(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	w := hostRuntime{n: freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})}

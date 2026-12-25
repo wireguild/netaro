@@ -212,7 +212,7 @@ func database(dir, role string, create bool) (*sql.DB, error) {
 		}
 	}
 
-	u := url.URL{Scheme: domain.FormatFile, Path: path, RawQuery: "mode=rw&_pragma=foreign_keys%281%29&_pragma=synchronous%28FULL%29"}
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_pragma=foreign_keys%281%29&_pragma=synchronous%28FULL%29"}
 
 	// This connection also serves migrations and backups. Limit the page
 	// cache without imposing a hard heap limit on writes or transactions.

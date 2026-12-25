@@ -15,7 +15,7 @@ import (
 // Run as a separate process inside the disposable no-swap container in
 // tests/routing-memory.sh. The tmpfs file charges memory outside Go.
 func TestLiveMemoryBudget(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" || os.Getenv("NETARO_MEMORY_TEST") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" || os.Getenv("NETARO_MEMORY_TEST") != "yes" {
 		t.Skip("requires disposable memory cgroup")
 	}
 	membudget.Start(t.Context())

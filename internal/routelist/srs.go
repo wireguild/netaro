@@ -7,6 +7,9 @@ import (
 	"io"
 	"math"
 	"net/netip"
+
+	"github.com/wireguild/netaro/internal/ascii"
+	"github.com/wireguild/netaro/internal/domain"
 )
 
 // Destination-only SRS rules. Reject logical, inverted and non-destination
@@ -14,7 +17,7 @@ import (
 type srsReader struct {
 	in      *bufio.Reader
 	bad     bool
-	scratch [253]byte
+	scratch [ascii.MaxDomainNameBytes]byte
 }
 
 // ReadByte reads the next byte of the rule set.
@@ -97,7 +100,9 @@ func readSRS(input io.Reader, add func(string) error) error {
 	}
 	defer func() { _ = z.Close() }()
 
-	limited := &io.LimitedReader{R: z, N: 64<<20 + 1}
+	const maxDecodedSRSBytes = 64 << 20
+
+	limited := &io.LimitedReader{R: z, N: maxDecodedSRSBytes + 1}
 	r := srsReader{in: bufio.NewReader(limited)}
 
 	for range r.size() {
@@ -164,15 +169,15 @@ func (r *srsReader) trie(add func(string) error) error {
 				return errFormat
 			}
 
-			v := "exact:" + string(word)
+			v := domain.PatternExact + ":" + string(word)
 			switch word[0] {
 			case '\n':
-				v = "domain:" + string(word[1:])
+				v = domain.PatternDomain + ":" + string(word[1:])
 			case '\r':
 				if len(word) > 2 && word[1] == '.' {
-					v = "subdomain:" + string(word[2:])
+					v = domain.PatternSubdomain + ":" + string(word[2:])
 				} else {
-					v = "suffix:" + string(word[1:])
+					v = domain.PatternSuffix + ":" + string(word[1:])
 				}
 			}
 
@@ -282,7 +287,7 @@ func (r *srsReader) readRule(add func(string) error) error {
 					return errFormat
 				}
 
-				if err := add([]string{"keyword:", "regexp:"}[k-3] + string(text)); err != nil {
+				if err := add([]string{domain.PatternKeyword + ":", domain.PatternRegexp + ":"}[k-3] + string(text)); err != nil {
 					return err
 				}
 			}

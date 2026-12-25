@@ -14,9 +14,16 @@ func startInspection(queue uint16, packet func([]byte, verdict), offline func())
 	// Every queue can handle DNS, including the first one when the
 	// web worker is borrowed. Bound both the verdict backlog and the
 	// unread datagrams. Socket space is charged as packets arrive.
-	depth, buffer := uint32(2048), 3<<20
+	const (
+		parallelDNSQueue          = inspectionQueue + maxInspectionQueues/2
+		depth              uint32 = 2048
+		defaultBufferBytes        = 3 << 20
+		dnsBufferBytes            = 5 << 20
+	)
+
+	buffer := defaultBufferBytes
 	if queue >= parallelDNSQueue {
-		buffer = 5 << 20
+		buffer = dnsBufferBytes
 	}
 
 	q, err := netlink.Dial(unix.NETLINK_NETFILTER, nil)

@@ -63,7 +63,7 @@ func (n *Master) panelResolver(ctx context.Context) (*net.Resolver, error) {
 	return &net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		d := &net.Dialer{Timeout: 3 * time.Second}
 		if p.TLSName == "" {
-			return d.DialContext(ctx, network, net.JoinHostPort(p.Resolver, "53"))
+			return d.DialContext(ctx, network, net.JoinHostPort(p.Resolver, strconv.Itoa(domain.DNSPort)))
 		}
 
 		config := syncwire.HTTPSConfig()

@@ -20,6 +20,8 @@ const (
 	CommandJoin   = "join"
 )
 
+const FeatureKernelAWG = "kernel-awg"
+
 type Capability struct {
 	Engine      string
 	Build       string
@@ -27,6 +29,11 @@ type Capability struct {
 	Version     string `json:",omitempty"`
 	Features    []string
 }
+
+const (
+	MaxEngineStatusBytes = 512
+	MaxAWGLogBytes       = 512
+)
 
 type HostMetrics struct {
 	GatewayIP       string            `json:",omitempty"`

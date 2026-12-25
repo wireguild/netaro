@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/membudget"
 	"github.com/wireguild/netaro/internal/rollout"
 
@@ -36,7 +37,7 @@ func (m *hostMeter) sample() *syncwire.HostMetrics {
 		h.EngineStatus = "ready"
 		m.engineUpdates(h)
 
-		if data, err := os.ReadFile("/opt/netaro/engine-status"); err == nil && len(data) <= 512 {
+		if data, err := os.ReadFile("/opt/netaro/engine-status"); err == nil && len(data) <= syncwire.MaxEngineStatusBytes {
 			h.EngineStatus = strings.TrimSpace(string(data))
 		}
 	}
@@ -47,7 +48,7 @@ func (m *hostMeter) sample() *syncwire.HostMetrics {
 	h.AWGInstaller = moduleInstaller()
 	if h.AWGInstaller {
 		data, err := os.ReadFile("/opt/netaro/awg-status")
-		if err == nil && len(data) <= 512 {
+		if err == nil && len(data) <= syncwire.MaxAWGLogBytes {
 			h.AWGLog = string(data)
 		}
 	}
@@ -123,7 +124,7 @@ func (m *hostMeter) engineUpdates(h *syncwire.HostMetrics) {
 
 		key := "NETARO_" + strings.ToUpper(engine) + "_IMAGE"
 		if engine == "egress" {
-			key = "NETARO_EXIT_IMAGE"
+			key = domain.ExitImage
 		}
 
 		if os.Getenv(key) != "" {

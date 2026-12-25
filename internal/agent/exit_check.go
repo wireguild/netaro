@@ -83,7 +83,7 @@ func checkHTTP(ctx context.Context, target string, resolver resolverEndpoint) bo
 	}
 	defer resp.Body.Close()
 
-	return resp.StatusCode >= 200 && resp.StatusCode < 300
+	return resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
 }
 
 func (resolver resolverEndpoint) checkAddress(ctx context.Context, host string) netip.Addr {

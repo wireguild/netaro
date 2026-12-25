@@ -139,7 +139,7 @@ func (w *xrayEngine) proxyEnsure(v domain.ProxySpec, profiles []domain.PeerSpec)
 		return err
 	}
 
-	w.configs[v.ID] = daemonState{key + process, time.Now().Add(5 * time.Minute)}
+	w.configs[v.ID] = daemonState{key + process, time.Now().Add(daemonCheckInterval)}
 
 	return nil
 }

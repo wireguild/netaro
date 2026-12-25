@@ -177,7 +177,7 @@ func holdRules(table, transit, out, in string) string {
 
 func writeTunnelFence(transit, out, in *strings.Builder, p domain.Resource) {
 	for _, addr := range domain.AddressPair(p.Address, p.Address6) {
-		family := "ip"
+		family := domain.NftIPv4
 		if domain.IsIPv6(addr) {
 			family = domain.NftIPv6
 		}

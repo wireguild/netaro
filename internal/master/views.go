@@ -264,11 +264,11 @@ func panelAccounts(ctx context.Context, tx *sql.Tx, gateway uuid.UUID, hint int)
 
 // A disconnected agent may retain its last report beyond the history window.
 func visibleDNS(rows []domain.DNSObservation, index map[uuid.UUID]domain.Resource, now int64) []domain.DNSObservation {
-	rows = rows[max(0, len(rows)-100):]
+	rows = rows[max(0, len(rows)-domain.MaxDNSHistory):]
 
 	return slices.DeleteFunc(rows, func(o domain.DNSObservation) bool {
 		p := index[o.Policy]
-		if !p.DNSHistory || p.Disabled || o.At < now-86400 || o.At > now+60 {
+		if !p.DNSHistory || p.Disabled || o.At < now-domain.DNSHistorySeconds || o.At > now+60 {
 			return true
 		}
 

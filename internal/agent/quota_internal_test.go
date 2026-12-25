@@ -51,7 +51,7 @@ func TestQuota(t *testing.T) {
 }
 
 func TestLiveLease(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	s := example()

@@ -288,7 +288,7 @@ func TestShadowedDirect(t *testing.T) {
 }
 
 func TestRepeatReplies(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable network namespace")
 	}
 	idx := example().ByID()

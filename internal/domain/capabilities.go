@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+const KernelBuild = "kernel"
+
 // Set with -X to the packaged image IDs for the target architecture.
 //
 //nolint:gochecknoglobals // Read-only build metadata.
@@ -26,7 +28,7 @@ func (p Protocol) ResolveImage(id, localPins string) string {
 		return ""
 	}
 
-	return "kernel"
+	return KernelBuild
 }
 
 func (pin releaseImage) matches(id string) bool {

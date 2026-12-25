@@ -19,7 +19,7 @@ func ReadPreferences(ctx context.Context, db RowReader) (settings.Preferences, e
 
 	err := db.QueryRowContext(ctx, "SELECT revision,list_hours,dns_limit,raw_hours,exit_history,coalesce((select versions from list_retention where id=1),0) FROM console_preferences WHERE id=1").Scan(&p.Revision, &p.ListHours, &p.DNSLimit, &p.RawHours, &p.ExitHistory, &p.ListVersions)
 	if errors.Is(err, sql.ErrNoRows) {
-		return settings.Preferences{ListHours: 24, DNSLimit: 100, RawHours: 24, ExitHistory: true}, nil
+		return settings.Preferences{ListHours: 24, DNSLimit: domain.MaxDNSHistory, RawHours: 24, ExitHistory: true}, nil
 	}
 
 	return p, err

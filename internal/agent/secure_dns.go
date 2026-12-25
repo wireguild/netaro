@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
@@ -22,7 +23,7 @@ import (
 
 const (
 	dnsMedia      = "application/dns-message"
-	maxDNSMessage = 1<<16 - 1
+	maxDNSMessage = math.MaxUint16
 )
 
 type resolverEndpoint struct {
@@ -289,7 +290,7 @@ func httpAge(header string) uint32 {
 			return 0
 		}
 
-		age = min(1<<32-1, age*10+uint64(c-'0'))
+		age = min(math.MaxUint32, age*10+uint64(c-'0'))
 	}
 
 	return uint32(age)

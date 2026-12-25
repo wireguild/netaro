@@ -38,11 +38,9 @@ var localImages = sync.OnceValue(func() string {
 	return strings.ReplaceAll(strings.TrimSpace(string(raw)), "\n", ",")
 })
 
-const kernelBuild = "kernel"
-
 func resourceImage(v domain.Resource) string {
 	if v.KernelAWG {
-		return kernelBuild
+		return domain.KernelBuild
 	}
 
 	return protocolImage(domain.Protocols[v.Kind])
@@ -50,7 +48,7 @@ func resourceImage(v domain.Resource) string {
 
 func protocolImage(p domain.Protocol) string {
 	if p.ImageVar == "" {
-		return kernelBuild
+		return domain.KernelBuild
 	}
 
 	return p.ResolveImage(os.Getenv(p.ImageVar), localImages())

@@ -8,11 +8,11 @@ import (
 
 	"github.com/wireguild/netaro/internal/domain"
 
-	qrcode "github.com/skip2/go-qrcode"
+	"github.com/skip2/go-qrcode"
 )
 
 func writeProfile(f domain.ProfileFormat, w http.ResponseWriter, id, file string) {
-	if f.ID == domain.FormatQR {
+	if f.ID == domain.FormatQR || f.ID == domain.FormatVPNQR {
 		png, err := qrcode.Encode(file, qrcode.Medium, -6)
 		if err != nil {
 			http.Error(w, "profile too large", http.StatusUnprocessableEntity)

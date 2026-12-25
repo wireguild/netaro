@@ -6,24 +6,26 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/wireguild/netaro/internal/ascii"
 )
 
 const (
-	subPattern       = "sub"
-	domainPattern    = "domain"
-	fullPattern      = "full"
-	subdomainPattern = "subdomain"
-	keywordPattern   = "keyword"
-	suffixPattern    = "suffix"
-	regexpPattern    = "regexp"
-	excludePattern   = "exclude"
-	exactPattern     = "exact"
+	patternSub       = "sub"
+	PatternDomain    = "domain"
+	PatternFull      = "full"
+	PatternSubdomain = "subdomain"
+	PatternKeyword   = "keyword"
+	PatternSuffix    = "suffix"
+	PatternRegexp    = "regexp"
+	patternExclude   = "exclude"
+	PatternExact     = "exact"
 )
 
 func IsPattern(line string) bool {
 	kind, _, _ := strings.Cut(line, ":")
 	switch kind {
-	case domainPattern, subdomainPattern, subPattern, fullPattern, exactPattern, keywordPattern, suffixPattern, regexpPattern, excludePattern:
+	case PatternDomain, PatternSubdomain, patternSub, PatternFull, PatternExact, PatternKeyword, PatternSuffix, PatternRegexp, patternExclude:
 		return strings.Contains(line, ":")
 	}
 
@@ -56,20 +58,20 @@ func CompilePattern(line string) (func(string) bool, error) {
 	}
 
 	kind, value, _ := strings.Cut(line, ":")
-	if value == "" || len(value) > 253 || strings.ContainsAny(value, "\r\n\x00") {
+	if value == "" || len(value) > ascii.MaxDomainNameBytes || strings.ContainsAny(value, "\r\n\x00") {
 		return nil, ErrInvalid
 	}
 
-	if kind == regexpPattern {
+	if kind == PatternRegexp {
 		return compileNameExpression(value)
 	}
 
 	value = strings.ToLower(value)
 
 	switch kind {
-	case keywordPattern:
+	case PatternKeyword:
 		return func(s string) bool { return strings.Contains(s, value) }, nil
-	case suffixPattern:
+	case PatternSuffix:
 		return func(s string) bool { return strings.HasSuffix(s, value) }, nil
 	}
 
@@ -79,12 +81,12 @@ func CompilePattern(line string) (func(string) bool, error) {
 
 	return func(s string) bool {
 		if s == value {
-			return kind != subPattern && kind != subdomainPattern
+			return kind != patternSub && kind != PatternSubdomain
 		}
 
 		dot := len(s) - len(value) - 1
 
-		return kind != fullPattern && kind != exactPattern && dot >= 0 && s[dot] == '.' && strings.HasSuffix(s, value)
+		return kind != PatternFull && kind != PatternExact && dot >= 0 && s[dot] == '.' && strings.HasSuffix(s, value)
 	}, nil
 }
 
@@ -101,7 +103,7 @@ func validDomainLabels(value string) bool {
 				return false
 			}
 		case c == '.':
-			if i == start || i-start > 63 || value[i-1] == '-' {
+			if i == start || i-start > ascii.MaxDomainLabelBytes || value[i-1] == '-' {
 				return false
 			}
 
@@ -111,7 +113,7 @@ func validDomainLabels(value string) bool {
 		}
 	}
 
-	return start < len(value) && len(value)-start <= 63 && value[len(value)-1] != '-'
+	return start < len(value) && len(value)-start <= ascii.MaxDomainLabelBytes && value[len(value)-1] != '-'
 }
 
 type nameRule struct {
@@ -152,7 +154,7 @@ func (p PolicyConfig) NameRules() NameRules {
 			continue
 		}
 
-		if kind == regexpPattern {
+		if kind == PatternRegexp {
 			if fn, err := CompilePattern(key); err == nil {
 				m.regex = append(m.regex, nameRule{key, fn})
 			}
@@ -165,18 +167,18 @@ func (p PolicyConfig) NameRules() NameRules {
 		var dst *map[string][]string
 
 		switch kind {
-		case excludePattern:
+		case patternExclude:
 			m.exclude[value] = true
 			continue
-		case domainPattern:
+		case PatternDomain:
 			dst = &m.domains
-		case subPattern, subdomainPattern:
+		case patternSub, PatternSubdomain:
 			dst = &m.sub
-		case fullPattern, exactPattern:
+		case PatternFull, PatternExact:
 			dst = &m.exact
-		case suffixPattern:
+		case PatternSuffix:
 			dst = &m.suffix
-		case keywordPattern:
+		case PatternKeyword:
 			dst = &m.keywords
 		default:
 			continue
@@ -263,7 +265,7 @@ func (m NameRules) matchLabels(name string, yield func(string) bool, emit func([
 				return false
 			}
 
-			if !yield("exact:" + name) {
+			if !yield(PatternExact + ":" + name) {
 				return false
 			}
 
@@ -283,7 +285,7 @@ func (m NameRules) matchLabels(name string, yield func(string) bool, emit func([
 					return false
 				}
 
-				if !yield("domain:" + part) {
+				if !yield(PatternDomain + ":" + part) {
 					return false
 				}
 

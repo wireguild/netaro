@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"uuid"
+
+	"github.com/wireguild/netaro/internal/domain"
 )
 
 // Summing nonnegative int64 counters directly can overflow across gateways.
@@ -69,7 +71,7 @@ func DeniedOwners(tx *sql.Tx, gateway uuid.UUID, now time.Time) ([]uuid.UUID, er
  WHERE t.month=? AND u.global_limit>0 AND t.owner IN
  (SELECT d.owner FROM profiles p JOIN devices d ON p.device=d.id WHERE p.gateway=?
  UNION SELECT owner FROM resources WHERE gateway=?2 AND kind='profile' AND deleted IS NOT NULL AND confirmed IS NULL)
- GROUP BY t.owner,u.global_limit HAVING max(t.fault)>0 OR `+quotaTotalSQL+`>=u.global_limit`, now.UTC().Format("2006-01"), IDKey(gateway))
+ GROUP BY t.owner,u.global_limit HAVING max(t.fault)>0 OR `+quotaTotalSQL+`>=u.global_limit`, now.UTC().Format(domain.AccountingMonthLayout), IDKey(gateway))
 	if e != nil {
 		return nil, e
 	}

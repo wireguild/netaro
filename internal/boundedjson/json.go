@@ -9,6 +9,29 @@ import (
 	"math"
 )
 
+// NewDecoder preserves transport errors returned alongside the final bytes.
+// encoding/json can finish a value before checking the error from that read.
+// Replay it when the caller checks for trailing data.
+func NewDecoder(r io.Reader) *json.Decoder {
+	return json.NewDecoder(&documentReader{source: r})
+}
+
+type documentReader struct {
+	source io.Reader
+	err    error
+}
+
+func (r *documentReader) Read(p []byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+
+	n, err := r.source.Read(p)
+	r.err = err
+
+	return n, err
+}
+
 // Decode reads exactly one non-null JSON value, including any surrounding
 // whitespace in the byte limit.
 func Decode[T any](reader io.Reader, limit int64) (T, error) {
@@ -20,7 +43,7 @@ func Decode[T any](reader io.Reader, limit int64) (T, error) {
 		input.N++
 	}
 
-	decoder := json.NewDecoder(input)
+	decoder := NewDecoder(input)
 	decoder.UseNumber()
 
 	var result *T

@@ -125,8 +125,14 @@ func (n *Master) serveProfile(w http.ResponseWriter, r *http.Request, x *share) 
 	descriptor, ok := domain.Protocols[source.kind].Format(format)
 
 	if !ok {
-		http.Error(w, "unknown format", 400)
+		http.Error(w, "unknown format", http.StatusBadRequest)
 		return
+	}
+
+	// Both AmneziaVPN exports wrap the existing agent file, including on older gateways.
+	native := format == domain.FormatVPN || format == domain.FormatVPNQR
+	if native {
+		format = domain.FormatFile
 	}
 
 	req := &profileRequest{Format: format, Nonce: rand.Text(), ID: id, Generation: v.Generation, Answer: make(chan string, 1)}
@@ -147,6 +153,14 @@ func (n *Master) serveProfile(w http.ResponseWriter, r *http.Request, x *share) 
 		if e != nil || currentSource != source || !reflect.DeepEqual(current, v) || file == "" || !n.validShare(x, current) {
 			http.Error(w, "unavailable", http.StatusForbidden)
 			return
+		}
+
+		if native {
+			file, e = amneziaProfile(source.kind, file, descriptor.ID)
+			if e != nil {
+				http.Error(w, "invalid tunnel profile", http.StatusBadGateway)
+				return
+			}
 		}
 
 		writeProfile(descriptor, w, id.String(), file)

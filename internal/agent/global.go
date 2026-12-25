@@ -56,7 +56,7 @@ func (n *Agent) confirmTotals(grants []syncwire.Grant, sent, now time.Time) {
 	}
 
 	for _, g := range grants {
-		if g.Revision != s.Revision || !syncwire.CurrentTimestamp(g.At, now) || g.Month != now.UTC().Format("2006-01") {
+		if g.Revision != s.Revision || !syncwire.CurrentTimestamp(g.At, now) || g.Month != now.UTC().Format(domain.AccountingMonthLayout) {
 			continue
 		}
 
@@ -77,7 +77,7 @@ func (n *Agent) remainingFor(owner uuid.UUID, limit int64, now time.Time) int64 
 	l := n.leases[owner]
 
 	utc := now.UTC()
-	if l.Limit != limit || l.Month != utc.Format("2006-01") || now.Unix() < l.At-syncwire.AccountingSkewSeconds {
+	if l.Limit != limit || l.Month != utc.Format(domain.AccountingMonthLayout) || now.Unix() < l.At-syncwire.AccountingSkewSeconds {
 		return 0
 	}
 
@@ -123,7 +123,7 @@ func (n *Agent) applyGrants(ans syncwire.Reply, reported bool, sent, now time.Ti
 	// until accept invalidates changed owners. Explicit denials still win.
 	if reported && (len(ans.Accepted) > 0 || len(ans.Grants) > 0) {
 		for _, v := range ans.Accepted {
-			if v.Month == now.UTC().Format("2006-01") {
+			if v.Month == now.UTC().Format(domain.AccountingMonthLayout) {
 				delete(n.leases, uuid.UUID(v.Owner))
 			}
 		}

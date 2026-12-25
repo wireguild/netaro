@@ -10,6 +10,9 @@ import (
 
 const SectionHeader = "Netaro-Route-Sections"
 
+// WriteChunkBytes caps each write of route sections and JSON replies.
+const WriteChunkBytes = 64 << 10
+
 // WriteSections sends frames before JSON so the JSON decoder never buffers or
 // base64-encodes the catalog. A zero length terminates the stream.
 func WriteSections(w io.Writer, sections map[string]string) error {
@@ -40,7 +43,7 @@ func WriteSections(w io.Writer, sections map[string]string) error {
 
 func writeChunks(w io.Writer, data []byte) error {
 	for len(data) > 0 {
-		n := min(len(data), 64<<10)
+		n := min(len(data), WriteChunkBytes)
 
 		written, err := w.Write(data[:n])
 		if err != nil {

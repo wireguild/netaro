@@ -4,10 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"math"
+	"net"
 	"net/netip"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/wireguild/netaro/internal/ascii"
 )
 
 const (
@@ -34,6 +38,9 @@ type packedNames struct {
 	buckets []uint32
 }
 
+// The alphabet includes the end marker, hyphen, dot, digits and lowercase letters.
+const labelRadix = 1 + 2 + 10 + 26
+
 // Sorted valid labels use this alphabet. Zero sorts a missing second byte first.
 func labelBucket(s string) int {
 	digit := func(c byte) int {
@@ -55,7 +62,7 @@ func labelBucket(s string) int {
 		return 0
 	}
 
-	v := digit(s[0]) * 39
+	v := digit(s[0]) * labelRadix
 	if len(s) > 1 {
 		v += digit(s[1])
 	}
@@ -67,11 +74,13 @@ func (n *packedNames) allocateOffsets() {
 	count := strings.Count(n.text, "\n")
 	extra := 0
 
-	if count >= 512 {
+	const minBucketedNames = 512
+
+	if count >= minBucketedNames {
 		// A single shared prefix would leave the full search range intact.
 		last := strings.LastIndexByte(n.text[:len(n.text)-1], '\n') + 1
 		if labelBucket(n.text) != labelBucket(n.text[last:]) {
-			extra = 39*39 + 1
+			extra = labelRadix*labelRadix + 1
 		}
 	}
 
@@ -113,9 +122,9 @@ type IndexBuilder struct {
 
 func (b *IndexBuilder) Add(target string) bool {
 	kind, name, _ := strings.Cut(target, ":")
-	if kind == domainPattern || kind == exactPattern || kind == fullPattern {
+	if kind == PatternDomain || kind == PatternExact || kind == PatternFull {
 		i := 0
-		if kind == domainPattern {
+		if kind == PatternDomain {
 			i = 1
 		}
 
@@ -207,7 +216,7 @@ func DecodeRouteIndex(raw string) (*RouteIndex, error) {
 	d := &RouteIndex{}
 	for _, n := range []*packedNames{&d.exact, &d.suffix} {
 		n.text, rest, ok = strings.Cut(rest, "\x00")
-		if !ok || uint64(len(n.text)) > 1<<32-1 {
+		if !ok || uint64(len(n.text)) > math.MaxUint32 {
 			return nil, ErrInvalid
 		}
 
@@ -217,7 +226,7 @@ func DecodeRouteIndex(raw string) (*RouteIndex, error) {
 
 		for tail := n.text; tail != ""; {
 			v, next, found := strings.Cut(tail, "\n")
-			if !found || v <= prev || len(v) > 253 || !validDomainLabels(v) {
+			if !found || v <= prev || len(v) > ascii.MaxDomainNameBytes || !validDomainLabels(v) {
 				return nil, ErrInvalid
 			}
 
@@ -241,7 +250,7 @@ func DecodeRouteIndex(raw string) (*RouteIndex, error) {
 	size := binary.LittleEndian.Uint64([]byte(rest[:8]))
 
 	rest = rest[8:]
-	if size > uint64(len(rest)) || size%5 != 0 || (uint64(len(rest))-size)%17 != 0 {
+	if size > uint64(len(rest)) || size%(net.IPv4len+1) != 0 || (uint64(len(rest))-size)%(net.IPv6len+1) != 0 {
 		return nil, ErrInvalid
 	}
 
@@ -282,7 +291,7 @@ func (d *RouteIndex) prefixes(include func(netip.Prefix) bool, yield func(netip.
 			}
 		}
 
-		width := 4 + 12*i
+		width := [...]int{net.IPv4len, net.IPv6len}[i]
 		for len(data) > 0 {
 			addr, _ := netip.AddrFromSlice([]byte(data[:width]))
 			if !yield(netip.PrefixFrom(addr, int(data[width]))) {
@@ -301,7 +310,7 @@ func (s RuleSet) HasSelector(key string) bool {
 
 	for _, part := range s.Parts {
 		d := part.Index
-		if d != nil && (kind == domainPattern && d.suffix.contains(name) || kind == exactPattern && d.exact.contains(name)) {
+		if d != nil && (kind == PatternDomain && d.suffix.contains(name) || kind == PatternExact && d.exact.contains(name)) {
 			return true
 		}
 	}

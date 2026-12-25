@@ -109,7 +109,7 @@ func (n *Master) OwnedStatus(owner uuid.UUID) (string, error) {
 }
 
 func (n *Master) monthlyUsage(owner uuid.UUID) (string, error) {
-	month := time.Now().UTC().Format("2006-01")
+	month := time.Now().UTC().Format(domain.AccountingMonthLayout)
 
 	bytes, err := n.OwnerUsage(context.Background(), owner, month)
 	if err != nil {
@@ -202,12 +202,12 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 
 	reply := func(text string) {
 		if bot {
-			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Type", jsonType)
 
 			msg := map[string]any{"method": sendMessage, chatField: uid, textField: text, "protect_content": true, "link_preview_options": map[string]bool{"is_disabled": true}}
 			if base := n.publicAddress(); command == startCommand && strings.HasPrefix(base, "https://") {
 				msg[textField] = text + settings.message("\nКод входа на минуту (не пересылайте)\n", "\nOne-minute code. Do not share.\n", "\n一分钟有效的验证码，请勿转发。\n") + n.issueCode(uid, owner)
-				msg["reply_markup"] = map[string]any{"inline_keyboard": [][]any{{map[string]any{textField: settings.message("Мои профили", "My profiles", "我的配置"), webAppField: map[string]string{urlField: base + "/app"}}}}}
+				msg["reply_markup"] = map[string]any{"inline_keyboard": [][]any{{map[string]any{textField: settings.message("Мои профили", "My profiles", "我的配置"), webAppField: map[string]string{urlField: base + appPath}}}}}
 			}
 
 			_ = json.NewEncoder(w).Encode(msg)
@@ -282,7 +282,7 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 
 		reply(fmt.Sprintf(settings.message("Отзыв профиля %s принят. Статус применения доступен в /status", "Revocation requested for %s. Check /status", "已申请撤销 %s。请查看 /status"), id))
 	default:
-		http.Error(w, "unknown command", 400)
+		http.Error(w, "unknown command", http.StatusBadRequest)
 	}
 }
 

@@ -15,17 +15,23 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"uuid"
 
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/wireguild/netaro/internal/agent/tlshello"
+	"github.com/wireguild/netaro/internal/ascii"
 	"github.com/wireguild/netaro/internal/domain"
 )
 
 const (
-	maxDNSHistory         = 100
+	httpPort  = 80
+	httpsPort = 443
+)
+
+const (
 	maxDNSQuestions       = 4096
 	maxInspectionFlows    = 4096
 	inspectionIdleTimeout = 5 * time.Minute
@@ -85,7 +91,7 @@ type inspection struct {
 	cacheDrops              uint64
 	cacheCounts             map[uuid.UUID]int
 	lastSweep               int64
-	questions               [8]questionPartition
+	questions               [maxInspectionQueues]questionPartition
 	questionMask            uint16
 	activeDNS               map[uuid.UUID]struct{}
 	replies                 []dnsVerdict
@@ -177,18 +183,18 @@ type inspectionSources struct {
 func (s inspectionSources) write(family, web, dns, history string, rules, replies *strings.Builder) {
 	if len(s.dynamic) > 0 {
 		keys := strings.Join(s.dynamic, ", ")
-		fmt.Fprintf(rules, "meta l4proto { tcp, udp } th dport 53 iifname . %s saddr { %s } %s\n", family, keys, dns)
-		fmt.Fprintf(replies, "ct direction reply meta l4proto { tcp, udp } th sport 53 oifname . %s daddr { %s } %s\n", family, keys, dns)
+		fmt.Fprintf(rules, "meta l4proto { tcp, udp } th dport %d iifname . %s saddr { %s } %s\n", domain.DNSPort, family, keys, dns)
+		fmt.Fprintf(replies, "ct direction reply meta l4proto { tcp, udp } th sport %d oifname . %s daddr { %s } %s\n", domain.DNSPort, family, keys, dns)
 	}
 
 	if len(s.history) > 0 {
-		fmt.Fprintf(rules, "meta l4proto { tcp, udp } th dport 53 iifname . %s saddr { %s } %s\n", family, strings.Join(s.history, ", "), history)
+		fmt.Fprintf(rules, "meta l4proto { tcp, udp } th dport %d iifname . %s saddr { %s } %s\n", domain.DNSPort, family, strings.Join(s.history, ", "), history)
 	}
 
 	if len(s.strict) > 0 {
 		keys := strings.Join(s.strict, ", ")
-		fmt.Fprintf(rules, "udp dport 443 iifname . %s saddr { %s } %s\n", family, keys, web)
-		fmt.Fprintf(rules, "tcp dport { 80, 443 } iifname . %s saddr { %s } %s\n", family, keys, web)
+		fmt.Fprintf(rules, "udp dport %d iifname . %s saddr { %s } %s\n", httpsPort, family, keys, web)
+		fmt.Fprintf(rules, "tcp dport { %d, %d } iifname . %s saddr { %s } %s\n", httpPort, httpsPort, family, keys, web)
 	}
 }
 
@@ -288,8 +294,8 @@ func (w *router) inspectClients(b *strings.Builder, index map[uuid.UUID]domain.R
 		web, dns, history = "goto inspect_web", "goto inspect_dns", "goto inspect_history"
 	}
 
-	v4.write("ip", web, dns, history, &rules, &replies)
-	v6.write("ip6", web, dns, history, &rules, &replies)
+	v4.write(domain.NftIPv4, web, dns, history, &rules, &replies)
+	v6.write(domain.NftIPv6, web, dns, history, &rules, &replies)
 
 	if replies.Len() > 0 {
 		fmt.Fprintf(b, "chain inspect_answers { type filter hook forward priority -7;\n%s}\n", replies.String())
@@ -386,8 +392,8 @@ func (w *router) installInspection(clients map[netip.Addr]clientPolicy) error {
 		i.publication.Unlock()
 	}
 
-	if len(w.history) > maxDNSHistory {
-		w.history = slices.Clone(w.history[len(w.history)-maxDNSHistory:])
+	if len(w.history) > domain.MaxDNSHistory {
+		w.history = slices.Clone(w.history[len(w.history)-domain.MaxDNSHistory:])
 	}
 
 	if len(clients) == 0 {
@@ -411,11 +417,7 @@ func (w *router) installInspection(clients map[netip.Addr]clientPolicy) error {
 	return nil
 }
 
-const (
-	inspectionQueue    = 31753
-	inspectionDNSQueue = 31754
-	parallelDNSQueue   = 31757
-)
+const inspectionQueue = 31753
 
 type queueRange struct{ first, last uint16 }
 
@@ -536,9 +538,9 @@ func (i *inspection) packet(raw []byte, answer verdict) {
 	i.publication.RLock()
 	defer i.publication.RUnlock()
 
-	if key.src.Port() == 53 {
+	if key.src.Port() == domain.DNSPort {
 		if client, found := i.clients[dst]; found && client.dynamic != nil {
-			if i.adaptive && protocol == 6 && !i.dnsStream.Load() {
+			if i.adaptive && protocol == syscall.IPPROTO_TCP && !i.dnsStream.Load() {
 				i.dnsStream.Store(true)
 			}
 
@@ -555,16 +557,16 @@ func (i *inspection) packet(raw []byte, answer verdict) {
 	}
 
 	if i.adaptive {
-		if protocol == 6 && port == 53 && !i.dnsStream.Load() {
+		if protocol == syscall.IPPROTO_TCP && port == domain.DNSPort && !i.dnsStream.Load() {
 			i.dnsStream.Store(true)
 		}
 
-		if port == 80 || port == 443 {
+		if port == httpPort || port == httpsPort {
 			i.webPackets.Add(1)
 		}
 	}
 
-	if protocol == 17 && port == 443 {
+	if protocol == syscall.IPPROTO_UDP && port == httpsPort {
 		i.mu.Lock()
 		defer i.mu.Unlock()
 
@@ -573,7 +575,7 @@ func (i *inspection) packet(raw []byte, answer verdict) {
 		return
 	}
 
-	if protocol == 17 && port == 53 {
+	if protocol == syscall.IPPROTO_UDP && port == domain.DNSPort {
 		i.observeUDPQuestion(c, key, raw[8:])
 
 		answer(true)
@@ -581,17 +583,17 @@ func (i *inspection) packet(raw []byte, answer verdict) {
 		return
 	}
 
-	if protocol != 6 || len(raw) < 20 {
+	if protocol != syscall.IPPROTO_TCP || len(raw) < 20 {
 		answer(false)
 		return
 	}
 
-	if port == 53 {
+	if port == domain.DNSPort {
 		i.mu.Lock()
 	}
 
 	accept := i.tcp(c, key, raw)
-	if port == 53 {
+	if port == domain.DNSPort {
 		i.mu.Unlock()
 	}
 
@@ -647,7 +649,7 @@ func (i *inspection) tcp(c clientPolicy, key connection, raw []byte) bool {
 	}
 
 	if f == nil {
-		return port == 53
+		return port == domain.DNSPort
 	}
 
 	f.last = time.Now()
@@ -662,17 +664,17 @@ func (i *inspection) tcp(c clientPolicy, key connection, raw []byte) bool {
 	if seq != f.next {
 		// Permit only an identical retransmission of an already buffered prefix.
 		start := len(f.data) - int(f.next-seq)
-		return port == 53 || start >= 0 && start+len(data) <= len(f.data) && bytes.Equal(f.data[start:start+len(data)], data)
+		return port == domain.DNSPort || start >= 0 && start+len(data) <= len(f.data) && bytes.Equal(f.data[start:start+len(data)], data)
 	}
 
 	if len(f.data)+len(data) > maxTCPInspectionBytes {
-		return port == 53
+		return port == domain.DNSPort
 	}
 
 	f.data = append(f.data, data...)
 
 	f.next += uint32(len(data)) // #nosec G115 -- the buffer is limited to 32 KiB above
-	if port == 53 {
+	if port == domain.DNSPort {
 		for len(f.data) >= 2 {
 			size := int(binary.BigEndian.Uint16(f.data)) + 2
 			if size > len(f.data) {
@@ -767,7 +769,7 @@ func parseQuestion(data []byte) parsedQuestion {
 	}
 
 	name := strings.ToLower(strings.TrimSuffix(q.Name.String(), "."))
-	if name == "" || len(name) > 253 || strings.IndexFunc(name, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+	if name == "" || len(name) > ascii.MaxDomainNameBytes || strings.IndexFunc(name, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
 		return parsedQuestion{}
 	}
 
@@ -817,20 +819,20 @@ func (i *inspection) trackQuery(c clientPolicy, o domain.DNSObservation) {
 // Keep the most recent observations in arrival order without repeatedly
 // reallocating a full history during bursts.
 func (i *inspection) observe(o domain.DNSObservation) {
-	if len(i.pending) < maxDNSHistory {
+	if len(i.pending) < domain.MaxDNSHistory {
 		i.pending = append(i.pending, o)
 		return
 	}
 
 	i.pending[i.pendingHead] = o
-	i.pendingHead = (i.pendingHead + 1) % maxDNSHistory
+	i.pendingHead = (i.pendingHead + 1) % domain.MaxDNSHistory
 }
 
 // Parse only the initial name. No certificate, private key or TLS session is created.
 func requestName(port uint16, data []byte) (string, bool) {
 	var name string
 
-	if port == 80 {
+	if port == httpPort {
 		if !bytes.Contains(data, []byte("\r\n\r\n")) {
 			return "", false
 		}

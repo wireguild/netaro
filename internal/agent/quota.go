@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"uuid"
@@ -68,7 +69,7 @@ func (n *Agent) charge(index map[uuid.UUID]domain.Resource, samples map[uuid.UUI
 		return nil, e
 	}
 
-	month := stamp.UTC().Format("2006-01")
+	month := stamp.UTC().Format(domain.AccountingMonthLayout)
 
 	batch := make([]nodestore.AccountingRecord, 0, len(samples))
 	for id := range samples {
@@ -287,8 +288,8 @@ func (w *router) meterPass(index map[uuid.UUID]domain.Resource, now time.Time, w
 		}
 	}
 
-	writeMeters(&b, table, "ip", v4)
-	writeMeters(&b, table, "ip6", v6)
+	writeMeters(&b, table, domain.NftIPv4, v4)
+	writeMeters(&b, table, domain.NftIPv6, v6)
 
 	if waiting && raw == "" && generation != 0 && generation == w.sources.generation && create.Len() == 0 && w.deferDNSCharge(sources, values, now) {
 		return meterPlan{rules: b.String()}, nil
@@ -318,7 +319,7 @@ func (n *Agent) permissionTTL(p domain.Resource, measured, now time.Time) (time.
 		return 0, true
 	}
 
-	ttl := time.Duration(1<<63 - 1)
+	ttl := time.Duration(math.MaxInt64)
 	if p.Quota > 0 || p.Global > 0 {
 		ttl = measured.Add(10 * time.Second).Sub(now)
 	}

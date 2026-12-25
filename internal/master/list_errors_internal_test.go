@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/wireguild/netaro/internal/testsession"
@@ -154,6 +155,63 @@ func TestPolicyListChangeError(t *testing.T) {
 			if w.Code != http.StatusConflict || w.Header().Get("Content-Type") != jsonType || json.Unmarshal(w.Body.Bytes(), &detail) != nil || detail.Code != code {
 				t.Fatalf("%s %s: %d %s", path, code, w.Code, w.Body.String())
 			}
+		}
+	}
+}
+
+type interruptedFeed struct{ *strings.Reader }
+
+func (r interruptedFeed) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 && r.Len() == 0 {
+		return n, io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
+func TestInterruptedNetworkFeed(t *testing.T) {
+	const input = `{"prefixes":[{"ipv4Prefix":"8.8.8.0/24"}]}`
+	got, err := decodeFeed(interruptedFeed{strings.NewReader(input)}, "", cloudFormat, "")
+	if got != "" || err == nil {
+		t.Fatalf("published entries %q from interrupted response, error %v", got, err)
+	}
+}
+
+func TestNetworkFeedFamily(t *testing.T) {
+	for _, tc := range []struct{ provider, body string }{
+		{"", `{"prefixes":[{"ipv4Prefix":"8.8.8.0/24"},{"ipv6Prefix":"1.1.1.0/24"}]}`},
+		{feedCountry, `{"prefixes":{"ipv6":["2600::/32"],"ipv4":["2606:4700::/32"]}}`},
+	} {
+		got, err := decodeFeed(strings.NewReader(tc.body), tc.provider, cloudFormat, "")
+		if got != "" || err == nil {
+			t.Errorf("published entries %q despite wrong address family, error %v", got, err)
+		}
+	}
+}
+
+func TestNetworkFeedBudget(t *testing.T) {
+	for provider, body := range map[string]string{
+		feedCountry4: "8.8.8.0/24\n",
+		"":           `{"prefixes":[{"ipv4Prefix":"8.8.8.0/24"}]}`,
+	} {
+		limit := int64(len(body))
+		got, err := readNetworkFeed(strings.NewReader(body), provider, limit)
+		if got != "8.8.8.0/24" || err != nil {
+			t.Errorf("exact limit: %q, %v", got, err)
+		}
+		got, err = readNetworkFeed(strings.NewReader(body+" "), provider, limit)
+		if got != "" || err == nil {
+			t.Errorf("over limit: %q, %v", got, err)
+		}
+	}
+}
+
+func TestNetworkFeedTimeout(t *testing.T) {
+	for _, prefix := range []string{"", `{"prefixes":`, `{"prefixes":[{"ipv4Prefix":"8.8.8.0/24"}]}`} {
+		body := io.MultiReader(strings.NewReader(prefix), iotest.ErrReader(context.DeadlineExceeded))
+		got, err := decodeFeed(body, "", cloudFormat, "")
+		if got != "" || err == nil || err.Error() != "list.timeout" {
+			t.Errorf("timeout after %q: %q, %v", prefix, got, err)
 		}
 	}
 }

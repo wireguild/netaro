@@ -12,6 +12,11 @@ import (
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
+const (
+	minutesPerDay         = 24 * 60
+	chartRetentionMinutes = 90 * minutesPerDay
+)
+
 type hostPoint struct {
 	_  struct{} `cbor:",toarray"`
 	At int64
@@ -19,7 +24,10 @@ type hostPoint struct {
 }
 
 func saveMetrics(tx *sql.Tx, gateway uuid.UUID, m *syncwire.HostMetrics, now int64) error {
-	if len(m.EngineStatus) > 512 || len(m.AWGLog) > 512 || len(m.Release) > 128 || m.CPU != nil && (math.IsNaN(*m.CPU) || *m.CPU < 0 || *m.CPU > 100) || m.Used < 0 || m.Used > m.Total || m.Uptime < 0 || m.SyncMicros < 0 {
+	const maxReleaseBytes = 128
+
+	if len(m.EngineStatus) > syncwire.MaxEngineStatusBytes || len(m.AWGLog) > syncwire.MaxAWGLogBytes || len(m.Release) > maxReleaseBytes ||
+		m.CPU != nil && (math.IsNaN(*m.CPU) || *m.CPU < 0 || *m.CPU > 100) || m.Used < 0 || m.Used > m.Total || m.Uptime < 0 || m.SyncMicros < 0 {
 		return nil
 	}
 
@@ -36,7 +44,7 @@ func saveMetrics(tx *sql.Tx, gateway uuid.UUID, m *syncwire.HostMetrics, now int
 		return err
 	}
 
-	_, err = nodestore.PruneHostMetrics(ctx, tx, gateway, bucket-90*1440)
+	_, err = nodestore.PruneHostMetrics(ctx, tx, gateway, bucket-90*minutesPerDay)
 
 	return err
 }
@@ -54,13 +62,13 @@ func chartWindow(period string) (int, int) {
 	case "6h":
 		return 360, 1
 	case "7d":
-		return 7 * 1440, 30
+		return 7 * minutesPerDay, 30
 	case "30d":
-		return 30 * 1440, 120
+		return 30 * minutesPerDay, 120
 	case "3mo":
-		return 90 * 1440, 360
+		return chartRetentionMinutes, 360
 	default:
-		return 1440, 5
+		return minutesPerDay, 5
 	}
 }
 

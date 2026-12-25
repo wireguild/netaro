@@ -8,6 +8,12 @@ import (
 	"github.com/wireguild/netaro/internal/membudget"
 )
 
+const (
+	maxInspectionQueues = 8
+	maxCompactBindings  = 1 << 19
+	compactBindingBytes = 960
+)
+
 // The kernel may double socket buffer requests (up to 32 MiB requested).
 // Queued packets also retain memory outside the socket. Use at most
 // one worker per available CPU, capped at the tested four workers per class.
@@ -23,10 +29,16 @@ func learnedLimits() (int, int) {
 }
 
 func limitsFor(available int64) (int, int) {
-	generic := int(max(1024, min(65536, available/40/2048)))
+	const (
+		minGenericBindings  = 1024
+		maxGenericBindings  = 1 << 16
+		genericBindingBytes = 2 << 10
+	)
+
+	generic := int(max(minGenericBindings, min(maxGenericBindings, available/40/genericBindingBytes)))
 	// Compact entries include both indexes, the committed copy and a kernel element.
 	// Limit the estimate to a third of available RAM, charging extra IPs separately.
-	compact := int(min(524288, available/3/960))
+	compact := int(min(maxCompactBindings, available/3/compactBindingBytes))
 
 	return generic, max(generic, compact)
 }
@@ -39,7 +51,7 @@ func queueCapacity(root fs.FS, cpus int) uint16 {
 // moving a busy DNS stream onto fewer sockets simply because the cache
 // has grown. Idle queues still drain through the normal scaling policy.
 func workerLimit(budget membudget.Budget, active uint16, pressure membudget.Level) uint16 {
-	for n := int64(8); n >= 2; n /= 2 {
+	for n := int64(maxInspectionQueues); n >= 2; n /= 2 {
 		perQueue := int64(96 << 20)
 		if pressure == membudget.Normal && n <= int64(active) {
 			perQueue /= 2
@@ -65,7 +77,7 @@ func adaptiveLimits(s membudget.State, used int) (int, int) {
 	switch s.Level {
 	case membudget.Normal:
 		// Grow in steps while headroom permits, bounded by half the machine.
-		compact = min(524288, int(s.Total/2/960), used+int(s.Available/3/960))
+		compact = min(maxCompactBindings, int(s.Total/2/compactBindingBytes), used+int(s.Available/3/compactBindingBytes))
 	case membudget.Trim:
 		generic /= 2
 		compact /= 2

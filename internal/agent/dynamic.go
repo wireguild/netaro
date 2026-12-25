@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"uuid"
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/wireguild/netaro/internal/ascii"
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/membudget"
 )
@@ -44,7 +46,7 @@ func newDNSMatcher(p domain.Resource) *dnsMatcher {
 }
 
 func (m *dnsMatcher) matches(name string) bool {
-	if name == "" || len(name) > 253 {
+	if name == "" || len(name) > ascii.MaxDomainNameBytes {
 		return m.rules.Matches(name)
 	}
 
@@ -213,7 +215,7 @@ func (i *inspection) prepareResponse(c clientPolicy, key connection, proto byte,
 
 	// Publication pins the client policy. Decode UDP outside the shared
 	// state lock. Only updates to learned routes need that lock.
-	if proto == 17 {
+	if proto == syscall.IPPROTO_UDP {
 		if len(raw) < 8+12 {
 			return false, true
 		}
@@ -268,7 +270,7 @@ func (i *inspection) prepareResponse(c clientPolicy, key connection, proto byte,
 		return i.queueDNS(c, key, []dnsBinding{binding}, send, true)
 	}
 
-	if proto != 6 {
+	if proto != syscall.IPPROTO_TCP {
 		return false, true
 	}
 
@@ -493,7 +495,9 @@ func (i *inspection) deferBindings(c clientPolicy, key connection, bindings []dn
 func (i *inspection) queueDNS(c clientPolicy, key connection, bindings []dnsBinding, send verdict, udp bool) (accept, immediate bool) {
 	// A policy with multiple DNS sets can also stall a small gateway
 	// during a commit. Reserve extra slots only for small answers.
-	limit := 256
+	const verdictsPerPartition = 256
+
+	limit := verdictsPerPartition
 	liveUDP := udp && c.dynamic != nil && c.dynamic.live != nil
 
 	if i.adaptive && len(bindings) == 1 && len(bindings[0].answer.Addresses) <= 4 {
@@ -501,10 +505,10 @@ func (i *inspection) queueDNS(c clientPolicy, key connection, bindings []dnsBind
 		// in aggregate (125 ms at 16,384 replies/s). The mask is fixed at
 		// initial publication, unlike the number of running workers.
 		if len(i.clients) >= maxActiveDNS || liveUDP && len(c.dynamic.live.groups) > 1 {
-			limit = max(1024, 256*(int(i.questionMask)+1))
+			limit = max(1024, verdictsPerPartition*(int(i.questionMask)+1))
 		}
 
-		if liveUDP && limit > 256 {
+		if liveUDP && limit > verdictsPerPartition {
 			limit *= 4
 		}
 	}
@@ -809,9 +813,9 @@ func (w *router) collectLearned(index map[uuid.UUID]domain.Resource, failed map[
 func (i *inspection) keepDNSStreams(next map[netip.Addr]clientPolicy) {
 	i.streams.prune(func(key connection) bool {
 		client := key.src.Addr()
-		if key.src.Port() == 53 {
+		if key.src.Port() == domain.DNSPort {
 			client = key.dst.Addr()
-		} else if key.dst.Port() != 53 {
+		} else if key.dst.Port() != domain.DNSPort {
 			return false
 		}
 

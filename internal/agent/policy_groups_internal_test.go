@@ -54,6 +54,8 @@ func TestPolicyGroups(t *testing.T) {
 	}
 }
 
+const inspectionDNSQueue = 31754
+
 func TestInspectionSets(t *testing.T) {
 	t.Setenv("NETARO_PARALLEL_INSPECTION", "no")
 	for _, split := range []string{"no", "yes"} {
@@ -91,7 +93,7 @@ func checkInspectionSets(t *testing.T, split bool) {
 	if strings.Count(rules, "queue num") != 10 || strings.Count(rules, "bypass") != 2 {
 		t.Fatal(rules)
 	}
-	if os.Getenv("NETARO_ISOLATED") == "yes" {
+	if os.Getenv(isolatedTestEnv) == "yes" {
 		_, err := runTool("table inet test_inspection {\n"+rules+"}\n", "nft", "-c", "-f", "-")
 		check(t, err)
 	}
@@ -118,7 +120,7 @@ func checkInspectionSets(t *testing.T, split bool) {
 
 // Run only in a disposable Linux network namespace with nftables.
 func TestLivePolicyGroups(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	a := freshAgent(t, nodestore.Invitation{ID: uuid.MustParse("018f0000-0000-7000-8000-ad70fa7e0916"), Epoch: 1})

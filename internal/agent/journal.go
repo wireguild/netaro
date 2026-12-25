@@ -12,7 +12,7 @@ import (
 
 // Only a host administrator can opt in to exporting the system journal.
 func journalArchive() ([]byte, error) {
-	if os.Getenv("NETARO_EXPORT_JOURNAL") != "yes" {
+	if os.Getenv("NETARO_EXPORT_JOURNAL") != envYes {
 		return nil, os.ErrPermission
 	}
 

@@ -95,7 +95,7 @@ func consoleAccounts(rows []accountRow) []consoleAccount {
 	var ids strings.Builder
 	ids.Grow(len(rows) * 72)
 
-	var buf [36]byte
+	var buf [domain.IDTextLen]byte
 
 	appendID := func(id uuid.UUID) string {
 		start := ids.Len()
@@ -149,7 +149,7 @@ func consoleRows(views []View) []consoleView {
 
 		var (
 			ids strings.Builder
-			buf [36]byte
+			buf [domain.IDTextLen]byte
 		)
 
 		for i := range v.Items {
@@ -157,7 +157,7 @@ func consoleRows(views []View) []consoleView {
 			if item.Kind == domain.KindProfile && v.CanDownload(*item) {
 				if formats := v.Formats(*item); len(formats) > 0 {
 					if ids.Len() == 0 {
-						ids.Grow(36 * len(v.Items))
+						ids.Grow(domain.IDTextLen * len(v.Items))
 					}
 
 					start := ids.Len()

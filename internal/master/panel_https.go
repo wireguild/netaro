@@ -88,7 +88,7 @@ func (n *Master) configurePanelHTTPS(ctx context.Context, choice string, cert *p
 		}
 	}
 
-	if cert == nil && choice == current.Host && (current.Status == "running" || current.Status == "valid" && !expires.IsZero()) {
+	if cert == nil && choice == current.Host && (current.Status == nodestore.RenewalRunning || current.Status == nodestore.RenewalValid && !expires.IsZero()) {
 		return current.Host, publicRenewalStatus(current.Status), nil
 	}
 
@@ -122,10 +122,10 @@ func (n *Master) configurePanelHTTPS(ctx context.Context, choice string, cert *p
 	}
 
 	if !expires.IsZero() {
-		return choice, "valid", nil
+		return choice, nodestore.RenewalValid, nil
 	}
 
-	return choice, "pending", nil
+	return choice, nodestore.RenewalPending, nil
 }
 
 func (n *Master) checkPanelAddress(ctx context.Context, choice string) error {

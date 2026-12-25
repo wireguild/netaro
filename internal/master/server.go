@@ -45,8 +45,11 @@ func (n *Master) syncHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	peer := r.TLS.PeerCertificates[0]
-	if domain.DecodeMessage(http.MaxBytesReader(w, r.Body, 64<<20), &h) != nil || h.Version != syncwire.Contract {
-		http.Error(w, "incompatible contract", 400)
+
+	const maxHelloBytes = 64 << 20
+
+	if domain.DecodeMessage(http.MaxBytesReader(w, r.Body, maxHelloBytes), &h) != nil || h.Version != syncwire.Contract {
+		http.Error(w, "incompatible contract", http.StatusBadRequest)
 		return
 	}
 
@@ -65,7 +68,7 @@ func (n *Master) syncHTTP(w http.ResponseWriter, r *http.Request) {
 
 	tx, err := n.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		http.Error(w, "database unavailable", 500)
+		http.Error(w, "database unavailable", http.StatusInternalServerError)
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
@@ -107,13 +110,13 @@ func (n *Master) syncHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = tx.Rollback()
 		_, _ = n.ClearReport(r.Context(), h.ID, h.Epoch, pin)
 
-		http.Error(w, "synchronization failed", 500)
+		http.Error(w, "synchronization failed", http.StatusInternalServerError)
 
 		return
 	}
 
 	if err = tx.Commit(); err != nil {
-		http.Error(w, "commit failed", 500)
+		http.Error(w, "commit failed", http.StatusInternalServerError)
 		return
 	}
 
@@ -158,7 +161,7 @@ func (w syncWriter) Write(data []byte) (int, error) {
 
 	for len(data) > 0 {
 		_ = controller.SetWriteDeadline(time.Now().Add(time.Minute))
-		part := data[:min(len(data), 64<<10)]
+		part := data[:min(len(data), syncwire.WriteChunkBytes)]
 		n, err := w.ResponseWriter.Write(part)
 
 		written += n
@@ -295,7 +298,7 @@ func (n *Master) Server(addr string) *http.Server {
 	mux.HandleFunc("POST "+syncwire.GatewayBackupPrefix+"{gateway}", n.receiveArchive)
 	mux.Handle("/once/", http.NewCrossOriginProtection().Handler(http.HandlerFunc(n.once)))
 	mux.HandleFunc("POST /mini", n.channel)
-	mux.Handle("/app", http.NewCrossOriginProtection().Handler(http.HandlerFunc(n.app)))
+	mux.Handle(appPath, http.NewCrossOriginProtection().Handler(http.HandlerFunc(n.app)))
 	mux.HandleFunc("POST /telegram", n.channel)
 
 	admin := http.NewCrossOriginProtection().Handler(http.HandlerFunc(n.ServeAdmin))

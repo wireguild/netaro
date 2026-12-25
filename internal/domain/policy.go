@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"uuid"
+
+	"github.com/wireguild/netaro/internal/ascii"
 )
 
 const (
@@ -91,7 +93,9 @@ func (p PolicyConfig) validBalances(index map[uuid.UUID]Resource) bool {
 }
 
 func (p PolicyConfig) ValidPolicy(index map[uuid.UUID]Resource) bool {
-	if p.RateKB < 0 || p.RateKB > 10000000 || p.DownloadKB < 0 || p.DownloadKB > 10000000 {
+	const maxRateKB = 10_000_000
+
+	if p.RateKB < 0 || p.RateKB > maxRateKB || p.DownloadKB < 0 || p.DownloadKB > maxRateKB {
 		return false
 	}
 
@@ -488,7 +492,7 @@ func (w PolicyWriter) BindDNS(sets map[int][2]string, store func(string, string)
 		for ; next <= end; next++ {
 			if names, ok := sets[next]; ok {
 				rule := matchedRule{w.Rules[next-1], next}
-				targets = append(targets, compiledTarget{"ip", rule, names[0]}, compiledTarget{NftIPv6, rule, names[1]})
+				targets = append(targets, compiledTarget{NftIPv4, rule, names[0]}, compiledTarget{NftIPv6, rule, names[1]})
 			}
 		}
 	}
@@ -553,7 +557,7 @@ func (p PolicyConfig) WritePolicy(b *strings.Builder, match string, id uuid.UUID
 func (p PolicyWriter) WritePolicy(b *strings.Builder, match string, id uuid.UUID, index map[uuid.UUID]Resource, failed map[uuid.UUID]bool, proxy, reply bool, bind DestinationBinder) {
 	familyFilter := ""
 	if !proxy {
-		familyFilter = "ip"
+		familyFilter = NftIPv4
 		if strings.Contains(match, " ip6 ") {
 			familyFilter = NftIPv6
 		}
@@ -576,7 +580,7 @@ func (p PolicyWriter) WritePolicy(b *strings.Builder, match string, id uuid.UUID
 		r, destination := t.rule, t.destination
 		ipv6 := t.family == NftIPv6 || IsIPv6(destination)
 
-		family := "ip"
+		family := NftIPv4
 		if ipv6 {
 			family = NftIPv6
 		}
@@ -635,22 +639,24 @@ func (p PolicyWriter) WritePolicy(b *strings.Builder, match string, id uuid.UUID
 }
 
 func (p PolicyConfig) validDomains() bool {
+	const maxRegexPatterns = 4096
+
 	regexCount := 0
 
 	for name, ips := range p.Domains {
 		if IsPattern(name) {
-			if strings.HasPrefix(name, "regexp:") {
+			if strings.HasPrefix(name, PatternRegexp+":") {
 				regexCount++
 			}
 
-			if _, e := CompilePattern(name); e != nil || len(ips) != 0 || p.DNS == "" || regexCount > 4096 {
+			if _, e := CompilePattern(name); e != nil || len(ips) != 0 || p.DNS == "" || regexCount > maxRegexPatterns {
 				return false
 			}
 
 			continue
 		}
 
-		if name == "" || strings.Contains(name, "/") || len(ips) == 0 && (p.DNS == "" || len(name) > 253 || strings.ContainsAny(name, " \t\n")) {
+		if name == "" || strings.Contains(name, "/") || len(ips) == 0 && (p.DNS == "" || len(name) > ascii.MaxDomainNameBytes || strings.ContainsAny(name, " \t\n")) {
 			return false
 		}
 
@@ -856,12 +862,12 @@ func validTLSName(name string) bool {
 		return true
 	}
 
-	if len(name) > 253 {
+	if len(name) > ascii.MaxDomainNameBytes {
 		return false
 	}
 
 	for part := range strings.SplitSeq(name, ".") {
-		if len(part) == 0 || len(part) > 63 || part[0] == '-' || part[len(part)-1] == '-' {
+		if len(part) == 0 || len(part) > ascii.MaxDomainLabelBytes || part[0] == '-' || part[len(part)-1] == '-' {
 			return false
 		}
 
@@ -897,7 +903,14 @@ func (p PolicyConfig) validDNS() bool {
 		return false
 	}
 
-	if p.DNSTTL != 0 && (p.DNSTTL < 5 || p.DNSTTL > 60) || p.DNSTimeout != 0 && (p.DNSTimeout < 100 || p.DNSTimeout > 1000) || p.DNS == "" && (p.DNSTCP || p.DNSTTL != 0 || p.DNSTimeout != 0) {
+	const (
+		minTTLSeconds, maxTTLSeconds       = 5, 60
+		minTimeoutMillis, maxTimeoutMillis = 100, 1000
+	)
+
+	if p.DNSTTL != 0 && (p.DNSTTL < minTTLSeconds || p.DNSTTL > maxTTLSeconds) ||
+		p.DNSTimeout != 0 && (p.DNSTimeout < minTimeoutMillis || p.DNSTimeout > maxTimeoutMillis) ||
+		p.DNS == "" && (p.DNSTCP || p.DNSTTL != 0 || p.DNSTimeout != 0) {
 		return false
 	}
 
@@ -927,7 +940,7 @@ func (p PolicyConfig) writeDNSGuard(b *strings.Builder, match, familyFilter, add
 	}
 
 	if p.DNSFallback != "" {
-		for _, family := range []string{"ip", NftIPv6} {
+		for _, family := range []string{NftIPv4, NftIPv6} {
 			if familyFilter != "" && familyFilter != family {
 				continue
 			}
@@ -946,23 +959,23 @@ func (p PolicyConfig) writeDNSGuard(b *strings.Builder, match, familyFilter, add
 					nf = FamilyIPv6
 				}
 
-				fmt.Fprintf(b, "%s meta l4proto { tcp, udp } th %s 53 meta nfproto %s drop\n", match, port, nf)
+				fmt.Fprintf(b, "%s meta l4proto { tcp, udp } th %s %d meta nfproto %s drop\n", match, port, DNSPort, nf)
 			} else {
-				fmt.Fprintf(b, "%s meta l4proto { tcp, udp } th %s 53 %s %s != { %s } drop\n", match, port, family, addr, strings.Join(allowed, ", "))
+				fmt.Fprintf(b, "%s meta l4proto { tcp, udp } th %s %d %s %s != { %s } drop\n", match, port, DNSPort, family, addr, strings.Join(allowed, ", "))
 			}
 		}
 	} else if p.DNS != "" {
-		family, opposite := "ip", FamilyIPv6
+		family, opposite := NftIPv4, FamilyIPv6
 		if IsIPv6(p.DNS) {
 			family, opposite = NftIPv6, FamilyIPv4
 		}
 
 		if familyFilter != family {
-			fmt.Fprintf(b, "%s meta l4proto { tcp, udp } th %s 53 meta nfproto %s drop\n", match, port, opposite)
+			fmt.Fprintf(b, "%s meta l4proto { tcp, udp } th %s %d meta nfproto %s drop\n", match, port, DNSPort, opposite)
 		}
 
 		if familyFilter == "" || familyFilter == family {
-			fmt.Fprintf(b, "%s meta l4proto { tcp, udp } th %s 53 %s %s != %s drop\n", match, port, family, addr, p.DNS)
+			fmt.Fprintf(b, "%s meta l4proto { tcp, udp } th %s %d %s %s != %s drop\n", match, port, DNSPort, family, addr, p.DNS)
 		}
 	}
 }

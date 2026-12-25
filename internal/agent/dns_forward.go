@@ -250,7 +250,7 @@ func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q
 			return nil
 		}
 
-		key := connection{src, netip.AddrPortFrom(netip.MustParseAddr(e.ip), 53)}
+		key := connection{src, netip.AddrPortFrom(netip.MustParseAddr(e.ip), domain.DNSPort)}
 		l.inspect.observeSecureQuery(r.profile, key, q, index == 0)
 		ctx, cancel := context.WithTimeout(parent, r.timeout)
 		reply, err := e.exchange(ctx, q)
@@ -384,7 +384,7 @@ func (dns dnsDecisions) route(v domain.Resource, index map[uuid.UUID]domain.Reso
 
 	r := dnsRoute{profile: v.ID, timeout: time.Duration(p.DNSTimeout) * time.Millisecond}
 	if r.timeout == 0 {
-		r.timeout = time.Second
+		r.timeout = defaultDNSTimeoutMillis * time.Millisecond
 	}
 
 	r.version = dnsRouteVersion{identity: identityForDNS(v, index), dynamic: p.HasPatterns(), policy: v.Policy, profileGeneration: v.Generation, policyGeneration: p.Generation, instanceGeneration: index[v.Instance].Generation}
@@ -529,9 +529,9 @@ func (w *router) publishDNSListeners(next, created dnsListeners, routes map[dnsL
 }
 
 func (l *dnsListener) rules(nat, allow *strings.Builder, id uuid.UUID, src, ip string, p domain.Resource) {
-	family, set := "ip", "direct"
+	family, set := domain.NftIPv4, domain.RouteDirect
 	if domain.IsIPv6(src) {
-		family, set = "ip6", "direct6"
+		family, set = domain.NftIPv6, directIPv6Set
 	}
 
 	match := fmt.Sprintf("iifname %q %s saddr %s", iface(id), family, src)
@@ -547,7 +547,7 @@ func (l *dnsListener) rules(nat, allow *strings.Builder, id uuid.UUID, src, ip s
 		}
 
 		if len(servers) == 0 {
-			fmt.Fprintf(allow, "%s meta l4proto { tcp, udp } th dport 53 drop\n", match)
+			fmt.Fprintf(allow, "%s meta l4proto { tcp, udp } th dport %d drop\n", match, domain.DNSPort)
 			return
 		}
 
@@ -556,9 +556,9 @@ func (l *dnsListener) rules(nat, allow *strings.Builder, id uuid.UUID, src, ip s
 
 	for _, listener := range []net.Addr{l.udp.LocalAddr(), l.tcp.Addr()} {
 		_, port, _ := net.SplitHostPort(listener.String())
-		fmt.Fprintf(nat, "%s%s %s dport 53 dnat %s to %s\n", match, dest, listener.Network(), family, net.JoinHostPort(ip, port))
+		fmt.Fprintf(nat, "%s%s %s dport %d dnat %s to %s\n", match, dest, listener.Network(), domain.DNSPort, family, net.JoinHostPort(ip, port))
 		fmt.Fprintf(allow, "%s %s daddr %s ct status dnat iifname . %s saddr @%s %s dport %s accept\n", match, family, ip, family, set, listener.Network(), port)
 	}
 
-	fmt.Fprintf(allow, "%s meta l4proto { tcp, udp } th dport 53 drop\n", match)
+	fmt.Fprintf(allow, "%s meta l4proto { tcp, udp } th dport %d drop\n", match, domain.DNSPort)
 }

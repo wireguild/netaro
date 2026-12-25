@@ -19,6 +19,8 @@ import (
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/syncwire"
 	"github.com/wireguild/netaro/internal/testsession"
+
+	"github.com/skip2/go-qrcode"
 )
 
 func TestFormats(t *testing.T) {
@@ -31,9 +33,11 @@ func TestFormats(t *testing.T) {
 	check(t, e)
 	advertiseFeatures(t, m, i.ID.String())
 	c := master.Change{Gateway: i.ID, Action: "user", Resource: domain.Resource{ID: fixtureOwnerID}, Batch: []master.Change{{Action: "device", Owner: fixtureOwnerID, Resource: domain.Resource{ID: fixturePhoneID}}, {Action: "create", Resource: domain.Resource{ID: fixtureAllowID, Kind: "policy", PolicyConfig: domain.PolicyConfig{Direct: true}}}}}
-	servers := make([]domain.Resource, 0, 6)
-	profiles := make([]domain.Resource, 0, 6)
-	for j, kind := range []string{"wireguard", "awg3.1", "openvpn-udp", "vless", "shadowsocks", "ikev2"} {
+	// Keep the first six indices stable for the XFRM guest fixtures.
+	kinds := []string{"wireguard", "awg3.1", "openvpn-udp", "vless", "shadowsocks", "ikev2", "awg1.5", "awg2.0", "openvpn-tcp"}
+	servers := make([]domain.Resource, 0, len(kinds))
+	profiles := make([]domain.Resource, 0, len(kinds))
+	for j, kind := range kinds {
 		v := domain.Resource{ID: domain.LookupID(fmt.Sprintf("018f0001-0000-7000-8000-%012x", j)), Kind: kind, Address: fmt.Sprintf("10.%d.0.1/24", 90+j), Generation: 1, Port: 51000 + j, Endpoint: "198.18.13.1"}
 		p := domain.Resource{ID: guestProfileID(j), Kind: "profile", Address: fmt.Sprintf("10.%d.0.2", 90+j), Generation: 1, Instance: v.ID, KeyGeneration: 1, Device: fixturePhoneID, Policy: fixtureAllowID}
 		if v.IsIKE() {
@@ -77,11 +81,13 @@ func TestFormats(t *testing.T) {
 			check(t, e)
 			server, e := a.issue(v.Link(), namedKey("@server"), 1)
 			check(t, e)
-			write("peer2.cn", p.Email())
-			write("server.ovpn", openConfig(v.Link(), ca, server, "10.92.0.0", "255.255.255.0"))
-			crl, e := a.crl(v.Link())
-			check(t, e)
-			write("crl.pem", crl)
+			if v.Kind == "openvpn-udp" {
+				write("peer2.cn", p.Email())
+				write("server.ovpn", openConfig(v.Link(), ca, server, "10.92.0.0", "255.255.255.0"))
+				crl, e := a.crl(v.Link())
+				check(t, e)
+				write("crl.pem", crl)
+			}
 			_, e = a.issue(v.Link(), entityKey(p.ID), 1)
 			check(t, e)
 		case v.IsIKE():
@@ -95,7 +101,7 @@ func TestFormats(t *testing.T) {
 			client, e := w.key(entityKey(p.ID), 1, true)
 			check(t, e)
 			params := ""
-			if v.Kind == "awg3.1" {
+			if v.IsAWG() {
 				params, e = w.wg.params(v.Link())
 				check(t, e)
 			}
@@ -127,41 +133,171 @@ func TestFormats(t *testing.T) {
 	defer restored.DB.Close()
 	restored.Storage = b.Storage
 	for j, p := range profiles {
-		form := url.Values{"id": {p.ID.String()}, "gateway": {i.ID.String()}, "format": {"file"}}
-		req := httptest.NewRequestWithContext(t.Context(), "POST", "https://netaro.internal/export", strings.NewReader(form.Encode()))
-		testsession.Authenticate(t, m.ServeAdmin, m.Admin, req)
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		res := httptest.NewRecorder()
-		done := make(chan struct{})
-		go func() { srv.Handler.ServeHTTP(res, req); close(done) }()
-		var ticket *syncwire.Ticket
-		for range 500 {
-			ticket = m.Pending(syncwire.Hello{ID: i.ID})
-			if ticket != nil {
-				break
+		v := servers[j]
+		exports := map[string]string{}
+		for _, f := range domain.Protocols[v.Kind].Formats {
+			t.Run(v.Kind+"/"+f.ID, func(t *testing.T) {
+				form := url.Values{"id": {p.ID.String()}, "gateway": {i.ID.String()}, "format": {f.ID}}
+				req := httptest.NewRequestWithContext(t.Context(), "POST", "https://netaro.internal/export", strings.NewReader(form.Encode()))
+				testsession.Authenticate(t, m.ServeAdmin, m.Admin, req)
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				res := httptest.NewRecorder()
+				done := make(chan struct{})
+				go func() { srv.Handler.ServeHTTP(res, req); close(done) }()
+				var ticket *syncwire.Ticket
+				for range 500 {
+					ticket = m.Pending(syncwire.Hello{ID: i.ID})
+					if ticket != nil {
+						break
+					}
+					time.Sleep(time.Millisecond)
+				}
+				if ticket == nil {
+					t.Fatal("no request")
+				}
+				data := a.export(ticket, report)
+				if data.File == "" || data.File != restored.export(ticket, report).File {
+					t.Fatal("recovery mismatch", j)
+				}
+				m.Pending(syncwire.Hello{ID: i.ID, Transfer: data})
+				<-done
+				if res.Code != 200 || res.Header().Get("Cache-Control") != "no-store" {
+					t.Fatal(res.Code)
+				}
+				if res.Header().Get("Content-Type") != f.MediaType {
+					t.Fatal("wrong media type")
+				}
+				if f.MediaType != "image/png" && res.Header().Get("Content-Disposition") != "attachment; filename="+p.ID.String()+f.Extension {
+					t.Fatal("wrong filename")
+				}
+				exports[f.ID] = res.Body.String()
+			})
+		}
+		if len(exports) == len(domain.Protocols[v.Kind].Formats) {
+			t.Run(v.Kind+"/content", func(t *testing.T) { checkProfileExports(t, v, exports) })
+			write(fmt.Sprintf("peer%d", j), exports[domain.FormatFile])
+		}
+	}
+}
+
+func checkProfileExports(t *testing.T, v domain.Resource, exports map[string]string) {
+	t.Helper()
+	file := exports[domain.FormatFile]
+	switch {
+	case v.IsIKE():
+		r, err := zip.NewReader(strings.NewReader(file), int64(len(file)))
+		check(t, err)
+		if len(r.File) != 4 {
+			t.Fatal("incomplete IKE bundle")
+		}
+		for _, name := range []string{"swanctl.conf", "x509/local.pem", "x509ca/ca.pem", "private/key.pem"} {
+			data, err := r.Open(name)
+			check(t, err)
+			check(t, data.Close())
+		}
+	case v.IsOpenVPN():
+		proto := "udp"
+		if v.Kind == "openvpn-tcp" {
+			proto = "tcp-client"
+		}
+		for _, line := range []string{"client", "dev tun", "proto " + proto, fmt.Sprintf("remote %s %d", v.Endpoint, v.Port), "<ca>", "</ca>", "<cert>", "</cert>", "<key>", "</key>"} {
+			if !strings.Contains(file, "\n"+line+"\n") {
+				t.Fatal("missing OpenVPN directive", line)
 			}
-			time.Sleep(time.Millisecond)
 		}
-		if ticket == nil {
-			t.Fatal("no request")
+	case v.IsProxy():
+		checkProxyFormats(t, v, file, exports[domain.FormatURI])
+		checkProfileQR(t, exports[domain.FormatQR], exports[domain.FormatURI])
+	default:
+		kind := domain.ExitWG
+		if v.IsAWG() {
+			kind = domain.ExitAWG
 		}
-		data := a.export(ticket, report)
-		if data.File == "" || data.File != restored.export(ticket, report).File {
-			t.Fatal("recovery mismatch", j)
+		_, err := domain.ParseExitProfile(kind, file)
+		check(t, err)
+		link := exports[domain.FormatVPN]
+		encoded, ok := strings.CutPrefix(link, "vpn://")
+		if !ok || encoded == "" {
+			t.Fatal("invalid AmneziaVPN file")
 		}
-		m.Pending(syncwire.Hello{ID: i.ID, Transfer: data})
-		<-done
-		if res.Code != 200 || res.Header().Get("Cache-Control") != "no-store" {
-			t.Fatal(res.Code)
-		}
-		if j == 5 {
-			r, e := zip.NewReader(bytes.NewReader(res.Body.Bytes()), int64(res.Body.Len()))
-			check(t, e)
-			if len(r.File) != 4 {
-				t.Fatal("incomplete IKE bundle")
+		if v.IsAWG() {
+			_, conf, err := domain.ParseExitImport(kind, link)
+			check(t, err)
+			if conf != file {
+				t.Fatal("AmneziaVPN profile differs from .conf")
 			}
 		}
-		write(fmt.Sprintf("peer%d", j), res.Body.String())
+		checkProfileQR(t, exports[domain.FormatQR], file)
+		checkProfileQR(t, exports[domain.FormatVPNQR], encoded)
+	}
+}
+
+func checkProfileQR(t *testing.T, got, payload string) {
+	t.Helper()
+	png, err := qrcode.Encode(payload, qrcode.Medium, -6)
+	check(t, err)
+	if !bytes.Equal([]byte(got), png) {
+		t.Fatal("QR does not match expected payload")
+	}
+}
+
+func checkProxyFormats(t *testing.T, v domain.Resource, file, uri string) {
+	t.Helper()
+	var cfg struct {
+		Inbounds  []struct{ Protocol string }
+		Outbounds []struct {
+			Protocol string
+			Settings struct {
+				Vnext []struct {
+					Address string
+					Port    int
+					Users   []struct{ ID string }
+				}
+				Servers []struct {
+					Address, Method, Password string
+					Port                      int
+				}
+			}
+			StreamSettings struct {
+				Security        string
+				RealitySettings struct{ ServerName, Password, ShortID string }
+			}
+		}
+	}
+	check(t, json.Unmarshal([]byte(file), &cfg))
+	if len(cfg.Inbounds) != 1 || cfg.Inbounds[0].Protocol != "socks" || len(cfg.Outbounds) != 1 || cfg.Outbounds[0].Protocol != v.Kind {
+		t.Fatal("wrong Xray configuration")
+	}
+	out := cfg.Outbounds[0]
+	u, err := url.Parse(uri)
+	if err != nil || u.Host != fmt.Sprintf("%s:%d", v.Endpoint, v.Port) || u.User == nil {
+		t.Fatal("wrong proxy URI")
+	}
+	if v.Kind == domain.KindVLESS {
+		if len(out.Settings.Vnext) != 1 {
+			t.Fatal("missing VLESS server")
+		}
+		server := out.Settings.Vnext[0]
+		reality := out.StreamSettings.RealitySettings
+		q := u.Query()
+		if u.Scheme != "vless" || server.Address != v.Endpoint || server.Port != v.Port ||
+			len(server.Users) != 1 || server.Users[0].ID != u.User.Username() ||
+			out.StreamSettings.Security != "reality" || q.Get("security") != "reality" ||
+			q.Get("sni") != v.SNI || reality.ServerName != v.SNI ||
+			q.Get("pbk") != reality.Password || reality.Password == "" ||
+			q.Get("sid") != reality.ShortID || reality.ShortID == "" {
+			t.Fatal("inconsistent VLESS settings")
+		}
+		return
+	}
+	if len(out.Settings.Servers) != 1 {
+		t.Fatal("missing Shadowsocks server")
+	}
+	server := out.Settings.Servers[0]
+	password, ok := u.User.Password()
+	if !ok || u.Scheme != "ss" || server.Address != v.Endpoint || server.Port != v.Port ||
+		u.User.Username() != method || server.Method != method || password != server.Password || password == "" {
+		t.Fatal("inconsistent Shadowsocks settings")
 	}
 }
 

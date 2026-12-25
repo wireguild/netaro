@@ -11,6 +11,8 @@ import (
 
 const (
 	protectionPath = "/console/protection"
+	trialFilter    = "trial"
+	rollbackFilter = "rollback"
 	confirmFilter  = "confirm"
 	protectAction  = "protect"
 )
@@ -19,7 +21,7 @@ const (
 // never change an active listener. One transaction covers the whole gateway.
 func (n *Master) protect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || r.ParseForm() != nil {
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 
@@ -28,22 +30,22 @@ func (n *Master) protect(w http.ResponseWriter, r *http.Request) {
 
 	ids := strings.Fields(f("targets"))
 	if err != nil || len(ids) == 0 {
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 
 	var entries string
 
 	switch f("action") {
-	case installAction, "trial":
+	case installAction, trialFilter:
 		err = n.ListEntries(r.Context(), domain.LookupID(f("list")), f("updated")).Scan(&entries)
 		if err != nil || entries == "" {
 			http.Error(w, "stale", http.StatusConflict)
 			return
 		}
-	case removeAction, confirmFilter, "rollback":
+	case removeAction, confirmFilter, rollbackFilter:
 	default:
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 
@@ -76,7 +78,7 @@ func (n *Master) protect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.WriteHeader(204)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c Change) applyProtection(v *domain.Resource) error {
@@ -85,14 +87,14 @@ func (c Change) applyProtection(v *domain.Resource) error {
 	}
 
 	switch c.protectionMode {
-	case "trial":
+	case trialFilter:
 		if v.TrialUntil > time.Now().Unix() || len(c.Resource.DenySources) == 0 {
 			return domain.ErrInvalid
 		}
 
 		v.TrialSources = c.Resource.DenySources
-		v.TrialUntil = time.Now().Unix() + 120
-	case confirmFilter, "rollback":
+		v.TrialUntil = time.Now().Unix() + domain.ListenerTrialSeconds
+	case confirmFilter, rollbackFilter:
 		if v.TrialUntil <= time.Now().Unix() {
 			return domain.ErrInvalid
 		}

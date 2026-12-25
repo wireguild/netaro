@@ -4,12 +4,18 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/netip"
 	"slices"
 	"uuid"
 )
 
-const GatewayFreshnessSeconds = 10
+const (
+	GatewayFreshnessSeconds = 10
+	AccountingMonthLayout   = "2006-01"
+	MaxDNSHistory           = 100
+	DNSHistorySeconds       = 24 * 60 * 60
+)
 
 const (
 	StateRunning = "running"
@@ -367,7 +373,7 @@ func (v Resource) validExitEndpoint() bool {
 
 func (v Resource) validateNetwork(tables map[string]bool) (netip.Prefix, error) {
 	if v.IsIKE() {
-		if v.Port != 500 {
+		if v.Port != ikePort {
 			return netip.Prefix{}, ErrInvalid
 		}
 	}
@@ -396,14 +402,14 @@ func (v Resource) validateNetwork(tables map[string]bool) (netip.Prefix, error) 
 func (v Resource) interfaceNetwork() (netip.Prefix, error) {
 	p, e := netip.ParsePrefix(v.Address)
 	if v.ImportedTunnel() {
-		if e != nil || !p.Addr().Is4() || !p.Addr().IsGlobalUnicast() || p.Bits() != 32 || v.Port < 1 || v.Port > 65535 {
+		if e != nil || !p.Addr().Is4() || !p.Addr().IsGlobalUnicast() || p.Bits() != 32 || v.Port < 1 || v.Port > math.MaxUint16 {
 			return netip.Prefix{}, ErrInvalid
 		}
 
 		return p, nil
 	}
 
-	if e != nil || !p.Addr().Is4() || !p.Addr().IsPrivate() || p.Bits() < 16 || p.Bits() > 30 || p.Addr() == p.Masked().Addr() || (v.Kind == ExitSOCKS && v.Port != 0) || (v.Kind != ExitSOCKS && (v.Port < 1 || v.Port > 65535)) {
+	if e != nil || !p.Addr().Is4() || !p.Addr().IsPrivate() || p.Bits() < 16 || p.Bits() > 30 || p.Addr() == p.Masked().Addr() || (v.Kind == ExitSOCKS && v.Port != 0) || (v.Kind != ExitSOCKS && (v.Port < 1 || v.Port > math.MaxUint16)) {
 		return netip.Prefix{}, ErrInvalid
 	}
 
@@ -482,7 +488,7 @@ func (s Snapshot) validateProfiles(index map[uuid.UUID]Resource, profiles int) e
 }
 
 func (v Resource) validateProxy() error {
-	if v.Port < 1 || v.Port > 65535 {
+	if v.Port < 1 || v.Port > math.MaxUint16 {
 		return ErrInvalid
 	}
 

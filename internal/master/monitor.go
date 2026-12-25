@@ -31,7 +31,7 @@ func recordTraffic(tx *sql.Tx, gateway uuid.UUID, statuses []domain.Status, now 
 	}
 
 	bucket := now / 60
-	if _, err := nodestore.PruneTraffic(ctx, tx, gateway, bucket-90*1440); err != nil {
+	if _, err := nodestore.PruneTraffic(ctx, tx, gateway, bucket-chartRetentionMinutes); err != nil {
 		return err
 	}
 
@@ -202,7 +202,7 @@ func (n *Master) monitor(r *http.Request) (any, error) {
 
 func (n *Master) consoleAction(w http.ResponseWriter, r *http.Request) {
 	if r.ParseForm() != nil {
-		http.Error(w, "invalid form", 400)
+		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
 
@@ -241,7 +241,7 @@ func (n *Master) consoleAction(w http.ResponseWriter, r *http.Request) {
 
 	name := strings.TrimSpace(r.PostForm.Get("name"))
 	if !domain.ValidID(id) || utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		http.Error(w, "invalid", 400)
+		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
 
@@ -262,7 +262,7 @@ func (n *Master) consoleAction(w http.ResponseWriter, r *http.Request) {
 
 	if err == nil {
 		if count, e := result.RowsAffected(); e == nil && count == 1 && commitChanges(tx, domain.LookupID(id), []Change{{Action: strings.TrimPrefix(r.URL.Path, "/console/"), Resource: domain.Resource{ID: domain.LookupID(id)}}}) == nil {
-			w.WriteHeader(204)
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 	}
@@ -289,7 +289,7 @@ func (n *Master) downloadBackup(w http.ResponseWriter, r *http.Request) {
 
 	pass := r.PostForm.Get(archivePassword)
 	if pass != "" && n.password(pass) {
-		http.Error(w, "use a separate password", 400)
+		http.Error(w, "use a separate password", http.StatusBadRequest)
 		return
 	}
 

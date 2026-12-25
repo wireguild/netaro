@@ -64,7 +64,7 @@ func TestLockout(t *testing.T) {
 }
 
 func TestLivePort(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires isolated Linux")
 	}
 	m := freshMaster(t)

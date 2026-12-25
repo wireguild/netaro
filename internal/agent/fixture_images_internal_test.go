@@ -8,6 +8,8 @@ import (
 	"github.com/wireguild/netaro/internal/domain"
 )
 
+const isolatedTestEnv = "NETARO_ISOLATED"
+
 // Integration images built from tests/*.Dockerfile are distinct from the
 // release archives. Pin the exact local fixture for this test process only.
 func pinFixture(t *testing.T, engine, tag string) {

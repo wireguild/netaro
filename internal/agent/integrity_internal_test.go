@@ -321,7 +321,7 @@ esac
 }
 
 func TestIntegrityLiveSubnet(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})

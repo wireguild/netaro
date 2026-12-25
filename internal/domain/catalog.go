@@ -45,6 +45,8 @@ const (
 	FormatFile       = "file"
 	FormatURI        = "uri"
 	FormatQR         = "qr"
+	FormatVPN        = "vpn"
+	FormatVPNQR      = "vpn-qr"
 	downloadType     = "application/octet-stream"
 )
 
@@ -69,7 +71,12 @@ var Protocols = protocolCatalog()
 
 func protocolCatalog() map[string]Protocol {
 	qr := ProfileFormat{ID: FormatQR, Label: "QR", Extension: ".png", MediaType: "image/png"}
-	tunnel := []ProfileFormat{{ID: FormatFile, Label: configExtension, Extension: configExtension, MediaType: downloadType}, qr}
+	tunnel := []ProfileFormat{
+		{ID: FormatFile, Label: configExtension, Extension: configExtension, MediaType: downloadType},
+		qr,
+		{ID: FormatVPN, Label: "AmneziaVPN .vpn", Extension: ".vpn", MediaType: downloadType},
+		{ID: FormatVPNQR, Label: "AmneziaVPN QR", Extension: ".png", MediaType: "image/png"},
+	}
 	openVPN := []ProfileFormat{{ID: FormatFile, Label: openVPNExtension, Extension: openVPNExtension, MediaType: downloadType}}
 	ike := []ProfileFormat{{ID: FormatFile, Label: "swanctl.zip", Extension: ".zip", MediaType: downloadType, Bundle: true}}
 	proxy := []ProfileFormat{

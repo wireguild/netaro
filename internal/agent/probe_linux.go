@@ -67,8 +67,10 @@ func probeExit(id uuid.UUID) string {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
-	if err != nil || len(body) > 4096 || resp.StatusCode != 200 {
+	const maxProbeResponseBytes = 4096
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProbeResponseBytes+1))
+	if err != nil || len(body) > maxProbeResponseBytes || resp.StatusCode != http.StatusOK {
 		return syncwire.JobFailed
 	}
 

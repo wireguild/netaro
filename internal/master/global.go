@@ -45,11 +45,11 @@ func Aggregate(tx *sql.Tx, h syncwire.Hello, now time.Time) ([]syncwire.Grant, [
 
 	var limits map[uuid.UUID]nodestore.OwnerLimit
 
-	month := now.UTC().Format("2006-01")
+	month := now.UTC().Format(domain.AccountingMonthLayout)
 
 	ledger := nodestore.NewTotalLedger(tx, gateway, now)
 	for i, v := range h.Totals {
-		if _, err := time.Parse("2006-01", v.Month); err != nil || v.Month > month || !syncwire.CurrentTimestamp(v.At, now) || v.Bytes < 0 || v.Seq <= 0 || v.Revision != rev {
+		if _, err := time.Parse(domain.AccountingMonthLayout, v.Month); err != nil || v.Month > month || !syncwire.CurrentTimestamp(v.At, now) || v.Bytes < 0 || v.Seq <= 0 || v.Revision != rev {
 			continue
 		}
 

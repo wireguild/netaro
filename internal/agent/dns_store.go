@@ -290,7 +290,7 @@ func (l *liveDNS) publish() {
 			l.records[h] = a
 			// Retain a stable bounded sample between reports. Renewal must not
 			// evict another name merely because map iteration order changed.
-			if len(l.sample) < 65536 {
+			if len(l.sample) < maxReportedDNSAnswers {
 				l.sample[h] = struct{}{}
 			}
 		}

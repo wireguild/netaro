@@ -183,10 +183,10 @@ func detectContext(ctx context.Context) []syncwire.Capability {
 
 func finishCapability(c *syncwire.Capability, kernel bool) {
 	if kernel {
-		c.Features = append(c.Features, "kernel-awg")
+		c.Features = append(c.Features, syncwire.FeatureKernelAWG)
 		if c.Unavailable != "" {
 			c.Unavailable = ""
-			c.Build = kernelBuild
+			c.Build = domain.KernelBuild
 		}
 	}
 

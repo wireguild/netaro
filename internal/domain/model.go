@@ -3,6 +3,7 @@ package domain
 
 import (
 	"encoding/json"
+	"math"
 	"net/netip"
 	"reflect"
 	"uuid"
@@ -281,11 +282,11 @@ func (v Resource) validClientOptions() bool {
 		return false
 	}
 
-	if v.ClientKeepaliveMax != 0 && (v.Kind != KindAWG31 || v.ClientKeepalive < 1 || v.ClientKeepaliveMax < v.ClientKeepalive || v.ClientKeepaliveMax > 65535) {
+	if v.ClientKeepaliveMax != 0 && (v.Kind != KindAWG31 || v.ClientKeepalive < 1 || v.ClientKeepaliveMax < v.ClientKeepalive || v.ClientKeepaliveMax > math.MaxUint16) {
 		return false
 	}
 
-	if v.ClientKeepalive < 0 || v.ClientKeepalive > 65535 {
+	if v.ClientKeepalive < 0 || v.ClientKeepalive > math.MaxUint16 {
 		return false
 	}
 
@@ -305,7 +306,7 @@ func (v Resource) validClientOptions() bool {
 }
 
 func (v Resource) validHandshakeChecks() bool {
-	return (v.Kind == "wg-exit" || v.Kind == ExitAWG) && v.CheckSeconds >= 0 && v.CheckSeconds <= 300 && v.FailureThreshold >= 0 && v.FailureThreshold <= 10
+	return (v.Kind == ExitWG || v.Kind == ExitAWG) && v.CheckSeconds >= 0 && v.CheckSeconds <= 300 && v.FailureThreshold >= 0 && v.FailureThreshold <= 10
 }
 
 // PlainProfile reports whether a compact representation preserves all fields.

@@ -9,6 +9,7 @@ import (
 
 const (
 	confirm      = "confirm"
+	trialSeconds = 2 * 60
 	trialMode    = "trial"
 	rollbackMode = "rollback"
 	releaseMode  = "release"
@@ -72,7 +73,7 @@ func (s *State) Change(raw []byte, now int64) error {
 		}
 
 		s.Trial = c.Policy
-		s.Deadline = now + 120
+		s.Deadline = now + trialSeconds
 	case confirm, rollbackMode:
 		if !active {
 			return domain.ErrInvalid

@@ -25,17 +25,24 @@ func (n *Master) ServeAdmin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
 
-	var limit int64 = 16384
+	const (
+		defaultBodyBytes    = 16 << 10
+		changeBodyBytes     = 4 << 20
+		credentialBodyBytes = 128 << 10
+		restoreBodyBytes    = 256 << 20
+	)
+
+	var limit int64 = defaultBodyBytes
 	if r.URL.Path == templatesPath || r.URL.Path == maintenancePath || r.URL.Path == changePath || r.URL.Path == apiPath {
-		limit = 4 << 20
+		limit = changeBodyBytes
 	}
 
 	if r.URL.Path == httpsPath || r.URL.Path == passkeyPath {
-		limit = 128 << 10
+		limit = credentialBodyBytes
 	}
 
 	if r.URL.Path == restorePath {
-		limit = 256 << 20
+		limit = restoreBodyBytes
 	}
 
 	// ParseForm otherwise imposes its own 10 MiB cap. List bodies are parsed
@@ -92,7 +99,7 @@ func (n *Master) ServeAdmin(w http.ResponseWriter, r *http.Request) {
 	case "GET /api":
 		v, e := n.loadViews(r.Context(), viewOptions{})
 		if e != nil {
-			http.Error(w, "unavailable", 500)
+			http.Error(w, "unavailable", http.StatusInternalServerError)
 			return
 		}
 
@@ -184,7 +191,7 @@ func (n *Master) submitChange(w http.ResponseWriter, r *http.Request) {
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 
 		if err != nil || media != jsonType || domain.DecodeMessage(r.Body, &c) != nil {
-			http.Error(w, "invalid JSON", 400)
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
 			return
 		}
 	} else {
@@ -232,7 +239,7 @@ func (n *Master) submitChange(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Netaro-Created", c.createdID.String())
 		}
 
-		w.WriteHeader(204)
+		w.WriteHeader(http.StatusNoContent)
 	} else {
 		http.Redirect(w, r, n.panelBase+"/", http.StatusSeeOther)
 	}

@@ -55,12 +55,12 @@ func (w *router) prepare(index map[uuid.UUID]domain.Resource, failed map[uuid.UU
 		p := ready[o.Policy]
 		if o.Client != "" {
 			v := index[o.Profile]
-			return !p.DNSHistory || !v.Enabled(index) || v.Policy != p.ID || o.At < now.Unix()-86400 || o.Client != v.Address && o.Client != v.Address6
+			return !p.DNSHistory || !v.Enabled(index) || v.Policy != p.ID || o.At < now.Unix()-domain.DNSHistorySeconds || o.Client != v.Address && o.Client != v.Address6
 		}
 
 		ips, exists := p.Domains[o.Name]
 
-		return !p.DNSHistory || p.Disabled || !exists || len(ips) != 0 || o.At < now.Unix()-86400
+		return !p.DNSHistory || p.Disabled || !exists || len(ips) != 0 || o.At < now.Unix()-domain.DNSHistorySeconds
 	})
 	w.refreshDomains(ready, now)
 
@@ -308,13 +308,15 @@ func (w *router) runQueries(pending map[string]*dnsQuery, now time.Time) {
 			w.answers[key] = a.answer
 			for _, policy := range a.policies {
 				w.history = append(w.history, domain.DNSObservation{Policy: policy, Name: a.name, Resolver: a.resolver, Addresses: slices.Clone(a.ips[:min(16, len(a.ips))]), At: now.Unix()})
-				if len(w.history) > maxDNSHistory {
+				if len(w.history) > domain.MaxDNSHistory {
 					w.history = w.history[1:]
 				}
 			}
 		}
 	}
 }
+
+const maxReportedDNSAnswers = 1 << 16
 
 // Export only lookups referenced by this revision, never the entire resolver cache.
 func (w *router) routeAnswers(index map[uuid.UUID]domain.Resource) map[domain.DNSAnswerKey]domain.DNSAnswer {
@@ -326,7 +328,7 @@ func (w *router) routeAnswers(index map[uuid.UUID]domain.Resource) map[domain.DN
 		for h := range l.sample {
 			a := l.records[h].read()
 
-			if len(out) >= 65536 {
+			if len(out) >= maxReportedDNSAnswers {
 				break
 			}
 
@@ -379,10 +381,12 @@ type dnsQuery struct {
 	answer
 }
 
+const defaultDNSTimeoutMillis = 1000
+
 func (w *hostRuntime) lookupDomain(ctx context.Context, q *dnsQuery, now time.Time) {
 	budget := q.config.DNSTimeout
 	if budget == 0 {
-		budget = 1000
+		budget = defaultDNSTimeoutMillis
 	}
 
 	expires := time.Now().Add(time.Duration(budget) * time.Millisecond)
@@ -416,7 +420,7 @@ func (w *hostRuntime) lookupDomain(ctx context.Context, q *dnsQuery, now time.Ti
 			e := endpoint(server, q.config, &net.Dialer{})
 			addrs, ttl, err = e.lookupAddresses(child, q.name, ttl, q.diagnostic)
 		default:
-			addrs, err = resolvePlain(child, net.JoinHostPort(server, "53"), q.name, q.config)
+			addrs, err = resolvePlain(child, net.JoinHostPort(server, strconv.Itoa(domain.DNSPort)), q.name, q.config)
 		}
 
 		stop()

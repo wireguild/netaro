@@ -3,6 +3,8 @@ package domain
 import (
 	"net/netip"
 	"strings"
+
+	"github.com/wireguild/netaro/internal/ascii"
 )
 
 func (v Resource) validAssignments() bool {
@@ -28,12 +30,12 @@ func (v Resource) validAssignments() bool {
 		return ValidEndpoint(ip, v.Inbound)
 	}
 
-	if len(v.Inbound) > 253 || !strings.Contains(v.Inbound, ".") || !strings.ContainsAny(strings.ToLower(v.Inbound), "abcdefghijklmnopqrstuvwxyz") {
+	if len(v.Inbound) > ascii.MaxDomainNameBytes || !strings.Contains(v.Inbound, ".") || !strings.ContainsAny(strings.ToLower(v.Inbound), "abcdefghijklmnopqrstuvwxyz") {
 		return false
 	}
 
 	for label := range strings.SplitSeq(v.Inbound, ".") {
-		if len(label) > 63 || !ValidIdentifier(label) || strings.Contains(label, "_") || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+		if len(label) > ascii.MaxDomainLabelBytes || !ValidIdentifier(label) || strings.Contains(label, "_") || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
 			return false
 		}
 	}

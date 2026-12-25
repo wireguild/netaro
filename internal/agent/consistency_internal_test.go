@@ -259,7 +259,7 @@ func TestCOpenVPN(t *testing.T) {
 }
 
 func TestCLiveMissing(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip()
 	}
 	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
@@ -347,7 +347,8 @@ func TestCExportFormats(t *testing.T) {
 			}
 			count++
 			formats := view.Formats(item)
-			if len(formats) != 2 || formats[0].ID != domain.FormatFile || formats[1].ID != domain.FormatQR {
+			if len(formats) != 4 || formats[0].ID != domain.FormatFile || formats[1].ID != domain.FormatQR ||
+				formats[2].ID != domain.FormatVPN || formats[3].ID != domain.FormatVPNQR {
 				t.Fatal("unexpected WireGuard formats", formats)
 			}
 		}
@@ -365,7 +366,7 @@ func TestCExportFormats(t *testing.T) {
 }
 
 func TestCLiveDenial(t *testing.T) {
-	if os.Getenv("NETARO_ISOLATED") != "yes" {
+	if os.Getenv(isolatedTestEnv) != "yes" {
 		t.Skip("requires disposable Linux")
 	}
 	s := example()
