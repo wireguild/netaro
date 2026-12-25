@@ -64,6 +64,7 @@ func TestWarpRegistration(t *testing.T) {
 		t.Fatal(count, deleted)
 	}
 	valid = true
+	form.Del("port")
 	call(204)
 	call(409)
 	if count != 3 {

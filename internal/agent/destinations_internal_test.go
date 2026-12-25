@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"uuid"
 
@@ -14,12 +15,24 @@ func TestDestinationBreakdown(t *testing.T) {
  set dstup4%[1]s { elements = { 198.18.2.2 timeout 2m expires 33s counter packets 1 bytes 200,
  198.18.2.3 counter packets 2 bytes 400 } }
  set dstdown4%[1]s { elements = { 198.18.2.2 counter packets 2 bytes 300 } }
+ set dstup6%[1]s { elements = { 2001:0db8:0:0:0:0:0:1 timeout 2m expires 30s counter packets 1 bytes 40 } }
  set dstdown6%[1]s { elements = { 2001:db8::1 counter packets 3 bytes 320 } }
  set dstup4%[2]s { elements = { 198.18.2.2 counter packets 1 bytes 220 } }
  set dstup4%[3]s { elements = { 198.18.2.2 counter packets 2 bytes 9999 } }
  `, iface(uuid.MustParse("018f0000-0000-7000-8000-49e9fcfb5617")), iface(uuid.MustParse("018f0000-0000-7000-8000-b85d38dc71a8")), iface(uuid.MustParse("018f0000-0000-7000-8000-ae0629bebb63")))
 	rows := parseDestinations(raw, index)
-	if len(rows) != 4 || rows[0].Up != 200 || rows[0].Down != 300 || rows[1].Address != "198.18.2.3" || rows[2].Address != "2001:db8::1" || rows[3].Profile.String() != "018f0000-0000-7000-8000-b85d38dc71a8" || rows[3].Down != 0 {
+	if len(rows) != 4 || rows[0].Up != 200 || rows[0].Down != 300 || rows[1].Address != "198.18.2.3" || rows[2].Address != "2001:db8::1" || rows[2].Up != 40 || rows[2].Down != 320 || rows[3].Profile.String() != "018f0000-0000-7000-8000-b85d38dc71a8" || rows[3].Down != 0 {
 		t.Fatal(rows)
+	}
+}
+
+func TestIPv6DestinationReply(t *testing.T) {
+	index := groupedProfiles(1)
+	p := index[groupPeerID(0)]
+	var replies, limits strings.Builder
+	replyRules(&replies, index, nil, &limits, nil)
+	want := fmt.Sprintf("oifname %q ip6 daddr %s update @dstdown6%s { ip6 saddr counter }", iface(p.Instance), p.Address6, iface(p.ID))
+	if !strings.Contains(replies.String(), want) {
+		t.Fatalf("missing IPv6 reply counter %q in %s", want, replies.String())
 	}
 }

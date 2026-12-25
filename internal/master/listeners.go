@@ -33,7 +33,7 @@ func (n *Master) gatewayPanelPort(tx *sql.Tx, gateway uuid.UUID) (int, error) {
 // Choose ports inside the resource transaction and reuse them on a retried
 // create. The agent still checks for sockets outside Netaro before applying.
 func (n *Master) planListener(tx *sql.Tx, c Change, v *domain.Resource) error {
-	if c.AutoPort && (!v.IsInstance() && !v.HasProfile() || v.IsIKE() || v.Port != 0) {
+	if c.AutoPort && (!v.IsInstance() && !v.HasProfile() && v.Kind != domain.ExitWARP || v.IsIKE() || v.Port != 0) {
 		return domain.ErrInvalid
 	}
 

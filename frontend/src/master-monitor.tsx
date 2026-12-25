@@ -20,6 +20,8 @@ import { usagePercent } from "./resource-usage"
 import { validArchivePassword } from "./archive-password"
 import { useHistoryHour } from "./hooks"
 import {
+  type Sample,
+  sampleRates,
   hostHistory,
   hostWindows,
   type HostPeriod as Period,
@@ -38,7 +40,13 @@ import {
 } from "@/components/ui/card"
 import { Loading, Notice, Status, type DialogSpec, type FormField } from "./ui"
 import { locale, tr } from "./locale"
-import { hasFeature, ruleExitLabel, type Gateway, type Item } from "./master"
+import {
+  hasFeature,
+  routeLabel,
+  ruleExitLabel,
+  type Gateway,
+  type Item,
+} from "./master"
 import { bytes, dateTime, type RecordData } from "./api"
 const date = (v: number) =>
   new Date(v * 1000).toLocaleString(document.documentElement.lang, {
@@ -469,13 +477,6 @@ export function Enrollment({
     </Card>
   )
 }
-type Sample = {
-  Measured: number
-  Generation: number
-  RX: number
-  TX: number
-  SyncMicros?: number
-}
 const periodLabels: Record<Period, string> = {
   "15m": tr("15 минут"),
   "1h": tr("1 час"),
@@ -569,7 +570,11 @@ export function TrafficHistory({
       </>
     )
   }
-  const points = sampleRates(data ?? [], hour ? "1h" : period)
+  const points = sampleRates(
+    data ?? [],
+    hour ? "1h" : period,
+    item.Kind === "profile"
+  )
     .filter(
       (p) => end === undefined || (p.time >= Number(hour) && p.time < end)
     )
@@ -684,7 +689,9 @@ function RuleUsage({ g, id }: { g: Gateway; id: string }) {
   const sets = ruleSets(policy)
   const route = routingDefault(policy)
   const rules = route.rules
-  const rows = g.Report.RuleTraffic?.filter((r) => r.Profile === id)
+  const rows = g.Report.RuleTraffic?.filter(
+    (r) => r.Profile === id && (r.Up > 0 || r.Down > 0)
+  )
   const destinations =
     g.Report.Destinations?.filter((r) => r.Profile === id) ?? []
   if (
@@ -693,6 +700,25 @@ function RuleUsage({ g, id }: { g: Gateway; id: string }) {
     g.Report.Applied !== g.Revision
   )
     return null
+  function trafficLabel(number: number) {
+    if (!number) return tr("По умолчанию")
+    const family = route.defaultFamily(number)
+    if (family)
+      return (
+        tr("По умолчанию") + " · " + family + " → " + routeLabel(g, route.mode)
+      )
+    const rule = rules[number - 1]
+    if (!rule) return "#" + number
+    const set = sets[rule.Destination]
+    return (
+      "#" +
+      number +
+      " " +
+      (set ? ruleName(set) : rule.Destination) +
+      " → " +
+      ruleExitLabel(g, route, rule.Exit)
+    )
+  }
   const names = new Map<string, Set<string>>()
   for (const q of g.Report.DNSHistory ?? []) {
     if (q.Policy !== profile?.Policy || (q.Profile && q.Profile !== id))
@@ -708,35 +734,28 @@ function RuleUsage({ g, id }: { g: Gateway; id: string }) {
       <summary className="cursor-pointer">
         {tr("Трафик по правилам и популярные назначения")}
       </summary>
-      <p className="my-2 text-muted-foreground">
-        {tr(
-          "По объёму с последней загрузки правил шлюза, включая блокировки. До 1024 строк на шлюз."
-        )}
-      </p>
-      <div className="max-h-72 overflow-auto">
-        {rows?.map((row) => (
-          <div
-            key={row.Rule}
-            className="flex flex-wrap justify-between gap-2 border-b py-2"
-          >
-            <span className="break-all">
-              {row.Rule && rules[row.Rule - 1]
-                ? "#" +
-                  row.Rule +
-                  " " +
-                  (sets[rules[row.Rule - 1]?.Destination]
-                    ? ruleName(sets[rules[row.Rule - 1].Destination])
-                    : rules[row.Rule - 1]?.Destination) +
-                  " → " +
-                  ruleExitLabel(g, route, rules[row.Rule - 1].Exit)
-                : tr("По умолчанию")}
-            </span>
-            <span>
-              ↑ {bytes(row.Up)} · ↓ {bytes(row.Down)}
-            </span>
+      {!!rows?.length && (
+        <>
+          <p className="my-2 text-muted-foreground">
+            {tr(
+              "Объём с последней загрузки правил шлюза, включая блокировки. Период графика на эти счётчики не влияет. До 1024 строк на шлюз."
+            )}
+          </p>
+          <div className="max-h-72 overflow-auto">
+            {rows?.map((row) => (
+              <div
+                key={row.Rule}
+                className="flex flex-wrap justify-between gap-2 border-b py-2"
+              >
+                <span className="break-all">{trafficLabel(row.Rule)}</span>
+                <span>
+                  ↑ {bytes(row.Up)} · ↓ {bytes(row.Down)}
+                </span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </>
+      )}
       {destinations.length > 0 && (
         <>
           <h4 className="mt-4 font-medium">{tr("Адреса назначения")}</h4>
@@ -770,25 +789,6 @@ function RuleUsage({ g, id }: { g: Gateway; id: string }) {
     </details>
   )
 }
-function sampleRates(data: Sample[], period: Period) {
-  return data.map((s, i) => {
-    const time = s.Measured * 1000
-    const latency = s.SyncMicros ? s.SyncMicros / 1000 : undefined
-    const p = data[i - 1]
-    const dt = p ? s.Measured - p.Measured : 0
-    if (
-      !p ||
-      dt <= 0 ||
-      dt > hostWindows[period].step * 120 + 5 ||
-      p.Generation !== s.Generation ||
-      p.RX > s.RX ||
-      p.TX > s.TX ||
-      new Date(p.Measured * 1000).getUTCMonth() !== new Date(time).getUTCMonth()
-    )
-      return { time, latency }
-    return { time, latency, rx: (s.RX - p.RX) / dt, tx: (s.TX - p.TX) / dt }
-  })
-}
 function Graph({
   gateway,
   id,
@@ -804,7 +804,7 @@ function Graph({
   if (error) return <Notice error={error} />
   if (!data) return <Loading />
 
-  const points = sampleRates(data, period)
+  const points = sampleRates(data, period, true)
   const last = points.at(-1)
   return points.some((p) => p.rx !== undefined) ? (
     <Suspense fallback={<Loading />}>

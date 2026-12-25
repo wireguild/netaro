@@ -45,8 +45,18 @@ func (c *Change) PanelOptions(f func(string) string) error {
 		return errors.New("проверьте массив дополнительных операций Batch")
 	}
 
-	if c.Action == domain.ActionCreate && c.Resource.Kind == domain.KindProfile && f("device") == "+" {
-		return c.addClientParents(f)
+	if c.Action == domain.ActionCreate && c.Resource.Kind == domain.KindProfile {
+		if f("policy") == "+" {
+			if c.Batch != nil || c.displayName == "" {
+				return domain.ErrInvalid
+			}
+
+			c.createDirectPolicy = true
+		}
+
+		if f("device") == "+" {
+			return c.addClientParents(f)
+		}
 	}
 
 	if c.Action == domain.KindPolicy || c.Action == domain.ActionCreate && c.Resource.Kind == domain.KindPolicy {

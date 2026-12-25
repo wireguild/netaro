@@ -233,7 +233,15 @@ func (n *Master) registerWarp(w http.ResponseWriter, r *http.Request, client *ht
 	f := r.PostForm.Get
 	rev, e := strconv.Atoi(f("revision"))
 
-	port, err := strconv.Atoi(f("port"))
+	var (
+		port int
+		err  error
+	)
+
+	if f("port") != "" {
+		port, err = strconv.Atoi(f("port"))
+	}
+
 	if e != nil || err != nil || f("terms") != formYes || !domain.ValidID(f("gateway")) {
 		http.Error(w, "invalid registration", http.StatusBadRequest)
 		return
@@ -248,7 +256,7 @@ func (n *Master) registerWarp(w http.ResponseWriter, r *http.Request, client *ht
 		v.AssignedIP6 = "2606:4700::1"
 	}
 
-	c := Change{Action: domain.ActionCreate, Resource: v, Gateway: domain.LookupID(f("gateway")), Revision: rev}
+	c := Change{Action: domain.ActionCreate, AutoPort: f("port") == "", Resource: v, Gateway: domain.LookupID(f("gateway")), Revision: rev}
 	if c.Resource.ID == uuid.Nil() {
 		c.Resource.ID = domain.NewID()
 

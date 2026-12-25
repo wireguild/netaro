@@ -34,9 +34,9 @@ type Network struct {
 	Branch          string
 	Latest          string
 	GitHubLatest    string
-	Prerelease      bool
 	Hours           int64
 	Checked         int64
+	Prerelease      bool
 	Failed          bool
 }
 

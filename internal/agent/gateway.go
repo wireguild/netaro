@@ -28,6 +28,8 @@ type xrayEngine struct {
 }
 
 type router struct {
+	forwardPorts        string
+	forwardCheck        time.Time
 	live                map[uuid.UUID]*liveDNS
 	installedLive       map[int]*dnsSet
 	hookSchema          string

@@ -234,6 +234,9 @@ export function ResourceDetails({
   const route = routingDefault(r)
   const sets = ruleSets(r)
   const status = g.States[r.ID]
+  const profile = r.Kind === "profile"
+  const received = profile ? status?.TX : status?.RX
+  const sent = profile ? status?.RX : status?.TX
   const facts: [string, ReactNode][] = [
     [tr("Тип"), protocolNames[r.Kind] ?? r.Kind],
   ]
@@ -321,8 +324,14 @@ export function ResourceDetails({
           <CardContent>
             <FactGrid
               entries={[
-                [tr("Принято"), bytes(status?.RX)],
-                [tr("Передано"), bytes(status?.TX)],
+                [
+                  profile ? tr("Принято клиентом") : tr("Принято"),
+                  bytes(received),
+                ],
+                [
+                  profile ? tr("Передано клиентом") : tr("Передано"),
+                  bytes(sent),
+                ],
               ]}
             />
           </CardContent>
@@ -332,8 +341,8 @@ export function ResourceDetails({
     )
   if (status)
     facts.push(
-      [tr("Принято"), bytes(status.RX)],
-      [tr("Передано"), bytes(status.TX)]
+      [profile ? tr("Принято клиентом") : tr("Принято"), bytes(received)],
+      [profile ? tr("Передано клиентом") : tr("Передано"), bytes(sent)]
     )
   return (
     <>
@@ -1221,14 +1230,6 @@ export function pageActions({
           go("server")
           toast.info(tr("Чтобы выдать первый профиль, добавьте VPN-сервер."))
           break
-        case "policy":
-          go("routing")
-          toast.info(
-            tr(
-              "Выберите выход по умолчанию или добавьте правило маршрутизации."
-            )
-          )
-          break
         default:
           toast.info(
             tr("Сначала добавьте объект для поля «{0}».", missing.label)
@@ -1551,15 +1552,37 @@ function editExitDialog(g: Gateway, refresh: () => void, r: Item): DialogSpec {
   }
 }
 function warpRegistration(g: Gateway, refresh: () => void): DialogSpec {
+  const advanced = tr("Расширенные параметры")
+  const names = new Set(
+    Object.values(g.Names ?? {}).map((n) => n.toLowerCase())
+  )
+  let name = "warp"
+  for (let i = 2; names.has(name); i++) name = `warp-${i}`
+  const address = g.Summary?.TunnelIPv4 ?? ""
   return {
+    values: { name, address },
+    collapsibleSections: { [advanced]: !address },
     title: tr("Зарегистрировать WARP"),
     description: tr(
       "Мастер зарегистрирует устройство в Cloudflare и передаст ключ выбранному шлюзу. Проверьте импорт в журнале заданий."
     ),
     fields: [
-      ...creationFields(g, "warp-exit").filter((f) =>
-        ["name", "address", "address6", "port", "checkurl"].includes(f.key)
-      ),
+      ...creationFields(g, "warp-exit")
+        .filter((f) =>
+          ["name", "address", "address6", "port", "checkurl"].includes(f.key)
+        )
+        .map((f) =>
+          f.key === "name"
+            ? f
+            : {
+                ...f,
+                section: advanced,
+                ...(f.key === "port" && {
+                  required: false,
+                  placeholder: tr("Автоматически"),
+                }),
+              }
+        ),
       {
         key: "terms",
         type: "checkbox",
@@ -1590,7 +1613,7 @@ function warpRegistration(g: Gateway, refresh: () => void): DialogSpec {
           name: String(v.name),
           address: String(v.address),
           address6: String(v.address6 ?? ""),
-          port: String(v.port),
+          port: String(v.port ?? ""),
           checkurl: String(v.checkurl ?? ""),
           terms: v.terms ? "yes" : "no",
         }),
@@ -1876,8 +1899,9 @@ export function MasterPages(props: Props) {
       }
     }
   }
-  const resourceActions = (r: Item): ResourceAction[] => {
-    const result: ResourceAction[] = []
+  type DetailAction = ResourceAction & { share?: boolean }
+  const resourceActions = (r: Item): DetailAction[] => {
+    const result: DetailAction[] = []
     if (gatewayProfiles && g.Released?.[r.ID] === true)
       return [action(tr("Удалить профиль"), "delete", r.ID, {}, true)]
     const retry =
@@ -2009,6 +2033,7 @@ export function MasterPages(props: Props) {
     }
     if (gatewayProfiles && g.Downloads[r.ID])
       result.push({
+        share: true,
         label: tr("Одноразовая ссылка"),
         act: () => show(shareProfile(g.ID, r.ID)),
       })
@@ -2032,6 +2057,21 @@ export function MasterPages(props: Props) {
     page === "profiles" &&
     id !== "archive" &&
     (items.find((i) => i.ID === id) ?? archived.find((i) => i.ID === id))
+  const detailActions = detail ? resourceActions(detail) : []
+  const actionButtons = (actions: DetailAction[]) =>
+    actions.map((a) => (
+      <Button
+        key={a.label}
+        variant={a.danger ? "destructive" : "outline"}
+        disabled={a.disabled}
+        onClick={a.act}
+      >
+        {a.label}
+      </Button>
+    ))
+  const shareActions = detailActions.filter((a) => a.share)
+  const controls = detailActions.filter((a) => !a.share && !a.danger)
+  const destructive = detailActions.filter((a) => a.danger)
   const selectedExit =
     page === "exits" ? items.find((r) => r.ID === id) : undefined
   const available = capabilities.filter((c) => !c.Unavailable)
@@ -2651,23 +2691,30 @@ export function MasterPages(props: Props) {
                   </Card>
                   {page === "profiles" && <History g={g} initial={detail.ID} />}
                 </div>
-                <Card>
-                  <CardContent className="flex flex-col gap-2">
-                    {gatewayProfiles && !detail.Disabled && (
-                      <Downloads g={g} item={detail} show={show} />
-                    )}
-                    {resourceActions(detail).map((a) => (
-                      <Button
-                        key={a.label}
-                        variant={a.danger ? "destructive" : "outline"}
-                        disabled={a.disabled}
-                        onClick={a.act}
-                      >
-                        {a.label}
-                      </Button>
-                    ))}
-                  </CardContent>
-                </Card>
+                <div className="flex min-w-0 flex-col gap-4">
+                  {(shareActions.length > 0 ||
+                    (gatewayProfiles &&
+                      !detail.Disabled &&
+                      !!g.Downloads[detail.ID]?.length)) && (
+                    <Card>
+                      <CardContent className="flex flex-col gap-3">
+                        {gatewayProfiles && !detail.Disabled && (
+                          <Downloads g={g} item={detail} show={show} />
+                        )}
+                        {actionButtons(shareActions)}
+                      </CardContent>
+                    </Card>
+                  )}
+                  {[controls, destructive].map((group, index) =>
+                    group.length > 0 ? (
+                      <Card key={index}>
+                        <CardContent className="flex flex-col gap-2">
+                          {actionButtons(group)}
+                        </CardContent>
+                      </Card>
+                    ) : null
+                  )}
+                </div>
               </div>
             </>
           ) : page === "routing" || page === "server" ? (

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hostHistory, historyHourEnd, historyHours, showsTrafficDot, withHistoryGaps } from "../frontend/src/traffic-history.ts";
+import { sampleRates, hostHistory, historyHourEnd, historyHours, showsTrafficDot, withHistoryGaps } from "../frontend/src/traffic-history.ts";
 
 test("the detail menu starts each window on a UTC hour", () => {
   const previous = process.env.TZ;
@@ -110,4 +110,15 @@ test("one host sample keeps the whole period and missing values stay unknown", (
   assert.deepEqual(domain, [360000, 1260000]);
   assert.deepEqual(ticks, [360000, 540000, 720000, 900000, 1080000, 1260000]);
   assert.deepEqual(points, [{ time: 1200000, cpu: undefined, memory: undefined, latency: undefined }]);
+});
+
+test("profile rates use client directions while servers keep gateway directions", () => {
+  const samples = [
+    { Measured: 100, Generation: 1, RX: 500, TX: 700 },
+    { Measured: 110, Generation: 1, RX: 570, TX: 3090 },
+  ];
+  const client = sampleRates(samples, "1h", true)[1];
+  const gateway = sampleRates(samples, "1h", false)[1];
+  assert.deepEqual([client.rx, client.tx], [239, 7]);
+  assert.deepEqual([gateway.rx, gateway.tx], [7, 239]);
 });

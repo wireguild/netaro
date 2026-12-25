@@ -140,11 +140,14 @@ func (w *router) applyRouting(prepared map[uuid.UUID]domain.Resource, down, fail
 
 	table := iface(w.n.Link.ID)
 
-	var names []string
+	var names, ports []string
 
 	for _, v := range index {
 		if v.IsTunnel() {
 			names = append(names, fmt.Sprintf("%q", iface(v.ID)))
+			if ownedPorts[v.ID] && !v.Disabled && !failed[v.ID] {
+				ports = append(ports, iface(v.ID))
+			}
 		}
 	}
 
@@ -238,6 +241,12 @@ chain egress {
 		return err
 	}
 
+	sort.Strings(ports)
+
+	if err := w.syncForward(table, ports, now); err != nil {
+		return err
+	}
+
 	w.measureRules = strings.Count(meter.rules, "add rule inet ")
 
 	return nil
@@ -310,6 +319,8 @@ func (w *router) commitRules(index map[uuid.UUID]domain.Resource, failed map[uui
 		}
 	}
 
+	// Reinstalling identical rules can reset counters without changing the hash.
+	w.trafficHash = ""
 	w.hookSchema = schema
 	w.installedLive = sets.live
 	w.installedTargets = sets.values

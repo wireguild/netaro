@@ -56,6 +56,11 @@ export function routingDefault(policy: Policy | undefined) {
     Balance,
     groups: hidden ? Groups : groups,
     replacesRules: defaults.length > 0 && !managed,
+    defaultFamily(number: number) {
+      if (!hidden) return
+      if (number === rules.length - 1) return "IPv4"
+      if (number === rules.length) return "IPv6"
+    },
     rules: hidden ? rules.slice(0, -2) : rules,
     ordinaryFallbacks,
     fallback: managed ? (fallbacks[group] ?? "deny") : "deny",

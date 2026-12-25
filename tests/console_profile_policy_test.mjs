@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 
-test("profile creation requires routing, assigns the sole policy and respects explicit selection", async (t) => {
+test("profile creation creates direct routing when absent, assigns the sole policy and respects explicit selection", async (t) => {
   const mock =
     "data:text/javascript,export let sent;export async function panelRequest(path,opts){sent=opts.body;return {status:204}}";
   const hooks = registerHooks({
@@ -165,7 +165,8 @@ test("profile creation requires routing, assigns the sole policy and respects ex
     await submit({ owner: "u", device: "phone" });
     assert.equal(request.sent.has("owner"), false);
     assert.equal(request.sent.get("device"), "phone");
-    assert.deepEqual(choice().options, []);
+    assert.equal(choice(), undefined);
+    assert.equal(request.sent.get("policy"), "+");
     g.Items.push({ Kind: "policy", ID: "first" });
     assert.equal(choice(), undefined);
     await submit({});

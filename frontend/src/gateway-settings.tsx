@@ -583,9 +583,7 @@ export default function GatewaySettings({
           route={route}
           hint={
             !policy
-              ? tr(
-                  "Выберите выход по умолчанию или добавьте правило маршрутизации."
-                )
+              ? tr("По умолчанию трафик идёт напрямую.")
               : policy.RequireDomain
                 ? tr("Только адреса из доменов")
                 : route.mode === "balance"

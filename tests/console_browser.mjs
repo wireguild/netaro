@@ -457,7 +457,7 @@ try {
  await section("routing","Маршрутизация")
  const defaultExit='main [role="combobox"][aria-label="Выход по умолчанию"]'
  await textIn(defaultExit,"Напрямую")
- await textIn("main","Выберите выход по умолчанию или добавьте правило маршрутизации.")
+ await textIn("main","По умолчанию трафик идёт напрямую.")
  await click(defaultExit)
  await shown('[role="option"][data-value="deny"]')
  assert.equal(await evaluate(()=>!!document.querySelector('[role="option"][data-value="balance"]')),false)
@@ -469,7 +469,7 @@ try {
  await button("Добавить правило","main")
  assert.equal(await evaluate(()=>!!document.querySelector('[role="dialog"]')),false)
  await shown('[data-rule-editor] input[name="ruleName"]')
- await shown('[data-rule-editor] input[name="dns"]')
+ await wait(()=>!document.querySelector('[data-rule-editor] input[name="dns"]'))
  await button("Указать адрес вручную",'[data-rule-editor]')
  await fill('[data-rule-editor] input[name="destination"]',"example.org")
  await button("Сохранить",'[data-rule-editor]')
@@ -479,7 +479,7 @@ try {
  await textIn('[data-rule-editor] [role="alert"]',"Укажите публичный IP-адрес основного DNS.")
  await fill('[data-rule-editor] input[name="dns"]',"")
  await fill('[data-rule-editor] input[name="destination"]',"192.0.2.0/24")
- await shown('[data-rule-editor] input[name="dns"][aria-required="false"][aria-invalid="false"]')
+ await wait(()=>!document.querySelector('[data-rule-editor] input[name="dns"]'))
  await button("Лимиты","[data-rule-editor]")
  await textIn('[data-rule-editor]',"Лимит трафика, ГБ в месяц")
  await textIn('[data-rule-editor]',"Правило включено")
@@ -551,8 +551,10 @@ try {
    await wait(async direct=>(await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>i.Kind==="policy"&&i.Direct===direct&&i.Strict&&i.DNSHTTPS&&!i.Rules?.length),mode==="direct")
  }
  await button("Добавить правило","main")
- await wait(()=>document.querySelector('[data-rule-editor] input[name="dns"][readonly]')?.value==="8.8.4.4")
+ await shown('[data-rule-editor] input[name="ruleName"]')
  await button("Указать адрес вручную",'[data-rule-editor]')
+ await fill('[data-rule-editor] input[name="destination"]',"example.org")
+ assert.equal(await evaluate(()=>!!document.querySelector('[data-rule-editor] input[name="dns"]')),false)
  await fill('[data-rule-editor] input[name="destination"]',"9.9.9.9/32")
  // Hold the refreshed state after the master accepts the change.
  await evaluate(()=>{

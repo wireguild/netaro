@@ -548,8 +548,12 @@ func TestSteadyRules(t *testing.T) {
 	if writes != 1 {
 		t.Fatal(writes)
 	}
+	w.trafficHash = w.rulesHash
 	w.refresh = time.Time{}
 	check(t, w.route(idx, nil))
+	if w.trafficHash == w.rulesHash {
+		t.Fatal("reinstalled rules reused the previous traffic snapshot")
+	}
 	if writes != 2 {
 		t.Fatal(writes)
 	}

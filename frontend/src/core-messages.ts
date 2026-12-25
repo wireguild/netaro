@@ -529,9 +529,9 @@ export const coreMessages = {
     "Add a VPN server to issue your first profile.",
     "请先添加 VPN 服务器。",
   ],
-  "Выберите выход по умолчанию или добавьте правило маршрутизации.": [
-    "Select a default exit or add a routing rule.",
-    "选择默认出口或添加路由规则。",
+  "По умолчанию трафик идёт напрямую.": [
+    "Traffic goes directly by default.",
+    "默认情况下，流量直接连接。",
   ],
   "Изменить срок доступа пользователя": ["Edit user expiry", "修改用户有效期"],
   "Изменить срок доступа устройства": ["Edit device expiry", "修改设备有效期"],
@@ -717,10 +717,6 @@ export const coreMessages = {
   "Укажите публичный IP-адрес основного DNS.": [
     "Enter a public IP address for the primary DNS server.",
     "请输入主 DNS 服务器的公网 IP 地址。",
-  ],
-  "Общий для политики. Изменить можно в разделе «DNS».": [
-    "Shared by the policy. Change it in the DNS section.",
-    "此策略共用。可在 DNS 部分更改。",
   ],
   "Будет использоваться для всей политики.": [
     "Applies to the entire policy.",
@@ -1100,10 +1096,10 @@ export const coreMessages = {
     "Rule traffic and top destinations",
     "规则流量和热门目的地",
   ],
-  "По объёму с последней загрузки правил шлюза, включая блокировки. До 1024 строк на шлюз.":
+  "Объём с последней загрузки правил шлюза, включая блокировки. Период графика на эти счётчики не влияет. До 1024 строк на шлюз.":
     [
-      "By volume since the gateway rules were loaded, including drops. Up to 1024 rows per gateway.",
-      "按网关加载规则以来的流量排序，包括被阻止的流量。每个网关最多 1024 行。",
+      "Volume since gateway rules were last loaded, including drops. The chart period does not affect these counters. Up to 1024 rows per gateway.",
+      "自上次加载网关规则以来的流量，包括被阻止的流量。图表时间范围不影响这些计数器。每个网关最多 1024 行。",
     ],
   Продолжить: ["Continue", "继续"],
   "Только проверить архив и удалить временные файлы": [
@@ -1859,6 +1855,8 @@ export const coreMessages = {
 
   "Последний отчёт": ["Latest report", "最近报告"],
 
+  "Принято клиентом": ["Received by client", "客户端接收"],
+  "Передано клиентом": ["Sent by client", "客户端发送"],
   Принято: ["Received", "已接收"],
 
   "Добавить сервер": ["Add server", "添加服务器"],

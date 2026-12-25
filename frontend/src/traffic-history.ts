@@ -102,3 +102,40 @@ export function hostHistory(
   }
   return { points, ticks, domain: [start, end] as [number, number] }
 }
+
+export type Sample = {
+  Measured: number
+  Generation: number
+  RX: number
+  TX: number
+  SyncMicros?: number
+}
+
+export function sampleRates(
+  data: Sample[],
+  period: HostPeriod,
+  profile: boolean
+) {
+  return data.map((s, i) => {
+    const time = s.Measured * 1000
+    const latency = s.SyncMicros ? s.SyncMicros / 1000 : undefined
+    const p = data[i - 1]
+    const dt = p ? s.Measured - p.Measured : 0
+    if (
+      !p ||
+      dt <= 0 ||
+      dt > hostWindows[period].step * 120 + 5 ||
+      p.Generation !== s.Generation ||
+      p.RX > s.RX ||
+      p.TX > s.TX ||
+      new Date(p.Measured * 1000).getUTCMonth() !== new Date(time).getUTCMonth()
+    )
+      return { time, latency }
+    // Gateway RX is client upload for both tunnels and proxy profiles.
+    const rx = (s.RX - p.RX) / dt
+    const tx = (s.TX - p.TX) / dt
+    return profile
+      ? { time, latency, rx: tx, tx: rx }
+      : { time, latency, rx, tx }
+  })
+}

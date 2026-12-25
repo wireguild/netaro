@@ -388,7 +388,7 @@ export function creationFields(g: Gateway, kind: string): FormField[] {
         })),
         required: true,
       })
-    const { policies, only } = routingPolicies(g.Items)
+    const { policies, multiple } = routingPolicies(g.Items)
     const servers = g.Items.filter((i) => section(i.Kind) === "server")
     const selectedServer = (v: RecordData) =>
       servers.find((s) => s.ID === (v.instance ?? servers[0]?.ID))
@@ -458,7 +458,7 @@ export function creationFields(g: Gateway, kind: string): FormField[] {
               (protocolNames[s.Kind] ?? s.Kind),
           })),
         }),
-        ...(only
+        ...(!multiple
           ? []
           : [
               select(
@@ -656,7 +656,8 @@ export function changeDialog(
       })
       const payload: RecordData = { id: values.id, ...draft }
       if (action === "create" && values.kind === "profile") {
-        payload.policy ??= routingPolicies(g.Items).only?.ID
+        const { only, multiple } = routingPolicies(g.Items)
+        if (!multiple) payload.policy = only?.ID ?? "+"
         payload.device ??= "+"
         if (payload.device !== "+") delete payload.owner
       }

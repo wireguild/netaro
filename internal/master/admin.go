@@ -24,22 +24,23 @@ const (
 )
 
 type Change struct {
-	createdID       uuid.UUID
-	accessRevisions map[uuid.UUID]int
-	awgForm         func(string) string
-	keepCheckURL    bool
-	displayName     string
-	protectionMode  string
-	protected       bool
-	operatorDigest  []byte
-	AutoPort        bool `json:",omitempty"`
-	RequestID       uuid.UUID
-	Batch           []Change
-	Gateway         uuid.UUID
-	Action          string
-	Owner           uuid.UUID
-	Revision        int
-	Resource        domain.Resource
+	createdID          uuid.UUID
+	accessRevisions    map[uuid.UUID]int
+	awgForm            func(string) string
+	keepCheckURL       bool
+	createDirectPolicy bool
+	displayName        string
+	protectionMode     string
+	protected          bool
+	operatorDigest     []byte
+	AutoPort           bool `json:",omitempty"`
+	RequestID          uuid.UUID
+	Batch              []Change
+	Gateway            uuid.UUID
+	Action             string
+	Owner              uuid.UUID
+	Revision           int
+	Resource           domain.Resource
 }
 
 func (c Change) numbersPresent(global, quota, expires bool) bool {
@@ -154,6 +155,32 @@ func (n *Master) Change(c Change) error {
 	})
 }
 
+func (c Change) operations(tx *sql.Tx) ([]Change, error) {
+	ops := append([]Change{c}, c.Batch...)
+	// The console puts the profile last, after any new user and device.
+	if profile := &ops[len(ops)-1]; profile.createDirectPolicy {
+		s, err := nodestore.ReadResources(tx, c.Gateway)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, item := range s.Items {
+			if item.Kind == domain.KindPolicy {
+				return nil, domain.ErrInvalid
+			}
+		}
+
+		profile.Resource.Policy = domain.NewID()
+		policy := Change{
+			Action: domain.ActionCreate, Gateway: c.Gateway, displayName: defaultPolicyName,
+			Resource: domain.Resource{ID: profile.Resource.Policy, Kind: domain.KindPolicy, Direct: true},
+		}
+		ops = append([]Change{policy}, ops...)
+	}
+
+	return ops, nil
+}
+
 func (n *Master) change(tx *sql.Tx, c Change) error {
 	if c.operatorDigest != nil && !c.operatorAction() {
 		return domain.ErrInvalid
@@ -183,7 +210,10 @@ func (n *Master) change(tx *sql.Tx, c Change) error {
 		return enqueue(tx, c)
 	}
 
-	ops := append([]Change{c}, c.Batch...)
+	ops, e := c.operations(tx)
+	if e != nil {
+		return e
+	}
 
 	changed, e := nodestore.TrackChanges(tx, func() error {
 		for _, op := range ops {

@@ -93,13 +93,11 @@ func TestClientFormCreatesParentsAtomically(t *testing.T) {
 	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO gateways(id,expires,peer,seen,capabilities) VALUES(x'018f0000000070008000677700000000',0,X'01',unixepoch(),x'80')"); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Change(Change{Gateway: fixtureGwID, Action: domain.ActionCreate, Resource: domain.Resource{ID: fixturePolicyID, Kind: domain.KindPolicy, Direct: true}, Batch: []Change{
-		{Action: domain.ActionCreate, Resource: domain.Resource{ID: fixtureWgID, Kind: domain.KindWireGuard, Address: "10.1.1.1/24", Port: 51820, Endpoint: "192.0.2.1"}},
-	}}); err != nil {
+	if err := n.Change(Change{Gateway: fixtureGwID, Action: domain.ActionCreate, Resource: domain.Resource{ID: fixtureWgID, Kind: domain.KindWireGuard, Address: "10.1.1.1/24", Port: 51820, Endpoint: "192.0.2.1"}}); err != nil {
 		t.Fatal(err)
 	}
 
-	form := url.Values{"gateway": {fixtureGwID.String()}, "revision": {"1"}, "action": {"create"}, "kind": {"profile"}, "name": {"Work"}, "instance": {fixtureWgID.String()}, "policy": {fixturePolicyID.String()}, "owner": {"+"}, "device": {"+"}, "address": {"10.1.1.1"}}
+	form := url.Values{"gateway": {fixtureGwID.String()}, "revision": {"1"}, "action": {"create"}, "kind": {"profile"}, "name": {"Work"}, "instance": {fixtureWgID.String()}, "policy": {"+"}, "owner": {"+"}, "device": {"+"}, "address": {"10.1.1.1"}}
 	submit := func() error {
 		t.Helper()
 		var c Change
@@ -135,10 +133,18 @@ func TestClientFormCreatesParentsAtomically(t *testing.T) {
 	if err := n.DB.QueryRowContext(t.Context(), `SELECT d.owner FROM devices d JOIN user_names u ON u.owner=d.owner JOIN object_names o ON o.id=d.id WHERE u.name='Work' AND o.label='Work'`).Scan(nodestore.ScanUUID(&owner)); err != nil {
 		t.Fatal(err)
 	}
+	var policy uuid.UUID
+	if err := n.DB.QueryRowContext(t.Context(), "SELECT id FROM resources WHERE kind='policy'").Scan(nodestore.ScanUUID(&policy)); err != nil {
+		t.Fatal(err)
+	}
 	form.Set("revision", "2")
 	form.Set("owner", owner.String())
 	form.Set("devicename", "Phone")
 	form.Set("address", "10.1.1.3")
+	if submit() == nil {
+		t.Fatal("created a second default policy")
+	}
+	form.Set("policy", policy.String())
 	if err := submit(); err != nil {
 		t.Fatal(err)
 	}

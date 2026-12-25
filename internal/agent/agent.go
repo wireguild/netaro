@@ -163,6 +163,10 @@ func Uninstall(ctx context.Context, dir string) error {
 
 	// An agent interrupted during enrollment may never have created its tables.
 	table := iface(n.Link.ID)
+	if err = host.syncForward(table, nil, time.Time{}); err != nil {
+		return err
+	}
+
 	tables := []string{table, table + "hold", table + "acct"}
 
 	policy, err := n.policyState()

@@ -133,3 +133,10 @@ test("domain-only mode hides the managed default pool from editable rule rows", 
   assert.deepEqual(updated.Groups,initial.Groups);
   assert.deepEqual(updated.BalanceFallbacks,initial.BalanceFallbacks);
 });
+
+test("traffic distinguishes hidden default routes from ordinary rules and fallback", () => {
+  const Rules = ["example.org", "0.0.0.0/0", "::/0"].map(Destination => ({ Destination, Exit: "direct" }));
+  const route = routingDefault({ Rules });
+  assert.deepEqual([0, 1, 2, 3, 4].map(route.defaultFamily), [undefined, undefined, "IPv4", "IPv6", undefined]);
+  assert.equal(routingDefault({ Rules: Rules.slice(0, 2) }).defaultFamily(2), undefined);
+});

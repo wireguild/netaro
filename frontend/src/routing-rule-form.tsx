@@ -277,6 +277,7 @@ export function RoutingRuleForm({
   const manualDNS =
     isDomainTarget(destination) && !domains?.[destination]?.length
   const required = !policyDNS && enabled && (selection.needsDNS || manualDNS)
+  const showDNS = !policyDNS && (required || !!dnsError)
   const reserves = [
     { value: "deny", label: tr("Блокировать") },
     { value: "direct", label: tr("Напрямую") },
@@ -339,7 +340,9 @@ export function RoutingRuleForm({
             <input type="hidden" name="enabled" value="yes" />
           )}
         </div>
-        <div className="grid items-start gap-4 md:grid-cols-3">
+        <div
+          className={`grid items-start gap-4 ${showDNS ? "md:grid-cols-3" : "md:grid-cols-2"}`}
+        >
           <div className="grid gap-1.5">
             <span className="font-medium">{tr("Выход")}</span>
             <Picker
@@ -356,41 +359,44 @@ export function RoutingRuleForm({
               ))}
             </Picker>
           </div>
-          <label className="grid min-w-0 gap-1.5 font-medium">
-            <span>
-              {tr("Основной DNS")}
-              {required && " *"}
+          {showDNS && (
+            <label className="grid min-w-0 gap-1.5 font-medium">
+              <span>
+                {tr("Основной DNS")}
+                {required && " *"}
+              </span>
+              <Input
+                ref={dns}
+                onChange={() => setDNSError("")}
+                name="dns"
+                aria-required={required}
+                aria-invalid={!!dnsError}
+                aria-describedby="rule-dns-help"
+                placeholder={tr("Публичный IP, например 1.1.1.1")}
+              />
+              {dnsError ? (
+                <span
+                  id="rule-dns-help"
+                  role="alert"
+                  className="text-xs text-destructive"
+                >
+                  {dnsError}
+                </span>
+              ) : (
+                <span
+                  id="rule-dns-help"
+                  className="text-xs font-normal text-muted-foreground"
+                >
+                  {tr("Будет использоваться для всей политики.")}
+                </span>
+              )}
+            </label>
+          )}
+          {policyDNS && dnsError && (
+            <span role="alert" className="text-xs text-destructive">
+              {dnsError}
             </span>
-            <Input
-              ref={dns}
-              onChange={() => setDNSError("")}
-              name="dns"
-              defaultValue={policyDNS}
-              readOnly={!!policyDNS}
-              aria-required={required}
-              aria-invalid={!!dnsError}
-              aria-describedby="rule-dns-help"
-              placeholder={tr("Публичный IP, например 1.1.1.1")}
-            />
-            {dnsError ? (
-              <span
-                id="rule-dns-help"
-                role="alert"
-                className="text-xs text-destructive"
-              >
-                {dnsError}
-              </span>
-            ) : (
-              <span
-                id="rule-dns-help"
-                className="text-xs font-normal text-muted-foreground"
-              >
-                {policyDNS
-                  ? tr("Общий для политики. Изменить можно в разделе «DNS».")
-                  : tr("Будет использоваться для всей политики.")}
-              </span>
-            )}
-          </label>
+          )}
           <label className="grid gap-1.5 font-medium">
             {tr("Имя правила")}
             <Input
