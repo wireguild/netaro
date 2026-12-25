@@ -46,7 +46,6 @@ import {
   Certificate,
   BrowserSettings,
   BackupSettings,
-  rename,
   GatewayName,
   type AuditRow,
 } from "./master-monitor"
@@ -111,6 +110,8 @@ import { bytes, dateTime, type RecordData } from "./api"
 
 import {
   section,
+  gatewayItems,
+  syncStatus,
   serverEndpoint,
   creationFields,
   exitCheck,
@@ -138,6 +139,7 @@ import {
   isDirectoryPage,
   relatedProfiles,
 } from "./access-model"
+const GatewayTable = lazyView(() => import("./gateway-table"))
 const ExitSummary = lazyView(() => import("./exit-summary"))
 const AccessDirectory = lazyView(() => import("./access-directory"))
 const GatewaySettings = lazyView(() => import("./gateway-settings"))
@@ -175,14 +177,6 @@ const time = (n: number) =>
         timeZone: "UTC",
       })
     : "—"
-const counts = (g: Gateway, page: string) =>
-  g.Items.filter((i) => section(i.Kind) === page && g.Released?.[i.ID] !== true)
-function syncStatus(g: Gateway) {
-  if (!g.Revision) return tr("Конфигурация пока не создана")
-  return g.Report.Applied === g.Revision
-    ? tr("Применено")
-    : tr("Ожидает применения")
-}
 function state(g: Gateway, item: Item) {
   if (g.Released?.[item.ID] === true) return "revoked"
   const s = g.States[item.ID]
@@ -1461,7 +1455,7 @@ export function MasterPages(props: Props) {
     props.list.length
   )
   const gatewayProfiles = page === "profiles" && !allGateways
-  const currentItems = counts(g, page)
+  const currentItems = gatewayItems(g, page)
   const items = archive ? archived : currentItems
   const capabilities = g.Capabilities.filter((c) => section(c.Engine) === page)
   const { create, networkActions, gatewayActions } = pageActions(props)
@@ -2411,132 +2405,18 @@ export function MasterPages(props: Props) {
         {page === "overview" && <Overview {...props} />}
         {page === "nodes" && (
           <>
-            <Table
-              rows={props.list}
-              actions={(r) => [
-                {
-                  label: tr("Последний отчёт"),
-                  act: () =>
-                    show({
-                      title: tr("Последний отчёт"),
-                      description: r.Name || r.ID,
-                      content: (
-                        <Details
-                          entries={[
-                            [
-                              tr("Состояние"),
-                              <Status value={r.Stale ? "stale" : "online"} />,
-                            ],
-                            [tr("Последний отчёт"), time(r.Seen)],
-                            [tr("Версия"), r.Summary?.Host?.Release || "—"],
-                            [tr("Конфигурация"), syncStatus(r)],
-                            [tr("Серверы"), counts(r, "server").length],
-                            [tr("Профили"), counts(r, "profiles").length],
-                            [tr("Выходы"), counts(r, "exits").length],
-                          ]}
-                        />
-                      ),
-                    }),
-                },
-                {
-                  label: tr("Переименовать шлюз"),
-                  act: () => show(rename(r, refresh)),
-                },
-                {
-                  label: tr("Исключить шлюз"),
-                  danger: true,
-                  act: () =>
-                    show(
-                      changeDialog(
-                        r,
-                        refresh,
-                        tr("Исключить шлюз без подтверждения остановки"),
-                        "exclude",
-                        [],
-                        { id: r.ID },
-                        true
-                      )
-                    ),
-                },
-              ]}
-              identity={(r) => r.ID}
-              empty={tr("Нет шлюзов")}
-              columns={[
-                [
-                  tr("Шлюз"),
-                  (r) => (
-                    <Button
-                      variant="ghost"
-                      data-row-primary=""
-                      size="sm"
-                      className="h-auto justify-start px-0 text-start whitespace-normal"
-                      onClick={() => {
-                        props.switchGateway(r.ID)
-                        go("server")
-                      }}
-                    >
-                      <span className="flex min-w-0 flex-col gap-0.5">
-                        <TableText value={r.Name || r.ID} />
-                        <code className="text-xs text-muted-foreground md:hidden">
-                          {counts(r, "server")
-                            .map((i) => r.Names?.[i.ID] || i.ID)
-                            .join(", ")}
-                        </code>
-                      </span>
-                    </Button>
-                  ),
-                ],
-                [
-                  tr("Интерфейс"),
-                  (r) => (
-                    <code>
-                      {counts(r, "server")
-                        .map((i) => i.Address || i.Endpoint || i.ID)
-                        .join(", ") || "—"}
-                    </code>
-                  ),
-                ],
-                [
-                  tr("Состояние"),
-                  (r) => (
-                    <div className="flex flex-col items-start gap-1">
-                      <Status value={r.Stale ? "stale" : "online"} />
-                      {compatibilityState(r).missing.length > 0 && (
-                        <span className="text-xs text-muted-foreground">
-                          {tr("Требуется обновление агента")}
-                        </span>
-                      )}
-                    </div>
-                  ),
-                ],
-                [
-                  tr("Профили"),
-                  (r) => (
-                    <Button
-                      size="sm"
-                      variant="link"
-                      className="px-0 tabular-nums"
-                      aria-label={tr(
-                        "{0} · Профили шлюза {1}",
-                        counts(r, "profiles").length,
-                        r.Name || r.ID
-                      )}
-                      onClick={() => {
-                        props.switchGateway(r.ID)
-                        go("profiles")
-                      }}
-                    >
-                      {counts(r, "profiles").length}
-                      <ArrowRight data-icon="inline-end" />
-                    </Button>
-                  ),
-                ],
-                [
-                  tr("Трафик за месяц"),
-                  (r) => bytes(r.Summary?.MonthBytes ?? undefined),
-                ],
-              ]}
-            />
+            <Suspense fallback={<Loading />}>
+              <GatewayTable
+                list={props.list}
+                current={g.ID}
+                show={show}
+                refresh={refresh}
+                navigate={(gateway, destination) => {
+                  props.switchGateway(gateway.ID)
+                  go(destination)
+                }}
+              />
+            </Suspense>
             <Enrollment show={show} pendingOnly />
           </>
         )}
@@ -2636,7 +2516,7 @@ export function MasterPages(props: Props) {
                 if (tab === "clients")
                   return (
                     <Table
-                      rows={counts(g, "profiles")}
+                      rows={gatewayItems(g, "profiles")}
                       searchName={(i) => g.Names?.[i.ID]}
                       alwaysSearch
                       placeholder={tr("Имя или VPN-адрес")}
@@ -3149,7 +3029,7 @@ export function MasterSettings({
                       {tr("Скачать архив")}
                     </Button>
                   </SettingRow>
-                  {counts(g, "profiles").length > 0 && (
+                  {gatewayItems(g, "profiles").length > 0 && (
                     <>
                       <ItemSeparator />
                       <SettingRow title={tr("Сверить счётчики агента")}>
@@ -3182,8 +3062,8 @@ export function MasterSettings({
                 ],
                 [tr("Версия"), g.Summary?.Host?.Release || "—"],
                 [tr("Конфигурация"), syncStatus(g)],
-                [tr("Профили"), counts(g, "profiles").length],
-                [tr("Выходы"), counts(g, "exits").length],
+                [tr("Профили"), gatewayItems(g, "profiles").length],
+                [tr("Выходы"), gatewayItems(g, "exits").length],
               ]}
             />
             <div className="flex flex-wrap items-center gap-2">

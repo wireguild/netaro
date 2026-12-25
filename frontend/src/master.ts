@@ -248,6 +248,15 @@ export function routeLabel(g: Gateway, mode: string) {
       return g.Names?.[mode.slice(5)] || mode.slice(5)
   }
 }
+export const gatewayItems = (g: Gateway, page: string) =>
+  g.Items.filter((i) => section(i.Kind) === page && g.Released?.[i.ID] !== true)
+export function syncStatus(g: Gateway) {
+  if (!g.Revision) return tr("Конфигурация пока не создана")
+  return g.Report.Applied === g.Revision
+    ? tr("Применено")
+    : tr("Ожидает применения")
+}
+
 export function section(kind: string) {
   if (kind.endsWith("-exit")) return "exits"
   if (kind === "profile") return "profiles"

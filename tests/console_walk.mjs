@@ -388,6 +388,23 @@ export async function walk({
               ].some((b) => b.textContent === label),
             nested,
           );
+        if (path === "nodes") {
+          await wait(() => {
+            const report = document.querySelector("main [data-table-panel] time");
+            if (!report) return false;
+            report.click();
+            return true;
+          });
+          const panel = '[data-slot="sheet-content"]';
+          await textIn(panel, prefix + "_wg");
+          await textIn(panel, "10.77.0.1/24");
+          assert.equal(await evaluate(() => location.hash), "#/nodes");
+          assert.ok(await evaluate((selector) => {
+            const sheet = document.querySelector(selector);
+            return sheet.scrollWidth <= sheet.clientWidth;
+          }, panel));
+          await escape();
+        }
         if (path === "profiles" || path === "exits") {
           const client = path === "profiles";
           const name = prefix + (client ? "_client" : "_exit");
