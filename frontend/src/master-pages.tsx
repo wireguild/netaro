@@ -29,7 +29,7 @@ import {
 import { clusterSections, gatewaySections } from "./settings-sections"
 import { post, useMonitor } from "./monitor-api"
 import { downloadDialog, downloadSigned } from "./master-monitor"
-import { Security, shareProfile, ProfileQR } from "./master-security"
+import { Input } from "@/components/ui/input"
 import {
   HostHistory,
   HistorySettings,
@@ -68,14 +68,9 @@ import {
   Server,
   Users,
 } from "lucide-react"
-import {
-  Sheet,
-  SheetContent,
-  SheetClose,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from "@/components/ui/sheet"
+import { resourceState as state } from "./master"
+import { Connection, ResourcePage } from "./resource-page"
+
 import { Checkbox } from "@/components/ui/checkbox"
 import { Button } from "@/components/ui/button"
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card"
@@ -138,6 +133,12 @@ import {
   isDirectoryPage,
   relatedProfiles,
 } from "./access-model"
+const Security = lazyView(async () => ({
+  default: (await import("./master-security")).Security,
+}))
+const ProfileQR = lazyView(async () => ({
+  default: (await import("./master-security")).ProfileQR,
+}))
 const GatewayTable = lazyView(() => import("./gateway-table"))
 const ExitSummary = lazyView(() => import("./exit-summary"))
 const Compatibility = lazyView(async () => ({
@@ -169,7 +170,7 @@ type Props = {
   title: string
   icon: LucideIcon
   go: (page: string, id?: string) => void
-  switchGateway: (id: string) => void
+  switchGateway: (id: string, destination?: string, key?: string) => void
   show: (spec: DialogSpec) => void
   refresh: () => void
 }
@@ -179,30 +180,6 @@ const time = (n: number) =>
         timeZone: "UTC",
       })
     : "—"
-function state(g: Gateway, item: Item) {
-  if (g.Released?.[item.ID] === true) return "revoked"
-  const s = g.States[item.ID]
-  if (g.Revoking?.[item.ID] === true) return s?.Problem ? "error" : "revoking"
-  if (
-    item.Kind === "profile" &&
-    item.Disabled &&
-    !g.Stale &&
-    s?.Applied === item.Generation &&
-    !s.Problem
-  )
-    return "disabled"
-  return g.AwaitingRevision
-    ? "pending"
-    : g.Stale
-      ? "stale"
-      : s?.Problem
-        ? "error"
-        : s?.Applied !== item.Generation
-          ? "pending"
-          : s.Blocked
-            ? "stopped"
-            : s.State
-}
 function probeResult(value: string) {
   const [prefix, micros, ip] = value.split("/")
   if (prefix !== "probe") return value
@@ -213,10 +190,12 @@ function probeResult(value: string) {
 export function ResourceDetails({
   g,
   item: r,
+  standalone = false,
   go,
 }: {
   g: Gateway
   item: Item
+  standalone?: boolean
   go?: Props["go"]
 }) {
   const account =
@@ -249,8 +228,8 @@ export function ResourceDetails({
   const status = g.States[r.ID]
   const facts: [string, ReactNode][] = [
     [tr("Тип"), protocolNames[r.Kind] ?? r.Kind],
-    [tr("Состояние"), <Status value={state(g, r)} />],
   ]
+  if (!standalone) facts.push([tr("Состояние"), <Status value={state(g, r)} />])
   if (g.Released?.[r.ID] !== true)
     facts.push([
       tr("Применено"),
@@ -306,22 +285,42 @@ export function ResourceDetails({
       probeResult(String(probe.Result)),
     ])
   const server = section(r.Kind) === "server"
-  const address = (value: string) =>
-    server ? <Address value={value} /> : value
-  if (server && r.Endpoint) {
-    facts.push([tr("Внешний адрес"), address(serverEndpoint(r))])
-  } else {
-    if (r.Endpoint) facts.push([tr("Адрес"), r.Endpoint])
+  const addresses: [string, string][] = []
+  function appendAddress(label: string, value: string) {
+    if (standalone) addresses.push([label, value])
+    else facts.push([label, server ? <Address value={value} /> : value])
+  }
+  if (server && r.Endpoint)
+    appendAddress(tr("Внешний адрес"), serverEndpoint(r))
+  else {
+    if (r.Endpoint) appendAddress(tr("Адрес"), r.Endpoint)
     if (r.Port) facts.push([tr("Порт"), r.Port])
   }
-  if (r.Address) facts.push(["IPv4", address(r.Address)])
-  if (r.Address6) facts.push(["IPv6", address(String(r.Address6))])
+  if (r.Address) appendAddress("IPv4", r.Address)
+  if (r.Address6) appendAddress("IPv6", String(r.Address6))
   if (r.Kind === "policy")
     facts.push(
       [tr("Выход по умолчанию"), routeLabel(g, route.mode)],
       ["DNS", String(r.DNS || "—")],
       [tr("Отдача клиента, KiB/s"), String(r.RateKB || "∞")],
       [tr("Приём клиента, KiB/s"), String(r.DownloadKB || "∞")]
+    )
+  if (standalone)
+    return (
+      <>
+        <Connection facts={facts} addresses={addresses} />
+        <Card>
+          <CardContent>
+            <FactGrid
+              entries={[
+                [tr("Принято"), bytes(status?.RX)],
+                [tr("Передано"), bytes(status?.TX)],
+              ]}
+            />
+          </CardContent>
+        </Card>
+        <Obfuscation g={g} item={r} />
+      </>
     )
   if (status)
     facts.push(
@@ -346,6 +345,33 @@ export function ResourceDetails({
     </>
   )
 }
+function shareProfile(gateway: string, id: string): DialogSpec {
+  return {
+    title: tr("Одноразовая ссылка"),
+    description: tr(
+      "Ссылка на профиль {0} действует пять минут. Передавайте её только владельцу.",
+      id
+    ),
+    action: tr("Создать"),
+    fields: [],
+    submit: async (_v, signal) => {
+      const path: string = await (
+        await post("share", { gateway, id }, signal)
+      ).json()
+      return {
+        content: (
+          <Input
+            aria-label={tr("Одноразовая ссылка")}
+            value={new URL(path, location.origin).href}
+            readOnly
+            onFocus={(e) => e.target.select()}
+          />
+        ),
+      }
+    },
+  }
+}
+
 function Downloads({
   g,
   item: r,
@@ -385,7 +411,11 @@ function Downloads({
                   show({
                     title: g.Names?.[r.ID] || r.ID,
                     wide: true,
-                    content: <ProfileQR gateway={g.ID} id={r.ID} />,
+                    content: (
+                      <Suspense fallback={<Loading />}>
+                        <ProfileQR gateway={g.ID} id={r.ID} />
+                      </Suspense>
+                    ),
                   })
               : undefined
           }
@@ -520,36 +550,18 @@ function InterfaceTable({
   actions: (item: Item) => ResourceAction[]
   add: ReactNode
   exits?: {
-    selected?: Item
     query: string
     filter: ReactNode
     reset?: () => void
     total: number
   }
 }) {
-  const [server, setServer] = useState("")
-  const selected = exits ? exits.selected : rows.find((r) => r.ID === server)
-  const open = (id: string) => (exits ? go("exits", id) : setServer(id))
+  const open = (id: string) =>
+    exits ? go("exits", id) : go("server", "network/" + id)
   const name = (item: Item) => g.Names?.[item.ID] || item.ID
   const protocol = (item: Item) => protocolNames[item.Kind] ?? item.Kind
   const endpoint = (item: Item) =>
     exits ? item.Endpoint || "—" : serverEndpoint(item)
-  const commands = selected ? actions(selected) : []
-  const diagnostic = (r: Item) => {
-    const status = g.States[r.ID]
-    const problem =
-      status?.Problem === "waiting for exit profile"
-        ? tr("Ожидаем конфигурацию от мастера")
-        : status?.Problem || status?.Blocked
-    const update = r.PreviousExit
-      ? r.Disabled
-        ? tr("Проверка при запуске")
-        : tr("Проверяем новый конфиг")
-      : r.ExitRolledBack
-        ? tr("Новый конфиг не прошёл проверку. Возвращён прежний.")
-        : ""
-    return [update, problem].filter(Boolean).join(" ")
-  }
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -569,6 +581,9 @@ function InterfaceTable({
         identity={(r) => r.ID}
         searchName={(r) => [name(r), protocol(r), endpoint(r)].join(" ")}
         placeholder={exits ? tr("Поиск выхода") : tr("Поиск сервера")}
+        memoryKey={
+          exits ? "exits/" + g.ID + "/" + exits.query : "server/" + g.ID
+        }
         query={exits?.query}
         alwaysSearch={!!exits && exits.total > 1}
         resetFilters={exits?.reset}
@@ -608,7 +623,7 @@ function InterfaceTable({
           [
             tr("Состояние"),
             (r) => {
-              const problem = diagnostic(r)
+              const problem = diagnostic(g, r)
               return (
                 <div className="grid justify-items-start gap-1">
                   <Status value={state(g, r)} />
@@ -641,93 +656,116 @@ function InterfaceTable({
           ],
         ]}
       />
-      {selected && (
-        <Sheet
-          open
-          onOpenChange={(value) => {
-            if (!value) open("")
-          }}
-        >
-          <SheetContent
-            className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-md"
-            onCloseAutoFocus={(event) => {
-              const trigger = document.querySelector<HTMLElement>(
-                '[data-access-key="' + CSS.escape(selected.ID) + '"]'
-              )
-              if (trigger) {
-                event.preventDefault()
-                trigger.focus({ preventScroll: true })
-              }
-            }}
-          >
-            <SheetHeader className="pe-12 pb-0">
-              <SheetTitle className="wrap-anywhere">
-                {name(selected)}
-              </SheetTitle>
-              <SheetDescription className="wrap-anywhere">
-                {g.Name || g.ID}
-              </SheetDescription>
-            </SheetHeader>
-            <div className="space-y-3 px-6">
-              {exits ? (
-                <>
-                  {diagnostic(selected) && (
-                    <p className="text-sm wrap-anywhere">
-                      {diagnostic(selected)}
-                    </p>
-                  )}
-                  <Suspense fallback={<Loading />}>
-                    <ExitSummary
-                      g={g}
-                      item={selected}
-                      status={state(g, selected)}
-                      actions={commands}
-                    />
-                  </Suspense>
-                </>
-              ) : (
-                <>
-                  <ResourceDetails g={g} item={selected} />
-                  {g.States[selected.ID]?.Blocked && (
-                    <Notice error={g.States[selected.ID].Blocked} />
-                  )}
-                </>
-              )}
-            </div>
-            <div className="grid gap-2 border-t p-6">
-              {!exits && !selected.Disabled && (
-                <details className="text-sm">
-                  <summary className="cursor-pointer rounded-md border px-3 py-2 text-center font-medium hover:bg-muted">
-                    {tr("Изменить адрес подключения")}
-                  </summary>
-                  <p className="py-2 text-muted-foreground">
-                    {tr("Для изменения параметров остановите сервер.")}
-                  </p>
-                </details>
-              )}
-              {commands
-                .filter(
-                  (a) => !exits || (a.role !== "probe" && a.role !== "start")
-                )
-                .map((a) => (
-                  <SheetClose key={a.label} asChild>
-                    <Button
-                      variant="outline"
-                      className={a.danger ? "text-destructive" : undefined}
-                      disabled={a.disabled || (!!exits && g.Stale)}
-                      onClick={a.act}
-                    >
-                      {a.role === "awg"
-                        ? tr("Изменить параметры обфускации")
-                        : a.label}
-                    </Button>
-                  </SheetClose>
-                ))}
-            </div>
-          </SheetContent>
-        </Sheet>
-      )}
     </>
+  )
+}
+function diagnostic(g: Gateway, r: Item) {
+  const status = g.States[r.ID]
+  const problem =
+    status?.Problem === "waiting for exit profile"
+      ? tr("Ожидаем конфигурацию от мастера")
+      : status?.Problem || status?.Blocked
+  const update = r.PreviousExit
+    ? r.Disabled
+      ? tr("Проверка при запуске")
+      : tr("Проверяем новый конфиг")
+    : r.ExitRolledBack
+      ? tr("Новый конфиг не прошёл проверку. Возвращён прежний.")
+      : ""
+  return [update, problem].filter(Boolean).join(" ")
+}
+
+function InterfacePage({
+  g,
+  item,
+  commands,
+  exit,
+  back,
+}: {
+  g: Gateway
+  item: Item
+  commands: ResourceAction[]
+  exit: boolean
+  back: () => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const name = g.Names?.[item.ID] || item.ID
+  const available = commands.map((command) => ({
+    ...command,
+    disabled: command.disabled || (exit && g.Stale),
+  }))
+  const configure = available.filter(
+    (a) => a.role === "edit" || a.role === "awg"
+  )
+  const operations = available.filter(
+    (a) =>
+      !configure.includes(a) &&
+      !(exit && (a.role === "probe" || a.role === "start"))
+  )
+  const problem = diagnostic(g, item)
+  return (
+    <ResourcePage
+      name={name}
+      status={state(g, item)}
+      backLabel={editing ? name : exit ? tr("Выходы") : tr("VPN-сервер")}
+      back={editing ? () => setEditing(false) : back}
+      settings={
+        !editing && (configure.length || !exit)
+          ? () => setEditing(true)
+          : undefined
+      }
+      actions={operations}
+    >
+      {problem && <Notice error={problem} />}
+      {editing ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>{tr("Настройки")}</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3 text-sm">
+            <div className="min-w-0">
+              <div className="text-xs text-muted-foreground">
+                {exit ? tr("Адрес сервера") : tr("Адрес подключения клиентов")}
+              </div>
+              <Address
+                value={exit ? item.Endpoint || "—" : serverEndpoint(item)}
+              />
+            </div>
+            {!exit && !item.Disabled && (
+              <p className="text-muted-foreground">
+                {tr("Для изменения параметров остановите сервер.")}
+              </p>
+            )}
+            {configure.map((a) => (
+              <div
+                key={a.label}
+                className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"
+              >
+                <span>{a.label}</span>
+                <Button
+                  aria-label={
+                    a.role === "awg"
+                      ? tr("Изменить параметры обфускации")
+                      : a.label
+                  }
+                  variant="outline"
+                  disabled={a.disabled}
+                  onClick={a.act}
+                >
+                  {tr("Изменить")}
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ) : exit ? (
+        <Suspense fallback={<Loading />}>
+          <ExitSummary g={g} item={item} actions={available} />
+        </Suspense>
+      ) : (
+        <ResourceDetails g={g} item={item} standalone />
+      )}
+    </ResourcePage>
   )
 }
 
@@ -1445,7 +1483,10 @@ function warpRegistration(g: Gateway, refresh: () => void): DialogSpec {
   }
 }
 export function MasterPages(props: Props) {
-  const { g, page, title, icon: Icon, show, refresh, go, id } = props
+  const { page, title, icon: Icon, show, refresh, go, id } = props
+  const gatewayDetail =
+    page === "nodes" ? props.list.find((node) => node.ID === id) : undefined
+  const g = gatewayDetail ?? props.g
   const { multiple: multiplePolicies, only } = routingPolicies(g.Items)
   const resourceLabel = (id: string) =>
     id === only?.ID ? tr("Маршрутизация") : g.Names?.[id] || id
@@ -1509,7 +1550,10 @@ export function MasterPages(props: Props) {
         let update: AccessUpdate | undefined
         const completed = () => {
           if (update) setProgress(update)
-          if (op === "delete" && id === target)
+          if (
+            op === "delete" &&
+            (page === "server" ? props.directoryRow : id) === target
+          )
             go(page, gatewayProfiles ? "archive" : "")
           refresh()
         }
@@ -1801,14 +1845,21 @@ export function MasterPages(props: Props) {
           action(tr("Перезапустить сервер"), "restart", r.ID, {}, true)
         )
       if (r.Kind !== "ikev2" && !r.LocalPort && !r.Disabled)
-        result.push(action(tr("Изменить порт"), "port", r.ID, r))
+        result.push({
+          ...action(tr("Изменить порт"), "port", r.ID, r),
+          role: "edit",
+        })
       if (r.Disabled) {
         result.push({
+          role: "edit",
           ...action(tr("Настроить подключения"), "listener", r.ID, r),
           disabled: g.Stale,
         })
         if (!["vless", "shadowsocks"].includes(r.Kind))
-          result.push(action(tr("Настроить IPv6"), "ipv6", r.ID, r))
+          result.push({
+            ...action(tr("Настроить IPv6"), "ipv6", r.ID, r),
+            role: "edit",
+          })
       }
     }
     if (gatewayProfiles && !r.Disabled && multiplePolicies)
@@ -1948,7 +1999,8 @@ export function MasterPages(props: Props) {
       )}
     </>
   )
-  const listKey = gatewayProfiles ? "profiles/" + g.ID : undefined
+  const listKey =
+    gatewayProfiles || page === "exits" ? page + "/" + g.ID : undefined
   const [filter, setFilter] = useListValue(listKey && listKey + "/filter", "")
   const [sortName, setSortName] = useListValue(
     listKey && listKey + "/sort",
@@ -2251,116 +2303,127 @@ export function MasterPages(props: Props) {
       {tr("Выдать профиль")}
     </Button>
   )
+  const selectedInterface =
+    selectedExit ??
+    (page === "server" && id === "network"
+      ? items.find((i) => i.ID === props.directoryRow)
+      : undefined)
+  const viewing = !!selectedInterface || !!gatewayDetail
   return (
     <>
-      <div
-        className={
-          detail
-            ? "sr-only"
-            : "mb-4 flex min-w-0 flex-wrap items-center justify-between gap-2"
-        }
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h1
-            id="page-title"
-            className="flex items-center gap-2 font-heading text-lg font-semibold tracking-tight lg:text-xl"
-          >
-            <Icon aria-hidden="true" className="size-5 shrink-0" />
-            {page === "overview" ? tr("Обзор сети") : title}
-          </h1>
-          {(page === "server" || page === "exits") && (
-            <>
-              <span className="text-sm wrap-anywhere text-muted-foreground">
-                {g.Name || g.ID}
-              </span>
-              <Status value={g.Stale ? "stale" : "online"} />
-            </>
-          )}
-        </div>
-        {page === "overview" && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button>
-                <Plus data-icon="inline-start" />
-                {tr("Добавить")} <ChevronDown data-icon="inline-end" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-max max-w-[90vw]">
-              {networkActions.length > 0 && (
-                <DropdownMenuGroup>
-                  {networkActions.map((action) => (
-                    <DropdownMenuItem key={action.page} onClick={action.act}>
-                      <action.icon />
-                      {action.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuGroup>
-              )}
-              {networkActions.length > 0 && gatewayActions.length > 0 && (
-                <DropdownMenuSeparator />
-              )}
-              {gatewayActions.length > 0 && (
-                <DropdownMenuGroup>
-                  {gatewayActions.map((action) => (
-                    <DropdownMenuItem key={action.page} onClick={action.act}>
-                      <action.icon />
-                      {action.label}
-                      {props.list.length > 1 && (
-                        <span className="ms-auto max-w-36 truncate text-xs text-muted-foreground">
-                          {g.Name || g.ID}
-                        </span>
-                      )}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuGroup>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-        {!detail && (
-          <div
-            className={
-              page === "overview"
-                ? "contents"
-                : directoryPage && (allGateways ? props.directoryRow : id)
-                  ? "hidden flex-wrap items-center gap-2 lg:flex"
-                  : "flex flex-wrap items-center gap-2"
-            }
-          >
-            {page === "nodes" && (
-              <Button onClick={() => show(downloadDialog(false, refresh))}>
-                <Plus data-icon="inline-start" />
-                {tr("Пригласить шлюз")}
-              </Button>
-            )}
-            {(page === "users" || page === "devices") && (
+      {!viewing && (
+        <div
+          className={
+            detail
+              ? "sr-only"
+              : "mb-4 flex min-w-0 flex-wrap items-center justify-between gap-2"
+          }
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h1
+              id="page-title"
+              className="flex items-center gap-2 font-heading text-lg font-semibold tracking-tight lg:text-xl"
+            >
+              <Icon aria-hidden="true" className="size-5 shrink-0" />
+              {page === "overview" ? tr("Обзор сети") : title}
+            </h1>
+            {(page === "server" || page === "exits") && (
               <>
-                {canAddDevice && (
-                  <Button
-                    variant="outline"
-                    onClick={() =>
-                      create(
-                        "device",
-                        tr("Добавить устройство"),
-                        selectedOwner ? { owner: selectedOwner } : {}
-                      )
-                    }
-                  >
-                    {tr("Добавить устройство")}
-                  </Button>
-                )}
-                <Button
-                  onClick={() => create("user", tr("Добавить пользователя"))}
-                >
-                  <Plus />
-                  {tr("Добавить пользователя")}
-                </Button>
+                <span className="text-sm wrap-anywhere text-muted-foreground">
+                  {g.Name || g.ID}
+                </span>
+                <Status value={g.Stale ? "stale" : "online"} />
               </>
             )}
-            {page === "profiles" && !archive && !emptyProfiles && issueProfile}
           </div>
-        )}
-      </div>
+          {page === "overview" && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button>
+                  <Plus data-icon="inline-start" />
+                  {tr("Добавить")} <ChevronDown data-icon="inline-end" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-max max-w-[90vw]">
+                {networkActions.length > 0 && (
+                  <DropdownMenuGroup>
+                    {networkActions.map((action) => (
+                      <DropdownMenuItem key={action.page} onClick={action.act}>
+                        <action.icon />
+                        {action.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                )}
+                {networkActions.length > 0 && gatewayActions.length > 0 && (
+                  <DropdownMenuSeparator />
+                )}
+                {gatewayActions.length > 0 && (
+                  <DropdownMenuGroup>
+                    {gatewayActions.map((action) => (
+                      <DropdownMenuItem key={action.page} onClick={action.act}>
+                        <action.icon />
+                        {action.label}
+                        {props.list.length > 1 && (
+                          <span className="ms-auto max-w-36 truncate text-xs text-muted-foreground">
+                            {g.Name || g.ID}
+                          </span>
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {!detail && (
+            <div
+              className={
+                page === "overview"
+                  ? "contents"
+                  : directoryPage && (allGateways ? props.directoryRow : id)
+                    ? "hidden flex-wrap items-center gap-2 lg:flex"
+                    : "flex flex-wrap items-center gap-2"
+              }
+            >
+              {page === "nodes" && (
+                <Button onClick={() => show(downloadDialog(false, refresh))}>
+                  <Plus data-icon="inline-start" />
+                  {tr("Пригласить шлюз")}
+                </Button>
+              )}
+              {(page === "users" || page === "devices") && (
+                <>
+                  {canAddDevice && (
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        create(
+                          "device",
+                          tr("Добавить устройство"),
+                          selectedOwner ? { owner: selectedOwner } : {}
+                        )
+                      }
+                    >
+                      {tr("Добавить устройство")}
+                    </Button>
+                  )}
+                  <Button
+                    onClick={() => create("user", tr("Добавить пользователя"))}
+                  >
+                    <Plus />
+                    {tr("Добавить пользователя")}
+                  </Button>
+                </>
+              )}
+              {page === "profiles" &&
+                !archive &&
+                !emptyProfiles &&
+                issueProfile}
+            </div>
+          )}
+        </div>
+      )}
       <div className="flex min-w-0 grow flex-col gap-4">
         {(compatibility.blocked.length > 0 ||
           (compatibility.missing.length > 0 &&
@@ -2376,7 +2439,11 @@ export function MasterPages(props: Props) {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => go("settings", "compatibility")}
+              onClick={() =>
+                gatewayDetail
+                  ? props.switchGateway(g.ID, "settings", "compatibility")
+                  : go("settings", "compatibility")
+              }
             >
               {tr("Совместимость")}
             </Button>
@@ -2413,18 +2480,28 @@ export function MasterPages(props: Props) {
                 current={g.ID}
                 show={show}
                 refresh={refresh}
-                navigate={(gateway, destination) => {
-                  props.switchGateway(gateway.ID)
-                  go(destination)
-                }}
+                selected={id}
+                select={(key) => go("nodes", key)}
+                navigate={(gateway, destination, key) =>
+                  props.switchGateway(gateway.ID, destination, key)
+                }
               />
             </Suspense>
-            <Enrollment show={show} pendingOnly />
+            {!gatewayDetail && <Enrollment show={show} pendingOnly />}
           </>
         )}
         {directoryPage && !allGateways && directoryView}
         {["profiles", "server", "routing", "exits"].includes(page) &&
-          (detail ? (
+          (selectedInterface ? (
+            <InterfacePage
+              key={selectedInterface.ID}
+              g={g}
+              item={selectedInterface}
+              commands={resourceActions(selectedInterface)}
+              exit={page === "exits"}
+              back={() => go(page)}
+            />
+          ) : detail ? (
             <>
               <Button
                 variant="ghost"
@@ -2591,15 +2668,14 @@ export function MasterPages(props: Props) {
             </ResourceSections>
           ) : page === "exits" ? (
             <InterfaceTable
-              key={selectedExit || id === "+" ? "" : id}
+              key={id === "+" ? "" : id}
               g={g}
               go={go}
               actions={resourceActions}
               add={addControls}
               rows={filtered}
               exits={{
-                selected: selectedExit,
-                query: selectedExit || id === "+" ? "" : id,
+                query: id === "+" ? "" : id,
                 total: items.length,
                 filter: toolbar(filtered),
                 reset: filter ? () => setFilter("") : undefined,
@@ -2826,7 +2902,9 @@ export function MasterSettings({
         ) : tab === "preferences" ? (
           <Preferences />
         ) : tab === "access" || tab === "sessions" ? (
-          <Security mode={tab} show={show} />
+          <Suspense fallback={<Loading />}>
+            <Security mode={tab} show={show} />
+          </Suspense>
         ) : tab === "security" ? (
           <PanelSecurity tools={{ show, refresh }} />
         ) : tab === "security-log" ? (

@@ -19,6 +19,26 @@
 
 На заполненном стенде тест проходит страницы при ширине 1440 и 390 CSS-пикселей. Он меняет доступ и квоты, перевыпускает и отзывает профиль, удаляет ресурсы на временном мастере. При проверке редакторов протоколов тест подменяет отчёты о возможностях в Chrome, проверяет обязательные поля и закрывает диалоги без сохранения. Запуск движков проверяют отдельные тесты Linux. Посещение страницы или отмена диалога не подтверждают успех всех операций.
 
+### Загрузка справочника и быстрый поиск
+
+Используйте отдельный профиль Chrome с локальным портом отладки. Тест подставляет синтетический ответ мастера в новую вкладку. JS, CSS и шрифты отдаёт встроенный обработчик Go на loopback. Укажите путь к Chrome в переменной `CHROME`.
+
+```sh
+pnpm --dir frontend run build
+out=$(mktemp -d)
+go build -o "$out/server" tests/testdata/console_perf.go
+"$CHROME" --headless --disable-background-networking --no-first-run --no-default-browser-check --user-data-dir="$out/profile" --remote-debugging-port=0 --no-proxy-server about:blank >"$out/chrome.log" 2>&1 &
+pid=$!
+while [ ! -s "$out/profile/DevToolsActivePort" ]; do kill -0 "$pid" || break; sleep 0.1; done
+export NETARO_TEST_BROWSER=$(head -1 "$out/profile/DevToolsActivePort")
+node tests/console_perf.mjs "$out/server" 500 > "$out/normal.jsonl"
+SLOW=1 node tests/console_perf.mjs "$out/server" 500 > "$out/slow.jsonl"
+node tests/console_perf.mjs "$out/server" 500 "$out/profiled" > "$out/diagnostic.jsonl"
+kill "$pid"
+```
+
+Каждый запуск измеряет первый и повторный вход. Поле `load.ready` содержит время до двух кадров после появления первой строки, `times` — время открытия поиска, фильтрации и закрытия в миллисекундах. `SLOW=1` задаёт замедление CPU в 4 раза, задержку 60 мс и загрузку 5 Мбит/с. Третий аргумент включает профилирование и циклы проверки памяти. Сравнивайте время без профилирования, чередуя сборки с одинаковым размером справочника.
+
 ## Интеграционные проверки
 
 - `NETARO_LIVE_RELEASE=yes bash tests/console.sh netaro:ci` требует доступа мастера к публичному API выпусков GitHub. Проверяет ответ и отображаемую ссылку.

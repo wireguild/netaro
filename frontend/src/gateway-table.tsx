@@ -1,14 +1,9 @@
-import { useState } from "react"
+import { useListValue } from "./list-memory"
 import { ArrowRight, Check } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Picker, PickerOption } from "@/components/ui/picker"
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from "@/components/ui/sheet"
+import { ResourcePage } from "./resource-page"
+import { Card, CardContent } from "@/components/ui/card"
 import { bytes, dateTime, type RecordData } from "./api"
 import { tr } from "./locale"
 import {
@@ -16,6 +11,8 @@ import {
   compatibilityState,
   gatewayItems,
   serverEndpoint,
+  resourceState,
+  type Item,
   syncStatus,
   type Gateway,
 } from "./master"
@@ -61,17 +58,21 @@ export default function GatewayTable({
   current,
   show,
   refresh,
+  selected,
+  select,
   navigate,
 }: {
   list: Gateway[]
   current: string
   show: (spec: DialogSpec) => void
   refresh: () => void
-  navigate: (gateway: Gateway, destination: string) => void
+  selected: string
+  select: (id: string) => void
+  navigate: (gateway: Gateway, destination: string, key?: string) => void
 }) {
-  const [query, search] = useState("")
-  const [status, filter] = useState("")
-  const [selected, select] = useState("")
+  const [query, search] = useListValue("nodes/query", "")
+  const [status, filter] = useListValue("nodes/status", "")
+
   const rows = list.map(gatewayRow)
   const detail = rows.find((row) => row.gateway.ID === selected)
   const term = query.trim().toLowerCase()
@@ -107,7 +108,10 @@ export default function GatewayTable({
           show(
             changeDialog(
               g,
-              refresh,
+              () => {
+                if (selected === g.ID) select("")
+                refresh()
+              },
               tr("Исключить шлюз без подтверждения остановки"),
               "exclude",
               [],
@@ -127,8 +131,8 @@ export default function GatewayTable({
       <Button
         key={page}
         size="sm"
-        variant={full ? "outline" : "link"}
-        className={full ? "justify-between" : "px-0 tabular-nums"}
+        variant="link"
+        className={full ? "px-0 font-semibold" : "px-0 tabular-nums"}
         aria-label={[label, row.name, row.counts[page]].join(" · ")}
         onClick={() => navigate(row.gateway, page)}
       >
@@ -136,18 +140,131 @@ export default function GatewayTable({
       </Button>
     )
   }
+  if (detail) {
+    const node = detail.gateway
+    const ip = node.Summary?.ServerIP
+    return (
+      <ResourcePage
+        name={detail.name}
+        status={detail.status}
+        backLabel={tr("Шлюзы")}
+        back={() => select("")}
+        settings={() => navigate(node, "settings")}
+        actions={actions(node)}
+      >
+        <Card>
+          <CardContent className="grid gap-4">
+            {ip && (
+              <div className="text-sm">
+                <div className="text-xs text-muted-foreground">
+                  {tr("IP-адрес")}
+                </div>
+                <Address value={ip} />
+              </div>
+            )}
+            <FactGrid
+              entries={[
+                [
+                  tr("Последний отчёт"),
+                  node.Seen ? dateTime(node.Seen) + " UTC" : "—",
+                ],
+                [tr("Версия"), node.Summary?.Host?.Release || "—"],
+                [tr("Конфигурация"), syncStatus(node)],
+                [tr("Трафик за месяц"), detail.traffic],
+                [tr("Профили"), link(detail, sections[1])],
+              ]}
+            />
+          </CardContent>
+        </Card>
+        {[sections[0], sections[2]].map((section) => {
+          const [page] = section
+          const resources = gatewayItems(node, page)
+          return (
+            <div key={page} className="grid min-w-0 grid-cols-1 gap-2">
+              <div className="justify-self-start">
+                {link(detail, section, true)}
+              </div>
+              {!!resources.length && (
+                <DataTable
+                  hideSinglePage
+                  entries={resources}
+                  rowKey={(row) => String(row.ID)}
+                  columns={[
+                    {
+                      label: tr("Название"),
+                      render: (row) => {
+                        const item = row as Item
+                        return (
+                          <Button
+                            variant="link"
+                            data-row-primary=""
+                            data-access-key={item.ID}
+                            className="h-auto max-w-full px-0 wrap-anywhere whitespace-normal"
+                            onClick={() =>
+                              navigate(
+                                node,
+                                page,
+                                page === "server"
+                                  ? "network/" + item.ID
+                                  : item.ID
+                              )
+                            }
+                          >
+                            {node.Names?.[item.ID] || item.ID}
+                          </Button>
+                        )
+                      },
+                    },
+                    {
+                      label: tr("Адрес"),
+                      render: (row) => {
+                        const item = row as Item
+                        const values = [
+                          page === "server"
+                            ? serverEndpoint(item)
+                            : item.Endpoint,
+                          item.Address,
+                          item.Address6,
+                        ].filter((v) => v && v !== "—")
+                        return values.length ? (
+                          <div className="grid whitespace-normal">
+                            {values.map((v, index) => (
+                              <Address key={index} value={String(v)} />
+                            ))}
+                          </div>
+                        ) : (
+                          "—"
+                        )
+                      },
+                    },
+                    {
+                      label: tr("Состояние"),
+                      render: (row) => (
+                        <Status value={resourceState(node, row as Item)} />
+                      ),
+                    },
+                  ]}
+                />
+              )}
+            </div>
+          )
+        })}
+      </ResourcePage>
+    )
+  }
   const filtered = !!(query || status)
   return (
     <>
       <DataTable
         hideSinglePage
+        memoryKey="nodes"
         entries={matching}
         rowKey={(row) => (row as Row).gateway.ID}
         actionName={(row) => (row as Row).name}
         actions={(row) => {
           const { gateway: g } = row as Row
           return [
-            { label: tr("Последний отчёт"), act: () => select(g.ID) },
+            { label: tr("Обзор"), act: () => select(g.ID) },
             ...actions(g),
           ]
         }}
@@ -250,75 +367,6 @@ export default function GatewayTable({
           },
         ]}
       />
-      {detail && (
-        <Sheet
-          open
-          onOpenChange={(open) => {
-            if (!open) select("")
-          }}
-        >
-          <SheetContent className="overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-md">
-            <SheetHeader className="pe-12 pb-0">
-              <SheetTitle className="wrap-anywhere">{detail.name}</SheetTitle>
-              <SheetDescription>{tr("Последний отчёт")}</SheetDescription>
-            </SheetHeader>
-            <div className="space-y-4 px-6">
-              {detail.gateway.Summary?.ServerIP && (
-                <Address value={detail.gateway.Summary.ServerIP} />
-              )}
-              <FactGrid
-                entries={[
-                  [tr("Состояние"), <Status value={detail.status} />],
-                  [
-                    tr("Последний отчёт"),
-                    detail.gateway.Seen
-                      ? dateTime(detail.gateway.Seen) + " UTC"
-                      : "—",
-                  ],
-                  [tr("Версия"), detail.gateway.Summary?.Host?.Release || "—"],
-                  [tr("Конфигурация"), syncStatus(detail.gateway)],
-                  [tr("Трафик за месяц"), detail.traffic],
-                ]}
-              />
-              <div className="grid gap-2">
-                {sections.map((section) => link(detail, section, true))}
-              </div>
-              {detail.servers.length > 0 && (
-                <div className="divide-y border-t">
-                  {detail.servers.map((i) => (
-                    <div key={i.ID} className="py-2 text-sm wrap-anywhere">
-                      <strong>{detail.gateway.Names?.[i.ID] || i.ID}</strong>
-                      {[serverEndpoint(i), i.Address, i.Address6]
-                        .filter((v) => v && v !== "—")
-                        .map((value) => (
-                          <Address key={String(value)} value={String(value)} />
-                        ))}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="grid gap-2 border-t p-6">
-              <Button onClick={() => navigate(detail.gateway, "settings")}>
-                {tr("Настройки шлюза")}
-              </Button>
-              {actions(detail.gateway).map((a) => (
-                <Button
-                  key={a.label}
-                  variant="outline"
-                  className={a.danger ? "text-destructive" : undefined}
-                  onClick={() => {
-                    select("")
-                    a.act()
-                  }}
-                >
-                  {a.label}
-                </Button>
-              ))}
-            </div>
-          </SheetContent>
-        </Sheet>
-      )}
     </>
   )
 }

@@ -62,6 +62,23 @@ func TestPanelResolverSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestLatestCommit(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	for _, tc := range []struct{ body, want string }{
+		{sha[:40], sha[:40]}, {sha[:40] + "\n", sha[:40]}, {sha[:40] + "\n\r\n", ""}, {sha, sha}, {sha + "\r\n", sha},
+		{sha[:41], ""}, {sha[:63], ""}, {sha + "0", ""}, {sha[:63] + "z", ""},
+	} {
+		client := &http.Client{Transport: warpFixture(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+		})}
+		got, err := latestCommit(t.Context(), client, "master")
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("latestCommit(%q) = %q, %v, want %q", tc.body, got, err, tc.want)
+		}
+	}
+}
+
 func TestProxyFailover(t *testing.T) {
 	for _, allow := range []bool{false, true} {
 		called := false

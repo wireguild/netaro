@@ -132,3 +132,35 @@ CREATE TRIGGER reject_audit BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT,'
 		t.Fatal(events, err)
 	}
 }
+
+func TestHostPolicyMaintenanceResponses(t *testing.T) {
+	n := testPanel(t)
+	ctx := t.Context()
+	if _, err := n.DB.ExecContext(ctx, "INSERT INTO gateways(id,expires,peer,seen) VALUES(x'018f0000000070008000677700000000',0,X'01',unixepoch())"); err != nil {
+		t.Fatal(err)
+	}
+	send := func(revision, policy string, want int) {
+		t.Helper()
+		form := url.Values{"action": {"host-policy"}, "gateway": {fixtureGwID.String()}, "id": {fixtureGwID.String()}, "revision": {revision}, "policy": {policy}}
+		r := httptest.NewRequestWithContext(ctx, "POST", maintenancePath, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		n.maintenance(w, r)
+		if w.Code != want {
+			t.Fatalf("got %d, want %d: %s", w.Code, want, w.Body.String())
+		}
+	}
+	const trial = `{"Revision":0,"Mode":"trial","Policy":{"Enabled":true,"SSHPort":22,"PanelPort":8443,"Threshold":5,"Window":600,"Duration":3600,"Rules":[],"Trusted":[]}}`
+	send("0", strings.Replace(trial, `"Enabled"`, `"Access":{},"Enabled"`, 1), 400)
+	send("0", strings.Replace(trial, "8443", "22", 1), 400)
+	send("1", trial, 409)
+	send("0", trial, 204)
+	if _, err := n.DB.ExecContext(ctx, "CREATE TRIGGER reject_job BEFORE INSERT ON jobs BEGIN SELECT RAISE(ABORT,'unavailable'); END"); err != nil {
+		t.Fatal(err)
+	}
+	send("0", trial, 503)
+	var count int
+	if err := n.DB.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE kind='host-policy'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("queued %d jobs: %v", count, err)
+	}
+}

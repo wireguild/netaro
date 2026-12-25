@@ -30,7 +30,7 @@ import {
 } from "@/components/ui/field"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
-import { protectionChanged } from "./protection-plan"
+import { policyFromDraft, protectionChanged } from "./protection-plan"
 import { Templates } from "./protection-templates"
 
 import { labels, notificationGroups } from "./security-kinds"
@@ -113,7 +113,7 @@ export type Policy = {
   Profiles: Record<string, string>
 }
 type DraftRule = Rule & { draftID: string }
-type DraftPolicy = Omit<Policy, "Rules"> & { Rules: DraftRule[] }
+export type DraftPolicy = Omit<Policy, "Rules"> & { Rules: DraftRule[] }
 
 function draftRule(rule: Rule): DraftRule {
   return { ...rule, draftID: uuidV7() }
@@ -121,20 +121,6 @@ function draftRule(rule: Rule): DraftRule {
 
 function draftPolicy(policy: Policy): DraftPolicy {
   return { ...policy, Rules: (policy.Rules ?? []).map(draftRule) }
-}
-
-function policyFromDraft(p: DraftPolicy, trusted: string): Policy {
-  return {
-    ...p,
-    Rules: p.Rules.map(({ draftID: _draftID, ...rule }) => rule),
-    Trusted: trusted.split(/[,\s]+/).filter(Boolean),
-    Access: Object.fromEntries(
-      Object.entries(p.Access ?? {}).map(([id, grant]) => [
-        id,
-        { ...grant, Networks: grant.Networks?.filter(Boolean) },
-      ])
-    ),
-  }
 }
 
 const notificationKeys = notificationGroups.flatMap((group) => group.keys)

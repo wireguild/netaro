@@ -81,7 +81,7 @@ if [[ $source == unstable:* ]]; then
   branch=${source#*:}
   step 1/4 "Resolving branch $branch"
   sha=$(git ls-remote --exit-code https://github.com/wireguild/netaro.git "refs/heads/$branch" | cut -f1)
-  [[ $sha =~ ^[0-9a-f]{40}$ ]] || fail 'Branch not found.'
+  [[ $sha =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || fail 'Branch not found.'
   step 2/4 "Building $branch at $sha"
   curl -q --proto '=https' -fsSL --retry 2 -o "$work/source.tar.gz" "https://codeload.github.com/wireguild/netaro/tar.gz/$sha"
   mkdir "$work/src"

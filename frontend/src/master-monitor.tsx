@@ -1867,6 +1867,7 @@ export function HistorySettings({
   show: Show
   scope: "updates" | "network" | "lists" | "history"
 }) {
+  const [failedAt, setFailedAt] = useState<number>()
   const [checking, setChecking] = useState(false)
   const [revision, set] = useState(0)
   const { data, error } = useMonitor<{
@@ -1910,12 +1911,9 @@ export function HistorySettings({
     setChecking(true)
     try {
       await post("maintenance", { action: "check-updates" })
+      setFailedAt(undefined)
     } catch {
-      toast.error(
-        tr(
-          "Не удалось получить версию с GitHub. Проверьте подключение мастера."
-        )
-      )
+      setFailedAt(net.Checked)
     } finally {
       setChecking(false)
       set((x) => x + 1)
@@ -2118,26 +2116,40 @@ export function HistorySettings({
           >
             {checking ? tr("Проверяется…") : tr("Проверить версию Netaro")}
           </Button>
-          {net.Checked > 0 && date(net.Checked)}
-          {net.Failed &&
-            !checking &&
-            tr(
-              "Не удалось получить версию с GitHub. Проверьте подключение мастера."
+          <div role="status" className="grid min-w-0 gap-1">
+            {!checking &&
+              (net.Failed || failedAt === net.Checked ? (
+                <span className="text-destructive">
+                  {tr("Не удалось проверить версию на GitHub.")}
+                </span>
+              ) : (
+                latest && (
+                  <a
+                    href={link}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="break-all underline"
+                  >
+                    {net.Branch ? (
+                      <code title={latest}>
+                        {net.Branch} · {latest.slice(0, 12)}
+                      </code>
+                    ) : (
+                      <ReleaseVersion
+                        tag={latest}
+                        latest={net.GitHubLatest}
+                        prerelease={net.Prerelease}
+                      />
+                    )}
+                  </a>
+                )
+              ))}
+            {!checking && net.Checked > 0 && (
+              <span className="text-xs text-muted-foreground">
+                {tr("Последняя проверка")} · {date(net.Checked)}
+              </span>
             )}
-          {latest && (
-            <a
-              href={link}
-              target="_blank"
-              rel="noreferrer"
-              className="break-all underline"
-            >
-              <ReleaseVersion
-                tag={latest}
-                latest={net.GitHubLatest}
-                prerelease={net.Prerelease}
-              />
-            </a>
-          )}
+          </div>
         </div>
       )}
     </SectionCard>

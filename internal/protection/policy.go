@@ -338,7 +338,8 @@ func (a Plan) Compile(s domain.Snapshot, now int64) (string, error) {
 	w.line("iifname \"lo\" return")
 	w.line("fib daddr type != local return")
 	w.line("ct state established,related return")
-	w.line("meta l4proto { icmp, ipv6-icmp } return")
+	// Minimal hosts may lack /etc/protocols. Match ICMP and ICMPv6 by number.
+	w.line("meta l4proto { 1, 58 } return")
 
 	if trial {
 		w.line("%sgoto candidate", lease)

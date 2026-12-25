@@ -122,15 +122,19 @@ func latestCommit(ctx context.Context, client *http.Client, branch string) (stri
 		return "", domain.ErrInvalid
 	}
 
-	const maxSHABytes = 40 + 2 // Hex SHA-1 and optional CRLF.
+	const maxSHABytes = 64 + 2 // Hex SHA-256 and optional CRLF.
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSHABytes+1))
 	if err != nil || len(raw) > maxSHABytes {
 		return "", domain.ErrInvalid
 	}
 
-	sha := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\r\n"), "\n")
-	if !regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(sha) {
+	sha, crlf := strings.CutSuffix(string(raw), "\r\n")
+	if !crlf {
+		sha = strings.TrimSuffix(sha, "\n")
+	}
+
+	if !regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`).MatchString(sha) {
 		return "", domain.ErrInvalid
 	}
 

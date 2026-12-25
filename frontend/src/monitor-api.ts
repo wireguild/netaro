@@ -50,6 +50,22 @@ export async function post(
     signal,
     redirect: "error",
   })
+  if (path === "maintenance" && fields.action === "host-policy") {
+    if (res.status === 400)
+      throw Error(
+        tr(
+          "Мастер отклонил правила защиты. Проверьте порты, адреса, интервалы и порядок правил."
+        )
+      )
+    if (res.status === 409)
+      throw Error(
+        tr(
+          "Шлюз недоступен или его настройки изменились. Обновите данные и повторите попытку."
+        )
+      )
+    if (res.status === 503)
+      throw Error(tr("Мастер не смог поставить задание в очередь."))
+  }
   if (res.status === 409 && path === "backup" && fields.delivery)
     throw Error(
       tr(

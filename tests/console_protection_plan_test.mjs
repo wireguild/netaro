@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const { differences, forGateway, protectionChanged } = await import(process.env.NETARO_TEST_ROOT
+const { differences, forGateway, policyFromDraft, protectionChanged } = await import(process.env.NETARO_TEST_ROOT
   ? pathToFileURL(resolve(process.env.NETARO_TEST_ROOT, "frontend/src/protection-plan.ts"))
   : new URL("../frontend/src/protection-plan.ts", import.meta.url));
 
@@ -27,4 +27,20 @@ test("only notification changes can skip the gateway trial", () => {
     { DenyVPN: [] }, { DenyPanel: ["192.0.2.2"] }, { Trusted: ["192.0.2.3"] }, { Rules: proposed.Rules }]) {
     assert.equal(protectionChanged(initial, { ...next, ...change }), true);
   }
+});
+
+test("host trials omit client grants and editor-only rule IDs", () => {
+  const rule = { Protocol: "tcp", Port: 22, Source: "", Deny: false, Until: 0 };
+  const draft = { Enabled: true, Rules: [{ ...rule, draftID: "editor" }] };
+  const policy = policyFromDraft(draft, "192.0.2.1, 192.0.2.2");
+  assert.deepEqual(JSON.parse(JSON.stringify(policy)), {
+    Enabled: true, Rules: [rule], Trusted: ["192.0.2.1", "192.0.2.2"],
+  });
+});
+
+test("client grants retain permissions and explicit removal of all grants", () => {
+  const Access = { client: { SSH: true, Networks: ["", "192.0.2.0/24"] } };
+  assert.deepEqual(policyFromDraft({ ...initial, Access }, "").Access,
+    { client: { SSH: true, Networks: ["192.0.2.0/24"] } });
+  assert.deepEqual(policyFromDraft({ ...initial, Access: {} }, "").Access, {});
 });

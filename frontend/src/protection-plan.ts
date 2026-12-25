@@ -1,5 +1,21 @@
-import type { Policy } from "./protection"
+import type { DraftPolicy, Policy } from "./protection"
 import type { RecordData } from "./api"
+
+export function policyFromDraft(p: DraftPolicy, trusted: string): Policy {
+  return {
+    ...p,
+    Rules: p.Rules.map(({ draftID: _draftID, ...rule }) => rule),
+    Trusted: trusted.split(/[,\s]+/).filter(Boolean),
+    Access:
+      p.Access &&
+      Object.fromEntries(
+        Object.entries(p.Access).map(([id, grant]) => [
+          id,
+          { ...grant, Networks: grant.Networks?.filter(Boolean) },
+        ])
+      ),
+  }
+}
 
 export function shared(p: Policy) {
   return {

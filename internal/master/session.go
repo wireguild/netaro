@@ -570,7 +570,16 @@ func (n *Master) publicAsset(w http.ResponseWriter, r *http.Request) bool {
 
 	info, e := fs.Stat(frontend.Files(), strings.TrimPrefix(path, "/console/"))
 
-	return e == nil && !info.IsDir() && n.serveConsole(w, r)
+	if e != nil || info.IsDir() {
+		return false
+	}
+
+	if strings.HasPrefix(path, "/console/assets/") {
+		serveAsset(w, r)
+		return true
+	}
+
+	return n.serveConsole(w, r)
 }
 
 // The operator saves the generated password before committing the change.

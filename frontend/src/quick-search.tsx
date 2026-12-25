@@ -72,6 +72,7 @@ export default function QuickSearch({
           <CommandGroup heading={tr("Быстрые действия")}>
             {actions.map((action) => (
               <CommandItem
+                showCheck={false}
                 key={action.label}
                 value={action.label}
                 onSelect={() => {
@@ -93,6 +94,7 @@ export default function QuickSearch({
             <CommandGroup heading={tr("Открыть шлюз")}>
               {routers.map((router) => (
                 <CommandItem
+                  showCheck={false}
                   key={str(router.id)}
                   value={str(router.name) + " " + str(router.id)}
                   onSelect={() => selectNode(str(router.id))}
@@ -111,6 +113,7 @@ export default function QuickSearch({
           <CommandGroup heading={tr("Разделы")}>
             {choices.map((item) => (
               <CommandItem
+                showCheck={false}
                 key={item.id + ":" + item.section}
                 value={item.name}
                 keywords={[item.description]}
@@ -127,6 +130,7 @@ export default function QuickSearch({
                 ...new Map(gateway.Accounts.map((a) => [a.User, a])).values(),
               ].map((a) => (
                 <CommandItem
+                  showCheck={false}
                   key={a.User}
                   value={"user " + a.User}
                   keywords={[a.Name || a.User]}
@@ -138,6 +142,7 @@ export default function QuickSearch({
               ))}
               {gateway.Accounts.filter((a) => a.Device).map((a) => (
                 <CommandItem
+                  showCheck={false}
                   key={a.Device}
                   value={"device " + a.Device}
                   keywords={[a.Name || a.User, gateway.Names?.[a.Device] || ""]}
@@ -153,6 +158,7 @@ export default function QuickSearch({
             {searchResources(gateways, gateway?.ID, only).map(
               ({ node, item: r, keywords }) => (
                 <CommandItem
+                  showCheck={false}
                   key={node.ID + "/" + r.ID}
                   value={"resource " + r.ID}
                   keywords={[...keywords, protocolNames[r.Kind] ?? r.Kind]}
@@ -160,6 +166,8 @@ export default function QuickSearch({
                     if (node.ID !== gateway?.ID)
                       return selectResource(node.ID, r.ID)
                     const destination = section(r.Kind)
+                    if (destination === "server")
+                      return navigate("server", "network/" + r.ID)
                     if (destination === "profiles" || destination === "exits")
                       return navigate(destination, r.ID)
                     onOpenChange(false)

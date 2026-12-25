@@ -14,32 +14,6 @@ import { Notice, type DialogSpec } from "./ui"
 import { post, useMonitor } from "./monitor-api"
 import { credential, type KeyStatus } from "./passkeys"
 
-export function shareProfile(gateway: string, id: string): DialogSpec {
-  return {
-    title: tr("Одноразовая ссылка"),
-    description: tr(
-      "Ссылка на профиль {0} действует пять минут. Передавайте её только владельцу.",
-      id
-    ),
-    action: tr("Создать"),
-    fields: [],
-    submit: async (_v, signal) => {
-      const path: string = await (
-        await post("share", { gateway, id }, signal)
-      ).json()
-      return {
-        content: (
-          <Input
-            aria-label={tr("Одноразовая ссылка")}
-            value={new URL(path, location.origin).href}
-            readOnly
-            onFocus={(e) => e.target.select()}
-          />
-        ),
-      }
-    },
-  }
-}
 type Access = {
   TOTP: boolean
   Required: boolean

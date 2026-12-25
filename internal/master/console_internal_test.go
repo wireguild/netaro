@@ -1,6 +1,9 @@
 package master
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -46,10 +49,53 @@ func TestConsoleAssets(t *testing.T) {
 	if len(assets) < 2 {
 		t.Fatal("missing console assets")
 	}
+	for _, path := range []string{loginPath, "/", "/console/netaro.png", "/console/assets/missing.js", "/console/state"} {
+		if w := request(path, path == "/" || path == "/console/state"); w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s unexpectedly cacheable", path)
+		}
+	}
+	compressed := 0
 	for _, asset := range assets {
 		w := request(asset[1], false)
 		if w.Code != http.StatusOK || w.Body.Len() == 0 {
 			t.Errorf("%s: %d", asset[1], w.Code)
 		}
+		if w.Header().Get("Cache-Control") != "private, max-age=31536000, immutable" {
+			t.Errorf("missing asset cache policy for %s", asset[1])
+		}
+		if !strings.HasSuffix(asset[1], ".js") && !strings.HasSuffix(asset[1], ".css") {
+			continue
+		}
+		for _, encoding := range []string{"br, gzip", "gzip;q=0, identity"} {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, asset[1], nil)
+			r.Header.Set("Accept-Encoding", encoding)
+			encoded := httptest.NewRecorder()
+			n.ServeAdmin(encoded, r)
+			if encoded.Code != 200 || encoded.Header().Get("Vary") != "Accept-Encoding" || encoded.Header().Get("Content-Type") != w.Header().Get("Content-Type") {
+				t.Fatalf("unexpected representation %s: %d %v", asset[1], encoded.Code, encoded.Header())
+			}
+			if encoding != "br, gzip" || w.Body.Len() < 1024 {
+				if encoded.Header().Get("Content-Encoding") != "" || !bytes.Equal(encoded.Body.Bytes(), w.Body.Bytes()) {
+					t.Fatalf("identity changed for %s", asset[1])
+				}
+				continue
+			}
+			if encoded.Header().Get("Content-Encoding") != "gzip" {
+				t.Fatalf("missing gzip for %s", asset[1])
+			}
+			reader, err := gzip.NewReader(encoded.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(reader)
+			reader.Close()
+			if err != nil || !bytes.Equal(body, w.Body.Bytes()) {
+				t.Fatalf("gzip mismatch for %s: %v", asset[1], err)
+			}
+			compressed++
+		}
+	}
+	if compressed == 0 {
+		t.Fatal("no compressed entry assets tested")
 	}
 }

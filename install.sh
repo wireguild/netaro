@@ -680,7 +680,7 @@ build_source() {
   if [[ $branch == master ]]; then
     ref=$(curl -q --proto '=https' -fsSL --retry 2 "$api/commits/master" |
       jq -er '.sha | strings')
-    [[ $ref =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid master commit.'
+    [[ $ref =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || fail 'Invalid master commit.'
     version=git-$ref
   else
     if [[ -z $tag ]]; then

@@ -51,7 +51,7 @@ case ${0##*/} in
       echo "${!#}" >>"$FIXTURE/urls"
       case ${!#} in
         */releases/latest) echo '{"tag_name":"v1.2.3"}' ;;
-        */commits/master) printf '{"sha":"%040d"}' 1 ;;
+        */commits/master) printf '{"sha":"%064d"}' 1 ;;
         https://codeload.github.com/*) cp "$FIXTURE/release/source.tar.gz" . ;;
         *) cp "$FIXTURE/release/$(basename "${!#}")" . ;;
       esac
@@ -150,7 +150,7 @@ bash "$work/install" --source --tag v1.2.2 --engines wireguard
 grep -Fxq 'https://codeload.github.com/wireguild/netaro/tar.gz/refs/tags/v1.2.2' "$work/urls"
 grep -Fxq 'installed --engines wireguard' "$work/source-runs"
 bash -s -- --source --master master 127.0.0.1:443 <"$work/install"
-grep -Fq "VERSION=git-$(printf '%040d' 1) --build-arg ENGINE_PINS= " "$work/builds"
+grep -Fq "VERSION=git-$(printf '%064d' 1) --build-arg ENGINE_PINS= " "$work/builds"
 grep -Fxq 'installed master 127.0.0.1:443' "$work/source-runs"
 if bash -s -- --source --master --tag v1 <install.sh; then exit 1; fi
 if bash -s -- --source --tag ../invalid <install.sh; then exit 1; fi

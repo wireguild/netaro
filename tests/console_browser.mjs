@@ -117,7 +117,7 @@ const click = selector => wait(value => {
   return true;
 }, selector);
 const accountItem = label => wait(value => {
-  const target = [...document.querySelectorAll('[role="menuitem"]')]
+  const target = [...document.querySelectorAll('[role="menuitem"]:not([data-disabled])')]
     .find(item => item.textContent.trim() === value);
   if (!target) return false;
   target.click();
@@ -359,6 +359,15 @@ try {
  await size(1440)
  await section("nodes","Шлюзы")
  await textIn("main table",newName)
+ await click("main [data-table-panel] [data-row-primary]")
+ await heading(newName)
+ await click('[data-resource-page] button[aria-haspopup="menu"]')
+ await accountItem("Переименовать шлюз")
+ await fill('[role="dialog"] input[name="name"]',prefix+"_gateway")
+ await button("Сохранить",'[role="dialog"]')
+ await heading(prefix+"_gateway")
+ await button("Настройки","[data-resource-page]")
+ await shown("main [data-details]")
  await section("settings","Настройки шлюза")
  await button("Переименовать","main")
  await fill(nameInput,"")
@@ -705,6 +714,37 @@ try {
  await textIn("[data-protection-rule]","автоматическое правило сработает раньше")
  await button("Отмена","main")
  await textIn('[data-vpn-port="51111"]',"Неактивно")
+ // The disposable gateway has nftables but no system journal.
+ const hostAction=async label=>{
+   await button(label,"main")
+   await button("Подтвердить",'[role="dialog"]')
+   await wait(()=>!document.querySelector('[role="dialog"]'))
+ }
+ await fill("#protection-PanelPort","22")
+ await button("Применить с автооткатом","main")
+ await button("Подтвердить",'[role="dialog"]')
+ await textIn('[role="dialog"]',"Мастер отклонил правила защиты")
+ await button("Отмена",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await button("Отмена","main")
+ await button("Базовая","main")
+ await hostAction("Применить с автооткатом")
+ await textIn("main","Ошибка применения защиты")
+ assert.equal(await evaluate(()=>document.querySelector("main").textContent.includes("Доступ проверен")),false)
+ for(const finish of ["Откатить","Доступ проверен"]){
+   await button("Базовая","main")
+   await click('main input[aria-label="Автоблокировка SSH"]:checked')
+   await hostAction("Применить с автооткатом")
+   await textIn("main","Доступ проверен")
+   await hostAction(finish)
+   await wait(()=>!document.querySelector("main").textContent.includes("Доступ проверен"))
+   await wait(async enabled=>{
+     const [g]=await (await window.netaroSession.request("/console/state")).json()
+     const f=g.Summary.Firewall
+     return !f.Trial && !f.Deadline && f.Current.Enabled===enabled && !f.Failed
+   },finish==="Доступ проверен")
+ }
+ console.log("Host protection trial, rollback and confirmation PASS")
  await click('main input[aria-label="Принимать вход только из указанных сетей VPN"]:not(:disabled)')
  await shown('[role="dialog"] input[name="vpn"]')
  await button("Отмена",'[role="dialog"]')
@@ -907,6 +947,81 @@ try {
  assert.equal(await evaluate(async()=> (await window.netaroSession.request("/console/security",{method:"POST",body:new URLSearchParams({action:"logout"})})).status),204)
  }
  if(process.env.NETARO_DISPOSABLE==="yes"){
+ // Verify the live listener before installing rules that fence the test tunnel.
+ if(process.env.NETARO_TEST_WG==="yes"){
+ await section("server","VPN-сервер")
+ await textIn("main","198.18.5.2:51111")
+ const serverPanel = '[data-resource-page]'
+ assert.equal(await evaluate(()=>document.querySelector("main").innerText.split("198.18.5.2:51111").length-1),1)
+ await click("main [data-table-panel] code")
+ await textIn(serverPanel,"198.18.5.2:51111")
+ await button("Настройки",serverPanel)
+ await click(serverPanel+' button[aria-label="Изменить порт"]')
+ await fill('[role="dialog"] input[name="port"]',"51112")
+ await button("Применить",'[role="dialog"]')
+ await textIn(serverPanel,"198.18.5.2:51112")
+ await button(prefix+"_wg",serverPanel)
+ await textIn(serverPanel,"Работает")
+ for (const label of ["Перезапустить сервер","Повторить применение"]) {
+   await click(serverPanel+' button[aria-haspopup="menu"]')
+   await accountItem(label)
+   await button(label,'[role="dialog"]')
+   await wait(()=>!document.querySelector('[role="dialog"]'))
+   if(label==="Перезапустить сервер") {
+     await wait(async()=>{
+       const [g]=await (await window.netaroSession.request("/console/state")).json()
+       return g.Jobs.some(j=>j.Kind==="restart"&&j.Result==="done")
+     })
+   }
+   await textIn(serverPanel,"Работает")
+ }
+ await click(serverPanel+' button[aria-haspopup="menu"]')
+ await accountItem("Остановить")
+ await button("Остановить",'[role="dialog"]')
+ await wait(()=>!document.querySelector('[role="dialog"]'))
+ await button("Настройки",serverPanel)
+ await click(serverPanel+' button[aria-label="Настроить подключения"]:enabled')
+ await shown('[role="dialog"] input[name="endpoint"]')
+ assert.equal(await evaluate(()=>document.querySelector('[role="dialog"] input[name="endpoint"]').value),"198.18.5.2")
+ await fill('[role="dialog"] input[name="endpoint"]',"198.18.5.3")
+ await button("Применить",'[role="dialog"]')
+ await textIn(serverPanel,"198.18.5.3")
+ await shown(serverPanel+' button[aria-label="Настроить подключения"]:enabled')
+ await click(serverPanel+' button[aria-label="Настроить IPv6"]:enabled')
+ const tunnel6='[role="dialog"] input[name="address6"]'
+ await shown(tunnel6)
+ const original6=await evaluate(selector=>document.querySelector(selector).value,tunnel6)
+ await fill(tunnel6,"fd77:1234:5678::1/64")
+ await button("Применить",'[role="dialog"]')
+ await wait(async()=>{
+   const [g]=await (await window.netaroSession.request("/console/state")).json()
+   return g.Items.some(i=>i.Kind==="profile"&&i.Address6==="fd77:1234:5678::2")
+ })
+ await button(prefix+"_wg",serverPanel)
+ await textIn(serverPanel,"fd77:1234:5678::1/64")
+ await button("Настройки",serverPanel)
+ await click(serverPanel+' button[aria-label="Настроить IPv6"]:enabled')
+ await fill(tunnel6,original6)
+ await button("Применить",'[role="dialog"]')
+ await wait(async original=>{
+   const [g]=await (await window.netaroSession.request("/console/state")).json()
+   return g.Items.some(i=>i.Kind==="wireguard"&&(i.Address6||"")===original)
+ },original6)
+ await shown(serverPanel+' button[aria-label="Настроить подключения"]:enabled')
+ await button(prefix+"_wg",serverPanel)
+ for(const label of ["Запустить","Остановить"]){
+   await click(serverPanel+' button[aria-haspopup="menu"]')
+   await accountItem(label)
+   await button(label,'[role="dialog"]')
+   await wait(()=>!document.querySelector('[role="dialog"]'))
+   await textIn(serverPanel,label==="Запустить"?"Работает":"Остановлен")
+ }
+ console.log("Server IPv6 migration, restore and start/stop PASS")
+ await button("VPN-сервер",serverPanel)
+ await textIn("main [data-table-panel]","198.18.5.3")
+ console.log("Server port, restart, retry, stop and listener editor PASS")
+ await checkAccessChanges({wait, button, accountItem, section, textIn, prefix})
+ }
  // The isolated lab has no public DNS. Exercise dynamic routes after the
  // WireGuard transfer, since unresolved rules must fence active profiles.
  await section("routing","Маршрутизация")
@@ -942,24 +1057,6 @@ try {
  await textIn("[data-route-row]",prefix+"_patterns")
  await wait(async name=>(await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>Object.values(i.RuleSets??{}).some(s=>s.Lists?.some(l=>l.Name===name&&l.Static&&l.Names.includes("docs.example.net")))),prefix+"_patterns")
  if(process.env.NETARO_TEST_WG==="yes"&&process.env.NETARO_DISPOSABLE==="yes"){
- await section("server","VPN-сервер")
- await textIn("main","198.18.5.2:51111")
- const serverPanel = '[data-slot="sheet-content"]'
- assert.equal(await evaluate(()=>document.querySelector("main").innerText.split("198.18.5.2:51111").length-1),1)
- await click("main [data-table-panel] code")
- await textIn(serverPanel,"198.18.5.2:51111")
- await button("Остановить",serverPanel)
- await wait(()=>!document.querySelector('[data-slot="sheet-content"]'))
- await button("Остановить",'[role="dialog"]')
- await wait(()=>!document.querySelector('[role="dialog"]'))
- await click("main [data-table-panel] code")
- await button("Настроить подключения",serverPanel)
- await shown('[role="dialog"] input[name="endpoint"]')
- assert.equal(await evaluate(()=>document.querySelector('[role="dialog"] input[name="endpoint"]').value),"198.18.5.2")
- await button("Отмена",'[role="dialog"]')
- await wait(()=>!document.querySelector('[role="dialog"]'))
- console.log("Server stop and listener editor PASS")
- await checkAccessChanges({wait, button, accountItem, section, textIn, prefix})
  await resourceLifecycle({wait, button, accountItem, openTab, textIn, fill, prefix, evaluate})
  }
  await send("WebAuthn.enable")
@@ -1011,6 +1108,15 @@ try {
  await textIn("main","Отключить TOTP")
  await checkAccessBadges(true)
  console.log("TOTP and passkey status badges PASS")
+ if(process.env.NETARO_DISPOSABLE==="yes"){
+   await openTab("nodes")
+   await click('#main[data-page="nodes"] [data-row-primary]')
+   await click('[data-resource-page] button[aria-haspopup="menu"]')
+   await accountItem("Исключить шлюз")
+   await button("Исключить шлюз без подтверждения остановки",dialog)
+   await wait(async()=> (await (await window.netaroSession.request("/console/state")).json()).length===0)
+   console.log("Disposable gateway exclusion PASS")
+ }
  await openTab("account/sessions")
  await button("Выйти","main")
  await heading("Вход в Netaro")

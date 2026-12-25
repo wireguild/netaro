@@ -1,6 +1,5 @@
 import { ListMemory } from "./list-memory"
 import { lazyView } from "./lazy-view"
-import { Suspense } from "react"
 import { panelPath } from "./panel-path"
 import { post } from "./monitor-api"
 import { Enrollment } from "./master-monitor"
@@ -247,7 +246,7 @@ const currentRoute = () =>
     .slice(2)
     .split("/")
     .map((part) => part.replace(/[^\w+-]/g, ""))
-const QuickSearch = lazyView(() => import("./quick-search"))
+const QuickSearch = lazyView(() => import("./quick-search"), null)
 function Workspace() {
   const [list, setList] = useState<Gateway[]>()
   const [error, setError] = useState("")
@@ -268,10 +267,9 @@ function Workspace() {
   const current = pages.find((p) => p.id === page) ?? overviewPage
   const gateway = list?.find((g) => g.ID === selected) ?? list?.[0]
   const gatewayID = gateway?.ID
-  // Only multi-gateway access routes need extra history state. Avoid
-  // charging unrelated navigation against the browser history rate limit.
   const rememberGateway =
-    (list?.length ?? 0) > 1 && ["users", "devices", "profiles"].includes(page)
+    (list?.length ?? 0) > 1 &&
+    ["users", "devices", "profiles", "server", "exits", "nodes"].includes(page)
   useEffect(() => {
     if (
       !rememberGateway ||
@@ -285,19 +283,33 @@ function Workspace() {
   }, [rememberGateway, gatewayID, page, id, row])
   const routers = list?.map((g) => ({ id: g.ID, name: g.Name || g.ID })) ?? []
   const directoryPage = isDirectoryPage(current.id, id, routers.length)
+  function changeSearch(open: boolean) {
+    // Removing a focused input can skip focusout. React's selection tracking
+    // would then retain the entire results list until another field is focused.
+    const active = document.activeElement
+    if (
+      !open &&
+      searchOpen &&
+      active instanceof HTMLInputElement &&
+      active.hasAttribute("cmdk-input")
+    )
+      active.blur()
+    setSearchOpen(open)
+  }
   const go = (dest: string, key = "") => {
     setOpenMobile(false)
-    setSearchOpen(false)
+    changeSearch(false)
     location.assign("#/" + dest + (key ? "/" + key : ""))
   }
   const quick = gateway
     ? pageActions({ g: gateway, show, refresh, go })
     : undefined
-  function switchGateway(value: string) {
+  function switchGateway(value: string, destination?: string, key?: string) {
     savePreference("netaro-gateway", value)
     select(value)
-    setSearchOpen(false)
-    if (!directoryPage) go(current.id)
+    changeSearch(false)
+    if (destination) go(destination, key)
+    else if (!directoryPage) go(current.id)
   }
   useEffect(() => {
     const positions = new Map<string, { top: number; key?: string }>()
@@ -305,7 +317,7 @@ function Workspace() {
     const change = (event: HashChangeEvent) => {
       const old = new URL(event.oldURL).hash
       const hash = location.hash
-      if (/^#\/(users|devices|profiles)(\/|$)/.test(old)) {
+      if (/^#\/(users|devices|profiles|nodes|server|exits)(\/|$)/.test(old)) {
         const active = document.activeElement
         positions.set(old, {
           top: window.scrollY,
@@ -322,8 +334,6 @@ function Workspace() {
       }
       route(currentRoute())
       cancelAnimationFrame(frame)
-      if (old.split("/")[1] === "exits" && hash.split("/")[1] === "exits")
-        return
       const back = positions.get(hash)
       if (!back) {
         window.scrollTo(0, 0)
@@ -552,29 +562,27 @@ function Workspace() {
       </SidebarInset>
       <MobileNavigation page={current.id} go={go} />
       {searchOpen && (
-        <Suspense fallback={null}>
-          <QuickSearch
-            menu={menu}
-            nodePages={nodePages}
-            show={show}
-            open={searchOpen}
-            onOpenChange={setSearchOpen}
-            gateway={gateway}
-            gateways={list ?? []}
-            routers={routers}
-            activeNode={gateway?.ID ?? ""}
-            selectNode={switchGateway}
-            selectResource={(gatewayID, id) => {
-              savePreference("netaro-gateway", gatewayID)
-              select(gatewayID)
-              go("profiles", id)
-            }}
-            navigate={go}
-            actions={
-              quick ? [...quick.networkActions, ...quick.gatewayActions] : []
-            }
-          />
-        </Suspense>
+        <QuickSearch
+          menu={menu}
+          nodePages={nodePages}
+          show={show}
+          open={searchOpen}
+          onOpenChange={changeSearch}
+          gateway={gateway}
+          gateways={list ?? []}
+          routers={routers}
+          activeNode={gateway?.ID ?? ""}
+          selectNode={switchGateway}
+          selectResource={(gatewayID, id) => {
+            savePreference("netaro-gateway", gatewayID)
+            select(gatewayID)
+            go("profiles", id)
+          }}
+          navigate={go}
+          actions={
+            quick ? [...quick.networkActions, ...quick.gatewayActions] : []
+          }
+        />
       )}
       {dialog && (
         <EditorDialog

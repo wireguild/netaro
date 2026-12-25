@@ -1,4 +1,5 @@
-import { AccessPanel } from "./access-panel"
+import { lazyView } from "./lazy-view"
+import { Suspense } from "react"
 import { Templates } from "./protection-templates"
 import {
   clusterSections,
@@ -3390,6 +3391,10 @@ function CertificateSettings({
   )
 }
 
+const AccessPanel = lazyView(async () => ({
+  default: (await import("./access-panel")).AccessPanel,
+}))
+
 export function PanelSecurity({
   tools,
 }: {
@@ -3404,7 +3409,9 @@ export function PanelSecurity({
       )}
     >
       <h3 className="font-medium">{tr("Вход в панель")}</h3>
-      <AccessPanel show={tools.show} refresh={tools.refresh} />
+      <Suspense fallback={<Loading />}>
+        <AccessPanel show={tools.show} refresh={tools.refresh} />
+      </Suspense>
     </SectionCard>
   )
 }

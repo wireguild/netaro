@@ -24,7 +24,7 @@ export function sameVersion(current: unknown, target: string) {
 function isRevision(value: string) {
   const sha = value.startsWith("git-") ? value.slice(4) : value
   return (
-    sha.length === 40 &&
+    (sha.length === 40 || sha.length === 64) &&
     [...sha.toLowerCase()].every((c) => "0123456789abcdef".includes(c))
   )
 }

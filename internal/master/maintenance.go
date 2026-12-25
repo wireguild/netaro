@@ -20,6 +20,8 @@ import (
 
 const maintenancePath = "/console/maintenance"
 
+var errHostPolicy = errors.New("invalid host policy")
+
 type reviewTotal struct {
 	Owner    uuid.UUID
 	Gateway  uuid.UUID
@@ -143,6 +145,17 @@ func (n *Master) serveMaintenanceJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if f("action") == protection.Action {
+			switch {
+			case errors.Is(err, errHostPolicy):
+				http.Error(w, "invalid host policy", http.StatusBadRequest)
+				return
+			case !errors.Is(err, domain.ErrInvalid):
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+		}
+
 		http.Error(w, "invalid or stale", http.StatusConflict)
 
 		return
@@ -246,7 +259,11 @@ func (c maintenanceCommand) input() ([]byte, error) {
 		}
 	case protection.Action:
 		input := []byte(c.policy)
-		if _, err := protection.Parse(input, time.Now().Unix()); err == nil && c.target == c.gateway {
+		if _, err := protection.Parse(input, time.Now().Unix()); err != nil {
+			return nil, errHostPolicy
+		}
+
+		if c.target == c.gateway {
 			return input, nil
 		}
 	case syncwire.ActionWarp:

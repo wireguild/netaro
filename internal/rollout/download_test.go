@@ -80,6 +80,7 @@ func TestUpgradeFromPrerelease(t *testing.T) {
 		{"v1.0.0+build-1", "1.0.0", false},
 		{"devel", "v0.3.0", true},
 		{"git-" + strings.Repeat("a", 40), "v0.3.0", true},
+		{"git-" + strings.Repeat("a", 64), "v0.3.0", true},
 		{"git-" + strings.Repeat("a", 40), "v1.0.0-rc.4", true},
 	} {
 		if got := rollout.CanUpgrade(tc.current, tc.target); got != tc.want {

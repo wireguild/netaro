@@ -126,8 +126,8 @@ export async function walk({
     b.click();
     return true;
   }, prefix + "_wg");
-  await textIn('[role="dialog"] h2', prefix + "_wg");
-  await escape();
+  await textIn("[data-resource-page] h1", prefix + "_wg");
+  await wait(() => location.hash.startsWith("#/server/network/"));
   await openTab("settings/notifications");
   await button("Привязать Telegram", "main");
   await fill(dialog + ' input[name="id"]', "321098765");
@@ -396,15 +396,15 @@ export async function walk({
             report.click();
             return true;
           });
-          const panel = '[data-slot="sheet-content"]';
+          const panel = '[data-resource-page]';
           await textIn(panel, prefix + "_wg");
           await textIn(panel, "10.77.0.1/24");
-          assert.equal(await evaluate(() => location.hash), "#/nodes");
+          assert.ok(await evaluate(() => location.hash.startsWith("#/nodes/")));
           assert.ok(await evaluate((selector) => {
-            const sheet = document.querySelector(selector);
-            return sheet.scrollWidth <= sheet.clientWidth;
+            const page = document.querySelector(selector);
+            return page.scrollWidth <= page.clientWidth;
           }, panel));
-          await escape();
+          await button("Шлюзы", panel);
         }
         if (path === "profiles" || path === "exits") {
           const client = path === "profiles";
@@ -448,9 +448,9 @@ export async function walk({
                 .find((el) => el.textContent === "198.18.5.4:1080");
               address.click();
             });
-            await textIn('[data-slot="sheet-content"]', "Применена · v1");
+            await textIn('[data-resource-page]', "Применена · v1");
             await wait(() => location.hash.startsWith("#/exits/"));
-            await escape();
+            await button("Выходы", "[data-resource-page]");
             await wait(() => location.hash === "#/exits");
           }
           assert.ok(
@@ -525,6 +525,11 @@ export async function walk({
           await menu();
           await accountItem(label);
           await settle();
+          if (page === "nodes" && label === "Обзор") {
+            await textIn("[data-resource-page]", prefix + "_wg");
+            await button("Шлюзы", "[data-resource-page]");
+            continue;
+          }
           const info = await evaluate(() => {
             const d = document.querySelector('[role="dialog"]');
             return (
@@ -583,6 +588,8 @@ export async function checkAccessChanges({
   prefix,
 }) {
   const dialog = '[role="dialog"]';
+  await section("server", "VPN-сервер");
+  await textIn("main [data-table-panel]", prefix + "_wg");
   for (const label of [
     "Настроить подключения",
     "Настроить IPv6",
@@ -651,6 +658,8 @@ export async function resourceLifecycle({
   prefix,
 }) {
   const dialog = '[role="dialog"]';
+  await openTab("users");
+  await textIn('#main[data-page="users"]', prefix + "_phone");
   const closed = () => wait(() => !document.querySelector('[role="dialog"]'));
   const edit = async (label, field, value) => {
     await rowMenu(wait, label === "Изменить срок доступа устройства" ? 1 : 0);
@@ -764,21 +773,56 @@ export async function resourceLifecycle({
   await checkItem("wg-exit", "Disabled", true);
   await replaceConfig(false, true);
   await textIn("main", "Проверка при запуске");
-  await edit("Настроить выход", "endpoint", "198.18.5.4:51821");
+  const page = "[data-resource-page]";
+  const openResource = (name) => wait(name => {
+    const row = [...document.querySelectorAll("main [data-table-panel] [data-row-primary]")]
+      .find(el => el.firstElementChild?.textContent === name && el.getClientRects().length);
+    if (!row) return false;
+    row.click();
+    return true;
+  }, name);
+  await openResource(prefix + "_exit");
+  await button("Настройки", page);
+  await wait(() => {
+    const edit = document.querySelector('[data-resource-page] button[aria-label="Настроить выход"]:enabled');
+    if (!edit) return false;
+    edit.click();
+    return true;
+  });
+  await fill(dialog + ' input[name="endpoint"]', "198.18.5.4:51821");
+  await button("Применить", dialog);
+  await closed();
+  await button(prefix + "_exit", page);
   await checkItem("wg-exit", "Endpoint", "198.18.5.4:51821");
   await checkItem("wg-exit", "CheckURL", "http://10.78.0.2/health");
-  await edit("Запустить");
+  await button("Запустить", page);
+  await button("Запустить", dialog);
+  await closed();
   await checkItem("wg-exit", "Disabled", false);
   await checkItem("wg-exit", "Endpoint", "198.18.5.4:1080");
   await textIn("main", "Новый конфиг не прошёл проверку");
-  await evaluate((name) => {
-    const row = [...document.querySelectorAll("main [data-table-panel] [data-row-primary]")]
-      .find((el) => el.firstElementChild?.textContent === name);
-    row.click();
-  }, prefix + "_exit");
-  await textIn('[data-slot="sheet-content"]', prefix + "_exit");
-  await button("Удалить выход", '[data-slot="sheet-content"]');
-  await wait(() => !document.querySelector('[data-slot="sheet-content"]'));
+  await textIn(page, prefix + "_exit");
+  const generation = await evaluate(async () => {
+    const [g] = await (await window.netaroSession.request("/console/state")).json();
+    return g.Items.find(i => i.Kind === "wg-exit").Generation;
+  });
+  await edit("Повторить применение");
+  await checkItem("wg-exit", "Generation", generation + 1);
+  await textIn(page, "Применена · v" + (generation + 1));
+  await button("Проверить IP", page);
+  await button("Проверить внешний IP", dialog);
+  await closed();
+  await wait(async () => {
+    const [g] = await (await window.netaroSession.request("/console/state")).json();
+    const exit = g.Items.find(i => i.Kind === "wg-exit");
+    return g.Jobs.some(j => j.Kind === "probe" && j.Target === exit.ID &&
+      j.Generation === exit.Generation && j.Result && j.Result !== "pending");
+  });
+  await wait(() => /Внешний IP|Не удалось определить внешний IP/.test(
+    document.querySelector("[data-resource-page]").innerText
+  ) && !document.querySelector("[data-resource-page]").innerText.includes("ещё не проверяли"));
+  await rowMenu(wait);
+  await accountItem("Удалить выход");
   await button("Удалить выход", dialog);
   await closed();
   await checkItem("wg-exit");
@@ -860,6 +904,8 @@ export async function resourceLifecycle({
   await textIn("main", "Нет профилей");
   await openTab("server");
   await textIn("main", prefix + "_wg");
+  await openResource(prefix + "_wg");
+  await textIn(page, prefix + "_wg");
   await edit("Удалить сервер");
   await checkItem("wireguard");
   await textIn("main", "Добавьте первый VPN-сервер");

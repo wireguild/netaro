@@ -9,6 +9,18 @@ import (
 	"github.com/wireguild/netaro/internal/protection"
 )
 
+func TestHostICMPWithoutProtocolDatabase(t *testing.T) {
+	p := protection.Default()
+	p.Enabled, p.DefaultDeny = true, true
+	script, err := (protection.Plan{Current: p}).Compile(domain.Snapshot{}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(script, "meta l4proto { 1, 58 } return\njump saved") {
+		t.Fatalf("expected numeric ICMP and ICMPv6 exceptions before host filtering:\n%s", script)
+	}
+}
+
 func TestShadowedRuleScope(t *testing.T) {
 	type rule = protection.Rule
 	for _, tc := range []struct {

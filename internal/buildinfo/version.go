@@ -93,7 +93,7 @@ func NewerRelease(current, target string) bool {
 	}
 
 	revision := strings.TrimPrefix(current, "git-")
-	if len(revision) == 40 {
+	if len(revision) == 40 || len(revision) == 64 {
 		_, err := hex.DecodeString(revision)
 		return err == nil
 	}

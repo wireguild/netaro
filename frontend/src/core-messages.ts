@@ -516,9 +516,10 @@ export const coreMessages = {
     "Enter a name of 1 to 64 characters without control characters.",
     "请输入 1 到 64 个字符的名称，不含控制字符。",
   ],
-  "Не удалось получить версию с GitHub. Проверьте подключение мастера.": [
-    "Could not fetch the version from GitHub. Check the master's connection.",
-    "无法从 GitHub 获取版本。请检查主节点的网络连接。",
+  "Последняя проверка": ["Last checked", "上次检查"],
+  "Не удалось проверить версию на GitHub.": [
+    "Could not check the version on GitHub.",
+    "无法在 GitHub 上检查版本。",
   ],
   "Сначала добавьте или включите пользователя.": [
     "Add or enable a user first.",
@@ -1447,6 +1448,30 @@ export const coreMessages = {
       "Test a new SSH login before confirming. Unconfirmed rules revert after 120 seconds.",
       "请在确认前测试新的 SSH 登录。未确认的规则将在 120 秒后回滚。",
     ],
+  "Нет актуальных данных о защите шлюза.": [
+    "No current gateway protection data is available.",
+    "暂无最新的网关防护数据。",
+  ],
+  "Срок подтверждения истёк. Проверьте состояние шлюза.": [
+    "The confirmation window expired. Check the gateway status.",
+    "确认已超时。请检查网关状态。",
+  ],
+  "Результат операции неизвестен. Проверьте состояние шлюза.": [
+    "The operation outcome is unknown. Check the gateway status.",
+    "操作结果未知。请检查网关状态。",
+  ],
+  "Мастер отклонил правила защиты. Проверьте порты, адреса, интервалы и порядок правил.": [
+    "The master rejected the protection rules. Check ports, addresses, time intervals and rule order.",
+    "主控端拒绝了防护规则。请检查端口、地址、时间间隔和规则顺序。",
+  ],
+  "Шлюз недоступен или его настройки изменились. Обновите данные и повторите попытку.": [
+    "The gateway is unavailable or its settings changed. Refresh and try again.",
+    "网关不可用或设置已更改。请刷新后重试。",
+  ],
+  "Мастер не смог поставить задание в очередь.": [
+    "The master could not queue the job.",
+    "主控端无法将任务加入队列。",
+  ],
   "Ошибка применения защиты. Проверьте nftables и журнал SSH на шлюзе.": [
     "Protection failed. Check nftables and the gateway SSH journal.",
     "保护应用失败。请检查网关的 nftables 和 SSH 日志。",

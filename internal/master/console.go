@@ -232,6 +232,46 @@ func (v *consoleView) preserveLimits() {
 	}
 }
 
+// Only existing public files with Vite fingerprints reach this handler.
+// HTML, the favicon and authenticated responses keep their own cache policy.
+func serveAsset(w http.ResponseWriter, r *http.Request) {
+	files := frontend.Files()
+	name := strings.TrimPrefix(r.URL.Path, "/console/")
+
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+
+	if strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".css") {
+		w.Header().Add("Vary", "Accept-Encoding")
+
+		if r.Header.Get("Range") == "" && acceptsGzip(r.Header) {
+			compressed, err := fs.Sub(files, "gzip")
+			if err == nil {
+				if _, err := fs.Stat(compressed, name); err == nil {
+					files = compressed
+
+					w.Header().Set("Content-Encoding", "gzip")
+				}
+			}
+		}
+	}
+
+	http.StripPrefix("/console", http.FileServerFS(files)).ServeHTTP(w, r)
+}
+
+// Use the plain gzip token sent by browsers. Keep weighted preferences
+// and range requests on the original representation.
+func acceptsGzip(header http.Header) bool {
+	for _, line := range header.Values("Accept-Encoding") {
+		for token := range strings.SplitSeq(line, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "gzip") {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 // Only the login shell and bundled static assets are public.
 func (n *Master) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method != http.MethodGet {

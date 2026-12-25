@@ -6,6 +6,8 @@ import parser from '@babel/eslint-parser'
 import { defineConfig } from 'eslint/config'
 
 export default defineConfig([
+  // Binary copies retain the original names for HTTP content-type detection.
+  { ignores: ['dist/gzip/**'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

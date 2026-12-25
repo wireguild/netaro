@@ -41,7 +41,8 @@ export function HostProtection({
 
   const [reset, set] = useState(0)
   const now = useClock()
-  if (!state || g.Stale) return null
+  if (!state || g.Stale)
+    return <Notice error={tr("Нет актуальных данных о защите шлюза.")} />
   const { Revision, Deadline, Current, Trial } = state
   const active = Trial && Deadline > now
   function send(
@@ -62,6 +63,13 @@ export function HostProtection({
       action: tr("Подтвердить"),
       danger: true,
       submit: async (_v, signal) => {
+        if (
+          (Mode === "confirm" || Mode === "rollback") &&
+          Deadline <= Date.now() / 1000
+        )
+          throw Error(
+            tr("Срок подтверждения истёк. Проверьте состояние шлюза.")
+          )
         await post(
           "maintenance",
           {
@@ -78,18 +86,28 @@ export function HostProtection({
     })
   }
   const last = g.Jobs.find((j) => j.Kind === "host-policy")
+  const pending = last?.Result === "pending"
   return (
     <>
-      {state.Failed && (
+      {(state.Failed || last?.Result === "failed") && (
         <p role="alert">
           {tr(
             "Ошибка применения защиты. Проверьте nftables и журнал SSH на шлюзе."
           )}
         </p>
       )}
-      {last && (
-        <p>
-          {tr("Последняя операция")} · {String(last.Result)}
+      {last && last.Result !== "failed" && (
+        <p role="status">
+          {tr("Последняя операция")} ·{" "}
+          {pending
+            ? tr("В очереди")
+            : last.Result === "done"
+              ? tr("Применено")
+              : last.Result === "stale"
+                ? tr("Отчёт устарел или шлюз ещё применяет изменения.")
+                : tr(
+                    "Результат операции неизвестен. Проверьте состояние шлюза."
+                  )}
         </p>
       )}
       {active && (
@@ -97,11 +115,15 @@ export function HostProtection({
           <span>
             {tr("Применить с автооткатом")} · {Deadline - now} s
           </span>
-          <Button onClick={() => send(tr("Доступ проверен"), "confirm")}>
+          <Button
+            disabled={pending || state.Failed}
+            onClick={() => send(tr("Доступ проверен"), "confirm")}
+          >
             {tr("Доступ проверен")}
           </Button>
           <Button
             variant="outline"
+            disabled={pending}
             onClick={() => send(tr("Откатить"), "rollback")}
           >
             {tr("Откатить")}
@@ -116,6 +138,7 @@ export function HostProtection({
           })}
           <Button
             variant="outline"
+            disabled={pending}
             onClick={() =>
               send(tr("Разблокировать"), "release", undefined, b.IP)
             }
@@ -188,7 +211,7 @@ export function HostProtection({
                   : '[aria-invalid="true"]'
               )
               ?.focus(),
-          saving: !!active || last?.Result === "pending",
+          saving: !!active || pending,
           cancel: () => set(reset + 1),
           save: async (policy) =>
             send(tr("Применить с автооткатом"), "trial", policy),
@@ -339,7 +362,9 @@ export function HostTemplates({
                   {selected[i].Name || selected[i].ID} ·{" "}
                   {r.status === "fulfilled"
                     ? tr("Мастер принял изменение")
-                    : tr("Не удалось выполнить операцию")}
+                    : r.reason instanceof Error
+                      ? r.reason.message
+                      : tr("Не удалось выполнить операцию")}
                 </p>
               ))}
             </div>

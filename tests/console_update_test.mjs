@@ -33,6 +33,8 @@ test("agent downloads exclude equal versions and downgrades", () => {
   assert.equal(newerRelease("1.11", "v1.10"), false);
   assert.equal(newerRelease("1.2", "v1.2.0"), false);
   assert.equal(newerRelease("unknown", "main"), false);
+  assert.equal(newerRelease("git-" + "a".repeat(64), "v1.0.0"), true);
+  assert.equal(newerRelease("git-" + "a".repeat(63), "v1.0.0"), false);
 });
 
 test("stable updates respect the installed prerelease version", () => {

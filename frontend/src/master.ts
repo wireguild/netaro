@@ -834,3 +834,28 @@ export function withRates(list: Gateway[], previous?: Gateway[]) {
     return { ...g, Rates: { rxBps, txBps } }
   })
 }
+
+export function resourceState(g: Gateway, item: Item) {
+  if (g.Released?.[item.ID] === true) return "revoked"
+  const s = g.States[item.ID]
+  if (g.Revoking?.[item.ID] === true) return s?.Problem ? "error" : "revoking"
+  if (
+    item.Kind === "profile" &&
+    item.Disabled &&
+    !g.Stale &&
+    s?.Applied === item.Generation &&
+    !s.Problem
+  )
+    return "disabled"
+  return g.AwaitingRevision
+    ? "pending"
+    : g.Stale
+      ? "stale"
+      : s?.Problem
+        ? "error"
+        : s?.Applied !== item.Generation
+          ? "pending"
+          : s.Blocked
+            ? "stopped"
+            : s.State
+}

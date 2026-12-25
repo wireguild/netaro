@@ -19,6 +19,26 @@ Run `bash tests/console.sh netaro:ci` with a built master image, the local `neta
 
 The populated walk exercises the console at 1440 and 390 CSS pixels. It changes access and quotas, rotates and revokes a profile, and deletes resources on the disposable master. The protocol editor matrix substitutes capability reports in Chrome, checks required fields and cancels the dialogs. Actual engine execution is covered separately by the Linux tests. A route visit or canceled dialog does not establish that every operation succeeded.
 
+### Directory loading and quick search
+
+Use a separate Chrome profile with a local debugging port. The test injects a synthetic master response into a new tab. The embedded Go handler serves JS, CSS and fonts on loopback. Set `CHROME` to the browser executable.
+
+```sh
+pnpm --dir frontend run build
+out=$(mktemp -d)
+go build -o "$out/server" tests/testdata/console_perf.go
+"$CHROME" --headless --disable-background-networking --no-first-run --no-default-browser-check --user-data-dir="$out/profile" --remote-debugging-port=0 --no-proxy-server about:blank >"$out/chrome.log" 2>&1 &
+pid=$!
+while [ ! -s "$out/profile/DevToolsActivePort" ]; do kill -0 "$pid" || break; sleep 0.1; done
+export NETARO_TEST_BROWSER=$(head -1 "$out/profile/DevToolsActivePort")
+node tests/console_perf.mjs "$out/server" 500 > "$out/normal.jsonl"
+SLOW=1 node tests/console_perf.mjs "$out/server" 500 > "$out/slow.jsonl"
+node tests/console_perf.mjs "$out/server" 500 "$out/profiled" > "$out/diagnostic.jsonl"
+kill "$pid"
+```
+
+Each run measures the first and repeat visit. `load.ready` measures two frames past the first row appearing. `times` lists search open, filter and close durations in milliseconds. `SLOW=1` applies 4× CPU throttling, 60 ms latency and 5 Mbps download. The third argument enables profiling and memory cycles. Compare timings without profiling, alternating builds with the same directory size.
+
 ## Integration checks
 
 - `NETARO_LIVE_RELEASE=yes bash tests/console.sh netaro:ci` requires access to the public GitHub release API from the master. It checks the response and the rendered release link.
