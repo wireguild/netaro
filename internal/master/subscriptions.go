@@ -13,6 +13,7 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
+	"github.com/wireguild/netaro/internal/buildinfo"
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/settings"
@@ -21,11 +22,12 @@ import (
 const runetURL = "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/"
 
 type providers struct {
-	Network     settings.Network
-	Preferences settings.Preferences
-	Revision    int64
-	Addresses   map[string]string
-	Defaults    map[string]string
+	Network       settings.Network
+	MasterVersion string
+	Preferences   settings.Preferences
+	Revision      int64
+	Addresses     map[string]string
+	Defaults      map[string]string
 }
 
 func (n *Master) providers(ctx context.Context) (providers, error) {
@@ -58,6 +60,7 @@ func (n *Master) providers(ctx context.Context) (providers, error) {
 	}
 
 	p.Network = network
+	p.MasterVersion = buildinfo.Version
 	p.Defaults = maps.Clone(p.Addresses)
 
 	record, err := n.ListProviders(ctx)

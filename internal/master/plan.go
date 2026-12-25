@@ -11,7 +11,6 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/wireguild/netaro/internal/buildinfo"
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/rollout"
@@ -81,6 +80,15 @@ func (p *rolloutPlan) save(ctx context.Context, tx *sql.Tx, gateway uuid.UUID) e
 	return nodestore.SavePlan(ctx, tx, raw)
 }
 
+func rolloutTag(network settings.Network) string {
+	if network.Branch != "" || network.Failed || network.Channel == settings.Stable && network.Prerelease ||
+		!rollout.AllowedRelease(network.Channel, network.Latest) {
+		return ""
+	}
+
+	return network.Latest
+}
+
 func (n *Master) managePlan(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	f := r.PostForm.Get
@@ -93,7 +101,7 @@ func (n *Master) managePlan(w http.ResponseWriter, r *http.Request) {
 
 	if action == startRollout {
 		net, err := nodestore.ReadNetwork(ctx, n.DB)
-		if err != nil || net.Channel != settings.Stable || net.Failed || net.Latest != p.Tag || !buildinfo.StableRelease(p.Tag) {
+		if err != nil || p.Tag == "" || rolloutTag(net) != p.Tag {
 			http.Error(w, "invalid release", http.StatusConflict)
 			return
 		}
@@ -160,6 +168,16 @@ func (n *Master) managePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *rolloutPlan) start(ctx context.Context, tx *sql.Tx, now int64) error {
+	// The channel or the checked release may have changed during the manifest fetch.
+	network, err := nodestore.ReadNetwork(ctx, tx)
+	if err != nil {
+		return err
+	}
+
+	if p.Tag == "" || rolloutTag(network) != p.Tag {
+		return domain.ErrInvalid
+	}
+
 	var ready bool
 	if err := nodestore.PlanAvailable(ctx, tx).Scan(&ready); err != nil {
 		return err

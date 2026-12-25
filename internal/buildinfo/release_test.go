@@ -13,9 +13,10 @@ func TestReleaseLabels(t *testing.T) {
 		log    bool
 		stable bool
 	}{
-		{"1.2", true, true}, {"v1.2.3.4.5", true, true}, {"v1.2.3.4.5.6", false, false},
-		{"v1.2.3-rc.1", true, false}, {"1.2+build", true, false}, {"unknown", false, false},
-		{"1." + strings.Repeat("0", 62), true, true}, {"1." + strings.Repeat("0", 63), false, false},
+		{"1.2", true, true}, {"v1.2.3.4.5", false, false}, {"v1.2.3.4.5.6", false, false},
+		{"v1.2.3-rc.1", true, false}, {"1.2.3+build", true, false}, {"unknown", false, false},
+		{"1.2.3-rc.1+build", true, false}, {"1.2.3-rc.01", false, false}, {"01.2.3", false, false},
+		{"1.2.3+" + strings.Repeat("a", 58), true, false}, {"1.2.3+" + strings.Repeat("a", 59), false, false},
 	} {
 		t.Run(tc.value, func(t *testing.T) {
 			want := ""
@@ -29,5 +30,16 @@ func TestReleaseLabels(t *testing.T) {
 				t.Errorf("stable=%t, want %t", got, tc.stable)
 			}
 		})
+	}
+}
+
+func TestReleasePrecedence(t *testing.T) {
+	versions := []string{"v0.3.0", "v1.0.0-rc.3", "1.0.0-rc.4", "v1.0.0-rc.10", "1.0.0"}
+	for i, current := range versions {
+		for j, target := range versions {
+			if buildinfo.NewerRelease(current, target) != (i < j) {
+				t.Errorf("wrong precedence for %q and %q", current, target)
+			}
+		}
 	}
 }

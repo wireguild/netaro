@@ -3704,7 +3704,9 @@ export function SettingsPage(tools: PageTools) {
                           title={tr("Канал обновлений")}
                           description={
                             (version.channel === "unstable"
-                              ? tr("Unstable · сборка из master на сервере")
+                              ? tr(
+                                  "Unstable · релизы, включая пре-релизы, или сборка из исходников"
+                                )
                               : tr(
                                   "Stable · готовые бинарники из релизов GitHub"
                                 )) +
@@ -3737,7 +3739,7 @@ export function SettingsPage(tools: PageTools) {
                                     {
                                       value: "unstable",
                                       label: tr(
-                                        "Unstable · сборка из master на сервере"
+                                        "Unstable · релизы, включая пре-релизы, или сборка из исходников"
                                       ),
                                     },
                                   ],

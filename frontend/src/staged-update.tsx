@@ -16,6 +16,7 @@ import {
   type OperationRequest,
 } from "./api"
 import { type PageTools } from "./page-tools"
+import { ReleaseVersion } from "./release-version"
 import { sameVersion, releaseStep, stagedOrder } from "./update-version"
 import { Details } from "./ui"
 
@@ -59,7 +60,7 @@ function load(): Plan | undefined {
 async function checkNode(node: string, demo?: boolean) {
   const view = await request("views/system", nodeBasePath(node))
   if (
-    object(view.version).channel === "unstable" ||
+    Boolean(object(view.version).branch) ||
     view.phase !== "running" ||
     (demo !== undefined && (view.demo === true) !== demo)
   )
@@ -69,7 +70,11 @@ async function checkNode(node: string, demo?: boolean) {
     throw new Error(tr("Шлюз не поддерживает поэтапное обновление."))
   if (job.state === "running")
     throw new Error(tr("Установка ещё выполняется. Проверьте результат позже."))
-  return { job, demo: view.demo === true }
+  return {
+    job,
+    demo: view.demo === true,
+    channel: object(view.version).channel,
+  }
 }
 
 async function verify(plan: Plan) {
@@ -223,7 +228,7 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
         return
       }
       const node = nodes[index]
-      const { job, demo } = await checkNode(
+      const { job, demo, channel } = await checkNode(
         node,
         plan ? plan.release === "demo" : undefined
       )
@@ -236,7 +241,12 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
       const version = demo ? str(job.current) : str(status?.latest)
       const decision = demo
         ? "install"
-        : releaseStep(job.current, version, status?.available)
+        : releaseStep(
+            job.current,
+            version,
+            status?.available,
+            status?.channel ?? channel
+          )
       if (
         !release ||
         !version ||
@@ -279,7 +289,7 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
           <Details
             entries={[
               [tr("Установлено"), str(job.current)],
-              [tr("Целевая версия"), version],
+              [tr("Целевая версия"), <ReleaseVersion tag={version} />],
               [
                 tr("Проверены"),
                 current.steps.map((s) => name(s.node)).join(", ") || "—",

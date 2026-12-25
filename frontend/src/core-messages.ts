@@ -25,9 +25,19 @@ export const coreMessages = {
     "No gateways ready to update. Check versions and compatibility.",
     "没有可更新的网关。请检查版本与兼容性。",
   ],
-  "Выберите стабильный канал и проверьте наличие обновлений ниже.": [
-    "Select the stable channel and check for updates below.",
-    "请选择稳定频道并在下方检查更新。",
+  "Выберите GitHub Releases и проверьте наличие обновлений ниже.": [
+    "Select GitHub Releases and check for updates below.",
+    "请选择 GitHub Releases 并在下方检查更新。",
+  ],
+  "Сборка из исходников": ["Build from source", "从源码构建"],
+  "По умолчанию Unstable включает пре-релизы GitHub. Для сборки на сервере выберите ветку и запустите netaro update.":
+    [
+      "Unstable includes GitHub prereleases by default. To build on the server, choose a branch and run netaro update.",
+      "Unstable 默认包含 GitHub 预发布版本。如需在服务器上构建，请选择分支并运行 netaro update。",
+    ],
+  "Сборка из ветки {0} запускается на сервере командой netaro update.": [
+    "Run netaro update on the server to build from branch {0}.",
+    "在服务器上运行 netaro update 从 {0} 分支构建。",
   ],
   "Загрузка сборок агентами": ["Agent build downloads", "代理下载构建"],
   "Остановить очередь": ["Stop queue", "停止队列"],

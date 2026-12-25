@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-sed -n "/<<'PROMOTE'$/,/^PROMOTE$/p" install.sh | sed '1d;$d;s/i<90/i<1/;s/sleep 1/sleep 0/' >"$work/promote"
+sed 's/i<90/i<1/;s/sleep 1/sleep 0/' scripts/promote.sh >"$work/promote"
 cd "$work"
 mkdir stage
 chmod +x promote
@@ -15,9 +15,10 @@ BIN
 chmod +x netaro
 plan=00000000-0000-7000-8000-000000000001
 prepare(){
-  sed "s/v1.0/v1.1/;s/echo 2/echo $1/" netaro > stage/pull
+  local target=${2:-v1.1}
+  sed "s/v1.0/$target/;s/echo 2/echo $1/" netaro > stage/pull
   digest=$(sha256sum stage/pull)
-  echo "$plan ${digest%% *} v1.1" >stage/request
+  echo "$plan ${digest%% *} $target" >stage/request
 }
 prepare 3
 ./promote agent
@@ -33,9 +34,9 @@ prepare 2
 if ./promote verify; then exit 1; fi
 ./promote agent
 [[ -e stage/rollback && $(./netaro version) == v1.0 && $(cat stage/installed) == old ]]
-prepare 2
+prepare 2 v1.1.0-rc.4
 ./promote agent
 mv stage/trial stage/healthy
 ./promote verify
 ./promote agent
-[[ $(./netaro version) == v1.1 && $(cat stage/installed) == "${digest%% *}" ]]
+[[ $(./netaro version) == v1.1.0-rc.4 && $(cat stage/installed) == "${digest%% *}" ]]

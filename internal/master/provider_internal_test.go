@@ -37,7 +37,7 @@ func TestProviderResponseBounds(t *testing.T) {
 					t.Errorf("%s: got %v, want valid=%t", name, err, tc.valid)
 				}
 			}
-			_, err := latestRelease(t.Context(), client(4<<20, `{"tag_name":"v1.2.3"}`), settings.Stable)
+			_, err := latestRelease(t.Context(), client(4<<20, `[{"tag_name":"v1.2.3"}]`), settings.Stable)
 			check("release", err)
 			_, err = registerDevice(t.Context(), client(64<<10, `{"id":"device","token":"test"}`), "fixture")
 			check("registration", err)
@@ -61,13 +61,13 @@ func TestCommitSHAResponse(t *testing.T) {
 		{"short", sha[:39], false}, {"invalid", "z" + sha[1:], false}, {"extra", sha + "\r\n ", false}, {"json", `{"sha":"` + sha + `"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := latestRelease(t.Context(), providerClient(tc.body), settings.Unstable)
+			got, err := latestRelease(t.Context(), providerClient(tc.body), "unstable:master")
 			if tc.valid {
-				if err != nil || got != sha {
-					t.Fatalf("got %q, %v", got, err)
+				if err != nil || got.Tag != sha {
+					t.Fatalf("got %q, %v", got.Tag, err)
 				}
-			} else if !errors.Is(err, domain.ErrInvalid) || got != "" {
-				t.Fatalf("accepted %q, %v", got, err)
+			} else if !errors.Is(err, domain.ErrInvalid) || got.Tag != "" {
+				t.Fatalf("accepted %q, %v", got.Tag, err)
 			}
 		})
 	}

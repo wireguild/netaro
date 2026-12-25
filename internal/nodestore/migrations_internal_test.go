@@ -16,7 +16,7 @@ func checkVersion(t *testing.T, db *sql.DB, want int) {
 }
 
 func TestMigrationVersions(t *testing.T) {
-	for role, want := range map[string]int{RoleMaster: 2, RoleAgent: 2} {
+	for role, want := range map[string]int{RoleMaster: 3, RoleAgent: 2} {
 		t.Run(role, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := Init(dir, role, Invitation{}); err != nil {
@@ -73,6 +73,58 @@ func TestMigrationVersions(t *testing.T) {
 	}
 }
 
+func TestLegacyUpdateChannel(t *testing.T) {
+	for old, want := range map[string]string{
+		"unstable":              "unstable:master",
+		"unstable:feature/test": "unstable:feature/test",
+		"stable":                "stable",
+	} {
+		t.Run(old, func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			if err := Init(dir, RoleMaster, Invitation{}); err != nil {
+				t.Fatal(err)
+			}
+			db, err := database(dir, RoleMaster, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err = db.ExecContext(ctx, `ALTER TABLE panel_network DROP COLUMN prerelease;
+ ALTER TABLE panel_network DROP COLUMN github_latest;
+ PRAGMA user_version=2;`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.ExecContext(ctx, `INSERT INTO panel_network(id,resolver,tls_name,channel,hours,checked,latest) VALUES(1,'','',?,8,123,'cached')`, old); err != nil {
+				t.Fatal(err)
+			}
+			store := Store{DB: db, Role: RoleMaster}
+			if err = store.upgradeDatabase(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var channel string
+			if err = db.QueryRowContext(ctx, "SELECT channel FROM panel_network").Scan(&channel); err != nil || channel != want {
+				t.Fatalf("migrated channel = %q, want %q: %v", channel, want, err)
+			}
+			net, err := ReadNetwork(ctx, db)
+			if err != nil || net.Hours != 8 || net.Checked != 123 || net.Latest != "cached" || old == "unstable" && net.Branch != "master" {
+				t.Fatal(net, err)
+			}
+			// A new explicit release selection must survive subsequent startups.
+			if _, err = db.ExecContext(ctx, "UPDATE panel_network SET channel='unstable'"); err != nil {
+				t.Fatal(err)
+			}
+			if err = store.upgradeDatabase(ctx); err != nil {
+				t.Fatal(err)
+			}
+			net, err = ReadNetwork(ctx, db)
+			if err != nil || net.Channel != "unstable" || net.Branch != "" {
+				t.Fatal(net, err)
+			}
+		})
+	}
+}
+
 func TestMasterMigrationRollback(t *testing.T) {
 	dir := t.TempDir()
 	if err := Init(dir, RoleMaster, Invitation{}); err != nil {
@@ -86,6 +138,8 @@ func TestMasterMigrationRollback(t *testing.T) {
 	// An initial snapshot without several lookup indexes. A
 	// conflicting table deliberately breaks the totals index.
 	if _, err = db.ExecContext(t.Context(), `PRAGMA user_version=1;
+ ALTER TABLE panel_network DROP COLUMN prerelease;
+ ALTER TABLE panel_network DROP COLUMN github_latest;
  DROP INDEX activity_time; DROP INDEX incident_time;
  DROP INDEX jobs_gateway; DROP INDEX totals_gateway_month;
  CREATE TABLE totals_gateway_month(id INTEGER);`); err != nil {
@@ -113,7 +167,7 @@ func TestMasterMigrationRollback(t *testing.T) {
 	}
 	defer s.Close()
 	checkObjects(3)
-	checkVersion(t, db, 2)
+	checkVersion(t, db, 3)
 }
 
 func TestMasterReadContracts(t *testing.T) {

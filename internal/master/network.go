@@ -14,20 +14,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wireguild/netaro/internal/boundedjson"
-	"github.com/wireguild/netaro/internal/buildinfo"
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/membudget"
 	"github.com/wireguild/netaro/internal/nodestore"
+	"github.com/wireguild/netaro/internal/rollout"
 	"github.com/wireguild/netaro/internal/settings"
 	"github.com/wireguild/netaro/internal/syncwire"
-)
-
-const (
-	// GitHub allows 1,000 assets per release. Budget 3 KiB per asset
-	// (about twice the REST example) plus 1 MiB for notes and other fields.
-	// https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases
-	maxReleaseResponseBytes = 4 << 20
 )
 
 func parseNetwork(r *http.Request) (settings.Network, error) {
@@ -92,31 +84,33 @@ func (n *Master) panelTransport() *http.Transport {
 	}}
 }
 
-func latestRelease(ctx context.Context, client *http.Client, channel string) (string, error) {
-	channel, branch := settings.SplitSourceKey(channel)
-	endpoint := "https://api.github.com/repos/wireguild/netaro/releases/latest"
+func latestRelease(ctx context.Context, client *http.Client, source string) (rollout.Release, error) {
+	// A canceled HTTP request can leave its dial running for reuse.
+	defer client.CloseIdleConnections()
 
-	if channel == settings.Unstable {
+	channel, branch := settings.SplitSourceKey(source)
+	if channel == settings.Unstable && branch != "" {
 		if !settings.ValidBranch(branch) {
-			return "", domain.ErrInvalid
+			return rollout.Release{}, domain.ErrInvalid
 		}
 
-		endpoint = "https://api.github.com/repos/wireguild/netaro/commits/" + url.PathEscape(branch)
+		sha, err := latestCommit(ctx, client, branch)
+
+		return rollout.Release{Tag: sha}, err
 	}
+
+	return rollout.LatestRelease(ctx, client, channel)
+}
+
+func latestCommit(ctx context.Context, client *http.Client, branch string) (string, error) {
+	endpoint := "https://api.github.com/repos/wireguild/netaro/commits/" + url.PathEscape(branch)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return "", err
 	}
 
-	if channel == settings.Unstable {
-		// Request only the object ID, without file patches or commit metadata.
-		// https://docs.github.com/en/rest/commits/commits#get-a-commit
-		req.Header.Set("Accept", "application/vnd.github.sha")
-	}
-
-	// A canceled HTTP request can leave its dial running for reuse.
-	defer client.CloseIdleConnections()
+	req.Header.Set("Accept", "application/vnd.github.sha")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -124,40 +118,23 @@ func latestRelease(ctx context.Context, client *http.Client, channel string) (st
 	}
 	defer resp.Body.Close()
 
-	type releaseInfo struct {
-		Tag string `json:"tag_name"`
-	}
-
 	if resp.StatusCode != http.StatusOK {
 		return "", domain.ErrInvalid
 	}
 
-	if channel == settings.Unstable {
-		const maxSHABytes = 40 + 2 // Hex SHA-1 and optional CRLF.
+	const maxSHABytes = 40 + 2 // Hex SHA-1 and optional CRLF.
 
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSHABytes+1))
-		if err != nil || len(raw) > maxSHABytes {
-			return "", domain.ErrInvalid
-		}
-
-		sha := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\r\n"), "\n")
-		if !regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(sha) {
-			return "", domain.ErrInvalid
-		}
-
-		return sha, nil
-	}
-
-	result, err := boundedjson.Decode[releaseInfo](resp.Body, maxReleaseResponseBytes)
-	if err != nil {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSHABytes+1))
+	if err != nil || len(raw) > maxSHABytes {
 		return "", domain.ErrInvalid
 	}
 
-	if channel == settings.Stable && buildinfo.StableRelease(result.Tag) {
-		return result.Tag, nil
+	sha := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\r\n"), "\n")
+	if !regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(sha) {
+		return "", domain.ErrInvalid
 	}
 
-	return "", domain.ErrInvalid
+	return sha, nil
 }
 
 func (n *Master) checkRelease(ctx context.Context, manual bool) error {
@@ -172,8 +149,16 @@ func (n *Master) checkRelease(ctx context.Context, manual bool) error {
 	}
 
 	source := settings.SourceKey(p.Channel, p.Branch)
-	latest, checkErr := latestRelease(ctx, &http.Client{Transport: n.panelTransport(), Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, source)
-	err = nodestore.SaveCheck(ctx, n.DB, p, latest, checkErr != nil)
+	client := &http.Client{Transport: n.panelTransport(), Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	release, checkErr := latestRelease(ctx, client, source)
+
+	p.Latest, p.Prerelease, p.GitHubLatest = release.Tag, release.Prerelease, ""
+	if checkErr == nil && p.Branch == "" {
+		p.GitHubLatest = rollout.GitHubLatest(ctx, client)
+	}
+
+	err = nodestore.SaveCheck(ctx, n.DB, p, checkErr != nil)
 
 	return errors.Join(err, checkErr)
 }

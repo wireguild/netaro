@@ -81,7 +81,7 @@ func (u *updater) report() syncwire.UpdateStatus {
 }
 
 func (u *updater) apply(ctx context.Context, v *syncwire.Update) error {
-	if u == nil || v == nil || !domain.IsID(v.ID) || !rollout.Valid(v.Digest) || !buildinfo.StableRelease(v.Tag) {
+	if u == nil || v == nil || !domain.IsID(v.ID) || !rollout.Valid(v.Digest) || !buildinfo.ReleaseTag(v.Tag) {
 		return nil
 	}
 

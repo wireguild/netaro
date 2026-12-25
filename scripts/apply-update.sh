@@ -28,7 +28,7 @@ if [[ -n $gateway ]]; then
   [[ -f $gateway/agent/identity ]] || fail 'Missing gateway identity.'
 fi
 for home in "${homes[@]}"; do
-  [[ -x $home/netaro && ! -L $home/netaro && -f $home/promote ]] || fail "Invalid installation: $home"
+  [[ -x $home/netaro && ! -L $home/netaro && -f $home/promote && ! -L $home/promote ]] || fail "Invalid installation: $home"
   [[ ! -e $home/stage/sha256 && ! -e $home/stage/netaro && ! -e $home/stage/request && ! -e $home/stage/trial ]] || fail "Pending staged release in $home."
 done
 
@@ -93,7 +93,7 @@ if [[ $source == unstable* ]]; then
 else
   # Official releases have a netaro/ prefix. Local installer bundles start at build/.
   tar -tzf "$work/release" | awk -v arch="$arch" '
-    $0 ~ /^(netaro\/)?scripts\/(update|engines|uninstall|awg-install)[.]sh$/ {print}
+    $0 ~ /^(netaro\/)?scripts\/(update|engines|uninstall|awg-install|promote)[.]sh$/ {print}
     $0 ~ "^(netaro/)?build/release-bin/(netaro-linux-" arch "|(awg|xray|pki|egress)-" arch "[.](ids|tar[.]gz))$" {print}
   ' >"$work/members"
   [[ -s $work/members ]] || fail 'No matching release assets.'
@@ -107,6 +107,7 @@ candidate=$assets/netaro-linux-$arch
 chmod 755 "$candidate"
 version=$("$candidate" version)
 [[ -n $version ]] || fail 'Missing version.'
+[[ -z ${release_tag:-} || $version == "$release_tag" ]] || fail 'Release tag mismatch.'
 
 # Earlier installed updaters provide fail but no formatting helpers.
 if ! declare -F step >/dev/null; then
@@ -223,6 +224,13 @@ fi
 if (( ${#keys[@]} )); then
   replace "$work/environment" "$envfile"
   replace "$work/images" "$manifest"
+fi
+if [[ -n $gateway ]]; then
+  file=$scripts/promote.sh
+  [[ -f $file && -s $file && ! -L $file ]] || fail 'Missing systemd update hook.'
+  /bin/bash -np "$file" || fail 'Invalid systemd update hook.'
+  install -m 0755 "$file" "$work/promote"
+  replace "$work/promote" "$gateway/promote"
 fi
 for i in "${!homes[@]}"; do
   replace "$work/new-$i" "${homes[i]}/netaro"

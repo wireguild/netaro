@@ -9,9 +9,8 @@ import (
 )
 
 const (
-	Stable        = "stable"
-	Unstable      = "unstable"
-	DefaultBranch = "master"
+	Stable   = "stable"
+	Unstable = "unstable"
 )
 
 type Preferences struct {
@@ -24,14 +23,16 @@ type Preferences struct {
 }
 
 type Network struct {
-	Resolver string
-	TLSName  string
-	Channel  string
-	Branch   string
-	Latest   string
-	Hours    int64
-	Checked  int64
-	Failed   bool
+	Resolver     string
+	TLSName      string
+	Channel      string
+	Branch       string
+	Latest       string
+	GitHubLatest string
+	Prerelease   bool
+	Hours        int64
+	Checked      int64
+	Failed       bool
 }
 
 var branchName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
@@ -51,20 +52,17 @@ func ValidBranch(branch string) bool {
 }
 
 func SourceKey(channel, branch string) string {
-	if channel == Unstable && branch != "" && branch != DefaultBranch {
+	if channel == Unstable && branch != "" {
 		return channel + ":" + branch
 	}
 
 	return channel
 }
 
-// SplitSourceKey decodes the stored channel and supplies the implicit branch.
+// SplitSourceKey decodes the stored channel with an optional source branch.
 // Validation stays with the caller so even invalid settings can be read.
 func SplitSourceKey(source string) (channel, branch string) {
 	channel, branch, _ = strings.Cut(source, ":")
-	if branch == "" {
-		branch = DefaultBranch
-	}
 
 	return channel, branch
 }

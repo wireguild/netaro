@@ -28,9 +28,9 @@ func ReadPreferences(ctx context.Context, db RowReader) (settings.Preferences, e
 func ReadNetwork(ctx context.Context, db RowReader) (settings.Network, error) {
 	var p settings.Network
 
-	err := db.QueryRowContext(ctx, "SELECT resolver,tls_name,channel,hours,checked,latest,failed FROM panel_network WHERE id=1").Scan(&p.Resolver, &p.TLSName, &p.Channel, &p.Hours, &p.Checked, &p.Latest, &p.Failed)
+	err := db.QueryRowContext(ctx, "SELECT resolver,tls_name,channel,hours,checked,latest,github_latest,prerelease,failed FROM panel_network WHERE id=1").Scan(&p.Resolver, &p.TLSName, &p.Channel, &p.Hours, &p.Checked, &p.Latest, &p.GitHubLatest, &p.Prerelease, &p.Failed)
 	if errors.Is(err, sql.ErrNoRows) {
-		return settings.Network{Channel: settings.Stable, Branch: settings.DefaultBranch}, nil
+		return settings.Network{Channel: settings.Stable}, nil
 	}
 
 	p.Channel, p.Branch = settings.SplitSourceKey(p.Channel)
@@ -74,7 +74,7 @@ func WritePreferences(ctx context.Context, db *sql.DB, p settings.Preferences, n
 	if net != nil {
 		channel := settings.SourceKey(net.Channel, net.Branch)
 
-		_, err = tx.ExecContext(ctx, `INSERT INTO panel_network(id,resolver,tls_name,channel,hours) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET resolver=excluded.resolver,tls_name=excluded.tls_name,channel=excluded.channel,hours=excluded.hours,checked=CASE WHEN channel=excluded.channel THEN checked ELSE 0 END,latest=CASE WHEN channel=excluded.channel THEN latest ELSE '' END,failed=CASE WHEN channel=excluded.channel THEN failed ELSE 0 END`, net.Resolver, net.TLSName, channel, net.Hours)
+		_, err = tx.ExecContext(ctx, `INSERT INTO panel_network(id,resolver,tls_name,channel,hours) VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET resolver=excluded.resolver,tls_name=excluded.tls_name,channel=excluded.channel,hours=excluded.hours,checked=CASE WHEN channel=excluded.channel THEN checked ELSE 0 END,latest=CASE WHEN channel=excluded.channel THEN latest ELSE '' END,github_latest=CASE WHEN channel=excluded.channel THEN github_latest ELSE '' END,prerelease=CASE WHEN channel=excluded.channel THEN prerelease ELSE 0 END,failed=CASE WHEN channel=excluded.channel THEN failed ELSE 0 END`, net.Resolver, net.TLSName, channel, net.Hours)
 		if err != nil {
 			return err
 		}
@@ -91,9 +91,9 @@ func WritePreferences(ctx context.Context, db *sql.DB, p settings.Preferences, n
 	return tx.Commit()
 }
 
-func SaveCheck(ctx context.Context, db *sql.DB, p settings.Network, latest string, failed bool) error {
+func SaveCheck(ctx context.Context, db *sql.DB, p settings.Network, failed bool) error {
 	source := settings.SourceKey(p.Channel, p.Branch)
-	_, err := db.ExecContext(ctx, `INSERT INTO panel_network(id,resolver,tls_name,channel,hours,checked,latest,failed) VALUES(1,?,?,?,?,unixepoch(),?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,latest=excluded.latest,failed=excluded.failed WHERE channel=excluded.channel`, p.Resolver, p.TLSName, source, p.Hours, latest, failed)
+	_, err := db.ExecContext(ctx, `INSERT INTO panel_network(id,resolver,tls_name,channel,hours,checked,latest,github_latest,prerelease,failed) VALUES(1,?,?,?,?,unixepoch(),?,?,?,?) ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,latest=excluded.latest,github_latest=excluded.github_latest,prerelease=excluded.prerelease,failed=excluded.failed WHERE channel=excluded.channel`, p.Resolver, p.TLSName, source, p.Hours, p.Latest, p.GitHubLatest, p.Prerelease, failed)
 
 	return err
 }

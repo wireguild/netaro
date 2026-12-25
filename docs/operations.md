@@ -443,9 +443,11 @@ Network diagnostics return results on request. Downloads can contain host addres
 
 ## Rolling agent updates
 
-Open `#/cluster/maintenance`, select the stable channel and check for updates. Select gateways in deployment order and choose **Update agents**. The default pause after the first gateway lets you check connectivity before resuming. Uncheck it for automatic progression. The master persists the queue in SQLite so you can close the browser.
+Open `#/cluster/maintenance`, choose Stable or Unstable with source builds disabled and check for updates. Select gateways in deployment order and choose **Update agents**. The default pause after the first gateway lets you check connectivity before resuming. Uncheck it for automatic progression. The master persists the queue in SQLite so you can close the browser.
 
-The master retrieves only the release tag and `netaro-binaries.sha256`. Each agent fetches the same manifest and its own Linux amd64 or arm64 binary from GitHub Releases over HTTPS. Both peers trust the official repository. SHA-256 checks integrity without a separate publisher signature. Allow outbound HTTPS to GitHub and its release asset hosts. Agents need both `remote-update-v1` and `agent-pull-v1`. The latter requires the systemd hooks and `NETARO_PULL=1`. Use the orchestrator for containers.
+Stable offers only final releases. Unstable selects the highest SemVer including prereleases, even for gateways running stable builds. For example, Unstable can upgrade `v0.3.0` or `v1.0.0-rc.3` to `v1.0.0-rc.4`. Both channels prevent downgrades. **Pre-release** identifies previews and **Latest** marks the release designated by GitHub. To build from a branch, enable **Build from source** and run `sudo netaro update` on the server. If the installed agent and systemd hook only accept stable tags, first update both from the full archive of the desired release.
+
+The master retrieves the list of releases and `netaro-binaries.sha256`. Each agent fetches the same manifest and its own Linux amd64 or arm64 binary from GitHub Releases over HTTPS. Both peers trust the official repository. SHA-256 checks integrity without a separate publisher signature. Allow outbound HTTPS to GitHub and its release asset hosts. Agents need both `remote-update-v1` and `agent-pull-v1`. The latter requires the systemd hooks and `NETARO_PULL=1`. Use the orchestrator for containers.
 
 The installer verifies the digest, version, database schema and configured engines before replacing the agent binary. Use a full host update for incompatible schema or engine changes. If the trial crashes or fails to receive master confirmation within 90 seconds, systemd restarts the service and restores the previous binary. Check the service log on failure.
 

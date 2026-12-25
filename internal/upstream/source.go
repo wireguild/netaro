@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 )
 
 type asset struct {
@@ -57,8 +59,12 @@ func fetch(ctx context.Context, path string, out any) error {
 	return json.Unmarshal(data, out)
 }
 
+func stableTag(tag string) bool {
+	return tag != "" && semver.Canonical(tag) == tag && semver.Prerelease(tag) == ""
+}
+
 func binary(r release, engine, arch string) (string, error) {
-	if !regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(r.Tag) || (arch != "amd64" && arch != "arm64") {
+	if !stableTag(r.Tag) || (arch != "amd64" && arch != "arm64") {
 		return "", errMetadata
 	}
 
@@ -97,7 +103,7 @@ func latestTag(ctx context.Context, repo string) (string, error) {
 	}
 
 	for _, t := range tags {
-		if regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(t.Name) && regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(t.Commit.SHA) {
+		if stableTag(t.Name) && regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(t.Commit.SHA) {
 			return t.Name + " " + t.Commit.SHA, nil
 		}
 	}

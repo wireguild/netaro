@@ -177,26 +177,26 @@ func (n *Master) monitor(r *http.Request) (any, error) {
 			return nil, err
 		}
 
-		latest := network.Latest
-		if network.Channel != "stable" || network.Failed {
-			latest = ""
-		}
-
+		latest := rolloutTag(network)
 		step, err := n.releaseState(ctx)
 
 		return struct {
-			Plan        *rolloutPlan
-			Latest      string
-			Step        *releaseStep
-			Pending     []pending
-			Candidate   string
-			Release     string
-			Backup      bool
-			ValidUntil  int64
-			Names       []string
-			Fingerprint string
-			Algorithm   string
-		}{plan, latest, step, list, rollout.Candidate(), buildinfo.Release(), os.Getenv(nodestore.BackupKeyEnv) != "", n.TLS.Leaf.NotAfter.Unix(), n.TLS.Leaf.DNSNames, fmt.Sprintf("%X", sha256.Sum256(n.Cert)), n.TLS.Leaf.SignatureAlgorithm.String()}, err
+			Plan         *rolloutPlan
+			Latest       string
+			GitHubLatest string
+			Prerelease   bool
+			Channel      string
+			Branch       string
+			Step         *releaseStep
+			Pending      []pending
+			Candidate    string
+			Release      string
+			Backup       bool
+			ValidUntil   int64
+			Names        []string
+			Fingerprint  string
+			Algorithm    string
+		}{plan, latest, network.GitHubLatest, network.Prerelease, network.Channel, network.Branch, step, list, rollout.Candidate(), buildinfo.Release(), os.Getenv(nodestore.BackupKeyEnv) != "", n.TLS.Leaf.NotAfter.Unix(), n.TLS.Leaf.DNSNames, fmt.Sprintf("%X", sha256.Sum256(n.Cert)), n.TLS.Leaf.SignatureAlgorithm.String()}, err
 	}
 }
 

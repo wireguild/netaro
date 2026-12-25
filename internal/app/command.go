@@ -69,6 +69,8 @@ func Run(ctx context.Context, args []string) error {
 			return runMaintenance(ctx, maintenanceDir+"/uninstall.sh", args[1:], false)
 		case "update":
 			return runMaintenance(ctx, maintenanceDir+"/update.sh", args[1:], true)
+		case "update-release":
+			return printUpdateRelease(ctx, args[1:])
 		case "panel-update-source", "check-engines", "engine-source":
 			return updateCheck(ctx, args)
 		}

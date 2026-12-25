@@ -1,3 +1,5 @@
+import { ReleaseVersion } from "./release-version"
+import { newerRelease, sameVersion } from "./update-version"
 import type { Plan } from "./agent-rollout"
 import { post, useMonitor } from "./monitor-api"
 import { ruleName, ruleSets, routingDefault } from "./routing-default"
@@ -100,6 +102,10 @@ export function Activate({
 type SystemInfo = {
   Plan?: Plan
   Latest: string
+  Prerelease: boolean
+  GitHubLatest: string
+  Channel: string
+  Branch: string
   Step?: { ID: string; Gateway: string; Digest: string; Started: number }
   Candidate?: string
   Pending: { ID: string; Expires: number }[]
@@ -1713,7 +1719,12 @@ export function UpdatePlan({
         active={active}
         list={list}
         show={show}
+        key={data?.Latest}
         tag={data?.Latest ?? ""}
+        channel={data?.Channel}
+        branch={data?.Branch}
+        latest={data?.GitHubLatest}
+        prerelease={data?.Prerelease}
         plan={data?.Plan}
         refresh={() => {
           refresh()
@@ -1738,8 +1749,15 @@ export function UpdatePlan({
     g.Stale ? undefined : g.Summary?.Host?.Release
   )
   const mismatch = new Set(versions.filter(Boolean)).size > 1
+  const version = (tag?: string) => (
+    <ReleaseVersion
+      tag={tag}
+      latest={data?.GitHubLatest}
+      prerelease={data?.Prerelease && tag === data.Latest}
+    />
+  )
   const master = (
-    <SettingRow title={tr("Мастер")} description={data?.Release}>
+    <SettingRow title={tr("Мастер")} description={version(data?.Release)}>
       <Activate show={show} digest={data?.Candidate} />
     </SettingRow>
   )
@@ -1752,7 +1770,7 @@ export function UpdatePlan({
           <SettingRow
             key={g.ID}
             title={g.Name}
-            description={g.Summary?.Host?.Release ?? "—"}
+            description={version(g.Summary?.Host?.Release)}
           >
             {gatewayStatus(g)}
             <Activate digest={g.Summary?.Host?.Candidate} show={show} g={g} />
@@ -1788,7 +1806,7 @@ export function UpdatePlan({
             className="flex flex-wrap items-center gap-2 px-3 py-3"
           >
             <strong>{g.Name || g.ID}</strong>
-            {g.Summary?.Host?.Release ?? "—"}
+            {version(g.Summary?.Host?.Release)}
             {gatewayStatus(g)}
             <Activate digest={g.Summary?.Host?.Candidate} show={show} g={g} />
           </div>
@@ -1852,12 +1870,15 @@ export function HistorySettings({
   const [checking, setChecking] = useState(false)
   const [revision, set] = useState(0)
   const { data, error } = useMonitor<{
+    MasterVersion: string
     Network: {
       Resolver: string
       TLSName: string
       Channel: string
       Branch: string
       Latest: string
+      Prerelease: boolean
+      GitHubLatest: string
       Checked: number
       Failed: boolean
       Hours: number
@@ -1874,10 +1895,16 @@ export function HistorySettings({
   if (error) return <Notice error={error} />
   if (!data) return <Loading />
   const net = data.Network
+  const latest =
+    net.Branch ||
+    sameVersion(data.MasterVersion, net.Latest) ||
+    newerRelease(data.MasterVersion, net.Latest, net.Channel)
+      ? net.Latest
+      : ""
   const link =
     "https://github.com/wireguild/netaro/" +
-    (net.Channel === "unstable" ? "commit/" : "releases/tag/") +
-    encodeURIComponent(net.Latest)
+    (net.Branch ? "commit/" : "releases/tag/") +
+    encodeURIComponent(latest)
   const check = async () => {
     if (checking) return
     setChecking(true)
@@ -1896,7 +1923,10 @@ export function HistorySettings({
   }
   const p = data.Preferences
   const [title, keys]: [string, string[]] = {
-    updates: [tr("Обновления Netaro"), ["channel", "branch", "update_hours"]],
+    updates: [
+      tr("Обновления Netaro"),
+      ["channel", "sourceBuild", "branch", "update_hours"],
+    ],
     network: [tr("DNS мастера"), ["resolver", "tls_name"]],
     lists: [tr("Обновление подписок"), ["hours", "versions"]],
     history: [tr("Хранение истории"), ["limit", "raw", "exits"]],
@@ -1907,6 +1937,7 @@ export function HistorySettings({
     resolver: net.Resolver,
     tls_name: net.TLSName,
     channel: net.Channel,
+    sourceBuild: Boolean(net.Branch),
     branch: net.Branch || "master",
     update_hours: net.Hours,
     limit: p.DNSLimit,
@@ -1938,10 +1969,20 @@ export function HistorySettings({
       ],
     },
     {
+      key: "sourceBuild",
+      type: "switch",
+      label: tr("Сборка из исходников"),
+      help: tr(
+        "По умолчанию Unstable включает пре-релизы GitHub. Для сборки на сервере выберите ветку и запустите netaro update."
+      ),
+      visibleWhen: (v) => v.channel === "unstable",
+    },
+    {
       key: "branch",
+      required: true,
       label: tr("Ветка GitHub"),
       placeholder: "master",
-      visibleWhen: (v) => v.channel === "unstable",
+      visibleWhen: (v) => v.channel === "unstable" && v.sourceBuild === true,
     },
     {
       key: "update_hours",
@@ -2012,7 +2053,10 @@ export function HistorySettings({
             channel: scope === "lists" ? "" : String(v.channel),
             resolver: String(v.resolver ?? ""),
             tls_name: String(v.tls_name ?? ""),
-            branch: String(v.branch ?? "master"),
+            branch:
+              v.channel === "unstable" && v.sourceBuild
+                ? String(v.branch || "master")
+                : "",
             update_hours: String(v.update_hours),
             limit: String(v.limit),
             raw: String(v.raw),
@@ -2045,7 +2089,8 @@ export function HistorySettings({
     >
       <dl className="divide-y">
         {selected.map(({ key, label }) => {
-          if (key === "branch" && net.Channel !== "unstable") return null
+          if (key === "sourceBuild" && net.Channel !== "unstable") return null
+          if (key === "branch" && !net.Branch) return null
           const value = values[key as keyof typeof values]
           return (
             <div key={key} className="flex justify-between gap-4 py-2 text-sm">
@@ -2079,14 +2124,18 @@ export function HistorySettings({
             tr(
               "Не удалось получить версию с GitHub. Проверьте подключение мастера."
             )}
-          {net.Latest && (
+          {latest && (
             <a
               href={link}
               target="_blank"
               rel="noreferrer"
               className="break-all underline"
             >
-              {net.Latest}
+              <ReleaseVersion
+                tag={latest}
+                latest={net.GitHubLatest}
+                prerelease={net.Prerelease}
+              />
             </a>
           )}
         </div>

@@ -7,7 +7,7 @@ import (
 )
 
 func TestSourceKey(t *testing.T) {
-	for branch, want := range map[string]string{"": "unstable", "master": "unstable", "feature/x": "unstable:feature/x"} {
+	for branch, want := range map[string]string{"": "unstable", "master": "unstable:master", "feature/x": "unstable:feature/x"} {
 		if got := settings.SourceKey(settings.Unstable, branch); got != want {
 			t.Errorf("%q resolved to %q, want %q", branch, got, want)
 		}
@@ -22,9 +22,10 @@ func TestSourceKey(t *testing.T) {
 
 func TestSplitSourceKey(t *testing.T) {
 	for source, want := range map[string][2]string{
-		"stable":             {"stable", "master"},
-		"unstable":           {"unstable", "master"},
-		"unstable:":          {"unstable", "master"},
+		"stable":             {"stable", ""},
+		"unstable":           {"unstable", ""},
+		"unstable:master":    {"unstable", "master"},
+		"unstable:":          {"unstable", ""},
 		"unstable:feature/x": {"unstable", "feature/x"},
 		"unstable:a:b":       {"unstable", "a:b"},
 	} {

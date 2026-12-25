@@ -16,6 +16,7 @@ import (
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
+	"github.com/wireguild/netaro/internal/rollout"
 	"github.com/wireguild/netaro/internal/settings"
 	"github.com/wireguild/netaro/internal/testsession"
 )
@@ -39,11 +40,11 @@ func TestPanelResolverSettings(t *testing.T) {
 	if e != nil || d.Dial == nil || !d.PreferGo {
 		t.Fatal(e)
 	}
-	for _, channel := range []string{"stable", "unstable"} {
+	for _, channel := range []string{"stable", "unstable", "unstable:master"} {
 		client := &http.Client{Transport: warpFixture(func(req *http.Request) (*http.Response, error) {
-			path := "/repos/wireguild/netaro/releases/latest"
-			body := `{"tag_name":"v1.2.3"}`
-			if channel == "unstable" {
+			path := "/repos/wireguild/netaro/releases"
+			body := `[{"tag_name":"v1.2.3"}]`
+			if channel == "unstable:master" {
 				path = "/repos/wireguild/netaro/commits/master"
 				if req.Header.Get("Accept") != "application/vnd.github.sha" {
 					t.Fatal("expected SHA media type")
@@ -56,7 +57,7 @@ func TestPanelResolverSettings(t *testing.T) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})}
 		result, e := latestRelease(t.Context(), client, channel)
-		if e != nil || result == "" {
+		if e != nil || result.Tag == "" {
 			t.Fatal(result, e)
 		}
 	}
@@ -242,7 +243,7 @@ func TestUpdateBranch(t *testing.T) {
 	if _, err = latestRelease(t.Context(), client, settings.SourceKey(p.Channel, p.Branch)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.DB.ExecContext(t.Context(), "UPDATE panel_network SET checked=1,latest='old',failed=1"); err != nil {
+	if _, err = m.DB.ExecContext(t.Context(), "UPDATE panel_network SET checked=1,latest='old',github_latest='v0.3.0',prerelease=1,failed=1"); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"../bad", "a//b", "-x", "a.lock", "x?y", "x;y"} {
@@ -256,7 +257,7 @@ func TestUpdateBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err = nodestore.ReadNetwork(t.Context(), m.DB)
-	if err != nil || p.Branch != settings.DefaultBranch || p.Latest != "" || p.Checked != 0 || p.Failed {
+	if err != nil || p.Branch != "" || p.Latest != "" || p.GitHubLatest != "" || p.Prerelease || p.Checked != 0 || p.Failed {
 		t.Fatal(p, err)
 	}
 }
@@ -266,5 +267,48 @@ func TestDefaultBalanceForm(t *testing.T) {
 	var p domain.Resource
 	if err := readPolicy(&p, form.Get); err != nil || p.DefaultBalance != "pool" || p.BalanceFallbacks["pool"] != domain.Route("direct") || p.Balance || len(p.Groups["pool"]) != 2 {
 		t.Fatal(p, err)
+	}
+}
+
+func TestReleaseChannels(t *testing.T) {
+	client := &http.Client{Transport: warpFixture(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "api.github.com" || req.URL.Path != "/repos/wireguild/netaro/releases" {
+			t.Fatal(req.URL)
+		}
+		header := http.Header{}
+		var body string
+		switch req.URL.Query().Get("page") {
+		case "1":
+			header.Set("Link", `<https://example.org/>; rel="next"`)
+			body = `[{"tag_name":"v1.0.0-rc.4","prerelease":true},{"tag_name":"v0.3.0"},{"tag_name":"v2.0.0","draft":true},{"tag_name":"v0.4.0","prerelease":true}]`
+		case "2":
+			body = `[{"tag_name":"v1.0.0-rc.10","prerelease":true},{"tag_name":"v1.0.0-rc.9"},{"tag_name":"v0.2.9"},{"tag_name":"v1.0.0-rc.11","draft":true},{"tag_name":"bad"}]`
+		default:
+			t.Fatal(req.URL)
+		}
+		return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	for channel, want := range map[string]string{settings.Stable: "v0.3.0", settings.Unstable: "v1.0.0-rc.10"} {
+		got, err := latestRelease(t.Context(), client, channel)
+		if err != nil || got.Tag != want {
+			t.Fatalf("%s: got %q, %v, want %q", channel, got.Tag, err, want)
+		}
+	}
+}
+
+func TestReleaseBadges(t *testing.T) {
+	ctx := t.Context()
+	latest := rollout.GitHubLatest(ctx, providerClient(`{"tag_name":"v0.3.0"}`))
+	if latest != "v0.3.0" || rollout.GitHubLatest(ctx, providerClient(`{"tag_name":"v1.0.0-rc.4","prerelease":true}`)) != "" {
+		t.Fatal("wrong GitHub latest label", latest)
+	}
+	m := testPanel(t)
+	p := settings.Network{Channel: settings.Unstable, Latest: "v1.0.0-rc.4", Prerelease: true, GitHubLatest: latest}
+	if err := nodestore.SaveCheck(ctx, m.DB, p, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := nodestore.ReadNetwork(ctx, m.DB)
+	if err != nil || got.Latest != p.Latest || got.GitHubLatest != latest || !got.Prerelease {
+		t.Fatal(got, err)
 	}
 }

@@ -1,5 +1,6 @@
 import { uuidV7 } from "./api"
-import { versionNumber } from "./update-version"
+import { ReleaseVersion } from "./release-version"
+import { releaseStep, versionNumber } from "./update-version"
 import { parseBackupJSON } from "./backup-json"
 import { tr } from "./locale"
 import { useEffect, useRef, useState } from "react"
@@ -618,8 +619,15 @@ function checkUpdates(tools: PageTools, submit: PrepareMaintenance) {
       method: "POST",
     })
     const release = str(status.release_url) || str(status.revision)
+    const latest = str(status.latest) || str(status.revision)
     const available =
-      !status.error && (status.available === true || status.newer === true)
+      !status.error &&
+      releaseStep(
+        str(status.current) || job.current,
+        latest,
+        status.available === true || status.newer === true,
+        status.channel ?? job.channel
+      ) === "install"
     tools.show({
       title: tr("Обновления Netaro"),
       description: available
@@ -629,8 +637,16 @@ function checkUpdates(tools: PageTools, submit: PrepareMaintenance) {
         <>
           <Details
             entries={[
-              [tr("Установлено"), str(status.current, "—")],
-              [tr("Доступная версия"), str(status.latest, "—")],
+              [
+                tr("Установлено"),
+                <ReleaseVersion
+                  tag={str(status.current) || str(job.current)}
+                />,
+              ],
+              [
+                tr("Доступная версия"),
+                available ? <ReleaseVersion tag={latest} /> : "—",
+              ],
               [
                 tr("Последняя установка"),
                 job.state === "idle" ? (

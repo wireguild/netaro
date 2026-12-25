@@ -1,21 +1,78 @@
+import type { SemVer } from "semver"
+import parse from "semver/functions/parse.js"
+
+function release(value: unknown) {
+  if (typeof value !== "string" || value.trim() !== value) return null
+  // Older tags omit the patch number.
+  return (
+    parse(value) ?? (value.split(".").length === 2 ? parse(value + ".0") : null)
+  )
+}
+
 export function versionNumber(value: string) {
-  return value.replace(/^v(?=\d)/, "")
+  return value.startsWith("v") && release(value) ? value.slice(1) : value
 }
 
 export function sameVersion(current: unknown, target: string) {
+  if (!target) return false
+  if (current === target) return true
+  const installed = release(current)
+  const next = release(target)
+  return !!installed && !!next && installed.compare(next) === 0
+}
+
+function isRevision(value: string) {
+  const sha = value.startsWith("git-") ? value.slice(4) : value
   return (
-    typeof current === "string" &&
-    target !== "" &&
-    versionNumber(current) === versionNumber(target)
+    sha.length === 40 &&
+    [...sha.toLowerCase()].every((c) => "0123456789abcdef".includes(c))
   )
+}
+
+function canUpgrade(current: unknown, next: SemVer, channel: unknown) {
+  const installed = release(current)
+  if (next.prerelease.length && channel !== "unstable") return false
+  if (installed) return installed.compare(next) < 0
+  if (typeof current !== "string") return false
+  return (
+    ["devel", "(devel)", "unknown"].includes(current) || isRevision(current)
+  )
+}
+
+export function newerRelease(
+  current: unknown,
+  target: string,
+  channel: unknown = "stable"
+) {
+  const next = release(target)
+  return (
+    !!next &&
+    target.length <= 64 &&
+    !next.build.length &&
+    canUpgrade(current, next, channel)
+  )
+}
+
+export function releaseLabel(tag: string, latest?: string, prerelease = false) {
+  if (!tag) return ""
+  if (prerelease || release(tag)?.prerelease.length) return "Pre-release"
+  return latest && versionNumber(tag) === versionNumber(latest) ? "Latest" : ""
 }
 
 export function releaseStep(
   current: unknown,
   latest: string,
-  available: unknown
+  available: unknown,
+  channel: unknown = "stable"
 ) {
   if (sameVersion(current, latest)) return "installed"
+  const next = release(latest)
+  if (
+    next
+      ? !canUpgrade(current, next, channel)
+      : channel !== "unstable" || !isRevision(latest)
+  )
+    return "stop"
   return available === true ? "install" : "stop"
 }
 
@@ -29,18 +86,4 @@ export function stagedOrder(ids: string[], first: string, planned?: string[]) {
   )
     return null
   return order
-}
-
-export function newerStable(current: string | undefined, target: string) {
-  const stable = /^v?\d+(?:\.\d+){1,4}$/
-  if (!stable.test(target)) return false
-  if (!current || !stable.test(current)) return true
-  const a = versionNumber(current).split(".").map(BigInt)
-  const b = versionNumber(target).split(".").map(BigInt)
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const left = a[i] ?? BigInt(0)
-    const right = b[i] ?? BigInt(0)
-    if (left !== right) return left < right
-  }
-  return false
 }

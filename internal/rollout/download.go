@@ -33,7 +33,7 @@ func ReleaseClient(transport http.RoundTripper) *http.Client {
 }
 
 func asset(ctx context.Context, c *http.Client, tag, name string) (io.ReadCloser, error) {
-	if !buildinfo.StableRelease(tag) {
+	if !buildinfo.ReleaseTag(tag) {
 		return nil, errStage
 	}
 
@@ -123,38 +123,7 @@ func Download(ctx context.Context, c *http.Client, tag, arch, digest, path strin
 	return nil
 }
 
-// CanUpgrade permits a development build to enter the stable channel, but
-// never uses a stale stable release check to downgrade an installed release.
+// CanUpgrade enforces forward progress after the master selects the channel.
 func CanUpgrade(current, tag string) bool {
-	if !buildinfo.StableRelease(tag) {
-		return false
-	}
-
-	if !buildinfo.StableRelease(current) {
-		return true
-	}
-
-	a := strings.Split(strings.TrimPrefix(current, "v"), ".")
-
-	b := strings.Split(strings.TrimPrefix(tag, "v"), ".")
-	for i := range max(len(a), len(b)) {
-		var before, after string
-		if i < len(a) {
-			before = strings.TrimLeft(a[i], "0")
-		}
-
-		if i < len(b) {
-			after = strings.TrimLeft(b[i], "0")
-		}
-
-		if len(before) != len(after) {
-			return len(before) < len(after)
-		}
-
-		if before != after {
-			return before < after
-		}
-	}
-
-	return false
+	return buildinfo.ReleaseTag(tag) && buildinfo.NewerRelease(current, tag)
 }

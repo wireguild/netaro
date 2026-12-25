@@ -2,9 +2,16 @@
 package buildinfo
 
 import (
-	"regexp"
+	"encoding/hex"
 	"runtime/debug"
 	"strings"
+
+	"golang.org/x/mod/semver"
+)
+
+const (
+	unknownVersion     = "unknown"
+	developmentVersion = "(devel)"
 )
 
 //nolint:gochecknoglobals // Set by the Go linker with -X.
@@ -22,36 +29,82 @@ func buildVersion() string {
 
 	info, ok := debug.ReadBuildInfo()
 	if !ok || info.Main.Path != "github.com/wireguild/netaro" {
-		return "unknown"
+		return unknownVersion
 	}
 
 	if info.Main.Version == "" {
-		return "(devel)"
+		return developmentVersion
 	}
 
 	return info.Main.Version
 }
 
-var versionPattern = regexp.MustCompile(`^v?[0-9]+([.][0-9]+){1,4}([-+][A-Za-z0-9.-]+)?$`)
+// semanticVersion accepts both tag spellings and legacy major.minor releases.
+func semanticVersion(value string) string {
+	v := "v" + strings.TrimPrefix(value, "v")
+
+	if !strings.Contains(v, ".") || !semver.IsValid(v) {
+		return ""
+	}
+
+	return v
+}
 
 // ReleaseLabel returns a bounded version for the activity log, or an empty string.
 func ReleaseLabel(value string) string {
-	if len(value) <= 64 && versionPattern.MatchString(value) {
+	if len(value) <= 64 && semanticVersion(value) != "" {
 		return value
 	}
 
 	return ""
 }
 
-// StableRelease accepts only numeric release labels without a build or prerelease suffix.
+// ReleaseTag accepts bounded release tags without build metadata.
+func ReleaseTag(value string) bool {
+	v := semanticVersion(value)
+	return len(value) <= 64 && v != "" && semver.Build(v) == ""
+}
+
+// Prerelease reports whether an installed version is a SemVer prerelease.
+func Prerelease(value string) bool {
+	return semver.Prerelease(semanticVersion(value)) != ""
+}
+
+// StableRelease excludes previews from stable updates.
 func StableRelease(value string) bool {
-	return ReleaseLabel(value) != "" && !strings.ContainsAny(value, "-+")
+	return ReleaseTag(value) && !Prerelease(value)
+}
+
+// NewerRelease compares release precedence, allowing development builds to
+// switch to a release. Unrecognized version strings cannot bypass the check.
+func NewerRelease(current, target string) bool {
+	next := semanticVersion(target)
+	if next == "" {
+		return false
+	}
+
+	if installed := semanticVersion(current); installed != "" {
+		return semver.Compare(installed, next) < 0
+	}
+
+	switch current {
+	case "devel", developmentVersion, unknownVersion:
+		return true
+	}
+
+	revision := strings.TrimPrefix(current, "git-")
+	if len(revision) == 40 {
+		_, err := hex.DecodeString(revision)
+		return err == nil
+	}
+
+	return false
 }
 
 // Release identifies the running binary in backups and monitoring.
 // Development builds fall back to the VCS revision when available.
 func Release() string {
-	if v := Version; v != "(devel)" && v != "unknown" {
+	if v := Version; v != developmentVersion && v != unknownVersion {
 		return v
 	}
 

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-const { newerStable, releaseStep, sameVersion, stagedOrder } = await import(process.env.NETARO_TEST_ROOT
+const { releaseLabel, newerRelease, releaseStep, sameVersion, stagedOrder } = await import(process.env.NETARO_TEST_ROOT
   ? pathToFileURL(resolve(process.env.NETARO_TEST_ROOT, "frontend/src/update-version.ts"))
   : new URL("../frontend/src/update-version.ts", import.meta.url));
 
@@ -29,8 +29,52 @@ test("staged updates require an explicit pilot and preserve the confirmed plan",
 });
 
 test("agent downloads exclude equal versions and downgrades", () => {
-  assert.equal(newerStable("v1.9", "1.10"), true);
-  assert.equal(newerStable("1.11", "v1.10"), false);
-  assert.equal(newerStable("1.2", "v1.2.0"), false);
-  assert.equal(newerStable("unknown", "main"), false);
+  assert.equal(newerRelease("v1.9", "1.10"), true);
+  assert.equal(newerRelease("1.11", "v1.10"), false);
+  assert.equal(newerRelease("1.2", "v1.2.0"), false);
+  assert.equal(newerRelease("unknown", "main"), false);
+});
+
+test("stable updates respect the installed prerelease version", () => {
+  assert.equal(newerRelease("v1.0.0-rc.3", "v0.3.0"), false);
+  assert.equal(newerRelease("v1.0.0-rc.3", "v1.0.0-rc.4"), false);
+  assert.equal(newerRelease("v1.0.0-rc.3", "1.0.0"), true);
+  assert.equal(newerRelease("1.0.0-rc.3+build", "v1.0.1"), true);
+  assert.equal(newerRelease("v1.0.0+build-1", "1.0.0"), false);
+  assert.equal(newerRelease("devel", "v0.3.0"), true);
+  assert.equal(releaseStep("v1.0.0-rc.3", "v0.3.0", true), "stop");
+  assert.equal(releaseStep("v1.0.0-rc.3", "v1.0.0", true), "install");
+});
+
+test("SemVer compares numeric prerelease identifiers and ignores build metadata", () => {
+  assert.equal(releaseStep("v1.0.0-rc.3", "v1.0.0-rc.4", true, "unstable"), "install");
+  assert.equal(releaseStep("v1.0.0-rc.4", "v1.0.0-rc.10", true, "unstable"), "install");
+  assert.equal(releaseStep("v1.0.0-rc.10", "v1.0.0-rc.4", true, "unstable"), "stop");
+  assert.equal(releaseStep("1.0.0", "v1.0.0-rc.4", true, "unstable"), "stop");
+  assert.equal(sameVersion("1.0.0-rc.3+a", "v1.0.0-rc.3+b"), true);
+  assert.equal(newerRelease("v1.0.0-rc.01", "v0.3.0"), false);
+  assert.equal(newerRelease("v1.0.0", "v2.0.0.1"), false);
+  assert.equal(releaseStep("v1.0.0", "v2.0.0.1", true), "stop");
+});
+
+
+test("the configured channel controls previews independently of the installed version", () => {
+  for (const current of ["v0.3.0", "v1.0.0-rc.3"]) {
+    assert.equal(newerRelease(current, "v1.0.0-rc.4", "stable"), false);
+    assert.equal(newerRelease(current, "v1.0.0-rc.4", "unstable"), true);
+    assert.equal(releaseStep(current, "v1.0.0-rc.4", true, "stable"), "stop");
+    assert.equal(releaseStep(current, "v1.0.0-rc.4", true, "unstable"), "install");
+  }
+  for (const channel of ["stable", "unstable"]) {
+    assert.equal(newerRelease("v1.0.0-rc.3", "v0.3.0", channel), false);
+    assert.equal(newerRelease("v1.0.0-rc.3", "v1.0.0", channel), true);
+  }
+});
+
+test("badges distinguish GitHub Latest, previews and other releases", () => {
+  assert.equal(releaseLabel("v1.0.0-rc.4", "v0.3.0"), "Pre-release");
+  assert.equal(releaseLabel("v1.0.0", "v0.3.0", true), "Pre-release");
+  assert.equal(releaseLabel("0.3.0", "v0.3.0"), "Latest");
+  assert.equal(releaseLabel("v1.0.0", "v0.3.0"), "");
+  assert.equal(releaseLabel("v0.3.0"), "");
 });

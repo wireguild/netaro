@@ -14,6 +14,13 @@ import (
 )
 
 func TestPullActivation(t *testing.T) {
+	for _, tag := range []string{"v1.1", "v1.0.0-rc.4"} {
+		t.Run(tag, func(t *testing.T) { testPullActivation(t, tag) })
+	}
+}
+
+func testPullActivation(t *testing.T, tag string) {
+	t.Helper()
 	header := http.Header{}
 	updateHeaders(header, syncwire.UpdateStatus{})
 	if syncwire.Features(header.Get(syncwire.FeaturesHeader)).Has(syncwire.AgentPull) {
@@ -26,7 +33,7 @@ func TestPullActivation(t *testing.T) {
 	if !syncwire.Features(header.Get(syncwire.FeaturesHeader)).Has(syncwire.AgentPull) || header.Get(syncwire.UpdateHeader) == "" {
 		t.Fatal("missing feature")
 	}
-	v := syncwire.Update{ID: domain.NewID(), Digest: hash, Tag: "v1.1", Phase: "activate"}
+	v := syncwire.Update{ID: domain.NewID(), Digest: hash, Tag: tag, Phase: "activate"}
 	if err := u.apply(t.Context(), &v); err != nil {
 		t.Fatal(err)
 	}

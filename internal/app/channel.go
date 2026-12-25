@@ -3,9 +3,13 @@ package app
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"net/http"
 
+	"github.com/wireguild/netaro/internal/buildinfo"
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
+	"github.com/wireguild/netaro/internal/rollout"
 	"github.com/wireguild/netaro/internal/settings"
 )
 
@@ -40,7 +44,7 @@ func updateSource(ctx context.Context, db *sql.DB, args []string) (string, error
 		return "", domain.ErrInvalid
 	}
 
-	net.Channel, net.Branch = args[0], settings.DefaultBranch
+	net.Channel, net.Branch = args[0], ""
 	if len(args) == 2 {
 		net.Branch = args[1]
 	}
@@ -55,4 +59,27 @@ func updateSource(ctx context.Context, db *sql.DB, args []string) (string, error
 	}
 
 	return source, nodestore.WritePreferences(ctx, db, prefs, &net)
+}
+
+// The host updater installs the same archive on the master and its local gateway.
+func printUpdateRelease(ctx context.Context, args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return domain.ErrInvalid
+	}
+
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	release, err := rollout.LatestRelease(ctx, client, args[0])
+	if err != nil {
+		return err
+	}
+
+	tag := release.Tag
+	if !rollout.CanUpgrade(buildinfo.Version, tag) || len(args) == 2 && args[1] != tag && !rollout.CanUpgrade(args[1], tag) {
+		return nil
+	}
+
+	_, err = fmt.Println(tag)
+
+	return err
 }

@@ -136,16 +136,19 @@ Verification uses SHA-256 for Xray and sing-box, exact Git commits for AmneziaWG
 
 ### Update a systemd host
 
-Open Netaro updates in the panel and select a channel. Unstable accepts a GitHub branch and defaults to `master`. The panel shares its setting with the master CLI. A separate agent stores its own choice. Changing the channel does not install an update.
+Open Netaro updates in the panel. Stable selects the highest stable SemVer release. Unstable also includes prereleases. To build from a branch, enable **Build from source** under Unstable and select a branch (default `master`). The panel shares its setting with the master CLI. A separate agent stores its own choice. Changing the channel does not install an update.
+
+When upgrading from an older version, a saved `unstable` setting without a branch becomes `unstable:master` to preserve source builds. To switch to prebuilt releases including previews, run `sudo netaro update channel unstable`.
 
 ```sh
 sudo netaro update channel
 sudo netaro update channel stable
+sudo netaro update channel unstable
 sudo netaro update channel unstable refactoring
 sudo netaro update
 ```
 
-Use `sudo netaro update stable` or `sudo netaro update unstable [branch]` for a one-time override. Stable (default) downloads the latest release over HTTPS with curl and checks SHA-256. Unstable requires Git, curl and Docker Buildx. It builds the panel and binary from a specific commit of the selected wireguild/netaro branch and retains verified engine images. Only choose trusted branches with a compatible updater.
+Use `sudo netaro update stable` or `sudo netaro update unstable` for a one-time GitHub release update. The updater checks SHA-256 and skips older releases. Use `sudo netaro update unstable master` to build from source, replacing `master` with another trusted branch if needed. Source builds require Git, curl and Docker Buildx and retain verified engine images.
 
 The command fetches the package once and runs its `scripts/apply-update.sh` under the same lock. New installation steps take effect during that run. Packages without this file are rejected before any components are replaced.
 

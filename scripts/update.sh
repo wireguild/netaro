@@ -28,7 +28,7 @@ selection() {
     choice=$1
     if [[ $# == 2 ]]; then
       [[ $1 == unstable ]] || fail "$usage"
-      if [[ $2 != master ]]; then choice="$1:$2"; fi
+      choice="$1:$2"
     fi
     validate "$choice"
   fi
@@ -36,11 +36,22 @@ selection() {
     runuser -u netaro -- "$base/netaro" panel-update-source "$@"
     return
   fi
+  # Standalone agents lack a schema version. Reserve the old bare value for
+  # master builds and migrate it on first read under the maintenance lock.
+  local stored
   if (( $# )); then
-    printf '%s\n' "$choice" >"$work/channel"
-    mv "$work/channel" "$base/update-channel"
+    stored=$choice
+    if [[ $choice == unstable ]]; then stored=unstable-releases; fi
   elif [[ -f $base/update-channel ]]; then
     read -r choice <"$base/update-channel"
+    case $choice in
+      unstable) choice=unstable:master; stored=$choice ;;
+      unstable-releases) choice=unstable ;;
+    esac
+  fi
+  if [[ -n ${stored:-} ]]; then
+    printf '%s\n' "$stored" >"$work/channel"
+    mv "$work/channel" "$base/update-channel"
   fi
   echo "$choice"
 }
@@ -58,16 +69,16 @@ case ${1:-} in
   channel) shift; (( $# <= 2 )) || fail "$usage"; selection "$@"; exit ;;
   '') source=$(selection) ;;
   stable) (( $# == 1 )) || fail "$usage"; source=stable ;;
-  unstable) (( $# <= 2 )) || fail "$usage"; source=unstable:${2-master} ;;
+  unstable) (( $# <= 2 )) || fail "$usage"; source=unstable${2+:$2} ;;
   *) (( $# == 1 )) || fail "$usage"; source=archive ;;
 esac
 if [[ $source != archive ]]; then validate "$source"; fi
 
+release_tag=
 header "Update  /  $source"
 # Fetch exactly once. The target version owns asset selection and rollback.
-if [[ $source == unstable* ]]; then
-  branch=master
-  if [[ $source == unstable:* ]]; then branch=${source#*:}; fi
+if [[ $source == unstable:* ]]; then
+  branch=${source#*:}
   step 1/4 "Resolving branch $branch"
   sha=$(git ls-remote --exit-code https://github.com/wireguild/netaro.git "refs/heads/$branch" | cut -f1)
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || fail 'Branch not found.'
@@ -84,8 +95,17 @@ else
     cp -- "$1.sha256" "$work/checksum"
   else
     command -v curl >/dev/null || fail "Install curl or provide a local release archive."
-    step 1/4 "Downloading the latest stable release"
-    url=https://github.com/wireguild/netaro/releases/latest/download/netaro.tar.gz
+    step 1/4 "Checking $source releases"
+    installed=()
+    if [[ -d $base/gateway ]]; then
+      gateway_version=$("$base/gateway/netaro" version)
+      installed+=("$gateway_version")
+    fi
+    release_tag=$("$base/netaro" update-release "$source" "${installed[@]}")
+    if [[ -z $release_tag ]]; then echo 'No newer compatible release.'; exit 0; fi
+    url=https://github.com/wireguild/netaro/releases/download/$release_tag/netaro.tar.gz
+    # Older archive installers interpret every unstable source as a Git build.
+    source=archive
     for file in checksum release; do
       suffix=
       if [[ $file == checksum ]]; then suffix=.sha256; fi

@@ -1513,9 +1513,9 @@ export const adminMessages = {
     "Stable · prebuilt binaries from GitHub releases",
     "Stable · GitHub 正式发布的预编译程序",
   ],
-  "Unstable · сборка из master на сервере": [
-    "Unstable · build master on the server",
-    "Unstable · 在服务器上编译 master 分支",
+  "Unstable · релизы, включая пре-релизы, или сборка из исходников": [
+    "Unstable · releases including previews, or build from source",
+    "Unstable · 包含预发布版本或从源码构建",
   ],
   "После смены канала нажмите «Проверить обновления». Установку нужно подтвердить отдельно.":
     [

@@ -2,7 +2,8 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { tr } from "./locale"
 import { hasFeature, type Gateway } from "./master"
-import { newerStable } from "./update-version"
+import { newerRelease } from "./update-version"
+import { ReleaseVersion } from "./release-version"
 import { post } from "./monitor-api"
 import type { DialogSpec } from "./ui"
 
@@ -36,6 +37,10 @@ function label(phase: string) {
 export default function AgentRollout({
   list,
   tag,
+  channel,
+  latest,
+  prerelease,
+  branch,
   plan,
   active,
   show,
@@ -43,6 +48,10 @@ export default function AgentRollout({
 }: {
   list: Gateway[]
   tag: string
+  channel?: string
+  latest?: string
+  prerelease?: boolean
+  branch?: string
   active: boolean
   plan?: Plan
   show: (spec: DialogSpec) => void
@@ -59,9 +68,16 @@ export default function AgentRollout({
       hasFeature(g, "agent-pull-v1") &&
       hasFeature(g, "remote-update-v1") &&
       !g.Summary?.Host?.Candidate &&
-      newerStable(g.Summary?.Host?.Release, tag)
+      newerRelease(g.Summary?.Host?.Release, tag, channel)
   )
   const order = selected.filter((id) => eligible.some((g) => g.ID === id))
+  const version = (value?: string) => (
+    <ReleaseVersion
+      tag={value}
+      latest={latest}
+      prerelease={value === tag && prerelease}
+    />
+  )
   function confirm(action: string, title: string) {
     const ids =
       action === "start-rollout" ? order : (plan?.Order.slice(plan.Index) ?? [])
@@ -78,7 +94,7 @@ export default function AgentRollout({
             ),
       content: (
         <p className="break-words">
-          {action === "start-rollout" ? tag : plan?.Tag} ·{" "}
+          {version(action === "start-rollout" ? tag : plan?.Tag)} ·{" "}
           {ids.map(name).join(" → ")}
         </p>
       ),
@@ -109,7 +125,7 @@ export default function AgentRollout({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <strong>{label(plan.Phase)}</strong>
             <span className="font-mono text-xs">
-              {plan.Tag} · {plan.Index + 1} / {plan.Order.length}
+              {version(plan.Tag)} · {plan.Index + 1} / {plan.Order.length}
             </span>
           </div>
           <ol className="flex flex-wrap gap-2 text-sm">
@@ -154,13 +170,18 @@ export default function AgentRollout({
       {!active && (
         <>
           <strong>
-            {tr("Загрузка сборок агентами")} · {tag || "—"}
+            {tr("Загрузка сборок агентами")} · {version(tag)}
           </strong>
           {!tag ? (
             <p className="text-sm text-muted-foreground">
-              {tr(
-                "Выберите стабильный канал и проверьте наличие обновлений ниже."
-              )}
+              {branch
+                ? tr(
+                    "Сборка из ветки {0} запускается на сервере командой netaro update.",
+                    branch
+                  )
+                : tr(
+                    "Выберите GitHub Releases и проверьте наличие обновлений ниже."
+                  )}
             </p>
           ) : !eligible.length ? (
             <p className="text-sm text-muted-foreground">
@@ -196,7 +217,7 @@ export default function AgentRollout({
                       {name(g.ID)}
                     </span>
                     <span className="text-muted-foreground">
-                      {g.Summary?.Host?.Release}
+                      {version(g.Summary?.Host?.Release)}
                     </span>
                     {order.includes(g.ID) && (
                       <strong>#{order.indexOf(g.ID) + 1}</strong>
