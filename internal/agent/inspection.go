@@ -82,8 +82,7 @@ type inspection struct {
 	offline                 atomic.Bool
 	clients                 map[netip.Addr]clientPolicy
 	streams                 streamTable
-	flights                 map[connection]*flight
-	waiting                 int
+	flights                 flightTable
 	pending                 []domain.DNSObservation
 	pendingHead             int
 	learned                 map[cacheKey]*storedAnswer
@@ -106,8 +105,8 @@ type inspection struct {
 func (i *inspection) close() {
 	if i.stop != nil {
 		i.stop()
-		i.mu.Lock()
 		i.clearFlights(true)
+		i.mu.Lock()
 
 		for _, r := range i.replies {
 			r.deliver(false)
@@ -350,10 +349,9 @@ func (w *router) installInspection(clients map[netip.Addr]clientPolicy) error {
 		i.publication.Lock()
 	}
 
+	i.clearFlights(changed)
 	i.mu.Lock()
 	if changed {
-		i.clearFlights(true)
-		i.flights = make(map[connection]*flight)
 		// Choose once before publishing the first client. Worker resizes
 		// must never move an outstanding query to a different partition.
 		if i.clients == nil && len(clients) != 0 && i.adaptive {
@@ -373,8 +371,6 @@ func (w *router) installInspection(clients map[netip.Addr]clientPolicy) error {
 	} else {
 		i.streams.prune(nil)
 	}
-
-	i.clearFlights(false)
 
 	for j := range i.pending {
 		o := i.pending[(i.pendingHead+j)%len(i.pending)]
@@ -567,9 +563,6 @@ func (i *inspection) packet(raw []byte, answer verdict) {
 	}
 
 	if protocol == syscall.IPPROTO_UDP && port == httpsPort {
-		i.mu.Lock()
-		defer i.mu.Unlock()
-
 		i.quic(c, key, raw[8:], answer)
 
 		return

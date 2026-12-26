@@ -108,6 +108,17 @@ func TestInitialNameAssemblesChromiumQUIC(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					name, ok := ServerName(tc.flight)
+					var f Flight
+					var got string
+					var parsed bool
+					for _, pkt := range tc.flight {
+						next := bytes.Clone(pkt)
+						got, parsed = f.Add(next)
+						clear(next)
+					}
+					if got != name || parsed != ok {
+						t.Fatalf("incremental parse (%q,%v), whole flight (%q,%v)", got, parsed, name, ok)
+					}
 					if name != tc.want || ok != (tc.want != "") {
 						t.Errorf("ServerName = (%q, %t), want (%q, %t)", name, ok, tc.want, tc.want != "")
 					}

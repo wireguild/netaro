@@ -29,7 +29,7 @@ func (n *Agent) startTrace(ctx context.Context, query syncwire.TraceQuery) <-cha
 
 func (w *hostRuntime) resolveTrace(ctx context.Context, query syncwire.TraceQuery, config domain.PolicyConfig) *syncwire.TraceResult {
 	q := dnsQuery{name: query.Name, config: config, diagnostic: true}
-	w.lookupDomain(ctx, &q, time.Now())
+	w.lookupDomain(ctx, &q, time.Now(), nil)
 	result := &syncwire.TraceResult{ID: query.ID, Addresses: q.ips}
 
 	var (

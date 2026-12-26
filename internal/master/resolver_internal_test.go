@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -127,5 +128,78 @@ func TestPanelDNSFallback(t *testing.T) {
 				t.Fatal(ips, err, attempts.Load())
 			}
 		})
+	}
+}
+
+func TestPanelUDPSocketOwnership(t *testing.T) {
+	var dials atomic.Int32
+	resolver := panelDNS{transport: "udp", dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		client, server := net.Pipe()
+		go func() {
+			defer server.Close()
+			var buf [512]byte
+			for {
+				n, err := server.Read(buf[:])
+				if err != nil {
+					return
+				}
+				buf[2] |= 0x80
+				if _, err = server.Write(buf[:n]); err != nil {
+					return
+				}
+			}
+		}()
+		return client, nil
+	}}
+	defer func() {
+		if s := resolver.idle.Swap(nil); s != nil {
+			s.timer.Stop()
+			_ = s.conn.Close()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	query := func(ip string, id uint16) []byte {
+		m := dnsmessage.Message{ID: id, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("example.org."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+		data, err := m.Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := resolver.query(ctx, "udp", ip, "", data)
+		var r dnsmessage.Message
+		if err != nil || !dnswire.ValidReply(reply, &m, &r) {
+			t.Fatal(id, err)
+		}
+		return reply
+	}
+	first := query("1.1.1.1", 1)
+	for id := 2; id <= 64; id++ {
+		query("1.1.1.1", uint16(id))
+	}
+	if dials.Load() != 1 || resolver.idle.Load() != nil || first[1] != 1 {
+		t.Fatal("unexpected socket retention or overwritten response")
+	}
+	query("1.1.1.1", 65)
+	query("9.9.9.9", 66)
+	if dials.Load() != 3 {
+		t.Fatal("reused socket for different upstream")
+	}
+}
+
+func TestPanelUDPCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client, server := net.Pipe()
+	defer server.Close()
+	resolver := panelDNS{transport: "udp", dial: func(context.Context, string, string) (net.Conn, error) { return client, nil }}
+	go func() {
+		var buf [64]byte
+		_, _ = server.Read(buf[:])
+		cancel()
+	}()
+	_, err := resolver.query(ctx, "udp", "1.1.1.1", "", []byte("question"))
+	if !errors.Is(err, context.Canceled) || resolver.idle.Load() != nil {
+		t.Fatal("canceled socket retained", err)
 	}
 }

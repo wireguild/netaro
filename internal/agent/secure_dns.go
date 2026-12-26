@@ -35,17 +35,22 @@ type resolverEndpoint struct {
 	pool           *resolverPool
 }
 
+func resolverName(ip string, p domain.PolicyConfig) string {
+	name := p.DNSTLSName
+	if ip == p.DNSFallback {
+		name = p.DNSFallbackTLSName
+	}
+
+	if name == "" {
+		return ip
+	}
+
+	return name
+}
+
 func endpoint(ip string, p domain.PolicyConfig, d *net.Dialer) resolverEndpoint {
 	cfg := syncwire.HTTPSConfig()
-
-	cfg.ServerName = p.DNSTLSName
-	if ip == p.DNSFallback {
-		cfg.ServerName = p.DNSFallbackTLSName
-	}
-
-	if cfg.ServerName == "" {
-		cfg.ServerName = ip
-	}
+	cfg.ServerName = resolverName(ip, p)
 
 	port := "853"
 	if p.DNSHTTPS {
@@ -102,14 +107,30 @@ func (e resolverEndpoint) stream(ctx context.Context, data []byte) ([]byte, erro
 }
 
 func (e resolverEndpoint) transport(reuse bool) *http.Transport {
+	// net/http detaches connection establishment from request cancellation.
+	// Bound both stages in a shared pool. One-shot probes close their
+	// transport on return and may have a longer diagnostic deadline.
+	var timeout time.Duration
+	if reuse {
+		timeout = defaultDNSTimeoutMillis * time.Millisecond
+	}
+
 	return &http.Transport{
 		TLSClientConfig:     e.config.Clone(),
+		TLSHandshakeTimeout: timeout,
 		DisableKeepAlives:   !reuse,
 		ForceAttemptHTTP2:   true,
 		MaxConnsPerHost:     dnsConnections,
 		MaxIdleConnsPerHost: dnsConnections,
 		IdleConnTimeout:     15 * time.Second,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if reuse {
+				var cancel context.CancelFunc
+
+				ctx, cancel = context.WithTimeout(ctx, timeout)
+				defer cancel()
+			}
+
 			return e.dial.DialContext(ctx, "tcp", e.addr)
 		},
 	}
@@ -144,6 +165,10 @@ func (e resolverEndpoint) lookupAddresses(ctx context.Context, name string, life
 		ttl int
 		err error
 	}
+
+	// Join both families before the batch owner retires its transports.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	answers := make(chan result, 2)
 
@@ -185,9 +210,14 @@ func (e resolverEndpoint) lookupAddresses(ctx context.Context, name string, life
 
 	ttl := lifetime
 
-	for range 2 {
+	for j := range 2 {
 		r := <-answers
 		if r.err != nil {
+			if j == 0 {
+				cancel()
+				<-answers
+			}
+
 			return nil, 0, r.err
 		}
 

@@ -50,6 +50,20 @@ type initialKeys struct {
 	nonceTail uint64
 }
 
+// Flight collects the decrypted fragments of a single bounded Initial
+// flight. The caller can reuse the receive buffer immediately after Add.
+type Flight struct {
+	keys      initialKeys
+	fragments []piece
+}
+
+// Add inspects only the new datagram and checks all overlaps before
+// returning a complete ClientHello. Discard the flight after a decision.
+func (f *Flight) Add(datagram []byte) (string, bool) {
+	f.fragments = appendInitialPieces(f.fragments, datagram, &f.keys)
+	return assembledName(f.fragments)
+}
+
 // ServerName reports the SNI and whether the client hello was decoded.
 func ServerName(datagrams [][]byte) (string, bool) {
 	var keys initialKeys

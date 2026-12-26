@@ -78,6 +78,33 @@ type Status struct {
 	Missing         bool
 }
 
+// WireStatus is the sparse JSON representation for sync.
+// Only the agent's outgoing report omits zero fields. The panel and SQLite
+// keep their own representations. Pointer conversion in MarshalHello makes a change
+// to the layout of Status a compile error without copying its values.
+type WireStatus struct {
+	_               struct{}
+	AWGProfile      string `json:",omitempty"`
+	ExitTrial       string `json:",omitempty"`
+	Boundary        string `json:",omitempty"`
+	State           string
+	Format          string `json:",omitempty"`
+	Blocked         string `json:",omitempty"`
+	PublicKey       string `json:",omitempty"`
+	ID              uuid.UUID
+	Problem         string `json:",omitempty"`
+	ActualPort      int    `json:",omitempty"`
+	LastAttempt     int64  `json:",omitempty"`
+	Measured        int64  `json:",omitempty"`
+	LastObserved    int64  `json:",omitempty"`
+	Generation      int
+	Applied         int
+	RX              uint64 `json:",omitempty"`
+	TX              uint64 `json:",omitempty"`
+	ProtectedHeader bool   `json:",omitempty"`
+	Missing         bool   `json:",omitempty"`
+}
+
 type DNSAnswer struct {
 	Addresses []string
 	Until     int64

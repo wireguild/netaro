@@ -332,6 +332,9 @@ func (w *router) runQueries(pending map[string]*dnsQuery, now time.Time) {
 
 	close(jobs)
 
+	var batch resolverBatch
+	defer batch.close()
+
 	var workers sync.WaitGroup
 	for range min(len(pending), 16) {
 		workers.Go(func() {
@@ -340,7 +343,7 @@ func (w *router) runQueries(pending map[string]*dnsQuery, now time.Time) {
 					return
 				}
 
-				w.lookupDomain(ctx, pending[key], now)
+				w.lookupDomain(ctx, pending[key], now, &batch)
 			}
 		})
 	}
@@ -427,7 +430,7 @@ type dnsQuery struct {
 
 const defaultDNSTimeoutMillis = 1000
 
-func (w *hostRuntime) lookupDomain(ctx context.Context, q *dnsQuery, now time.Time) {
+func (w *hostRuntime) lookupDomain(ctx context.Context, q *dnsQuery, now time.Time, batch *resolverBatch) {
 	budget := q.config.DNSTimeout
 	if budget == 0 {
 		budget = defaultDNSTimeoutMillis
@@ -461,7 +464,7 @@ func (w *hostRuntime) lookupDomain(ctx context.Context, q *dnsQuery, now time.Ti
 		case server == "" && q.diagnostic:
 			addrs, err = (&net.Resolver{PreferGo: true, StrictErrors: true}).LookupNetIP(child, "ip", q.name+".")
 		case q.config.EncryptedDNS():
-			e := endpoint(server, q.config, &net.Dialer{})
+			e := batch.server(server, q.config)
 			addrs, ttl, err = e.lookupAddresses(child, q.name, ttl, q.diagnostic)
 		default:
 			addrs, err = resolvePlain(child, net.JoinHostPort(server, strconv.Itoa(domain.DNSPort)), q.name, q.config)

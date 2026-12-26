@@ -1,8 +1,9 @@
 package agent
 
 import (
-	"bytes"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wireguild/netaro/internal/agent/quicinitial"
@@ -20,14 +21,30 @@ type (
 	flight  struct {
 		initial   string
 		last      time.Time
-		packets   [][]byte
+		hello     quicinitial.Flight
 		decisions []verdict
 		timer     *time.Timer
 		accepted  bool
 	}
 )
 
-func (f *flight) finish(allow bool) {
+// Keep packet order within a flow while unrelated queues and DNS make
+// progress independently. Both admission limits remain gateway-wide.
+type flightTable struct {
+	shards        [16]flightShard
+	size, waiting atomic.Int32
+}
+
+type flightShard struct {
+	sync.Mutex
+	entries map[connection]*flight
+}
+
+func (t *flightTable) shard(key connection) *flightShard {
+	return &t.shards[key.src.Port()%uint16(len(t.shards))]
+}
+
+func (t *flightTable) finish(f *flight, allow bool) {
 	if f.timer != nil {
 		f.timer.Stop()
 	}
@@ -37,19 +54,25 @@ func (f *flight) finish(allow bool) {
 		answer(allow)
 	}
 
-	f.packets = nil
+	t.waiting.Add(-int32(len(f.decisions))) // #nosec G115 -- at most maxPacketsPerFlight.
+	f.hello = quicinitial.Flight{}
 	f.decisions = nil
 }
 
 // Hold every datagram of the Initial flight until its SNI is available.
-// The caller owns i.mu. Incomplete flights must not fill the kernel queue.
+// Publication protects the policy until the verdict has been delivered.
 func (i *inspection) quic(c clientPolicy, key connection, data []byte, answer verdict) {
 	if !c.strict || len(data) == 0 {
 		answer(false)
 		return
 	}
 
-	f := i.flights[key]
+	t := &i.flights
+	shard := t.shard(key)
+	shard.Lock()
+	defer shard.Unlock()
+
+	f := shard.entries[key]
 	if !quicinitial.IsInitial(data) {
 		if f != nil && f.accepted {
 			f.last = time.Now()
@@ -74,55 +97,88 @@ func (i *inspection) quic(c clientPolicy, key connection, data []byte, answer ve
 	}
 
 	if f != nil && (id != f.initial || f.accepted) {
-		f.finish(false)
-		delete(i.flights, key)
+		t.finish(f, false)
+		delete(shard.entries, key)
+		t.size.Add(-1)
 
 		f = nil
 	}
 
-	if f == nil {
-		if len(i.flights) >= maxInspectionFlows || i.waiting >= maxWaitingPackets {
-			answer(false)
-			return
-		}
-
-		f = &flight{initial: id, last: time.Now()}
-		i.flights[key] = f
-		f.timer = time.AfterFunc(flightTimeout, func() {
-			i.mu.Lock()
-			defer i.mu.Unlock()
-
-			if i.flights[key] == f && !f.accepted {
-				f.finish(false)
-				delete(i.flights, key)
-			}
-		})
-	}
-
-	if len(f.packets) >= maxPacketsPerFlight || i.waiting >= maxWaitingPackets {
+	if f != nil && len(f.decisions) >= maxPacketsPerFlight {
 		answer(false)
 		return
 	}
 
-	i.waiting++
+	if t.waiting.Add(1) > maxWaitingPackets {
+		t.waiting.Add(-1)
+		answer(false)
 
-	f.decisions = append(f.decisions, func(ok bool) { i.waiting--; answer(ok) })
+		return
+	}
 
-	f.packets = append(f.packets, bytes.Clone(data))
-	if name, ok := quicinitial.ServerName(f.packets); ok {
-		f.finish(c.allows(strings.ToLower(strings.TrimSuffix(name, ".")), key.dst.Addr()))
+	if f == nil {
+		f = t.start(shard, key, id)
+		if f == nil {
+			t.waiting.Add(-1)
+			answer(false)
+
+			return
+		}
+	}
+
+	f.decisions = append(f.decisions, answer)
+	if name, ok := f.hello.Add(data); ok {
+		t.finish(f, c.allows(strings.ToLower(strings.TrimSuffix(name, ".")), key.dst.Addr()))
 
 		if !f.accepted {
-			delete(i.flights, key)
+			delete(shard.entries, key)
+			t.size.Add(-1)
 		}
 	}
 }
 
-func (i *inspection) clearFlights(all bool) {
-	for key, f := range i.flights {
-		if all || time.Since(f.last) > inspectionIdleTimeout {
-			f.finish(false)
-			delete(i.flights, key)
+func (t *flightTable) start(shard *flightShard, key connection, id string) *flight {
+	if t.size.Add(1) > maxInspectionFlows {
+		t.size.Add(-1)
+		return nil
+	}
+
+	if shard.entries == nil {
+		shard.entries = make(map[connection]*flight)
+	}
+
+	f := &flight{initial: id, last: time.Now()}
+	shard.entries[key] = f
+	f.timer = time.AfterFunc(flightTimeout, func() {
+		shard.Lock()
+		defer shard.Unlock()
+
+		if shard.entries[key] == f && !f.accepted {
+			t.finish(f, false)
+			delete(shard.entries, key)
+			t.size.Add(-1)
 		}
+	})
+
+	return f
+}
+
+func (i *inspection) clearFlights(all bool) {
+	t := &i.flights
+	if t.size.Load() == 0 {
+		return
+	}
+
+	for j := range t.shards {
+		shard := &t.shards[j]
+		shard.Lock()
+		for key, f := range shard.entries {
+			if all || time.Since(f.last) > inspectionIdleTimeout {
+				t.finish(f, false)
+				delete(shard.entries, key)
+				t.size.Add(-1)
+			}
+		}
+		shard.Unlock()
 	}
 }

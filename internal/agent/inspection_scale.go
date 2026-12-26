@@ -364,7 +364,7 @@ func (i *inspection) drain(sample queueSample) {
 
 	if s.draining {
 		i.mu.Lock()
-		waiting := i.waiting != 0 || len(i.replies) != 0
+		waiting := i.flights.waiting.Load() != 0 || len(i.replies) != 0
 		i.mu.Unlock()
 
 		if waiting {

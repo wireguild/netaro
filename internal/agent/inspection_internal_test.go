@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -94,9 +95,8 @@ func TestQUICPolicy(t *testing.T) {
 				name = "quic.test"
 			}
 			c := clientPolicy{strict: true, domains: inspectionDomains(map[string][]string{name: {"1.1.1.1"}})}
-			i := inspection{flights: map[connection]*flight{}}
+			var i inspection
 			key := connection{dst: netip.MustParseAddrPort("1.1.1.1:443")}
-			i.mu.Lock()
 			var decisions []bool
 			for s := range strings.FieldsSeq(string(raw)) {
 				data, e := hex.DecodeString(s)
@@ -104,8 +104,7 @@ func TestQUICPolicy(t *testing.T) {
 				i.quic(c, key, data, func(ok bool) { decisions = append(decisions, ok) })
 			}
 			i.clearFlights(true)
-			i.mu.Unlock()
-			if len(decisions) != 2 || decisions[0] != good || decisions[1] != good || i.waiting != 0 {
+			if len(decisions) != 2 || decisions[0] != good || decisions[1] != good || i.flights.waiting.Load() != 0 {
 				t.Fatal(version, decisions)
 			}
 		}
@@ -191,10 +190,10 @@ func TestInspectionRefreshKeepsOnlyEquivalentFlights(t *testing.T) {
 	i := &w.inspection
 	i.stop = func() {}
 	i.clients = sets[0]
-	denied := false
-	i.flights = map[connection]*flight{{}: {last: time.Now(), decisions: []verdict{func(ok bool) { denied = !ok }}}}
+	var denied atomic.Bool
+	i.quic(clientPolicy{strict: true}, connection{}, []byte{0xc0, 0, 0, 0, 1, 1, 1, 0}, func(ok bool) { denied.Store(!ok) })
 	check(t, w.installInspection(sets[1]))
-	if denied || len(i.flights) != 1 {
+	if denied.Load() || i.flights.size.Load() != 1 {
 		t.Fatal("unchanged clients dropped pending packet")
 	}
 	ip := netip.MustParseAddr("10.77.0.1")
@@ -202,7 +201,46 @@ func TestInspectionRefreshKeepsOnlyEquivalentFlights(t *testing.T) {
 	c.domains = inspectionDomains(map[string][]string{"other.example": {"192.0.2.1"}})
 	sets[1][ip] = c
 	check(t, w.installInspection(sets[1]))
-	if !denied || len(i.flights) != 0 || !i.clients[ip].allows("other.example", netip.MustParseAddr("192.0.2.1")) {
+	if !denied.Load() || i.flights.size.Load() != 0 || !i.clients[ip].allows("other.example", netip.MustParseAddr("192.0.2.1")) {
 		t.Fatal("policy change did not invalidate flight")
+	}
+}
+
+func TestQUICQueueIndependence(t *testing.T) {
+	var i inspection
+	c := clientPolicy{strict: true}
+	key := func(port uint16) connection {
+		return connection{src: netip.AddrPortFrom(netip.IPv4Unspecified(), port)}
+	}
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer close(release)
+	go i.quic(c, key(1), []byte{1}, func(bool) { close(entered); <-release })
+	<-entered
+	go i.quic(c, key(2), []byte{1}, func(bool) { close(done) })
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("unrelated flow blocked by pending verdict")
+	}
+}
+
+func TestQUICWaitingLimitAcrossQueues(t *testing.T) {
+	var i inspection
+	c := clientPolicy{strict: true}
+	var denied atomic.Int32
+	for j := range maxWaitingPackets + 1 {
+		key := connection{src: netip.AddrPortFrom(netip.IPv4Unspecified(), uint16(j))}
+		i.quic(c, key, []byte{0xc0, 0, 0, 0, 1, 1, 1, 0}, func(ok bool) {
+			if !ok {
+				denied.Add(1)
+			}
+		})
+	}
+	if i.flights.waiting.Load() != maxWaitingPackets || denied.Load() != 1 {
+		t.Fatal("global pending limit")
+	}
+	i.clearFlights(true)
+	if i.flights.waiting.Load() != 0 || i.flights.size.Load() != 0 || denied.Load() != maxWaitingPackets+1 {
+		t.Fatal("pending verdicts not drained")
 	}
 }

@@ -18,6 +18,47 @@ import (
 
 const dnsConnections = 16
 
+// Static lookups always originate on the host. A batch never borrows a
+// listener's client routes or transports and ends with the refresh pass.
+type resolverBatch struct {
+	mu      sync.Mutex
+	servers map[resolverKey]resolverEndpoint
+}
+
+func (b *resolverBatch) server(ip string, p domain.PolicyConfig) resolverEndpoint {
+	if b == nil {
+		return endpoint(ip, p, &net.Dialer{})
+	}
+
+	key := resolverKey{address: ip, name: resolverName(ip, p), https: p.DNSHTTPS}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if e, ok := b.servers[key]; ok {
+		return e
+	}
+
+	e := endpoint(ip, p, &net.Dialer{})
+	// Bound retained sockets even for configurations with many resolvers.
+	if len(b.servers) < dnsConnections {
+		if b.servers == nil {
+			b.servers = make(map[resolverKey]resolverEndpoint)
+		}
+
+		e.pool = e.newPool()
+		b.servers[key] = e
+	}
+
+	return e
+}
+
+func (b *resolverBatch) close() {
+	for _, e := range b.servers {
+		e.pool.close()
+	}
+}
+
 // Share connections only within one policy and exit generation, local bind,
 // pinned endpoint and TLS identity. Never retain client permissions here.
 type resolverKey struct {

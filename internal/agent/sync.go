@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -98,7 +97,7 @@ var errSyncForbidden = fmt.Errorf("sync refused (%d)", http.StatusForbidden)
 func exchange(ctx context.Context, c *http.Client, addr string, h syncwire.Hello) (syncwire.Reply, error) {
 	var result syncwire.Reply
 
-	body, err := json.Marshal(h)
+	body, err := syncwire.MarshalHello(h)
 	if err != nil {
 		return result, err
 	}
