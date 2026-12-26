@@ -12,6 +12,8 @@ import (
 	"time"
 	"uuid"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/wireguild/netaro/internal/dnswire"
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -254,7 +256,10 @@ func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q
 		key := connection{src, netip.AddrPortFrom(netip.MustParseAddr(e.ip), domain.DNSPort)}
 		l.inspect.observeSecureQuery(r.profile, key, q, index == 0)
 		ctx, cancel := context.WithTimeout(parent, r.timeout)
-		reply, err := e.exchange(ctx, q)
+
+		var msg dnsmessage.Message
+
+		reply, err := e.exchange(ctx, q, &msg)
 
 		cancel()
 
@@ -266,10 +271,10 @@ func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q
 			return nil
 		}
 
-		if l.inspect.recordSecureDNS(parent, &r, key, reply) {
+		if l.inspect.recordSecureDNS(parent, &r, key, &msg) {
 			// Learning may have just installed a more specific domain route.
 			if current, ok := l.activeRoute(src.Addr(), r); ok {
-				return filterClientDNS(reply, current.hideIPv6)
+				return filterDNSReply(reply, &msg, current.hideIPv6)
 			}
 		}
 
@@ -291,7 +296,7 @@ func (i *inspection) observeSecureQuery(profile uuid.UUID, key connection, q []b
 	}
 }
 
-func (i *inspection) recordSecureDNS(ctx context.Context, route *dnsRoute, key connection, reply []byte) bool {
+func (i *inspection) recordSecureDNS(ctx context.Context, route *dnsRoute, key connection, msg *dnsmessage.Message) bool {
 	i.publication.RLock()
 
 	c, ok := i.clients[key.src.Addr()]
@@ -305,9 +310,18 @@ func (i *inspection) recordSecureDNS(ctx context.Context, route *dnsRoute, key c
 		return true
 	}
 
+	if !c.dynamic.resolver(key.dst.Addr()) {
+		i.publication.RUnlock()
+		return false
+	}
+
 	done := make(chan bool, 1)
-	i.responsePacket(c, connection{key.dst, key.src}, 17, append(make([]byte, 8), reply...), func(ok bool) { done <- ok })
+	accept, immediate := i.prepareDNSAnswer(c, connection{key.dst, key.src}, *msg, func(ok bool) { done <- ok })
 	i.publication.RUnlock()
+
+	if immediate {
+		return accept
+	}
 
 	select {
 	case ok := <-done:

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bash -n install.sh
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/netaro.XXXXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/bin" "$work/systemd"
 unset NETARO_ENGINES NETARO_BINARY NETARO_PANEL_CHAIN NETARO_PANEL_KEY

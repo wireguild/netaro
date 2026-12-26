@@ -664,10 +664,9 @@ func (i *inspection) tcp(c clientPolicy, key connection, raw []byte) bool {
 		return port == domain.DNSPort
 	}
 
-	f.data = append(f.data, data...)
-
 	f.next += uint32(len(data)) // #nosec G115 -- the buffer is limited to 32 KiB above
 	if port == domain.DNSPort {
+		f.data = append(f.data, data...)
 		for len(f.data) >= 2 {
 			size := int(binary.BigEndian.Uint16(f.data)) + 2
 			if size > len(f.data) {
@@ -682,11 +681,23 @@ func (i *inspection) tcp(c clientPolicy, key connection, raw []byte) bool {
 	}
 
 	if !c.strict {
+		f.data = append(f.data, data...)
 		return false
 	}
 
-	name, complete := requestName(port, f.data)
+	// Inspect a complete first segment in place. The receive buffer is
+	// reused after this call, so only retain owned bytes across segments.
+	if len(f.data) != 0 {
+		f.data = append(f.data, data...)
+		data = f.data
+	}
+
+	name, complete := requestName(port, data)
 	if !complete {
+		if len(f.data) == 0 {
+			f.data = bytes.Clone(data)
+		}
+
 		return true
 	}
 

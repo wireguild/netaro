@@ -93,12 +93,14 @@ func newPanelResolver(p settings.Network, dial func(context.Context, string, str
 				}
 
 				attempt, cancel := context.WithTimeout(ctx, timeout)
-				reply, err := d.query(attempt, network, endpoint.ip, endpoint.name, data)
+
+				var r dnsmessage.Message
+
+				reply, err := d.query(attempt, network, endpoint.ip, endpoint.name, data, &q, &r)
 
 				cancel()
 
-				var r dnsmessage.Message
-				if err != nil || !dnswire.ValidReply(reply, &q, &r) {
+				if err != nil {
 					continue
 				}
 
@@ -128,7 +130,25 @@ func (d *panelDNS) tlsConfig(ip, name string) *tls.Config {
 	return cfg
 }
 
-func (d *panelDNS) query(ctx context.Context, network, ip, name string, data []byte) ([]byte, error) {
+func (d *panelDNS) query(ctx context.Context, network, ip, name string, data []byte, q, r *dnsmessage.Message) ([]byte, error) {
+	if d.transport == domain.TransportUDP && network == domain.TransportUDP {
+		// Validate before returning the socket to the pool.
+		return d.queryUDP(ctx, net.JoinHostPort(ip, strconv.Itoa(domain.DNSPort)), data, q, r)
+	}
+
+	reply, err := d.queryStream(ctx, ip, name, data)
+	if err != nil {
+		return nil, err
+	}
+
+	if !dnswire.ValidReply(reply, q, r) {
+		return nil, domain.ErrInvalid
+	}
+
+	return reply, nil
+}
+
+func (d *panelDNS) queryStream(ctx context.Context, ip, name string, data []byte) ([]byte, error) {
 	if d.transport == transportDoH {
 		cfg := d.tlsConfig(ip, name)
 
@@ -147,16 +167,7 @@ func (d *panelDNS) query(ctx context.Context, network, ip, name string, data []b
 		port = "853"
 	}
 
-	if d.transport != domain.TransportUDP {
-		network = domain.TransportTCP
-	}
-
-	address := net.JoinHostPort(ip, port)
-	if network == domain.TransportUDP {
-		return d.queryUDP(ctx, address, data)
-	}
-
-	c, err := d.dial(ctx, network, address)
+	c, err := d.dial(ctx, domain.TransportTCP, net.JoinHostPort(ip, port))
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +233,7 @@ func (d *panelDNS) releaseUDP(s *panelSocket) {
 	}
 }
 
-func (d *panelDNS) queryUDP(ctx context.Context, address string, data []byte) ([]byte, error) {
+func (d *panelDNS) queryUDP(ctx context.Context, address string, data []byte, q, r *dnsmessage.Message) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -261,13 +272,12 @@ func (d *panelDNS) queryUDP(ctx context.Context, address string, data []byte) ([
 	}
 
 	reply := bytes.Clone(buf[:n])
-
-	var q, r dnsmessage.Message
-	if q.Unpack(data) == nil && len(q.Questions) == 1 && dnswire.ValidReply(reply, &q, &r) {
-		d.releaseUDP(s)
-	} else {
+	if !dnswire.ValidReply(reply, q, r) {
 		_ = c.Close()
+		return nil, domain.ErrInvalid
 	}
+
+	d.releaseUDP(s)
 
 	return reply, nil
 }

@@ -10,13 +10,9 @@ import (
 
 // Only rewrite successful answers on the client-facing leg. Keep the upstream
 // answer intact for learning, diagnostics and policy resolution.
-func filterClientDNS(raw []byte, hide func(netip.Addr) bool) []byte {
-	if hide == nil {
-		return raw
-	}
-
-	var m dnsmessage.Message
-	if m.Unpack(raw) != nil || !m.Response || m.Truncated || m.RCode != dnsmessage.RCodeSuccess || len(m.Questions) != 1 {
+// The caller passes the validated message after learning has finished.
+func filterDNSReply(raw []byte, m *dnsmessage.Message, hide func(netip.Addr) bool) []byte {
+	if hide == nil || !m.Response || m.Truncated || m.RCode != dnsmessage.RCodeSuccess || len(m.Questions) != 1 {
 		return raw
 	}
 

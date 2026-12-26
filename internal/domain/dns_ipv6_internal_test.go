@@ -49,3 +49,26 @@ func TestDNSIPv6Filter(t *testing.T) {
 	p.Rules = []Rule{{DefaultIPv6, Route("018f0000-0000-7000-8000-e9e1f0074adf")}}
 	verify(false)
 }
+
+func BenchmarkDNSIPv6Lookup(b *testing.B) {
+	id := NewID()
+	p := PolicyConfig{Rules: []Rule{{"2606:4700::/32", Route(RouteDirect)}, {DefaultIPv6, Route(id.String())}}}
+	hide := p.DNSIPv6Filter(map[uuid.UUID]Resource{id: {ID: id, Kind: ExitWG}})
+	for _, tc := range []struct {
+		name, addr string
+		hidden     bool
+	}{
+		{"direct", "2606:4700:4700::1111", false},
+		{"default", "2001:4860:4860::8888", true},
+		{"reserved", "fd00::1", false},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			ip := netip.MustParseAddr(tc.addr)
+			for b.Loop() {
+				if hide(ip) != tc.hidden {
+					b.Fatal(tc.addr)
+				}
+			}
+		})
+	}
+}

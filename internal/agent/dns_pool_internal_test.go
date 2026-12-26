@@ -28,7 +28,7 @@ func TestDNSPoolIsolation(t *testing.T) {
 	}
 	a, b := net.Pipe()
 	defer b.Close()
-	if _, err := p.checked(a, []byte{1}, &dnsmessage.Message{}); err == nil || p.take() != nil {
+	if _, err := p.checked(a, []byte{1}, &dnsmessage.Message{}, &dnsmessage.Message{}); err == nil || p.take() != nil {
 		t.Fatal("malformed response retained")
 	}
 	q := bind(2, true)
@@ -96,7 +96,7 @@ func TestDoHHandshakeReleasesSlot(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { _, err := e.exchange(ctx, data); done <- err }()
+	go func() { _, err := e.exchange(ctx, data, &dnsmessage.Message{}); done <- err }()
 	check(t, listener.SetDeadline(time.Now().Add(4*time.Second)))
 	stalled, err := listener.AcceptTCP()
 	check(t, err)
@@ -111,7 +111,7 @@ func TestDoHHandshakeReleasesSlot(t *testing.T) {
 	}
 	retry, stop := context.WithTimeout(t.Context(), 3*time.Second)
 	defer stop()
-	go func() { _, err := e.exchange(retry, data); done <- err }()
+	go func() { _, err := e.exchange(retry, data, &dnsmessage.Message{}); done <- err }()
 	next, err := listener.AcceptTCP()
 	check(t, err)
 	_ = next.Close()

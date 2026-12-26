@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exercise challenge publication and proxy rollback without modifying the host.
 set -euo pipefail
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/netaro.XXXXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 export NETARO_ACME_HOST=panel.example.org NETARO_ACME_WEBROOT=$tmp NETARO_NGINX_INCLUDE_DIR=$tmp
 export NETARO_DNS_SERVER=ns.example.org NETARO_DNS_KEY=$tmp/key

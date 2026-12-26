@@ -145,6 +145,10 @@ func MemoryKiB(mem string) (int64, int64) {
 	available := int64(-1)
 
 	for line := range strings.SplitSeq(mem, "\n") {
+		if !strings.Contains(line, "MemTotal:") && !strings.Contains(line, "MemAvailable:") {
+			continue
+		}
+
 		f := strings.Fields(line)
 		if len(f) != 3 || f[2] != "kB" {
 			continue

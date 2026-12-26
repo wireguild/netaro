@@ -16,6 +16,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/wireguild/netaro/internal/dnswire"
+	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/settings"
 )
 
@@ -166,7 +167,7 @@ func TestPanelUDPSocketOwnership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reply, err := resolver.query(ctx, "udp", ip, "", data)
+		reply, err := resolver.query(ctx, "udp", ip, "", data, &m, &dnsmessage.Message{})
 		var r dnsmessage.Message
 		if err != nil || !dnswire.ValidReply(reply, &m, &r) {
 			t.Fatal(id, err)
@@ -198,8 +199,33 @@ func TestPanelUDPCancellation(t *testing.T) {
 		_, _ = server.Read(buf[:])
 		cancel()
 	}()
-	_, err := resolver.query(ctx, "udp", "1.1.1.1", "", []byte("question"))
+	_, err := resolver.query(ctx, "udp", "1.1.1.1", "", []byte("question"), &dnsmessage.Message{}, &dnsmessage.Message{})
 	if !errors.Is(err, context.Canceled) || resolver.idle.Load() != nil {
 		t.Fatal("canceled socket retained", err)
+	}
+}
+
+func TestPanelUDPRejectsMismatchedReply(t *testing.T) {
+	q := dnsmessage.Message{ID: 33, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("example.org."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+	data, err := q.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, server := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	d := panelDNS{transport: "udp", dial: func(context.Context, string, string) (net.Conn, error) { return client, nil }}
+	go func() {
+		var buf [512]byte
+		if n, e := server.Read(buf[:]); e == nil {
+			buf[1]++
+			buf[2] |= 0x80
+			_, _ = server.Write(buf[:n])
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if reply, e := d.query(ctx, "udp", "1.1.1.1", "", data, &q, &dnsmessage.Message{}); !errors.Is(e, domain.ErrInvalid) || reply != nil || d.idle.Load() != nil {
+		t.Fatal("unexpected result for mismatched reply", reply, e)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"uuid"
 
@@ -136,6 +137,15 @@ func (w *gateway) suspend() error {
 	}
 
 	w.rulesHash = ""
+
+	// A newly enrolled gateway can be waiting for its first snapshot.
+	// Only disregard flush errors if nft confirms the whole table is absent.
+	if result != nil {
+		tables, err := w.local("", "nft", "list", "tables", "inet")
+		if err == nil && !slices.Contains(strings.Fields(tables), table) {
+			return nil
+		}
+	}
 
 	return result
 }

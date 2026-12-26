@@ -7,8 +7,10 @@ import (
 	"crypto/cipher"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,7 +83,7 @@ func (w *router) boxExit(v domain.EgressSpec) error {
 			return err
 		}
 
-		return w.bindExit(v)
+		return w.bindBoxExit(v)
 	}
 
 	if e = w.checkLink(v.LinkSpec, domain.LinkSpec{}); e != nil {
@@ -114,13 +116,38 @@ func (w *router) boxExit(v domain.EgressSpec) error {
 
 	for range 40 {
 		if _, e = w.local("", "ip", "link", "set", dev, "alias", "netaro:"+label); e == nil {
-			return w.bindExit(v)
+			return w.bindBoxExit(v)
 		}
 
 		time.Sleep(50 * time.Millisecond)
 	}
 
 	return e
+}
+
+// sing-box creates the TUN before bringing it up. Setting an alias can
+// succeed during that window, but Linux still rejects routes via the link.
+func (w *router) bindBoxExit(v domain.EgressSpec) error {
+	dev := iface(v.ID)
+	for range 40 {
+		line, err := w.local("", "ip", "-j", "link", "show", "dev", dev)
+		if err != nil {
+			return err
+		}
+
+		var links []struct{ Flags []string }
+		if err := json.Unmarshal([]byte(line), &links); err != nil {
+			return err
+		}
+
+		if len(links) == 1 && slices.Contains(links[0].Flags, "UP") {
+			return w.bindExit(v)
+		}
+
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	return errors.New("sing-box interface did not come up")
 }
 
 const typeField = "type"

@@ -27,10 +27,10 @@ func TestPublicResolvers(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
 				p := domain.PolicyConfig{DNS: provider.ip, DNSTLSName: provider.host, DNSHTTPS: transport == "doh", DNSTLS: transport == "dot"}
-				reply, err := endpoint(p.DNS, p, &net.Dialer{}).exchange(ctx, data)
-				check(t, err)
 				var m dnsmessage.Message
-				check(t, m.Unpack(reply))
+				_, err := endpoint(p.DNS, p, &net.Dialer{}).exchange(ctx, data, &m)
+				check(t, err)
+
 				for _, a := range m.Answers {
 					if a.Header.Name == q.Questions[0].Name && a.Header.Type == dnsmessage.TypeA && m.RCode == dnsmessage.RCodeSuccess {
 						return

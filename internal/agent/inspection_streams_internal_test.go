@@ -100,3 +100,24 @@ func TestInspectionBusyWebQueues(t *testing.T) {
 		t.Fatal("workers not returned after cooldown")
 	}
 }
+
+func TestInspectionOwnsIncompleteSegment(t *testing.T) {
+	var i inspection
+	key := connection{netip.MustParseAddrPort("10.0.0.2:40001"), netip.MustParseAddrPort("1.1.1.1:80")}
+	c := clientPolicy{strict: true, domains: inspectionDomains(map[string][]string{"good.example": {"1.1.1.1"}})}
+	var packet [128]byte
+	seq := uint32(0)
+	for _, part := range []string{"GET / HTTP/1.1\r\nHost: goo", "d.exa", "mple\r\n\r\n"} {
+		clear(packet[:])
+		packet[12] = 0x50
+		binary.BigEndian.PutUint32(packet[4:], seq)
+		copy(packet[20:], part)
+		if !i.tcp(c, key, packet[:20+len(part)]) {
+			t.Fatal("fragment rejected")
+		}
+		seq += uint32(len(part))
+	}
+	if f := i.streams.shard(key).entries[key]; !f.accepted || f.data != nil {
+		t.Fatal("request not completed")
+	}
+}

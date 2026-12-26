@@ -4,7 +4,7 @@ set -eu
 dir=$(cd "${1:?pass the directory with all .entries files}" && pwd)
 image=${NETARO_TEST_IMAGE:?set NETARO_TEST_IMAGE to a local Linux image with nft, wg, ip and /bin/sh}
 arch=$(docker image inspect --format '{{.Architecture}}' "$image")
-build=$(mktemp -d)
+build=$(mktemp -d "${TMPDIR:-/tmp}/netaro.XXXXXXXXXX")
 trap 'rm -rf "$build"' EXIT
 mkdir "$build/three" "$build/full"
 cp "$dir"/*.entries "$build/full/"

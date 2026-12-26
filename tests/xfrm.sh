@@ -24,7 +24,7 @@ run_guest(){
     ${runner[@]+"${runner[@]}"} "${qemu[@]}" -cpu max -accel tcg -smp 2 -m 1536 -nographic "${boot[@]}" -nic none \
         -kernel "$work/kernel" -initrd "$work/root.gz" "$@" </dev/null | tee "$work/log"
 }
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/netaro.XXXXXXXXXX")
 trap 'rm -f "$work/state.raw" "$work/kernel" "$work/root.gz" "$work/log" "$work/awg.tar" "$work/sing-box"; rmdir "$work"' EXIT
 docker run --platform "linux/${NETARO_ARCH:-arm64}" --network none --rm "$vm" cat /boot/vmlinuz-virt >"$work/kernel"
 docker run --platform "linux/${NETARO_ARCH:-arm64}" --network none --rm --entrypoint tar "$awg" -cf - usr/bin/awg usr/bin/amneziawg-go >"$work/awg.tar"

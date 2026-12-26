@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export FIXTURE
-FIXTURE=$(mktemp -d)
+FIXTURE=$(mktemp -d "${TMPDIR:-/tmp}/netaro.XXXXXXXXXX")
 trap 'rm -rf -- "$FIXTURE"' EXIT
 cp scripts/awg-install.sh "$FIXTURE/helper"
 cd "$FIXTURE"

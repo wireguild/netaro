@@ -18,6 +18,14 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+func filterClientDNS(raw []byte, hide func(netip.Addr) bool) []byte {
+	var m dnsmessage.Message
+	if m.Unpack(raw) != nil {
+		return raw
+	}
+	return filterDNSReply(raw, &m, hide)
+}
+
 func TestClientAAAAForward(t *testing.T) {
 	const google = "2a00:1450:4017:823::200e"
 	q := dnsmessage.Question{Name: dnsmessage.MustNewName("google.com."), Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET}
@@ -57,7 +65,7 @@ func TestClientAAAAForward(t *testing.T) {
 	if !bytes.Equal(forward(nil), raw) {
 		t.Fatal("unfiltered answer changed")
 	}
-	upstream, err := e.exchange(t.Context(), query)
+	upstream, err := e.exchange(t.Context(), query, &dnsmessage.Message{})
 	check(t, err)
 	if !bytes.Equal(upstream, raw) {
 		t.Fatal("gateway diagnostics lost IPv6")

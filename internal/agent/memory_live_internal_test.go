@@ -62,25 +62,24 @@ func TestLiveMemoryBudget(t *testing.T) {
 	defer f.Close()
 	defer os.Remove(f.Name())
 	chunk := make([]byte, 1<<20)
+	var written int64
 	for _, step := range []struct {
 		percent int64
 		level   membudget.Level
 	}{{82, membudget.Trim}, {91, membudget.Defer}, {96, membudget.Critical}, {0, membudget.Normal}} {
 		percent, want := step.percent, step.level
-		if percent > 0 {
-			for range total >> 20 {
-				b := membudget.Read(os.DirFS("/"), 1)
-				if b.UsedPercent >= percent {
-					break
-				}
-				_, e := f.Write(chunk)
-				check(t, e)
-			}
-		} else {
+		if percent == 0 {
 			check(t, f.Truncate(0))
 		}
 
 		for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && membudget.Current().Level != want; {
+			// Reclaimed pages can lower cgroup usage before the next
+			// one-second sample. Maintain pressure until the sampler sees it.
+			for written < total*percent/100 && membudget.Read(os.DirFS("/"), 1).UsedPercent < percent {
+				n, err := f.Write(chunk)
+				check(t, err)
+				written += int64(n)
+			}
 			time.Sleep(50 * time.Millisecond)
 		}
 		s := membudget.Current()

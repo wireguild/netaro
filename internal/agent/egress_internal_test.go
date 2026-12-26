@@ -235,6 +235,12 @@ func TestEgress(t *testing.T) {
 				t.Fatal("failed to verify replacement handshake")
 			}
 			if version == "wg-import" {
+				// Docker's internal network has no default route. Give loose
+				// reverse-path validation a route for replies, but sink any
+				// unmarked probes so only the tunnel can reach the HTTP server.
+				docker("", "exec", name, "ip", "link", "add", "sink0", "type", "dummy")
+				docker("", "exec", name, "ip", "link", "set", "sink0", "up")
+				docker("", "exec", name, "ip", "route", "add", "198.18.12.1/32", "dev", "sink0")
 				binary := os.Getenv("NETARO_TEST_BIN")
 				if binary == "" {
 					binary = "../../bin/netaro-test"

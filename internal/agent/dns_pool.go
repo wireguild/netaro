@@ -180,7 +180,7 @@ func (p *resolverPool) put(c net.Conn) {
 
 // Each DoT stream has exactly one outstanding question. Discard sockets
 // after cancellation, malformed frames or mismatched DNS replies.
-func (e resolverEndpoint) pooledQuery(ctx context.Context, data []byte, q *dnsmessage.Message) ([]byte, error) {
+func (e resolverEndpoint) pooledQuery(ctx context.Context, data []byte, q, r *dnsmessage.Message) ([]byte, error) {
 	p := e.pool
 	select {
 	case p.slots <- struct{}{}:
@@ -193,7 +193,7 @@ func (e resolverEndpoint) pooledQuery(ctx context.Context, data []byte, q *dnsme
 	if c != nil {
 		reply, err := dnswire.ExchangeFrame(ctx, c, data)
 		if err == nil {
-			return p.checked(c, reply, q)
+			return p.checked(c, reply, q, r)
 		}
 
 		_ = c.Close()
@@ -214,12 +214,11 @@ func (e resolverEndpoint) pooledQuery(ctx context.Context, data []byte, q *dnsme
 		return nil, err
 	}
 
-	return p.checked(c, reply, q)
+	return p.checked(c, reply, q, r)
 }
 
-func (p *resolverPool) checked(c net.Conn, reply []byte, q *dnsmessage.Message) ([]byte, error) {
-	var r dnsmessage.Message
-	if !dnswire.ValidReply(reply, q, &r) {
+func (p *resolverPool) checked(c net.Conn, reply []byte, q, r *dnsmessage.Message) ([]byte, error) {
+	if !dnswire.ValidReply(reply, q, r) {
 		_ = c.Close()
 		return nil, domain.ErrInvalid
 	}

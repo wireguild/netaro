@@ -2,7 +2,6 @@
 package tlshello
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -17,36 +16,48 @@ var errDecoded = errors.New("client hello decoded")
 // Only Read and Write are used during the initial handshake. Discard alerts.
 type recordConn struct {
 	net.Conn
-	input *bytes.Reader
+	input []byte
+	name  string
 }
 
-func (c recordConn) Read(b []byte) (int, error) {
+func (c *recordConn) Read(b []byte) (int, error) {
 	// Distinguish an exhausted buffer from EOF caused by a TLS close alert.
-	if c.input.Len() == 0 && len(b) != 0 {
+	if len(c.input) == 0 && len(b) != 0 {
 		return 0, ErrIncomplete
 	}
 
-	return c.input.Read(b)
+	n := copy(b, c.input)
+	c.input = c.input[n:]
+
+	return n, nil
 }
 
-func (recordConn) Write(b []byte) (int, error) { return len(b), nil }
+func (*recordConn) Write(b []byte) (int, error) { return len(b), nil }
+
+//nolint:gochecknoglobals // Immutable config. Each handshake owns its recordConn.
+var parserConfig = &tls.Config{
+	MinVersion: tls.VersionTLS13,
+	GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+		c, ok := h.Conn.(*recordConn)
+		if !ok {
+			return nil, errors.New("unexpected TLS record source")
+		}
+
+		c.name = h.ServerName
+
+		return nil, errDecoded
+	},
+}
 
 // ServerName stops the handshake immediately after parsing the ClientHello.
 // A decoded hello without SNI returns ("", nil).
 func ServerName(records []byte) (string, error) {
-	var name string
-
-	conn := tls.Server(recordConn{input: bytes.NewReader(records)}, &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
-			name = h.ServerName
-			return nil, errDecoded
-		},
-	})
+	recordsConn := &recordConn{input: records}
+	conn := tls.Server(recordsConn, parserConfig)
 	err := conn.HandshakeContext(context.Background())
 
 	if errors.Is(err, errDecoded) {
-		return name, nil
+		return recordsConn.name, nil
 	}
 
 	return "", err

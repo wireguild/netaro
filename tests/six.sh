@@ -35,7 +35,10 @@ for j in 0 1; do
     "$tool" setconf "$dev" "srv$j.conf"
     ip addr add "10.9$j.0.1/24" dev "$dev"
     ip link set "$dev" up
-    sed '/^Address/d' "peer$j" | app "$tool" setconf "c$j" /dev/stdin
+    # Address and MTU configure the link, not the WireGuard protocol.
+    mtu=$(awk -F= '/^MTU[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2}' "peer$j")
+    sed '/^Address/d; /^MTU[[:space:]]*=/d' "peer$j" | app "$tool" setconf "c$j" /dev/stdin
+    if [[ -n $mtu ]]; then app ip link set "c$j" mtu "$mtu"; fi
     app ip addr add "10.9$j.0.2/32" dev "c$j"
     app ip link set "c$j" up
     app ip route add "198.18.14.1$j/32" dev "c$j"

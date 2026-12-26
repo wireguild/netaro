@@ -2,7 +2,7 @@
 # Run the actual systemd hooks in an isolated installation, without a daemon.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/netaro.XXXXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 sed 's/i<90/i<1/;s/sleep 1/sleep 0/' scripts/promote.sh >"$work/promote"
 cd "$work"

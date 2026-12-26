@@ -2,7 +2,6 @@ package domain
 
 import (
 	"net/netip"
-	"strings"
 	"uuid"
 )
 
@@ -42,19 +41,37 @@ func (p PolicyConfig) DNSIPv6FilterWithHosts(index map[uuid.UUID]Resource, looku
 	// ordered discards shadowed prefixes. A remaining narrower prefix always
 	// precedes its covering prefix, so longest-prefix lookup preserves priority.
 	prefixes := map[netip.Prefix]bool{}
-	for part := range strings.SplitSeq(BlockedIPv6, ",") {
-		prefixes[netip.MustParsePrefix(part)] = false
+
+	var present [129]bool
+
+	add := func(prefix netip.Prefix, deny bool) {
+		prefixes[prefix] = deny
+		present[prefix.Bits()] = true
+	}
+	for _, prefix := range blockedPrefixes {
+		if prefix.Addr().Is6() {
+			add(prefix, false)
+		}
 	}
 
 	for r, t := range p.orderedTargets(func(prefix netip.Prefix) bool { return prefix.Addr().Is6() }) {
 		if t.prefix.Addr().Is6() {
-			prefixes[t.prefix] = hide[r.position-1]
+			add(t.prefix, hide[r.position-1])
 		}
 
 		for _, raw := range t.addresses {
 			if IsIPv6(raw) {
-				prefixes[netip.PrefixFrom(netip.MustParseAddr(raw), 128)] = hide[r.position-1]
+				add(netip.PrefixFrom(netip.MustParseAddr(raw), 128), hide[r.position-1])
 			}
+		}
+	}
+
+	// Skip absent lengths while preserving longest-prefix priority.
+	var lengths []int
+
+	for bits := len(present) - 1; bits >= 0; bits-- {
+		if present[bits] {
+			lengths = append(lengths, bits)
 		}
 	}
 
@@ -69,7 +86,7 @@ func (p PolicyConfig) DNSIPv6FilterWithHosts(index map[uuid.UUID]Resource, looku
 			}
 		}
 
-		for bits := 128; bits >= 0; bits-- {
+		for _, bits := range lengths {
 			if deny, ok := prefixes[netip.PrefixFrom(ip, bits).Masked()]; ok {
 				return deny
 			}

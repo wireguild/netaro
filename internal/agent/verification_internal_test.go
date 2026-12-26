@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/x509"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -236,6 +237,33 @@ func TestSuspendWithoutDB(t *testing.T) {
 	check(t, g.suspend())
 	if strings.Join(sets, ",") != "direct,direct6,active_proxies" {
 		t.Fatal(sets)
+	}
+}
+
+func TestSuspendMissingTable(t *testing.T) {
+	table := "table inet " + iface(fixtureGwID)
+	failure := errors.New("flush failed")
+	for _, tc := range []struct {
+		tables string
+		err    error
+		want   error
+	}{
+		{"", nil, nil},
+		{table + "acct\n" + table + "hold", nil, nil},
+		{table, nil, failure},
+		{"", errors.New("list failed"), failure},
+	} {
+		flushes := 0
+		g := newGateway(hostRuntime{n: &Agent{Store: &nodestore.Store{Link: nodestore.Invitation{ID: fixtureGwID}}}, execute: func(_, tool string, args ...string) (string, error) {
+			if tool == "nft" && strings.Join(args, " ") == "list tables inet" {
+				return tc.tables, tc.err
+			}
+			flushes++
+			return "", failure
+		}})
+		if err := g.suspend(); !errors.Is(err, tc.want) || flushes != 3 {
+			t.Fatal(tc, err, flushes)
+		}
 	}
 }
 

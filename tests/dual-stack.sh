@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/netaro.XXXXXXXXXX")
 trap 'rm -f "$work/check"; rmdir "$work"' EXIT
 export NETARO_ARCH="${NETARO_ARCH:-$(go env GOARCH)}"
 export NETARO_TEST_BIN="$work/check"

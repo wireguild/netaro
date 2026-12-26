@@ -41,7 +41,10 @@ func buildVersion() string {
 
 // semanticVersion accepts both tag spellings and legacy major.minor releases.
 func semanticVersion(value string) string {
-	v := "v" + strings.TrimPrefix(value, "v")
+	v := value
+	if !strings.HasPrefix(v, "v") {
+		v = "v" + v
+	}
 
 	if !strings.Contains(v, ".") || !semver.IsValid(v) {
 		return ""
@@ -72,7 +75,7 @@ func Prerelease(value string) bool {
 
 // StableRelease excludes previews from stable updates.
 func StableRelease(value string) bool {
-	return ReleaseTag(value) && !Prerelease(value)
+	return ReleaseTag(value) && !strings.Contains(value, "-")
 }
 
 // NewerRelease compares release precedence, allowing development builds to

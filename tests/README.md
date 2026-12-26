@@ -9,6 +9,12 @@ Run these commands from the repository root. `make check` runs without the panel
 - `make docker && bash tests/control.sh netaro:ci` checks registration, backup and role isolation in Docker.
 - `make integration` builds the master image, runs the control checks and exercises IPv4 and IPv6, the VPN engines, proxies, Linux networking and guest reboot.
 
+The same run includes three mandatory tests. They require cgroup v2 with swap accounting and an unused `198.18.5.0/24` subnet.
+
+- `TestLiveCatalogGateway` applies lists individually and together. It uses three small built-in lists by default. To exercise the full catalog, set `NETARO_CATALOG_FILES` to the directory of normalized `*.entries` files produced by [TestCatalogFiles](../internal/master/catalog_files_internal_test.go).
+- `TestLiveMemoryBudget` exercises 256, 512 and 1024 MiB limits without swap. An OOM event fails the run.
+- `TestLivePanel` tests UDP DNS, DoT and DoH both directly and through a WireGuard exit.
+
 For trusted local builds of Xray, PKI and egress, run `NETARO_TEST_LOCAL_BUILDS=yes make integration`. This selects the local fixture IDs for this run only. Use plain `make integration` to test against the release pins. For a trusted local AWG build, run `NETARO_TEST_LOCAL_BUILDS=yes NETARO_TEST_AWG_TAG=netaro-local:awg make integration`. The tests verify the image ID against the specified tag.
 
 Prepare the local Docker images and QEMU fixtures described in the [operations guide](../docs/operations.md) before running integration tests. Use an isolated test host with the required network capabilities.

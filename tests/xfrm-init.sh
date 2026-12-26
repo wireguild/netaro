@@ -165,7 +165,14 @@ ip netns exec bob ping -c 1 -W 2 10.80.0.1
 # Withdraw only Bob's connection and retry with his original credentials.
 bob=$(cat /tmp/bob/child)
 ctl server --load-conns --file /tmp/paused/swanctl.conf
-ctl server --terminate --ike "$bob" --force
+ctl server --terminate --ike "$bob" --timeout 12
+# Wait for the client to process DELETE before testing a fresh connection.
+for _ in {1..40}; do
+    state=$(ctl bob --list-sas)
+    if [[ -z $state ]]; then break; fi
+    sleep .1
+done
+[[ -z $state ]]
 if ctl bob --initiate --child "$bob" --timeout 8; then
     echo 'Suspended IKE client was admitted'
     exit 1

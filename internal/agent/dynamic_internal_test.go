@@ -736,3 +736,24 @@ func TestDNSPendingIsolation(t *testing.T) {
 		t.Fatal("lost or duplicate verdict")
 	}
 }
+
+func TestDNSLargeAnswerOrderAndTTL(t *testing.T) {
+	q := dnsmessage.Question{Name: dnsmessage.MustNewName("Video.Example."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}
+	m := dnsmessage.Message{Questions: []dnsmessage.Question{q}}
+	want := make([]string, 0, 32)
+	for j := range 32 {
+		addr := [4]byte{8, 8, 8, byte(j)}
+		m.Answers = append(m.Answers, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: q.Type, TTL: 30}, Body: &dnsmessage.AResource{A: addr}})
+		want = append(want, netip.AddrFrom4(addr).String())
+	}
+	duplicate := m.Answers[3]
+	duplicate.Header.Name = dnsmessage.MustNewName("video.example.")
+	duplicate.Header.TTL = 5
+	other := m.Answers[0]
+	other.Header.Name = dnsmessage.MustNewName("other.example.")
+	other.Header.TTL = 1
+	m.Answers = append(m.Answers, duplicate, other)
+	if got, ttl := dnsAddresses(m, "video.example", 60); ttl != 5 || !slices.Equal(got, want) {
+		t.Fatal(got, ttl)
+	}
+}

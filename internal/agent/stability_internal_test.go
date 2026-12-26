@@ -143,6 +143,34 @@ func TestAWGRepairsMissingKey(t *testing.T) {
 	}
 }
 
+func TestBoxWaitsForLinkUp(t *testing.T) {
+	checks, routes := 0, 0
+	g := newGateway(hostRuntime{execute: func(_, tool string, args ...string) (string, error) {
+		if tool != "ip" {
+			t.Fatal(tool)
+		}
+		cmd := strings.Join(args, " ")
+		if cmd == "-j link show dev "+iface(fixtureOutID) {
+			checks++
+			if checks == 1 {
+				return `[{"flags":["POINTOPOINT","LOWER_UP"]}]`, nil
+			}
+			return `[{"flags":["POINTOPOINT","UP"]}]`, nil
+		}
+		if checks != 2 {
+			t.Fatal("routing before TUN was up", cmd)
+		}
+		if strings.Contains(cmd, "route add default") {
+			routes++
+		}
+		return "", nil
+	}})
+	check(t, g.bindBoxExit(domain.EgressSpec{ID: fixtureOutID, Address: "10.89.0.2/24"}))
+	if checks != 2 || routes != 1 {
+		t.Fatal(checks, routes)
+	}
+}
+
 func TestExitReversePathScope(t *testing.T) {
 	for _, test := range []struct {
 		local, all string

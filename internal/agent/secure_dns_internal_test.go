@@ -80,7 +80,7 @@ func TestSecureDNSForward(t *testing.T) {
 			t.Fatal("unassigned source")
 		}
 		var nameError x509.HostnameError
-		if _, err := bad.exchange(t.Context(), query); !errors.As(err, &nameError) {
+		if _, err := bad.exchange(t.Context(), query, &dnsmessage.Message{}); !errors.As(err, &nameError) {
 			t.Fatalf("expected name verification failure for HTTPS=%t, got %v", https, err)
 		}
 		clients[src.Addr()] = dnsRoute{profile: uuid.MustParse("018f0000-0000-7000-8000-d5511d58ae89"), servers: []resolverEndpoint{bad}, timeout: 2 * time.Second}
@@ -143,10 +143,14 @@ func TestDoHResponseAge(t *testing.T) {
 			e.config.RootCAs = x509.NewCertPool()
 			e.config.RootCAs.AddCert(h.Certificate())
 			e.addr = h.Listener.Addr().String()
-			got, err := e.exchange(t.Context(), query)
+			var parsed dnsmessage.Message
+			got, err := e.exchange(t.Context(), query, &parsed)
 			check(t, err)
 			var m dnsmessage.Message
 			check(t, m.Unpack(got))
+			if parsed.Answers[0].Header.TTL != tc.answer || parsed.Authorities[0].Header.TTL != tc.authority || parsed.Additionals[0].Header.TTL != 0x8000 {
+				t.Fatal("decoded TTLs differ from the expected aged reply")
+			}
 			if m.Answers[0].Header.TTL != tc.answer || m.Authorities[0].Header.TTL != tc.authority || m.Additionals[0].Header.TTL != 0x8000 {
 				t.Fatalf("Age %s: got TTLs %d, %d and OPT flags %#x", tc.age, m.Answers[0].Header.TTL, m.Authorities[0].Header.TTL, m.Additionals[0].Header.TTL)
 			}

@@ -208,8 +208,7 @@ func (i *inspection) responsePacket(c clientPolicy, key connection, proto byte, 
 // Only consume replies to observed questions from a configured resolver.
 // A DNS response that introduces a binding waits for the nft transaction.
 func (i *inspection) prepareResponse(c clientPolicy, key connection, proto byte, raw []byte, send verdict) (accept, immediate bool) {
-	m := c.dynamic
-	if server := key.src.Addr(); !server.IsValid() || server != m.primary && server != m.fallback {
+	if !c.dynamic.resolver(key.src.Addr()) {
 		return false, true
 	}
 
@@ -246,28 +245,7 @@ func (i *inspection) prepareResponse(c clientPolicy, key connection, proto byte,
 			return false, true
 		}
 
-		name, ok := i.matchResponse(c, key, msg)
-		if !ok || name == "" {
-			return ok, true
-		}
-
-		i.mu.Lock()
-		defer i.mu.Unlock()
-
-		now := time.Now().Unix()
-
-		binding, ok := i.learnAnswer(c, key, msg, name, now)
-		if !ok || binding.key.Name == "" {
-			return ok, true
-		}
-
-		// A TTL refresh changes no nft elements. Release against the
-		// original deadline only, never extending the committed grant here.
-		if i.coveredDNS(key.dst.Addr(), c, binding, now) {
-			return true, true
-		}
-
-		return i.queueDNS(c, key, []dnsBinding{binding}, send, true)
+		return i.prepareDNSAnswer(c, key, msg, send)
 	}
 
 	if proto != syscall.IPPROTO_TCP {
@@ -302,6 +280,37 @@ func (i *inspection) prepareResponse(c clientPolicy, key connection, proto byte,
 	}
 
 	return i.deferBindings(c, key, bindings, send)
+}
+
+func (m *dnsMatcher) resolver(ip netip.Addr) bool {
+	return ip.IsValid() && (ip == m.primary || ip == m.fallback)
+}
+
+// Both packet inspection and encrypted forwarding validate the resolver
+// before matching the reply against the outstanding question.
+func (i *inspection) prepareDNSAnswer(c clientPolicy, key connection, msg dnsmessage.Message, send verdict) (accept, immediate bool) {
+	name, ok := i.matchResponse(c, key, msg)
+	if !ok || name == "" {
+		return ok, true
+	}
+
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	now := time.Now().Unix()
+
+	binding, ok := i.learnAnswer(c, key, msg, name, now)
+	if !ok || binding.key.Name == "" {
+		return ok, true
+	}
+
+	// A TTL refresh changes no nft elements. Release against the
+	// original deadline only, never extending the committed grant here.
+	if i.coveredDNS(key.dst.Addr(), c, binding, now) {
+		return true, true
+	}
+
+	return i.queueDNS(c, key, []dnsBinding{binding}, send, true)
 }
 
 // A fence is installed by the routing goroutine between transactions.
@@ -723,31 +732,22 @@ func dnsAddresses(msg dnsmessage.Message, name string, ttl int) ([]string, int) 
 
 func collectDNSAddresses(msg dnsmessage.Message, name string, ttl int, diagnostic bool) ([]string, int) {
 	names := map[string]bool{name: true}
+	ttl = includeDNSAliases(msg.Answers, names, ttl)
 
-	for range 8 {
-		changed := false
+	var (
+		ips  []string
+		seen map[string]struct{}
+	)
 
-		for _, a := range msg.Answers {
-			if alias, ok := a.Body.(*dnsmessage.CNAMEResource); ok && a.Header.Class == dnsmessage.ClassINET && names[dnsName(a.Header.Name)] {
-				ttl = min(ttl, int(a.Header.TTL))
-
-				target := dnsName(alias.CNAME)
-				if !names[target] {
-					names[target] = true
-					changed = true
-				}
-			}
+	for j := range msg.Answers {
+		a := &msg.Answers[j]
+		if a.Header.Class != dnsmessage.ClassINET || a.Header.Type != msg.Questions[0].Type {
+			continue
 		}
 
-		if !changed {
-			break
-		}
-	}
-
-	var ips []string
-
-	for _, a := range msg.Answers {
-		if !names[dnsName(a.Header.Name)] || a.Header.Class != dnsmessage.ClassINET || a.Header.Type != msg.Questions[0].Type {
+		// The caller already normalized the question. Only aliases and
+		// differently cased owner names require another conversion.
+		if a.Header.Name != msg.Questions[0].Name && !names[dnsName(a.Header.Name)] {
 			continue
 		}
 
@@ -763,13 +763,53 @@ func collectDNSAddresses(msg dnsmessage.Message, name string, ttl int, diagnosti
 		if domain.ValidIP(addr) && (diagnostic || addr.IsGlobalUnicast() && !addr.IsPrivate()) {
 			ttl = min(ttl, int(a.Header.TTL))
 
-			if !slices.Contains(ips, addr.String()) {
-				ips = append(ips, addr.String())
+			// Do not reserve a large index for a response full of
+			// unrelated records or repeated addresses.
+			if len(ips) == 16 && seen == nil {
+				seen = make(map[string]struct{}, len(msg.Answers))
+				for _, ip := range ips {
+					seen[ip] = struct{}{}
+				}
+
+				ips = slices.Grow(ips, len(msg.Answers)-len(ips))
 			}
+			// Duplicates still participate in the minimum TTL.
+			raw := addr.String()
+			if seen != nil {
+				if _, duplicate := seen[raw]; duplicate {
+					continue
+				}
+
+				seen[raw] = struct{}{}
+			} else if slices.Contains(ips, raw) {
+				continue
+			}
+
+			ips = append(ips, raw)
 		}
 	}
 
 	return ips, ttl
+}
+
+func includeDNSAliases(answers []dnsmessage.Resource, names map[string]bool, ttl int) int {
+	for range 8 {
+		count := len(names)
+
+		for j := range answers {
+			a := &answers[j]
+			if alias, ok := a.Body.(*dnsmessage.CNAMEResource); ok && a.Header.Class == dnsmessage.ClassINET && names[dnsName(a.Header.Name)] {
+				ttl = min(ttl, int(a.Header.TTL))
+				names[dnsName(alias.CNAME)] = true
+			}
+		}
+
+		if len(names) == count {
+			break
+		}
+	}
+
+	return ttl
 }
 
 func (w *router) collectLearned(index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) []dnsVerdict {

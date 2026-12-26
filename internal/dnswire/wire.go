@@ -39,13 +39,17 @@ func WriteFrame(w io.Writer, data []byte) error {
 		return domain.ErrInvalid
 	}
 
-	_, err := w.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(data))), data...)) // #nosec G115 -- length checked before framing.
+	frame := make([]byte, 2+len(data))
+	binary.BigEndian.PutUint16(frame, uint16(len(data))) // #nosec G115 -- length checked before framing.
+	copy(frame[2:], data)
+
+	_, err := w.Write(frame)
 
 	return err
 }
 
 func ValidReply(reply []byte, q, r *dnsmessage.Message) bool {
-	return len(reply) <= maxDNSMessage && r.Unpack(reply) == nil && r.Response && r.OpCode == 0 && r.ID == q.ID && len(r.Questions) == 1 && r.Questions[0] == q.Questions[0]
+	return len(q.Questions) == 1 && len(reply) <= maxDNSMessage && r.Unpack(reply) == nil && r.Response && r.OpCode == 0 && r.ID == q.ID && len(r.Questions) == 1 && r.Questions[0] == q.Questions[0]
 }
 
 func ExchangeFrame(ctx context.Context, c net.Conn, data []byte) ([]byte, error) {

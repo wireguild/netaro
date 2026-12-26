@@ -2,9 +2,9 @@
 package settings
 
 import (
-	"regexp"
 	"strings"
 
+	"github.com/wireguild/netaro/internal/ascii"
 	"github.com/wireguild/netaro/internal/domain"
 )
 
@@ -40,7 +40,9 @@ type Network struct {
 	Failed          bool
 }
 
-var branchName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
+func branchByte(c byte) bool {
+	return ascii.Word(c) || c == '.' || c == '-'
+}
 
 func ValidBranch(branch string) bool {
 	if len(branch) > 160 || strings.Contains(branch, "..") {
@@ -48,7 +50,7 @@ func ValidBranch(branch string) bool {
 	}
 
 	for part := range strings.SplitSeq(branch, "/") {
-		if !branchName.MatchString(part) || strings.HasSuffix(part, ".") || strings.HasSuffix(part, ".lock") {
+		if part == "" || !ascii.Word(part[0]) || !ascii.All(part[1:], branchByte) || strings.HasSuffix(part, ".") || strings.HasSuffix(part, ".lock") {
 			return false
 		}
 	}

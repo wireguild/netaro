@@ -60,8 +60,10 @@ func endpoint(ip string, p domain.PolicyConfig, d *net.Dialer) resolverEndpoint 
 	return resolverEndpoint{ip: ip, addr: net.JoinHostPort(ip, port), dial: d, config: cfg, https: p.DNSHTTPS}
 }
 
-func (e resolverEndpoint) exchange(ctx context.Context, data []byte) ([]byte, error) {
-	var q, r dnsmessage.Message
+// exchange returns the validated wire response and populates r with
+// the same aged TTLs for routing, diagnostics and client filtering.
+func (e resolverEndpoint) exchange(ctx context.Context, data []byte, r *dnsmessage.Message) ([]byte, error) {
+	var q dnsmessage.Message
 	if len(data) > maxDNSMessage || q.Unpack(data) != nil || q.Response || q.OpCode != 0 || len(q.Questions) != 1 || q.Questions[0].Class != dnsmessage.ClassINET {
 		return nil, domain.ErrInvalid
 	}
@@ -76,7 +78,7 @@ func (e resolverEndpoint) exchange(ctx context.Context, data []byte) ([]byte, er
 	case e.https:
 		reply, age, err = e.post(ctx, data)
 	case e.pool != nil:
-		return e.pooledQuery(ctx, data, &q)
+		return e.pooledQuery(ctx, data, &q, r)
 	default:
 		reply, err = e.stream(ctx, data)
 	}
@@ -85,11 +87,11 @@ func (e resolverEndpoint) exchange(ctx context.Context, data []byte) ([]byte, er
 		return nil, err
 	}
 
-	if !dnswire.ValidReply(reply, &q, &r) {
+	if !dnswire.ValidReply(reply, &q, r) {
 		return nil, domain.ErrInvalid
 	}
 
-	if age != 0 && !ageDNSReply(reply, r, age) {
+	if age != 0 && !ageDNSReply(reply, *r, age) {
 		return nil, domain.ErrInvalid
 	}
 
@@ -178,7 +180,7 @@ func (e resolverEndpoint) lookupAddresses(ctx context.Context, name string, life
 
 			b, err := m.Pack()
 			if err == nil {
-				b, err = e.exchange(ctx, b)
+				_, err = e.exchange(ctx, b, &m)
 			}
 
 			if err != nil {
@@ -186,7 +188,7 @@ func (e resolverEndpoint) lookupAddresses(ctx context.Context, name string, life
 				return
 			}
 
-			if m.Unpack(b) != nil || m.Truncated {
+			if m.Truncated {
 				answers <- result{err: domain.ErrInvalid}
 				return
 			}
@@ -259,7 +261,9 @@ func ageDNSReply(raw []byte, msg dnsmessage.Message, age uint32) bool {
 	pos := dnsNameEnd(raw, headerSize) + questionFields
 
 	for _, section := range [][]dnsmessage.Resource{msg.Answers, msg.Authorities, msg.Additionals} {
-		for _, rr := range section {
+		for j := range section {
+			rr := &section[j]
+
 			pos = dnsNameEnd(raw, pos)
 			if pos+recordFields+int(rr.Header.Length) > len(raw) {
 				return false
@@ -267,7 +271,8 @@ func ageDNSReply(raw []byte, msg dnsmessage.Message, age uint32) bool {
 			// RFC 6891 section 6.1.3. OPT stores flags in the TTL field.
 			if rr.Header.Type != dnsmessage.TypeOPT {
 				ttl := rr.Header.TTL
-				binary.BigEndian.PutUint32(raw[pos+4:], ttl-min(ttl, age))
+				rr.Header.TTL = ttl - min(ttl, age)
+				binary.BigEndian.PutUint32(raw[pos+4:], rr.Header.TTL)
 			}
 
 			pos += recordFields + int(rr.Header.Length)

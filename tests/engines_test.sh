@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export FIXTURE
-FIXTURE=$(mktemp -d)
+FIXTURE=$(mktemp -d "${TMPDIR:-/tmp}/netaro.XXXXXXXXXX")
 trap 'rm -rf -- "$FIXTURE"' EXIT
 sed -e 's|^base=/opt/netaro$|base=$FIXTURE/netaro|' \
     -e 's|^export PATH=.*|export PATH=$FIXTURE/bin:$PATH|' \

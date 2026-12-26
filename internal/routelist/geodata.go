@@ -23,13 +23,10 @@ var errFormat = errors.New("invalid or unsupported routing data")
 
 // GeoSiteList and GeoIPList share an envelope. Walk only the requested
 // category, without materializing the millions of records in other tags.
-// Use string slices for length-delimited fields to avoid copying an entire
-// database per tag. A protobuf varint occupies at most ten bytes.
-func header(b string) []byte { return []byte(b[:min(binary.MaxVarintLen64, len(b))]) }
-
-func fields(b string, visit func(int, string, uint64, bool) error) error {
+// Field slices borrow the current record until the visitor returns.
+func fields(b []byte, visit func(int, []byte, uint64, bool) error) error {
 	for len(b) > 0 {
-		tag, n := binary.Uvarint(header(b))
+		tag, n := binary.Uvarint(b)
 
 		key, t := tag>>3, tag&7
 		if n <= 0 || key == 0 || key > maxProtoFieldNumber {
@@ -39,13 +36,13 @@ func fields(b string, visit func(int, string, uint64, bool) error) error {
 		b = b[n:]
 
 		var (
-			raw string
+			raw []byte
 			v   uint64
 		)
 
 		switch t {
 		case 2:
-			size, count := binary.Uvarint(header(b))
+			size, count := binary.Uvarint(b)
 			if count <= 0 || count > len(b) || size > math.MaxInt || int(size) > len(b)-count {
 				return errFormat
 			}
@@ -53,7 +50,7 @@ func fields(b string, visit func(int, string, uint64, bool) error) error {
 			n = count + int(size)
 			raw = b[count:n]
 		case 0:
-			v, n = binary.Uvarint(header(b))
+			v, n = binary.Uvarint(b)
 		default:
 			return errFormat
 		}
@@ -189,7 +186,7 @@ func scanGeoGroup(r *bufio.Reader, tag string, ip bool, attr string, add func(st
 	}()
 
 	known, match := false, false
-	consume := func(item []byte) error { return readGeoItem(string(item), ip, attr, add) }
+	consume := func(item []byte) error { return readGeoItem(item, ip, attr, add) }
 
 	invalid, err := readGroupFields(r, ip, func() bool { return !known || match }, func(field int, item []byte) error {
 		if field == 1 {
@@ -264,15 +261,15 @@ func replayGeo(f *os.File, consume func([]byte) error) error {
 	}
 }
 
-func readGeoItem(item string, ip bool, attr string, add func(string) error) error {
+func readGeoItem(item []byte, ip bool, attr string, add func(string) error) error {
 	var (
 		number uint64
-		value  string
+		value  []byte
 	)
 
 	match := attr == ""
 
-	err := fields(item, func(key int, raw string, v uint64, numeric bool) error {
+	err := fields(item, func(key int, raw []byte, v uint64, numeric bool) error {
 		switch {
 		case key == 1 && ip || key == 2 && !ip:
 			if numeric {
@@ -291,12 +288,12 @@ func readGeoItem(item string, ip bool, attr string, add func(string) error) erro
 				return errFormat
 			}
 
-			return fields(raw, func(n int, key string, _ uint64, numeric bool) error {
+			return fields(raw, func(n int, key []byte, _ uint64, numeric bool) error {
 				if n == 1 && numeric {
 					return errFormat
 				}
 
-				if n == 1 && strings.EqualFold(key, attr) {
+				if n == 1 && strings.EqualFold(string(key), attr) {
 					match = true
 				}
 
@@ -311,7 +308,7 @@ func readGeoItem(item string, ip bool, attr string, add func(string) error) erro
 	}
 
 	if ip {
-		addr, ok := netip.AddrFromSlice([]byte(value))
+		addr, ok := netip.AddrFromSlice(value)
 		if !ok || number > 128 || int(number) > addr.BitLen() || addr.Is4In6() {
 			return errFormat
 		}
@@ -323,7 +320,7 @@ func readGeoItem(item string, ip bool, attr string, add func(string) error) erro
 		return errFormat
 	}
 
-	return add([...]string{domain.PatternKeyword + ":", domain.PatternRegexp + ":", domain.PatternDomain + ":", domain.PatternExact + ":"}[number] + value)
+	return add([...]string{domain.PatternKeyword + ":", domain.PatternRegexp + ":", domain.PatternDomain + ":", domain.PatternExact + ":"}[number] + string(value))
 }
 
 func addGeoPrefix(addr netip.Addr, bits int, add func(string) error) error {

@@ -171,14 +171,20 @@ func readListEntries(input io.Reader) (string, error) {
 	return s.result()
 }
 
+//nolint:gochecknoglobals // Fixed exclusions in addition to the shared egress policy.
+var listExclusions = [...]netip.Prefix{
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("2001::/23"),
+}
+
 func listTarget(ip netip.Addr) bool {
 	ip = ip.Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsInterfaceLocalMulticast() {
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsInterfaceLocalMulticast() || domain.BlockedDestination(ip) {
 		return false
 	}
 
-	for part := range strings.SplitSeq(domain.BlockedIPv4+","+domain.BlockedIPv6+",192.0.0.0/24,198.18.0.0/15,2002::/16,2001::/23", ",") {
-		if netip.MustParsePrefix(part).Contains(ip) {
+	for _, prefix := range listExclusions {
+		if prefix.Contains(ip) {
 			return false
 		}
 	}
