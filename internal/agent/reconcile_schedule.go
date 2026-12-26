@@ -82,7 +82,7 @@ func (n *Agent) auditWindow(r *domain.Report, now time.Time) reconcileWindow {
 			c.advanceDeadline(now.Add(5 * time.Second))
 		}
 
-		if v.Expires > now.Unix() {
+		if v.Expires > now.Unix() && v.Expires <= c.until.Unix() {
 			c.advanceDeadline(time.Unix(v.Expires, 0))
 		}
 

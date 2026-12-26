@@ -29,7 +29,7 @@ func testPanel(t *testing.T) *Master {
 		t.Fatal(err)
 	}
 	db.Admin = password
-	t.Cleanup(func() { db.DB.Close() })
+	t.Cleanup(func() { db.Close() })
 	return &Master{Store: db}
 }
 
@@ -263,7 +263,7 @@ func TestMasterDownloadBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.DB.Close()
+	db.Close()
 }
 
 func TestPasswordChange(t *testing.T) {

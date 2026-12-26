@@ -129,9 +129,9 @@ func runTwoGateways(t *testing.T, second int) {
 	}
 	ping := func(want bool) {
 		for _, client := range clients {
-			_, e := runTool("", "docker", "exec", client, "ping", "-c", "1", "-W", "1", "198.18.15.6")
-			if (e == nil) != want {
-				t.Fatal(client, want, e)
+			ok := dockerProbe(t, client, "1", "ping", "-c", "1", "-W", "1", "198.18.15.6")
+			if ok != want {
+				t.Fatal(client, want, ok)
 			}
 		}
 	}

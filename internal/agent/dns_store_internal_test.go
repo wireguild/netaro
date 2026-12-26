@@ -51,7 +51,7 @@ func TestDNSIncrementalCommit(t *testing.T) {
 		t.Fatal("last reference retained")
 	}
 	w.publishLive()
-	if len(l.records)+len(l.refs4)+len(l.refs6)+len(i.learned)+len(i.deadlines)+i.cacheCounts[p.ID] != 0 {
+	if len(l.records)+len(l.refs4)+len(l.refs6)+len(i.learned)+len(i.deadlines)+len(i.cacheCounts) != 0 {
 		t.Fatal("expired state retained")
 	}
 }
@@ -127,7 +127,7 @@ func TestDNSIncrementalStrictAndFallback(t *testing.T) {
 	p.Generation++
 	index[p.ID] = p
 	w.collectChanges(index, now)
-	if len(w.learned)+len(i.learned)+len(i.deadlines) != 0 {
+	if len(w.learned)+len(i.learned)+len(i.deadlines)+len(i.cacheCounts)+len(w.learnedCounts) != 0 {
 		t.Fatal("retained revoked scope")
 	}
 }

@@ -43,6 +43,7 @@ const (
 
 type botNotice struct {
 	Text      string
+	Status    string `cbor:",omitempty"`
 	Count     int64
 	Warning   bool
 	Security  bool
@@ -317,8 +318,10 @@ func messageUnits(text string) int {
 }
 
 func (b botSettings) digest(now time.Time, body string) string {
-	text := digestHeader(now) + body
+	return limitBotLines(digestHeader(now)+body, b.message("Полный список доступен в панели.", "See the panel for the full list.", "请在面板中查看完整列表。"))
+}
 
+func limitBotLines(text, omission string) string {
 	units := 0
 	for i, r := range text {
 		units++
@@ -328,7 +331,7 @@ func (b botSettings) digest(now time.Time, body string) string {
 
 		if units > digestUnits {
 			end := strings.LastIndexByte(text[:i], '\n')
-			return text[:max(0, end)] + "\n… " + b.message("Полный список доступен в панели.", "See the panel for the full list.", "请在面板中查看完整列表。")
+			return text[:max(0, end)] + "\n… " + omission
 		}
 	}
 
@@ -465,10 +468,11 @@ func (n *Master) statusMessages(b botSettings, last *botWatch, now time.Time) {
 		}
 	}
 
-	for key := range last.states {
-		if _, ok := states[key]; !ok {
-			delete(last.Summary, key)
-			delete(last.Urgent, key)
+	for _, pending := range []notices{last.Summary, last.Urgent} {
+		for key := range pending {
+			if _, ok := states[key]; !ok && key.Resource != uuid.Nil() {
+				delete(pending, key)
+			}
 		}
 	}
 
@@ -480,23 +484,31 @@ func (last *botWatch) resourceSummary(b botSettings, states map[noticeKey]string
 
 	states[key] = state
 
+	// After a restart only queued changes have a previous, localized status.
+	previous := last.Summary[key]
+	status := b.statusLabel(state)
+
 	old := last.states[key]
-	if last.states == nil || old == state {
+	if old == "" && previous.Status != "" {
+		if previous.Status == status {
+			return
+		}
+	} else if last.states == nil || old == state {
 		return
 	}
 
-	change := b.statusLabel(state)
+	change := status
 	if old != "" {
 		change = b.statusLabel(old) + " → " + change
 	}
 
-	count := last.Summary[key].Count + 1
+	count := previous.Count + 1
 	if count > 1 {
-		change = fmt.Sprintf(b.message("изменений за период — %d, сейчас %s", "%d changes, now %s", "变更 %d 次，当前%s"), count, b.statusLabel(state))
+		change = fmt.Sprintf(b.message("изменений за период — %d, сейчас %s", "%d changes, now %s", "变更 %d 次，当前%s"), count, status)
 	}
 
 	icon := map[string]string{eventClients: "👤 ", eventExit: "🔀 ", eventServer: "🖥️ "}[kind]
-	last.Summary[key] = botNotice{Text: icon + b.categoryLabel(kind) + " · " + name + " — " + change, Count: count}
+	last.Summary[key] = botNotice{Text: icon + b.categoryLabel(kind) + " · " + name + " — " + change, Count: count, Status: status}
 }
 
 func (last *botWatch) resourceStatus(b botSettings, states map[noticeKey]string, g View, gateway string, status string, now time.Time) {

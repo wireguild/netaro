@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
@@ -89,7 +90,8 @@ func updatedBot(previous botSettings, r *http.Request) (botSettings, error) {
 
 	settings.BackupPassword = f("backup_pw")
 	if settings.BackupPassword != "" {
-		if !validArchivePassword(settings.BackupPassword) || settings.BackupPassword == f("password") {
+		// JSON would replace malformed bytes and silently change the archive password.
+		if !utf8.ValidString(settings.BackupPassword) || !validArchivePassword(settings.BackupPassword) || settings.BackupPassword == f("password") {
 			return botSettings{}, domain.ErrInvalid
 		}
 	} else if f("backup_pw_clear") != formYes {

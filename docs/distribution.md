@@ -4,7 +4,9 @@
 
 The [release workflow](../.github/workflows/release.yml) publishes `install.sh`, Linux amd64 and arm64 binaries, `netaro.tar.gz` and checksums. The archive includes Netaro source, documentation, tests, build recipes and both executables under `netaro/build/release-bin/`.
 
-Use the full archive for a systemd installation. The installer copies `update.sh`, `engines.sh` and `uninstall.sh` from `netaro/scripts/` to `/opt/netaro/scripts/`. The CLI runs these files through Bash. The binary contains no embedded maintenance scripts.
+For a systemd installation, use either the full archive or `netaro-install-linux-ARCH.tar.gz` for the host architecture (`amd64` or `arm64`). For an update from a local file with `netaro update`, use the full archive and its checksum. Only the full archive includes `scripts/apply-update.sh`.
+
+The installer copies `update.sh`, `engines.sh` and `uninstall.sh` from `netaro/scripts/` to `/opt/netaro/scripts/`. The CLI runs these files through Bash. The binary contains no embedded maintenance scripts.
 
 Download files and checksums from the same release. In the download directory, run the first command for the archive or the second for both standalone binaries.
 

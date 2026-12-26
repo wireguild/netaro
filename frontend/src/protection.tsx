@@ -72,7 +72,7 @@ import {
 } from "./api"
 import { useResource } from "./hooks"
 import { reorderRuleIds } from "./routing-order"
-import { locale, tr } from "./locale"
+import { tr, fullTimestamp } from "./locale"
 import { Resource, type PageTools } from "./page-tools"
 
 type Rule = {
@@ -259,6 +259,10 @@ type TemplateActions = {
   save: (policy: Policy) => Promise<void>
   cancel: () => void
   saving: boolean
+}
+
+export function PolicyTemplates({ tools }: { tools: PageTools }) {
+  return <Templates tools={tools} policyEditor={TemplatePolicyEditor} />
 }
 
 export function TemplatePolicyEditor({
@@ -1563,17 +1567,16 @@ function Editor({
                               onValueChange={(nextValue) =>
                                 patchRule(i, {
                                   Until: +nextValue
-                                    ? now + Number(nextValue)
+                                    ? (template
+                                        ? Math.floor(Date.now() / 1000)
+                                        : now) + Number(nextValue)
                                     : 0,
                                 })
                               }
                             >
                               {r.Until > 0 && (
                                 <PickerOption value="saved">
-                                  {new Date(r.Until * 1000).toLocaleString(
-                                    locale,
-                                    { timeZone: "UTC" }
-                                  )}
+                                  {fullTimestamp(r.Until * 1000)}
                                 </PickerOption>
                               )}
                               <PickerOption value="0">
@@ -1770,7 +1773,7 @@ function Editor({
                   "LogDrops",
                   tr("Записывать IP и номер правила firewall"),
                   tr(
-                    "В журнал безопасности попадают IP источника и причина блокировки входящего пакета."
+                    "Ядро записывает IP источника и метку правила при блокировке входящих пакетов. Частота записей ограничена."
                   ),
                 ],
               ])}
@@ -2074,10 +2077,7 @@ function Editor({
                   key={str(b.IP)}
                   className="flex flex-wrap items-center gap-2 wrap-anywhere"
                 >
-                  {str(b.IP)} ·{" "}
-                  {new Date(Number(b.Until) * 1000).toLocaleString(locale, {
-                    timeZone: "UTC",
-                  })}
+                  {str(b.IP)} · {fullTimestamp(Number(b.Until) * 1000)}
                   <Button
                     variant="outline"
                     onClick={() => send("unban", str(b.IP))}

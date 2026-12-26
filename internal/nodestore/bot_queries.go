@@ -8,7 +8,8 @@ import (
 
 const (
 	BotTunnel  = "tunnel"
-	proxyQuery = `SELECT gateway,id,coalesce(proxy_endpoint,'` + BotTunnel + `') FROM resources WHERE deleted IS NULL AND kind IN ('socks5-exit','wg-exit','awg-exit','warp-exit') AND NOT disabled`
+	proxyQuery = `SELECT gateway,id,coalesce(proxy_endpoint,'` + BotTunnel + `') FROM resources WHERE deleted IS NULL AND kind IN ('socks5-exit','wg-exit','awg-exit','warp-exit') AND NOT disabled
+ AND (proxy_endpoint IS NOT NULL OR EXISTS (SELECT 1 FROM gateways WHERE id=resources.gateway AND peer IS NOT NULL))`
 )
 
 func BotSettings(ctx context.Context, db RowReader) *sql.Row {

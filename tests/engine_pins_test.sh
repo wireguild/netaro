@@ -26,5 +26,8 @@ for format in docker oci; do
     grep -Fxq "amd64 NETARO_AWG_IMAGE sha256:$index" "$work/awg-amd64.ids"
   fi
 done
-cp "$work/awg-amd64.tar.gz" "$work/awg-arm64.tar.gz"
+# Supply every archive so only the architecture mismatch can reject this set.
+for name in awg xray pki egress; do
+  cp "$work/$name-amd64.tar.gz" "$work/$name-arm64.tar.gz"
+done
 if bash build/engines.sh arm64 --pins-only; then exit 1; fi

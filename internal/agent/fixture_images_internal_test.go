@@ -48,3 +48,21 @@ func dockerFixtureTool(container, input, tool string, args ...string) (string, e
 	}
 	return out, err
 }
+
+// Report the probe status from inside the container. A failed docker exec
+// must never count as a denied connection.
+func dockerProbe(t *testing.T, container, denied string, args ...string) bool {
+	t.Helper()
+	cmd := []string{"exec", container, "bash", "-c", `"$@" >/dev/null; echo $?`, "_"}
+	status, err := runTool("", "docker", append(cmd, args...)...)
+	check(t, err)
+	switch status {
+	case "0":
+		return true
+	case denied:
+		return false
+	default:
+		t.Fatalf("%s: unexpected %s status %q", container, args[0], status)
+		return false
+	}
+}

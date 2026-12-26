@@ -24,7 +24,7 @@ func performanceGateway(t testing.TB, count int) (*Master, syncwire.Hello) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.DB.Close() })
+	t.Cleanup(func() { db.Close() })
 	db.Admin = password
 	n := &Master{Store: db}
 	ctx := t.Context()

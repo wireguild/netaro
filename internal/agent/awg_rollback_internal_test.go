@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"uuid"
 
@@ -69,5 +70,47 @@ func TestAWGEngineRollback(t *testing.T) {
 				a.timers = nil
 			}
 		}
+	}
+}
+
+func TestAWGRollbackWriteFailure(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
+	s := example()
+	s.Items = s.Items[:1]
+	v := &s.Items[0]
+	v.Kind = domain.KindAWG31
+	h := &failedAWGSwitch{recorded: recorded{}}
+	check(t, a.accept(domain.Pack(s)))
+	_, err := a.reconcile(h)
+	check(t, err)
+
+	s.Revision++
+	v.Generation++
+	v.KernelAWG = true
+	v.AWGSwitch = v.Generation
+	check(t, a.accept(domain.Pack(s)))
+	r, err := a.reconcile(h)
+	check(t, err)
+	if r.Status[0].Problem != domain.AWGRollback {
+		t.Fatal(r.Status)
+	}
+
+	// The restored engine stops and the agent cannot persist its retry.
+	delete(h.recorded, v.ID)
+	_, err = a.DB.ExecContext(t.Context(), `CREATE TRIGGER fail_retry BEFORE INSERT ON lifecycle
+		BEGIN SELECT RAISE(ABORT,'retry unavailable'); END`)
+	check(t, err)
+	h.failBoth = true
+	_, err = a.reconcile(h)
+	if err == nil || !strings.Contains(err.Error(), "retry unavailable") {
+		t.Fatalf("expected failed retry write, got %v", err)
+	}
+	_, err = a.DB.ExecContext(t.Context(), "DROP TRIGGER fail_retry")
+	check(t, err)
+	h.failBoth = false
+	r, err = a.reconcile(h)
+	check(t, err)
+	if h.attempts != 1 || r.FullyApplied() || r.Status[0].Problem != domain.AWGRollback || r.Status[0].Applied != 1 || h.recorded[v.ID].Generation != 1 {
+		t.Fatal(h.attempts, r.Status, h.recorded)
 	}
 }

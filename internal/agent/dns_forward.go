@@ -420,7 +420,7 @@ func (dns dnsDecisions) route(v domain.Resource, index map[uuid.UUID]domain.Reso
 			continue
 		case domain.RouteDirect:
 			d = &net.Dialer{}
-			if p.Outbound != "" {
+			if p.Outbound != "" && domain.IsIPv6(p.Outbound) == domain.IsIPv6(ip) {
 				d.LocalAddr = &net.TCPAddr{IP: net.ParseIP(p.Outbound)}
 			}
 		default:

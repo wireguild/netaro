@@ -157,6 +157,7 @@ func (n *Master) checkRelease(ctx context.Context, manual bool) error {
 	p.Latest, p.Prerelease, p.GitHubLatest = release.Tag, release.Prerelease, ""
 	if checkErr == nil && p.Branch == "" {
 		p.GitHubLatest = rollout.GitHubLatest(ctx, client)
+		client.CloseIdleConnections()
 	}
 
 	err = nodestore.SaveCheck(ctx, n.DB, p, checkErr != nil)

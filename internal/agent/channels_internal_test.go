@@ -230,7 +230,11 @@ func TestMiniMenu(t *testing.T) {
 	setTelegramOwner(t, m, fixtureAliceID.String())
 	h := m.Server("").Handler
 	code := m.IssueCode("42")
-	for _, want := range []int{200, 403} {
+	for i, want := range []int{200, 403, 200} {
+		if i == 2 {
+			// A new code works immediately, even in the same minute.
+			code = m.IssueCode("42")
+		}
 		req := httptest.NewRequestWithContext(t.Context(), "POST", "/app", strings.NewReader(url.Values{"code": {code}, "command": {"/status"}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()

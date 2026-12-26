@@ -26,13 +26,16 @@ import (
 // Keep the agent-facing API stable. Accounts and download permissions are
 // computed from the same database snapshot as the selected resources.
 type consoleView struct {
-	ExactGlobal    map[string]string `json:",omitempty"`
-	ExactQuota     map[string]string `json:",omitempty"`
-	Now            int64
-	MasterVersion  string
-	FeatureCatalog []string
-	UsedFeatures   []string
-	Summary        consoleSummary
+	ExactDeviceExpiry map[string]string `json:",omitempty"`
+	ExactExpiry       map[string]string `json:",omitempty"`
+	ExactUntil        map[string]string `json:",omitempty"`
+	ExactGlobal       map[string]string `json:",omitempty"`
+	ExactQuota        map[string]string `json:",omitempty"`
+	Now               int64
+	MasterVersion     string
+	FeatureCatalog    []string
+	UsedFeatures      []string
+	Summary           consoleSummary
 	View
 	Accounts        []consoleAccount
 	Quotas          map[uuid.UUID]nodestore.AccountQuota `json:",omitempty"`
@@ -203,34 +206,35 @@ func consoleRows(views []View) []consoleView {
 }
 
 // Keep the numeric fields for existing clients. JavaScript needs decimal
-// strings for byte counts outside its safe integer range.
+// strings for limits and expiry timestamps outside its safe integer range.
 func (v *consoleView) preserveLimits() {
 	const maxSafe = 1<<53 - 1
+
+	keep := func(dst *map[string]string, id string, value int64) {
+		if value <= maxSafe {
+			return
+		}
+
+		if *dst == nil {
+			*dst = map[string]string{}
+		}
+
+		(*dst)[id] = strconv.FormatInt(value, 10)
+	}
+
 	for _, a := range v.Accounts {
-		if a.Global > maxSafe {
-			if v.ExactGlobal == nil {
-				v.ExactGlobal = map[string]string{}
-			}
-
-			v.ExactGlobal[a.User] = strconv.FormatInt(a.Global, 10)
-		}
-
-		if a.Quota > maxSafe {
-			if v.ExactQuota == nil {
-				v.ExactQuota = map[string]string{}
-			}
-
-			v.ExactQuota[a.User] = strconv.FormatInt(a.Quota, 10)
-		}
+		keep(&v.ExactGlobal, a.User, a.Global)
+		keep(&v.ExactQuota, a.User, a.Quota)
+		keep(&v.ExactUntil, a.User, a.Until)
+		keep(&v.ExactExpiry, a.User, a.Expires)
+		keep(&v.ExactDeviceExpiry, a.Device, a.DeviceExpires)
 	}
 
 	for id, q := range v.Quotas {
-		if q.Quota > maxSafe {
-			if v.ExactQuota == nil {
-				v.ExactQuota = map[string]string{}
-			}
-
-			v.ExactQuota[id.String()] = strconv.FormatInt(q.Quota, 10)
+		if q.Quota > maxSafe || q.Until > maxSafe {
+			key := id.String()
+			keep(&v.ExactQuota, key, q.Quota)
+			keep(&v.ExactUntil, key, q.Until)
 		}
 	}
 }

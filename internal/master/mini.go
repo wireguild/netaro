@@ -66,7 +66,7 @@ var mini = template.Must(template.New("menu").Parse(`<!doctype html><html lang="
 {{range .Rows}}<section><b>{{.Profile}}</b><p>{{.Gateway}} · {{.Instance}}</p><p>{{.Status}}</p>
 {{if .CanDownload}}<button name="command" value="/file {{.Gateway}} {{.Instance}} {{.Profile}}">{{$.B.Message "Скачать" "Download" "下载"}}</button>{{end}}
 {{if .CanRevoke}}<button name="command" value="/revoke {{.Gateway}} {{.Instance}} {{.Profile}}">{{$.B.Message "Отозвать" "Revoke" "撤销"}}</button>{{end}}</section>{{else}}{{$.B.Message "Нет профилей" "No profiles" "没有配置"}}{{end}}
-<p>{{$.B.Message "Одна операция за минуту. Для следующей запросите /start в личном чате." "One action per minute. Send /start in private chat for another action." "每分钟一次操作。再次操作请私聊发送 /start。"}}</p>
+<p>{{$.B.Message "Код действует одну минуту и подходит для одного действия. Для следующего отправьте /start в личном чате." "You have one minute to perform one action. For another action, send /start in a private chat." "请在一分钟内完成一次操作。如需再次操作，请在私聊中发送 /start。"}}</p>
 {{else}}<label>{{$.B.Message "Код из личного чата с ботом" "Code from private chat with the bot" "与机器人的私聊验证码"}} <input autocomplete="off" name="code" required></label><button name="command" value="/status">{{$.B.Message "Открыть" "Open" "打开"}}</button>{{end}}</form></html>`))
 
 type miniPage struct {

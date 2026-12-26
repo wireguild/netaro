@@ -6,6 +6,7 @@ import { send, evaluate, wait, socket, errors } from "./console_cdp.mjs";
 
 function install() {
   localStorage.setItem("awgr.lang", "ru");
+  localStorage.setItem("netaro-clock", "h12");
   const gateway = {
     id: "a".repeat(64),
     name: "Test gateway",
@@ -71,13 +72,38 @@ function install() {
   function data(path) {
     const u = new URL(path, location.href),
       p = u.pathname;
+    if (p === "/console/traffic" || p === "/console/maintenance") return [];
     if (p === "/console/state")
       return [
         {
           ID: gateway.id,
           Name: gateway.name,
+          Items: [
+            ...["profile-one", "profile-two"].map((ID, i) => ({
+              ID,
+              Kind: "profile",
+              Address: "10.77.0." + (i + 2),
+              Address6: "fd77::" + (i + 2),
+              Generation: 1,
+              Policy: "test-policy",
+            })),
+            {
+              Kind: "policy",
+              ID: "test-policy",
+              ...(!sessionStorage.noDNS && {
+                DNSHTTPS: true,
+                DNS: "9.9.9.9",
+                DNSTLSName: "dns.quad9.net",
+                DNSFallback: "149.112.112.112",
+                DNSFallbackTLSName: "dns.quad9.net",
+              }),
+            },
+          ],
           Report: {},
-          Summary: {},
+          Summary: { Firewall: {
+            Current: { Enabled: true, Rules: [] },
+            Events: [{ At: 1790001000, Kind: "ssh_ban", IP: "192.0.2.19" }],
+          } },
           Revision: 1,
         },
       ];
@@ -140,7 +166,47 @@ function install() {
       routers: [gateway],
     };
   }
-  window.fetch = async (p) => Response.json(data(p));
+  const failed = new Set();
+  window.fetch = async (p, init) => {
+    if (new URL(p, location.href).pathname === "/console/events" &&
+        location.hash === "#/server/security-log")
+      return new Response(null, { status: 503 });
+    if (new URL(p, location.href).pathname === "/console/access")
+      return document.querySelector("#access-Minutes")
+        ? new Response(null, { status: 503 })
+        : Response.json({ policy: { Revision: 1, Minutes: 60 } });
+    if (new URL(p, location.href).pathname === "/console/templates")
+      return document.querySelector("[data-protection-rule]")
+        ? new Response(null, { status: 503 })
+        : Response.json([{
+            ID: sessionStorage.templateID || "first",
+            Name: sessionStorage.templateName || "first",
+            Revision: Number(sessionStorage.templateRevision || 1),
+            Policy: { Enabled: !sessionStorage.templateID || !!sessionStorage.templateRevision, Rules: [] },
+          }]);
+    if (
+      new URL(p, location.href).pathname === "/console/lists" &&
+      init?.body?.get("action") === "country"
+    )
+      return Response.json("192.0.2.0/24");
+    if (
+      new URL(p, location.href).pathname === "/console/security" &&
+      init?.method === "POST"
+    ) {
+      const action = init.body.get("action");
+      if (!failed.has(action)) {
+        failed.add(action);
+        return new Response(null, { status: 503 });
+      }
+      if (action === "terminate-others") sessions.splice(1);
+      if (action === "terminate") {
+        const index = sessions.findIndex((s) => s.ID === init.body.get("id"));
+        if (index > 0) sessions.splice(index, 1);
+      }
+      return new Response(null, { status: 204 });
+    }
+    return Response.json(data(p));
+  };
   window.netaroSession = {
     checkSession: async () => true,
     request: window.fetch,
@@ -284,6 +350,11 @@ for (const [version, dir] of [
           required,
           version + " " + width + " " + route + " fixture count",
         );
+        if (version === "new" && route === "cluster/security-log") {
+          // admin.denied also covers a rejected TOTP after a valid password.
+          assert.doesNotMatch(v.content, /Ошибка проверки пароля/);
+          assert.match(v.content, /Ошибка аутентификации/);
+        }
         const file = path + "/" + route.replaceAll("/", "-");
         writeFileSync(file + ".json", JSON.stringify(v));
         writeFileSync(
@@ -300,6 +371,182 @@ for (const [version, dir] of [
         );
         pages[width + route] = v;
       }
+    }
+    if (version === "new") {
+      const searchIPv6 = (selector) => {
+        const field = document.querySelector(selector);
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        ).set.call(field, "fd77::3");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      await evaluate(() => (location.hash = "/traffic"));
+      await wait(() => !!document.querySelector('[aria-label="Источник трафика"]'));
+      await evaluate(() =>
+        [...document.querySelectorAll('[aria-label="Источник трафика"] button')]
+          .find((el) => el.textContent.includes("Профили")).click(),
+      );
+      await wait(() => !!document.querySelector('button[aria-label="Ресурс · profile-one"]'));
+      await evaluate(() => document.querySelector('button[aria-label="Ресурс · profile-one"]').click());
+      await wait(() => document.querySelectorAll("[cmdk-item]").length === 2);
+      await evaluate(searchIPv6, "[cmdk-input]");
+      await wait(() => document.querySelectorAll("[cmdk-item]").length < 2);
+      assert.match(
+        await evaluate(() => document.querySelector("[cmdk-item]")?.textContent ?? ""),
+        /profile-two/,
+      );
+      await evaluate(() => document.querySelector("[cmdk-item]").click());
+      await evaluate(() => (location.hash = "/overview"));
+      await wait(() => document.querySelectorAll('[data-map-node="client"]').length === 2);
+      await evaluate(searchIPv6, 'input[placeholder="Клиент или IP"]');
+      await wait(() => document.querySelectorAll('[data-map-node="client"]').length < 2);
+      assert.match(
+        await evaluate(() => document.querySelector('[data-map-node="client"]')?.dataset.preview ?? ""),
+        /profile-two/,
+      );
+      await evaluate(() => (location.hash = "/profiles/profile-one"));
+      const graphProfile = () =>
+        document.querySelector('select[aria-label="Профиль"]')?.value;
+      await wait(() =>
+        document.querySelector('select[aria-label="Профиль"]')?.value === "profile-one",
+      );
+      await evaluate(() => (location.hash = "/profiles/profile-two"));
+      await wait(() =>
+        [...document.querySelectorAll('[data-slot="card-title"]')].some(
+          (el) => el.textContent === "profile-two",
+        ),
+      );
+      assert.equal(await evaluate(graphProfile), "profile-two");
+      await evaluate(() => (location.hash = "/account/sessions"));
+      await wait(() =>
+        document.querySelector("main")?.innerText.includes("Завершить другие сессии"),
+      );
+      const terminate = (label) =>
+        [...document.querySelectorAll("main button")]
+          .find((button) => button.textContent === label)
+          .click();
+      for (const [label, remaining] of [
+        ["Завершить сессию", 2],
+        ["Завершить другие сессии", 1],
+      ]) {
+        await evaluate(terminate, label);
+        await wait(() => !!document.querySelector("main [data-notice]"));
+        await evaluate(terminate, label);
+        await wait(
+          (n) =>
+            document.querySelector("main").innerText.match(/IP-адрес/g)
+              ?.length === n,
+          remaining,
+        );
+        assert.equal(
+          await evaluate(() => !!document.querySelector("main [data-notice]")),
+          false,
+          label,
+        );
+      }
+
+      await evaluate(() => (location.hash = "/server/security-log"));
+      await wait(() => document.querySelector("main").innerText.includes("192.0.2.19"));
+      assert.equal(
+        await evaluate(() => document.querySelector("main time").textContent),
+        await evaluate(() => new Date("2026-09-21T14:30:00Z").toLocaleString("ru", {
+          timeZone: "UTC", hourCycle: "h12",
+        })),
+        "Gateway journal must respect the selected clock format",
+      );
+      assert.equal(
+        await evaluate(() => !!document.querySelector("main [data-notice]")),
+        false,
+        "An unavailable cluster audit log must not mark gateway events as failed",
+      );
+
+      const clickButton = async (label) => {
+        await wait((text) => {
+          const button = [...document.querySelectorAll("button")].find(
+            (b) => b.textContent.trim() === text,
+          );
+          if (!button) return false;
+          button.click();
+          return true;
+        }, label);
+      };
+      await evaluate(() => (location.hash = "/cluster/templates"));
+      await wait(() => document.querySelector('main select[aria-label="Имя шаблона"]')?.value === "first");
+      const selectGateway = () => document.querySelector('main [role="checkbox"][aria-label="Test gateway"]').click();
+      await evaluate(selectGateway);
+      const canApply = () => [...document.querySelectorAll("main button")]
+        .some((b) => b.textContent.trim() === "Применить изменения" && !b.disabled);
+      await wait(canApply);
+      await evaluate(() => {
+        sessionStorage.templateName = sessionStorage.templateID = "replacement";
+      });
+      await clickButton("Обновить данные");
+      await wait(() => document.querySelector('main select[aria-label="Имя шаблона"]')?.value === "replacement");
+      assert.equal(await evaluate(canApply), false, "Replacement template must require a new gateway selection");
+      await evaluate(selectGateway);
+      await wait(canApply);
+      await evaluate(() => {
+        sessionStorage.templateName = "edited";
+        sessionStorage.templateRevision = "2";
+      });
+      await clickButton("Обновить данные");
+      await wait(() => document.querySelector('main select[aria-label="Имя шаблона"]')?.selectedOptions[0]?.text === "edited");
+      assert.equal(await evaluate(canApply), false, "Changed template must require a new gateway selection");
+      await clickButton("Создать шаблон");
+      await clickButton("Добавить правило");
+      await wait(() => !!document.querySelector("[data-protection-rule]"));
+      await wait(() => !!document.querySelector("main [data-notice]"));
+      assert.equal(
+        await evaluate(
+          () => document.querySelectorAll("[data-protection-rule]").length,
+        ),
+        1,
+        "A failed template refresh must preserve the draft rule",
+      );
+      await evaluate(() => (location.hash = "/cluster/security"));
+      await wait(() => !!document.querySelector("#access-Minutes"));
+      await evaluate(() => {
+        const field = document.querySelector("#access-Minutes");
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        ).set.call(field, "90");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await wait(() => !!document.querySelector("main [data-notice]"));
+      assert.equal(
+        await evaluate(() => document.querySelector("#access-Minutes")?.value),
+        "90",
+        "A failed policy refresh must preserve the session length draft",
+      );
+      assert.ok(
+        await evaluate(() => document.querySelector("#access-Minutes").matches(":disabled")),
+      );
+
+      const countryPreview = async () => {
+        for (const label of [
+          "Готовые сценарии",
+          "Применить правила страны",
+          "Проверить",
+        ])
+          await clickButton(label);
+        const preview = await wait(
+          () => document.querySelector('[role="dialog"] pre')?.textContent,
+        );
+        return JSON.parse(preview.slice(preview.indexOf("{")));
+      };
+      await evaluate(() => (location.hash = "/routing/catalog"));
+      const policy = await countryPreview();
+      assert.equal(policy.Rules[0].Destination, "192.0.2.0/24");
+      assert.equal(policy.DNSFallback, "149.112.112.112");
+      assert.equal(policy.DNSFallbackTLSName, "dns.quad9.net");
+      await evaluate(() => (sessionStorage.noDNS = "1"));
+      await send("Page.reload");
+      await wait(() => !document.querySelector('[role="dialog"]'));
+      const plain = await countryPreview();
+      assert.equal(plain.DNS, "77.88.8.8");
+      assert.equal(plain.DNSFallback, "77.88.8.1");
     }
     results.push(pages);
   } finally {

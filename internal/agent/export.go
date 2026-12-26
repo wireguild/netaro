@@ -54,12 +54,8 @@ func (n *Agent) renderProfile(t *syncwire.Ticket, p, server domain.Resource, pol
 	}
 
 	if server.IsOpenVPN() {
-		out.File, _ = n.ovpnFile(server.Link(), p.Peer())
+		out.File, _ = n.ovpnFile(server.Link(), p.Peer(), p.Inbound)
 		if out.File != "" {
-			if p.Inbound != "" {
-				out.File = strings.Replace(out.File, "\nremote "+server.Endpoint+" ", "\nremote "+p.Inbound+" ", 1)
-			}
-
 			out.File += profileDNS(policy, true)
 		}
 

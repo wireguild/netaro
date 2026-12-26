@@ -66,6 +66,9 @@ export type Gateway = RecordData & {
   UsedFeatures?: string[]
   AwaitingRevision?: boolean
   Inherited?: Record<string, boolean>
+  ExactDeviceExpiry?: Record<string, string>
+  ExactExpiry?: Record<string, string>
+  ExactUntil?: Record<string, string>
   ExactGlobal?: Record<string, string>
   ExactQuota?: Record<string, string>
   Paused?: Record<string, boolean>
@@ -175,6 +178,10 @@ export function expandDirectory(
     }
   return data.map((g, index) => ({
     ...g,
+    ExactDeviceExpiry: g.SharedDirectory
+      ? first.ExactDeviceExpiry
+      : g.ExactDeviceExpiry,
+    ExactExpiry: g.SharedDirectory ? first.ExactExpiry : g.ExactExpiry,
     ExactGlobal: g.SharedDirectory ? first.ExactGlobal : g.ExactGlobal,
     CustomName: g.Name || "",
     Name:
@@ -331,7 +338,7 @@ function listener(kind: string) {
       required: true,
     }),
   ]
-  if (kind === "awg1.5" || kind === "awg2.0")
+  if (kind === "awg1.5" || kind === "awg2.0" || kind === "awg3.1")
     fields.push(toggle("kernelawg", tr("Модуль ядра")))
   if (kind !== "ikev2") {
     fields.push(
@@ -595,14 +602,16 @@ export const editFields = (kind: string): Record<string, FormField[]> => ({
   global: [
     field("quota", tr("Общий лимит в месяц"), {
       required: true,
-      help: tr("0 — без лимита"),
+      help: tr("0 — без лимита. Между замерами возможен перерасход."),
     }),
     quotaUnits,
   ],
   limit: [
     field("quota", tr("Лимит на шлюзе в месяц"), {
       required: true,
-      help: tr("0 снимает лимит трафика. Дата окончания доступа сохраняется."),
+      help: tr(
+        "0 снимает лимит трафика. Дата окончания доступа сохраняется. Между замерами возможен перерасход."
+      ),
     }),
     quotaUnits,
     expiry(tr("Доступ на этом шлюзе до")),
@@ -630,6 +639,33 @@ export function changeDialog(
       ? (quotaNames.findLast((key) => amount % factors[key] === 0n) ?? "B")
       : "B"
     values = { ...values, unit, quota: String(amount / factors[unit]) }
+  }
+  // Extended ISO years cannot round-trip through datetime-local.
+  const unixExpiry =
+    fields.some((f) => f.type === "datetime-local") &&
+    Number(values.expires) >= 253_402_300_800
+  if (unixExpiry) {
+    fields = fields.map((f) =>
+      f.key === "expires"
+        ? {
+            ...f,
+            type: "text",
+            help: tr(
+              "Срок в секундах Unix. Оставьте поле пустым, чтобы снять ограничение."
+            ),
+          }
+        : f
+    )
+    const exact =
+      action === "limit"
+        ? g.ExactUntil
+        : action === "expire-device"
+          ? g.ExactDeviceExpiry
+          : g.ExactExpiry
+    values = {
+      ...values,
+      expires: exact?.[String(values.id)] ?? String(values.expires),
+    }
   }
   const request = ["backup", "restart", "probe"].includes(action)
     ? uuidV7()
@@ -678,8 +714,17 @@ export function changeDialog(
       if (values.accessRevisions)
         payload.accessRevisions = values.accessRevisions
       delete payload.preset
-      if ("expires" in draft)
-        payload.expires = draft.expires ? utcSeconds(String(draft.expires)) : 0
+      if ("expires" in draft) {
+        const input = String(draft.expires ?? "")
+        if (unixExpiry && input) {
+          if (!/^[1-9]\d{0,18}$/.test(input) || BigInt(input) >= 1n << 63n) {
+            throw new RangeError(tr("Проверьте срок доступа."))
+          }
+          payload.expires = input
+        } else {
+          payload.expires = input ? utcSeconds(input) : 0
+        }
+      }
       if (action === "create" || action === "edit-exit")
         payload.kind = values.kind
       if (values.kind === "ikev2" && ["create", "listener"].includes(action))
@@ -840,6 +885,12 @@ export function withRates(list: Gateway[], previous?: Gateway[]) {
       const elapsed = Number(b.Measured) - Number(a.Measured)
       if (elapsed === 0) return { ...g, Rates: old.Rates }
       if (!(elapsed > 0 && elapsed <= 90)) return g
+      // Profile counters restart each UTC month, even if both already grew past the old totals.
+      if (
+        new Date(Number(a.Measured) * 1000).getUTCMonth() !==
+        new Date(Number(b.Measured) * 1000).getUTCMonth()
+      )
+        return g
       rxBps += (b.RX - a.RX) / elapsed
       txBps += (b.TX - a.TX) / elapsed
     }

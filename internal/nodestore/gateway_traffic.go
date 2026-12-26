@@ -15,16 +15,23 @@ type GatewayRate struct {
 }
 
 func (n *Store) GatewayTraffic(ctx context.Context, gateway uuid.UUID, minutes, step int) ([]GatewayRate, error) {
-	// Sample before joining profiles. Keep the first minute as the baseline
-	// even on a new gateway whose entire history fits in one interval.
+	// Server and exit readings can outlive every profile. Pick the baseline
+	// and interval endpoints only from minutes with profile measurements.
 	db := n.history
 	if db == nil {
 		db = n.DB
 	}
 
-	rows, err := db.QueryContext(ctx, `WITH slots AS (
- SELECT max(bucket) FROM traffic WHERE gateway=?1 AND checkpoint IN (0,1) AND bucket>=unixepoch()/60-?2 GROUP BY bucket/?3
- UNION SELECT min(bucket) FROM traffic WHERE gateway=?1 AND checkpoint IN (0,1) AND bucket>=unixepoch()/60-?2
+	rows, err := db.QueryContext(ctx, `WITH minutes AS (
+ SELECT DISTINCT checkpoint,bucket FROM traffic WHERE gateway=?1 AND checkpoint IN (0,1) AND bucket>=unixepoch()/60-?2
+ ), profile_minutes AS (
+ SELECT m.bucket FROM minutes m WHERE EXISTS (
+  SELECT 1 FROM traffic t JOIN resources r ON r.id=t.id AND r.gateway=t.gateway AND r.kind='profile'
+  WHERE t.gateway=?1 AND t.checkpoint=m.checkpoint AND t.bucket=m.bucket
+ )
+ ), slots AS (
+ SELECT max(bucket) FROM profile_minutes GROUP BY bucket/?3
+ UNION SELECT min(bucket) FROM profile_minutes
  )
  SELECT t.bucket,t.id,t.measured,t.generation,t.rx,t.tx,coalesce(h.sync_us,0)
  FROM traffic t JOIN resources r ON r.id=t.id AND r.gateway=t.gateway AND r.kind='profile'

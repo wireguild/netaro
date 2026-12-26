@@ -367,14 +367,14 @@ func TestTypedClients(t *testing.T) {
 	s := example()
 	v, p := s.Items[0], s.Items[2]
 	peers := map[uuid.UUID]domain.Resource{p.ID: p}
-	for _, id := range []string{fixtureAID.String(), "disabled", "foreign"} {
+	for _, id := range []uuid.UUID{fixtureAID, fixtureBID, fixtureForeignID} {
 		q := p
-		q.ID = domain.LookupID(id)
-		q.Disabled = id == "disabled"
-		if id == "foreign" {
+		q.ID = id
+		q.Disabled = id == fixtureBID
+		if id == fixtureForeignID {
 			q.Instance = fixtureOtherID
 		}
-		peers[domain.LookupID(id)] = q
+		peers[id] = q
 	}
 	list := v.Clients(peers)
 	if len(list) != 2 || list[0].ID != fixtureAID || list[1] != p.Peer() {

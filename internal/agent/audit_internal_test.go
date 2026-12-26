@@ -149,28 +149,40 @@ func TestAuditStale(t *testing.T) {
 	for _, report := range []*domain.Report{r, nil} {
 		_, e = exchange(t.Context(), c, strings.TrimPrefix(ts.URL, "https://"), syncwire.Hello{ID: a.Link.ID, Epoch: 1, Version: syncwire.Contract, Report: report, Capabilities: []syncwire.Capability{}})
 		check(t, e)
-	}
-	rows, e := m.OwnedProfiles(fixtureAliceID)
-	check(t, e)
-	for _, v := range rows {
-		if v.Profile.String() == fixtureP0ID.String() && v.Status == "running" {
-			t.Error("nil report still shows running")
+		if report != nil {
+			requireFirstProfileStatus(t, m, "работает")
 		}
 	}
+	requireFirstProfileStatus(t, m, "нет актуального отчёта")
+}
+
+func requireFirstProfileStatus(t *testing.T, m *testMaster, want string) {
+	t.Helper()
+	rows, err := m.OwnedProfiles(fixtureAliceID)
+	check(t, err)
+	for _, row := range rows {
+		if row.Profile == fixtureP0ID {
+			if row.Status != want {
+				t.Fatalf("profile status %q, want %q", row.Status, want)
+			}
+			return
+		}
+	}
+	t.Fatal("missing profile")
 }
 
 func TestAuditForm(t *testing.T) {
 	for _, value := range []string{"", "1e3"} {
 		m, aa := pair(t, 100)
-		r := httptest.NewRequestWithContext(t.Context(), "POST", "/change", strings.NewReader("gateway="+aa[0].Link.ID.String()+"&action=global&revision=2&id=alice&quota="+value))
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/change", strings.NewReader("gateway="+aa[0].Link.ID.String()+"&action=global&revision=2&id="+fixtureAliceID.String()+"&quota="+value))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		testsession.Authenticate(t, m.ServeAdmin, m.Admin, r)
 		w := httptest.NewRecorder()
 		m.ServeAdmin(w, r)
 		var limit int
 		check(t, m.DB.QueryRowContext(t.Context(), "SELECT global_limit FROM users WHERE id=x'018f0000000070008000616c69636500'").Scan(&limit))
-		if limit == 0 {
-			t.Errorf("%q removed limit via HTTP %d", value, w.Code)
+		if limit != 100 || w.Code != 400 {
+			t.Errorf("quota %q: limit %d, HTTP %d", value, limit, w.Code)
 		}
 	}
 }

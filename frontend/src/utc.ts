@@ -1,14 +1,15 @@
 export function utcInput(seconds: number) {
   const at = new Date(seconds * 1000)
   return seconds && Number.isFinite(at.getTime())
-    ? at.toISOString().slice(0, 19)
+    ? at.toISOString().slice(0, -5)
     : ""
 }
 
 // datetime-local carries no offset. Its wall clock is always UTC in the panel.
 export function utcSeconds(value: string) {
   const ms = Date.parse(value + "Z")
-  if (!Number.isFinite(ms)) throw new RangeError("Invalid UTC date")
+  if (!Number.isFinite(ms) || ms < 1000)
+    throw new RangeError("Invalid UTC date")
   return Math.floor(ms / 1000)
 }
 

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"crypto/rand"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -273,8 +274,8 @@ func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
 			done <- e
 		}()
 	}
-	check(t, <-done)
-	check(t, <-done)
+	// Join both clients before a failed ping triggers container cleanup.
+	check(t, errors.Join(<-done, <-done))
 	start := time.Now()
 	r, e = w.n.reconcile(w)
 	check(t, e)
@@ -302,10 +303,10 @@ func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
 		t.Fatal("revocation failed")
 	}
 	for _, id := range []uuid.UUID{fixtureClientID, fixtureTabletID} {
-		if _, e = runTool("", "docker", "exec", name+id.String(), "ping", "-c", "1", "-W", "1", "198.18.6.5"); e == nil {
+		if dockerProbe(t, name+id.String(), "1", "ping", "-c", "1", "-W", "1", "198.18.6.5") {
 			t.Fatal("quota bypass")
 		}
-		if _, e = runTool("", "docker", "exec", name+id.String(), "ping", "-6", "-c", "1", "-W", "1", "2001:db8:6::5"); e == nil {
+		if dockerProbe(t, name+id.String(), "1", "ping", "-6", "-c", "1", "-W", "1", "2001:db8:6::5") {
 			t.Fatal("IPv6 quota bypass")
 		}
 	}

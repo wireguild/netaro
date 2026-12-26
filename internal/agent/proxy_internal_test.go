@@ -148,16 +148,24 @@ echo hello | socat -T 2 - UDP4:127.0.0.1:$1 | grep hello`, "_", port).CombinedOu
 	}
 	probe := func(port int, allow bool) {
 		t.Helper()
+		if !allow {
+			_, err := runTool("", "docker", "exec", client, "timeout", "3", "bash", "-eu", "-c", `exec 3<>/dev/tcp/127.0.0.1/$1
+ echo hello >&3
+ if read -r -t 1 result <&3; then exit 1; fi
+ reply=$(echo hello | socat -T 1 - UDP4:127.0.0.1:$1)
+ test -z "$reply"`, "_", strconv.Itoa(port))
+			if err != nil {
+				t.Fatalf("expected TCP and UDP blocked on port %d: %v", port, err)
+			}
+			return
+		}
 		cmd := exec.CommandContext(t.Context(), "docker", "exec", client, "timeout", "12", "bash", "-eu", "-c", `exec 3<>/dev/tcp/127.0.0.1/$1
  echo hello >&3
  read -r -t 9 result <&3
  [[ $result == "198.18.8.2 hello" ]]
  echo hello | socat -T 1 - UDP4:127.0.0.1:$1 | grep hello`, "_", strconv.Itoa(port))
-		if !allow {
-			cmd.Args[4] = "2"
-		}
-		if e := cmd.Run(); (e == nil) != allow {
-			t.Fatalf("port %d expected allow %v: %v", port, allow, e)
+		if e := cmd.Run(); e != nil {
+			t.Fatalf("expected TCP and UDP allowed on port %d: %v", port, e)
 		}
 	}
 	for j := range 4 {

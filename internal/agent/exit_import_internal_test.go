@@ -103,12 +103,19 @@ func TestExitTrial(t *testing.T) {
 				t.Fatal("did not preserve previous exit during delivery")
 			}
 			check(t, a.VerifySecrets())
-			input := []byte(strings.Replace(raw, fixtureOldID.String(), "new", 1))
+			input := []byte("socks5://user:new@192.0.2.1:1080")
 			if outcome == "expired" {
 				input = nil
 			}
 			_, err = a.perform(syncwire.Job{ID: fixtureReplaceID, Kind: syncwire.ActionImportExit, Target: v.ID, Generation: 2, Input: input}, host)
 			check(t, err)
+			if outcome != "expired" {
+				candidate, err := a.linkProfile(v.Link())
+				check(t, err)
+				if candidate.Password != "new" {
+					t.Fatal("replacement password was not delivered")
+				}
+			}
 			if outcome == "expired" {
 				// Editing the health URL before the receipt reaches the master
 				// advances the resource but does not deliver another credential job.

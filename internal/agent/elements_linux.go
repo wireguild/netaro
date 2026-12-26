@@ -26,6 +26,7 @@ func applyElements(table string, changes []elementChange) bool {
 	// nested attribute below 64 KiB, but send every part of the change in
 	// the same transaction. Oversized datagrams fall back to nft.
 	size := 40
+
 	for _, change := range changes {
 		for ips := range slices.Chunk(change.ips, 2048) {
 			enc := netlink.NewAttributeEncoder()
@@ -52,6 +53,7 @@ func applyElements(table string, changes []elementChange) bool {
 			if size > 192<<10 {
 				return false
 			}
+
 			msgs = append(msgs, netlink.Message{Header: h, Data: append([]byte{unix.NFPROTO_INET, unix.NFNETLINK_V0, 0, 0}, data...)})
 		}
 	}

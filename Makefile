@@ -41,6 +41,7 @@ test-shell: ## Test the clean installer
 	$(TEST_BASH) tests/engines_test.sh
 	$(TEST_BASH) tests/engine_pins_test.sh
 	$(TEST_BASH) tests/acme.sh
+	$(TEST_BASH) tests/fixture_setup_test.sh
 
 vet: ## Run go vet
 	go vet -tags nofrontend ./...

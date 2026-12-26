@@ -26,7 +26,7 @@ Use a clean Linux host (amd64 or arm64) with systemd. The default installation r
 
 ### Quick install on one host
 
-To test v1 on a clean Linux host with systemd, curl, tar and sha256sum, specify a pre-release tag. Without a tag the installer selects the latest stable release.
+On a clean Linux host with systemd, curl, tar and sha256sum, set `TAG` to the release you want to install. The example uses `v1.0.0`. Without a tag the installer selects the latest stable release.
 
 ```sh
 set -o pipefail
@@ -210,7 +210,7 @@ If enrollment is interrupted after the identity is written, the installer keeps 
 
 ### Issue the first profile
 
-Check that the gateway reports its capabilities in the console. Configure a routing policy and start a server supported by the gateway. Under Clients, select Add client. Choose an existing user and device or create them together with the profile. Wait for the agent to confirm the change before downloading the profile. Share it only with the device owner.
+Check that the gateway reports its capabilities in the console. Configure a routing policy and start a server supported by the gateway. Under **Profiles**, select **Issue profile**. Choose an existing user and device or create them together with the profile. Wait for the agent to confirm the change before downloading the profile. Share it only with the device owner.
 
 ### Access the panel over VPN
 

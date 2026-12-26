@@ -34,7 +34,7 @@ func TestCleanMasterCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.DB.Close()
+	defer m.Close()
 	block, rest := pem.Decode(cert)
 	if block == nil || block.Type != "CERTIFICATE" || !bytes.Equal(block.Bytes, m.Cert) || len(rest) != 0 {
 		t.Fatal("public certificate does not match master identity")
@@ -56,7 +56,7 @@ func TestRestoreMasterCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.DB.Close()
+	defer m.Close()
 	if _, err := m.DB.ExecContext(t.Context(), "INSERT INTO totals(owner,gateway,month,seq,bytes,seen,fault,reading) VALUES(x'018f0000000070008000616c69636500',x'018f0000000070008000677700000000','2026-01',7,120,0,1,80)"); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestRestoreMasterCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restored.DB.Close()
+	defer restored.Close()
 	for store, want := range map[*nodestore.Store]int{m: 2, restored: 0} {
 		var rows int
 		err := store.DB.QueryRowContext(t.Context(), "SELECT (SELECT count(*) FROM web_auto)+(SELECT count(*) FROM web_dns)").Scan(&rows)

@@ -51,7 +51,7 @@ import {
   CardAction,
 } from "@/components/ui/card"
 import { Loading, Notice, type DialogSpec, type FormField } from "./ui"
-import { locale, tr } from "./locale"
+import { tr, fullTimestamp, locale } from "./locale"
 import {
   hasFeature,
   routeLabel,
@@ -60,10 +60,7 @@ import {
   type Item,
 } from "./master"
 import { bytes, dateTime, type RecordData } from "./api"
-const date = (v: number) =>
-  new Date(v * 1000).toLocaleString(document.documentElement.lang, {
-    timeZone: "UTC",
-  })
+const date = (v: number) => fullTimestamp(v * 1000)
 const failed = () => tr("Не удалось выполнить операцию")
 
 export function Activate({
@@ -1797,7 +1794,7 @@ export function UpdatePlan({
 }: {
   list: Gateway[]
   show: Show
-  refresh: () => void
+  refresh: (mode?: "silent") => void
 }) {
   const [revision, set] = useState(0)
   const { data, error } = useMonitor<SystemInfo>("/console/system", revision)
@@ -1871,8 +1868,8 @@ export function UpdatePlan({
             digest={g ? g.Summary?.Host?.Candidate : data.Candidate}
           />
         )}
-        refresh={() => {
-          refresh()
+        refresh={(mode) => {
+          refresh(mode)
           set((x) => x + 1)
         }}
       />

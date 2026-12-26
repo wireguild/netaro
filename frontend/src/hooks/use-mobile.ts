@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react"
 
-const query = "(max-width: 767px)"
+// Match Tailwind's md breakpoint even with a custom browser font size.
+const query = "(width < 48rem)"
 
 function subscribe(notify: () => void) {
   const media = window.matchMedia(query)

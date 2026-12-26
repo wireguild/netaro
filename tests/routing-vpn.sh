@@ -19,7 +19,8 @@ cp "$fixtures"/*.entries "$tmp/data/"
 if [ -n "${NETARO_BIN_DIR:-}" ]; then
     cp "$NETARO_BIN_DIR"/agent.test "$NETARO_BIN_DIR"/netaro "$NETARO_BIN_DIR"/traffic "$tmp/"
 else
-    export GOOS=linux GOARCH=$(docker image inspect --format '{{.Architecture}}' "$image") CGO_ENABLED=0
+    GOARCH=$(docker image inspect --format '{{.Architecture}}' "$image")
+    export GOOS=linux GOARCH CGO_ENABLED=0
     go test -c -o "$tmp/agent.test" ./internal/agent
     go build -o "$tmp/netaro" ./cmd/netaro
     go build -o "$tmp/traffic" ./tests/testdata/vpn

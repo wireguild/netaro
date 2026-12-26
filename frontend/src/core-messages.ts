@@ -1100,10 +1100,10 @@ export const coreMessages = {
     "每 N 小时检查一次 · 0 表示关闭",
   ],
   "Выход Telegram": ["Telegram exit", "Telegram 出口"],
-  "Туннели WireGuard, AmneziaWG и WARP используют выбранный шлюз. SOCKS5 должен быть доступен с мастера.":
+  "WireGuard, AmneziaWG, WARP и SOCKS5 с паролем используют выбранный шлюз. К SOCKS5 без пароля мастер подключается напрямую.":
     [
-      "WireGuard, AmneziaWG and WARP use the selected gateway. SOCKS5 must be reachable from the master.",
-      "WireGuard、AmneziaWG 和 WARP 使用所选网关。主节点必须可访问 SOCKS5。",
+      "WireGuard, AmneziaWG, WARP and authenticated SOCKS5 use the selected gateway. The master connects directly to SOCKS5 without authentication.",
+      "WireGuard、AmneziaWG、WARP 和需要身份验证的 SOCKS5 使用所选网关。主节点直接连接无需身份验证的 SOCKS5。",
     ],
   "Разрешить прямое подключение при недоступности выхода": [
     "Allow direct connection when the exit is unavailable",
@@ -1513,7 +1513,7 @@ export const coreMessages = {
   "Ключ передаётся только выбранному шлюзу. Существующий ключ заменить нельзя.":
     [
       "The key is sent only to the selected gateway. An existing key cannot be replaced.",
-      "输入出口 ID。密钥只发送到所选网关，已有密钥无法替换。",
+      "密钥只发送到所选网关，已有密钥无法替换。",
     ],
   "Подтверждайте только проверенные показания. Пропущенный трафик не будет восстановлен.":
     [
@@ -1703,6 +1703,11 @@ export const coreMessages = {
       "Save the new password and repeat it within five minutes. After confirmation the previous password will stop working. All sessions will end.",
       "保存新密码并在五分钟内再次输入。确认后，旧密码将失效，所有会话将结束。",
     ],
+  "Срок в секундах Unix. Оставьте поле пустым, чтобы снять ограничение.": [
+    "Expiration in Unix seconds. Leave blank to remove the expiration date.",
+    "以 Unix 秒表示的到期时间。留空可取消到期时间。",
+  ],
+  "Проверьте срок доступа.": ["Check the expiration date.", "请检查到期时间。"],
   "Время UTC. Оставьте поле пустым, чтобы снять ограничение.": [
     "UTC time. Leave blank to remove the expiration date.",
     "UTC 时间。留空可取消到期时间。",
@@ -1739,10 +1744,11 @@ export const coreMessages = {
     "User limit reached on gateway “{0}” for the calendar month (UTC)",
     "用户在网关“{0}”上的自然月限额已用尽（UTC）",
   ],
-  "0 снимает лимит трафика. Дата окончания доступа сохраняется.": [
-    "0 removes the traffic limit. The access expiry date still applies.",
-    "0 表示取消流量限制。访问到期日仍然有效。",
-  ],
+  "0 снимает лимит трафика. Дата окончания доступа сохраняется. Между замерами возможен перерасход.":
+    [
+      "0 removes the traffic limit. The access expiry date still applies. Usage may exceed the limit between measurements.",
+      "0 表示取消流量限制。访问到期日仍然有效。两次计量之间的用量可能超过限额。",
+    ],
   "Создать «{0}»": ["Create “{0}”", "新建“{0}”"],
   "До подтверждения недоступным шлюзом прежний доступ может сохраняться.": [
     "Previous access may continue until the unreachable gateway confirms the change.",
@@ -1783,7 +1789,10 @@ export const coreMessages = {
     ],
   "Единица измерения": ["Unit", "单位"],
   "Общий лимит в месяц": ["Global monthly limit", "每月全局限额"],
-  "0 — без лимита": ["0 for unlimited", "0 表示无限制"],
+  "0 — без лимита. Между замерами возможен перерасход.": [
+    "0 for unlimited. Usage may exceed the limit between measurements.",
+    "0 表示无限制。两次计量之间的用量可能超过限额。",
+  ],
   "Лимит на шлюзе в месяц": ["Monthly gateway limit", "网关每月限额"],
   "Доступ на этом шлюзе до": [
     "Access on this gateway until",
@@ -1820,9 +1829,9 @@ export const coreMessages = {
   ],
 
   "Одноразовая ссылка": ["One-time link", "一次性链接"],
-  "Слишком много попыток. Повторите через минуту.": [
-    "Too many attempts. Try again in a minute.",
-    "尝试次数过多。请在一分钟后重试。",
+  "Слишком много попыток. Повторите позже.": [
+    "Too many attempts. Try again later.",
+    "尝试次数过多。请稍后重试。",
   ],
   "Проверьте пароль и код входа.": [
     "Check your password and sign-in code.",

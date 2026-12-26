@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/fxamacker/cbor/v2"
@@ -89,7 +90,7 @@ func (n *Master) changeTemplate(r *http.Request) error {
 
 	switch f("action") {
 	case saveAction:
-		if name == "" || len(name) > 120 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		if name == "" || !utf8.ValidString(name) || len(name) > 120 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 			return domain.ErrInvalid
 		}
 

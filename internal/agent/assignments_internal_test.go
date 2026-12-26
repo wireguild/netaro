@@ -38,6 +38,25 @@ func TestStopPolicyAndAssignments(t *testing.T) {
 		t.Fatal("invalid endpoint")
 	}
 }
+func TestOpenVPNInbound(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
+	for _, tc := range []struct{ kind, endpoint, inbound, proto string }{
+		{"openvpn-tcp", "2001:db8::1", "custom.test", "tcp-client"},
+		{"openvpn-udp", "192.0.2.1", "2001:db8::1", "udp6"},
+	} {
+		s := example()
+		s.Items[0].Kind, s.Items[0].Endpoint = tc.kind, tc.endpoint
+		s.Items[2].Inbound = tc.inbound
+		check(t, s.Validate())
+		file := a.renderProfile(&syncwire.Ticket{}, s.Items[2], s.Items[0], domain.PolicyConfig{}, &syncwire.Transfer{}).File
+		for _, line := range []string{"proto " + tc.proto, "remote " + tc.inbound + " 51111", "verify-x509-name " + tc.endpoint + " name"} {
+			if !strings.Contains(file, "\n"+line+"\n") {
+				t.Errorf("%s missing %s", tc.kind, line)
+			}
+		}
+	}
+}
+
 func TestHeaders(t *testing.T) {
 	v := example().Items[0]
 	v.Kind = domain.KindAWG20

@@ -208,16 +208,20 @@ func (n *Master) dialList(ctx context.Context, network, addr string) (net.Conn, 
 		return nil, err
 	}
 
+	lastErr := domain.ErrInvalid
+
 	for _, ip := range ips {
 		if listTarget(ip) {
 			conn, e := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 			if e == nil {
 				return syncwire.ProgressConn{Conn: conn}, nil
 			}
+
+			lastErr = e
 		}
 	}
 
-	return nil, domain.ErrInvalid
+	return nil, lastErr
 }
 
 type listError struct {
@@ -228,10 +232,15 @@ type listError struct {
 
 func (e *listError) Error() string { return e.Code }
 
+func listTimeout(err error) bool {
+	e, ok := errors.AsType[net.Error](err)
+	return ok && e.Timeout() || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded)
+}
+
 func listDownloadError(err error) error {
 	var dns *net.DNSError
 	switch {
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
+	case listTimeout(err):
 		return &listError{Code: "list.timeout"}
 	case errors.As(err, &dns):
 		return &listError{Code: "list.dns"}
@@ -394,13 +403,37 @@ func (n *Master) fetchFeed(ctx context.Context, source, provider string) (string
 
 	if geo {
 		if err = cache.store(source, resp.Body); err != nil {
-			return "", &listError{Code: listDecodeError}
+			return "", feedDecodeError(err)
 		}
 
 		return cache.decode(source, format, category)
 	}
 
 	return decodeFeed(resp.Body, provider, format, category)
+}
+
+func feedDecodeError(err error) error {
+	if listTimeout(err) {
+		return listDownloadError(err)
+	}
+
+	return &listError{Code: listDecodeError}
+}
+
+// Binary decoders report malformed and interrupted input alike. Keep the
+// underlying read error so the panel can distinguish a download timeout.
+type binaryFeedReader struct {
+	io.Reader
+	err error
+}
+
+func (r *binaryFeedReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		r.err = err
+	}
+
+	return n, err
 }
 
 func decodeFeed(body io.Reader, provider, format, category string) (string, error) {
@@ -411,11 +444,7 @@ func decodeFeed(body io.Reader, provider, format, category string) (string, erro
 				return "", detail
 			}
 
-			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
-				return "", listDownloadError(err)
-			}
-
-			return "", &listError{Code: listDecodeError}
+			return "", feedDecodeError(err)
 		}
 
 		return entries, nil
@@ -437,7 +466,9 @@ func decodeFeed(body io.Reader, provider, format, category string) (string, erro
 		invalid bool
 	)
 
-	err := routelist.DecodeInto(body, format, category, func(line string) error {
+	input := &binaryFeedReader{Reader: body}
+
+	err := routelist.DecodeInto(input, format, category, func(line string) error {
 		e := sink.add(line)
 		invalid = e != nil
 
@@ -447,8 +478,8 @@ func decodeFeed(body io.Reader, provider, format, category string) (string, erro
 		return "", &listError{Code: listEntriesError}
 	}
 
-	if err != nil {
-		return "", &listError{Code: listDecodeError}
+	if err != nil || input.err != nil {
+		return "", feedDecodeError(input.err)
 	}
 
 	return sink.result()

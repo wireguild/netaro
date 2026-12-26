@@ -10,7 +10,7 @@ import { uuidV7 } from "./api"
 import { post, useMonitor } from "./monitor-api"
 import { protocolNames, type Gateway } from "./master"
 import type { DialogSpec } from "./ui"
-import { tr } from "./locale"
+import { tr, fullTimestamp } from "./locale"
 
 export type Firewall = {
   Events?: { At: number; Kind: string; IP: string; Until: number }[]
@@ -132,10 +132,7 @@ export function HostProtection({
       )}
       {state.Bans?.filter((b) => b.Until > now).map((b) => (
         <div key={b.IP} className="flex items-center gap-2">
-          {b.IP} ·{" "}
-          {new Date(b.Until * 1000).toLocaleString(undefined, {
-            timeZone: "UTC",
-          })}
+          {b.IP} · {fullTimestamp(b.Until * 1000)}
           <Button
             variant="outline"
             disabled={pending}
@@ -231,21 +228,23 @@ export function HostTemplates({
   open: (id: string) => void
   gateways: Gateway[]
   show: (spec: DialogSpec) => void
-  refresh: () => void
+  refresh: (mode?: "silent") => void
 }) {
   const now = useClock()
   const [revision, bump] = useState(0)
   const { data, error } = useMonitor<Template[]>("/console/templates", revision)
   const [templateID, select] = useState("")
   const [draft, edit] = useState<Template>()
-  const [targets, choose] = useState<string[]>([])
+  const [selection, choose] = useState<{
+    template: string
+    revision: number
+    ids: string[]
+  }>()
   const [section, goSection] = useState("rules")
-  if (!data) return error ? <Notice error={error} /> : null
-  const current = data.find((t) => t.ID === templateID) ?? data[0]
   const available = gateways.filter((g) => !g.Stale && g.Summary?.Firewall)
-  const update = () => {
+  const update = (mode?: "silent") => {
     bump((v) => v + 1)
-    refresh()
+    refresh(mode)
   }
   function save(t: Template, remove = false) {
     show({
@@ -272,7 +271,7 @@ export function HostTemplates({
         )
         select(remove ? "" : t.ID)
         edit(undefined)
-        choose([])
+        choose(undefined)
         update()
       },
     })
@@ -280,6 +279,7 @@ export function HostTemplates({
   if (draft)
     return (
       <>
+        {error && <Notice error={error} />}
         <div className="flex flex-wrap gap-2">
           {[
             ["rules", tr("Правила")],
@@ -307,6 +307,15 @@ export function HostTemplates({
         />
       </>
     )
+  if (!data) return error ? <Notice error={error} /> : null
+  const current = data.find((t) => t.ID === templateID) ?? data[0]
+  // A refresh may replace the selected template or change its rules.
+  const targets =
+    selection &&
+    selection.template === current?.ID &&
+    selection.revision === current.Revision
+      ? selection.ids
+      : []
   const selected = available.filter(
     (g) => targets.includes(g.ID) && !(g.Summary!.Firewall!.Deadline > now)
   )
@@ -352,8 +361,8 @@ export function HostTemplates({
             )
           })
         )
-        choose([])
-        update()
+        choose(undefined)
+        update("silent")
         return {
           content: (
             <div>
@@ -389,7 +398,7 @@ export function HostTemplates({
               value={current.ID}
               onChange={(e) => {
                 select(e.target.value)
-                choose([])
+                choose(undefined)
               }}
             >
               {data.map((t) => (
@@ -429,7 +438,7 @@ export function HostTemplates({
       <div className="divide-y overflow-hidden rounded-lg border">
         <div className="flex flex-wrap items-center gap-2 bg-muted/40 px-3 py-2">
           <strong className="me-auto">{tr("Шлюзы")}</strong>
-          <Button size="sm" variant="ghost" onClick={update}>
+          <Button size="sm" variant="ghost" onClick={() => update("silent")}>
             <RefreshCw />
             {tr("Обновить данные")}
           </Button>
@@ -453,9 +462,13 @@ export function HostTemplates({
                   checked={targets.includes(g.ID)}
                   disabled={!f || g.Stale || active}
                   onCheckedChange={(v) =>
-                    choose((ids) =>
-                      v ? [...ids, g.ID] : ids.filter((id) => id !== g.ID)
-                    )
+                    choose({
+                      template: current.ID,
+                      revision: current.Revision,
+                      ids: v
+                        ? [...targets, g.ID]
+                        : targets.filter((id) => id !== g.ID),
+                    })
                   }
                 />
               )}

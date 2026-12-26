@@ -380,3 +380,63 @@ func TestLedgerPersistsUTC(t *testing.T) {
 		t.Fatal("mutated live ledger")
 	}
 }
+
+func TestBotProfileSummaryAfterRestart(t *testing.T) {
+	n := addressMaster(t)
+	submitBot(t, n, url.Values{"action": {"configure-bot"}, "token": {"123456:" + strings.Repeat("x", 32)}, "chat_id": {"42"}, "notify": {"yes"}, "events": {`["clients"]`}}, 200)
+	ctx := t.Context()
+	b := n.botConfig(ctx)
+	var watch botWatch
+	var sent []string
+	now := time.Now()
+	poll := func(after time.Duration) {
+		n.notifyBatch(ctx, b, &watch, map[string]string{}, now.Add(after), func(_ context.Context, _ botSettings, _ string, text string) error {
+			sent = append(sent, text)
+			return nil
+		})
+	}
+	poll(0)
+	change := Change{Gateway: fixtureGwID, Revision: 1, Action: disableProfile, Resource: domain.Resource{ID: fixtureOldID}}
+	if err := n.Change(change); err != nil {
+		t.Fatal(err)
+	}
+	poll(time.Second)
+	watch = botWatch{}
+	change.Action, change.Revision = enableProfile, 2
+	if err := n.Change(change); err != nil {
+		t.Fatal(err)
+	}
+	poll(2 * time.Second)
+	watch = botWatch{}
+	poll(digestInterval + time.Second)
+	if len(sent) != 1 || !strings.Contains(sent[0], "изменений за период — 2, сейчас "+b.statusLabel(statePending)) {
+		t.Fatalf("unexpected profile summary after restart: %v", sent)
+	}
+}
+
+func TestBotDeletedProfileAfterRestart(t *testing.T) {
+	n := addressMaster(t)
+	ctx := t.Context()
+	b := botSettings{BackupChat: "42", Events: []string{eventClients}}
+	now := time.Now()
+	var watch botWatch
+	n.watchBot(ctx, b, &watch, now)
+	change := Change{Gateway: fixtureGwID, Revision: 1, Action: "revoke", Resource: domain.Resource{ID: fixtureOldID}}
+	if err := n.Change(change); err != nil {
+		t.Fatal(err)
+	}
+	n.watchBot(ctx, b, &watch, now)
+	if len(watch.Summary) != 1 {
+		t.Fatal(watch.Summary)
+	}
+	reportAddresses(t, n, stoppedReport())
+	change.Action, change.Revision = actionDelete, 2
+	if err := n.Change(change); err != nil {
+		t.Fatal(err)
+	}
+	restarted := botWatch{recipient: watch.recipient, botLedger: watch.botLedger}
+	n.watchBot(ctx, b, &restarted, now.Add(digestInterval))
+	if msg := restarted.message(b, now.Add(digestInterval), true); msg != "" {
+		t.Fatalf("deleted profile in digest: %s", msg)
+	}
+}

@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.."
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/netaro.XXXXXXXXXX")
 trap 'rm -f "$work/check"; rmdir "$work"' EXIT
-export NETARO_ARCH="${NETARO_ARCH:-$(go env GOARCH)}"
+NETARO_ARCH="${NETARO_ARCH:-$(go env GOARCH)}"
+export NETARO_ARCH
 export NETARO_TEST_BIN="$work/check"
 CGO_ENABLED=0 GOOS=linux GOARCH="$NETARO_ARCH" go test -tags nofrontend -c -o "$NETARO_TEST_BIN" ./internal/agent
 image_id() {

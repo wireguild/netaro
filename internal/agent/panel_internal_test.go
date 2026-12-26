@@ -52,9 +52,12 @@ func TestLivePanel(t *testing.T) {
 	check(t, e)
 	check(t, a.DB.Close())
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- Serve(ctx, dir, addr) }()
+	defer func() {
+		cancel()
+		check(t, <-done)
+	}()
 	browser := testsession.New(t)
 	var cookie *http.Cookie
 	send := func(path, body, kind string, want int) string {
@@ -308,8 +311,6 @@ func TestLivePanel(t *testing.T) {
 	if peers != "" {
 		t.Fatal("revoked peer active")
 	}
-	cancel()
-	check(t, <-done)
 }
 
 func TestHTTPDestination(t *testing.T) {

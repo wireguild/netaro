@@ -160,7 +160,7 @@ func (i *inspection) storeAnswer(k answerKey, a learnedAnswer) {
 	if a.until == 0 {
 		delete(i.learned, key)
 		delete(i.confirmed, k)
-		i.cacheCounts[k.Scope.Policy]--
+		updateRefs(i.cacheCounts, k.Scope.Policy, -1)
 	} else {
 		i.learned[key] = storeIPs(a)
 	}
@@ -180,7 +180,8 @@ func (i *inspection) expireAnswers(now int64) {
 			// bucket once instead of deleting from it for every answer.
 			delete(i.deadlines, bucket)
 
-			i.cacheCounts[bucket.scope.Policy] -= len(keys)
+			updateRefs(i.cacheCounts, bucket.scope.Policy, -len(keys))
+
 			for h := range keys {
 				key := cacheKey{bucket.scope, h}
 				if other := i.learned[key].other; other != nil {

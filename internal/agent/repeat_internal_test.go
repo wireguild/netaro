@@ -120,19 +120,14 @@ func TestRepeatInvalidReport(t *testing.T) {
 		return err
 	}
 	check(t, send())
+	requireFirstProfileStatus(t, m, "работает")
 	_, e = m.DB.ExecContext(t.Context(), "UPDATE gateways SET seen=1 WHERE id=?", nodestore.IDKey(a.Link.ID))
 	check(t, e)
 	r.Status[0].Generation++
 	if send() == nil {
 		t.Fatal("precondition")
 	}
-	rows, e := m.OwnedProfiles(fixtureAliceID)
-	check(t, e)
-	for _, p := range rows {
-		if p.Profile.String() == fixtureP0ID.String() && p.Status == "running" {
-			t.Error("old report refreshed on validation error")
-		}
-	}
+	requireFirstProfileStatus(t, m, "нет связи")
 }
 
 type repeatFence struct {
@@ -177,15 +172,24 @@ func TestRepeatFallbackFence(t *testing.T) {
 
 func TestRepeatAPI(t *testing.T) {
 	m, aa := pair(t, 100)
-	r := httptest.NewRequestWithContext(t.Context(), "POST", "/api", strings.NewReader(`{"Action":"global","Gateway":"`+aa[0].Link.ID.String()+`","Revision":2,"Resource":{"ID":"alice"}}`))
-	testsession.Authenticate(t, m.ServeAdmin, m.Admin, r)
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	m.ServeAdmin(w, r)
-	var limit int
-	check(t, m.DB.QueryRowContext(t.Context(), "SELECT global_limit FROM users WHERE id=x'018f0000000070008000616c69636500'").Scan(&limit))
-	if limit == 0 {
-		t.Error("omitted global limit cleared via API", w.Code)
+	for _, tc := range []struct {
+		field         string
+		status, limit int
+	}{
+		{"", 400, 100},
+		{`,"Global":0`, 204, 0},
+	} {
+		body := `{"Action":"global","Gateway":"` + aa[0].Link.ID.String() + `","Revision":2,"Resource":{"ID":"` + fixtureAliceID.String() + `"` + tc.field + `}}`
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/api", strings.NewReader(body))
+		testsession.Authenticate(t, m.ServeAdmin, m.Admin, r)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		m.ServeAdmin(w, r)
+		var limit int
+		check(t, m.DB.QueryRowContext(t.Context(), "SELECT global_limit FROM users WHERE id=?", nodestore.IDKey(fixtureAliceID)).Scan(&limit))
+		if w.Code != tc.status || limit != tc.limit {
+			t.Fatalf("field %q: status %d, limit %d", tc.field, w.Code, limit)
+		}
 	}
 }
 
@@ -261,7 +265,7 @@ func TestRepeatHandshake(t *testing.T) {
 	}
 	w.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
 		if calls != 1 {
-			t.Fatal("handshake checks before DNS", calls)
+			t.Error("handshake checks before DNS", calls)
 		}
 		return []netip.Addr{netip.MustParseAddr("198.18.11.3")}, nil
 	}

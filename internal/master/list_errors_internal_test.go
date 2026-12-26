@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -189,6 +190,16 @@ func TestNetworkFeedFamily(t *testing.T) {
 	}
 }
 
+func TestCloudFeedRejectsIncompleteRows(t *testing.T) {
+	for _, row := range []string{"null", "{}", `{"ipv6Prefix":""}`, `{"service":"Google Cloud"}`} {
+		body := `{"prefixes":[{"ipv4Prefix":"8.8.8.0/24"},` + row + `]}`
+		got, err := decodeFeed(strings.NewReader(body), "", cloudFormat, "")
+		if got != "" || err == nil || err.Error() != listDecodeError {
+			t.Errorf("row %s: got %q, err=%v, want the whole feed rejected", row, got, err)
+		}
+	}
+}
+
 func TestNetworkFeedBudget(t *testing.T) {
 	for provider, body := range map[string]string{
 		feedCountry4: "8.8.8.0/24\n",
@@ -212,6 +223,45 @@ func TestNetworkFeedTimeout(t *testing.T) {
 		got, err := decodeFeed(body, "", cloudFormat, "")
 		if got != "" || err == nil || err.Error() != "list.timeout" {
 			t.Errorf("timeout after %q: %q, %v", prefix, got, err)
+		}
+	}
+}
+
+func TestBinaryFeedTimeout(t *testing.T) {
+	for _, format := range []string{"srs", "geoip", "geosite"} {
+		category := "US"
+		if format == "srs" {
+			category = ""
+		}
+		got, err := decodeFeed(iotest.ErrReader(context.DeadlineExceeded), "", format, category)
+		if got != "" || err == nil || err.Error() != "list.timeout" {
+			t.Errorf("%s: got %q, err=%v, want list.timeout", format, got, err)
+		}
+	}
+}
+
+func TestFeedSocketTimeout(t *testing.T) {
+	cause := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ETIMEDOUT}
+	for format, category := range map[string]string{"": "", cloudFormat: "", "srs": "", "geoip": "US"} {
+		got, err := decodeFeed(iotest.ErrReader(cause), "", format, category)
+		if got != "" || err == nil || err.Error() != "list.timeout" {
+			t.Errorf("format %q: got %q, err=%v, want list.timeout", format, got, err)
+		}
+	}
+}
+
+func TestASNDownloadFailure(t *testing.T) {
+	n := testPanel(t)
+	ctx := t.Context()
+	// Invalid panel DNS stops both providers before any network access.
+	if _, err := n.DB.ExecContext(ctx, "INSERT INTO panel_network(id,resolver,tls_name,channel,hours) VALUES(1,'','dns.example.org','stable',0)"); err != nil {
+		t.Fatal(err)
+	}
+	for source, want := range map[string]string{"asn:123": "list.download", "asn:0": "list.source.invalid"} {
+		_, err := n.fetchList(ctx, "domain:example.org\n"+source)
+		detail, ok := errors.AsType[*listError](err)
+		if !ok || detail.Code != want || detail.Line != 2 {
+			t.Errorf("%s: got %#v, want %s on line 2", source, err, want)
 		}
 	}
 }

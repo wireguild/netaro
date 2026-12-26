@@ -3,6 +3,8 @@ package master
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
@@ -11,6 +13,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/testsession"
 )
@@ -63,6 +66,9 @@ func TestBotSettings(t *testing.T) {
 		submit(409)
 	}
 	form.Set("chat_id", settings.BackupChat)
+	form.Set("backup_pw", "test-password-\xff")
+	submit(409)
+	form.Del("backup_pw")
 	form.Set("secret", "short")
 	submit(409)
 	form.Set("secret", "")
@@ -397,14 +403,14 @@ func TestGatewayRecoveryAfterMasterRestart(t *testing.T) {
 	}
 	restart := func() {
 		t.Helper()
-		if err := n.DB.Close(); err != nil {
+		if err := n.Close(); err != nil {
 			t.Fatal(err)
 		}
 		store, err := nodestore.Open(n.Dir, nodestore.RoleMaster)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { store.DB.Close() })
+		t.Cleanup(func() { store.Close() })
 		store.Admin = password
 		n = &Master{Store: store}
 		watch = botWatch{}
@@ -475,4 +481,53 @@ func TestUnreadableBotSettingsBlockRouteChanges(t *testing.T) {
 	form.Set("action", "test-bot")
 	form.Del("chat")
 	submitBot(t, n, form, 503)
+}
+
+func TestLongProfileReply(t *testing.T) {
+	n, h := performanceGateway(t, 0)
+	const secret = "abcdefghijklmnopqrstuvwxyz"
+	submitBot(t, n, url.Values{"action": {"configure-bot"}, "token": {"123456:abcdefghijklmnopqrstu"}, "secret": {secret}}, 200)
+	tx, err := n.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err = nodestore.CreateUser(tx, fixtureAliceID, "Alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.ExecContext(t.Context(), "INSERT INTO web_address VALUES(1,'https://panel.test'); INSERT INTO telegram_users VALUES('42',?)", nodestore.IDKey(fixtureAliceID)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 40 {
+		device := domain.NewID()
+		if err = nodestore.CreateDevice(tx, device, fixtureAliceID); err != nil {
+			t.Fatal(err)
+		}
+		p := domain.Resource{ID: domain.NewID(), Kind: domain.KindProfile, Generation: 1, Address: fmt.Sprintf("10.77.0.%d", i+2), Device: device, Owner: fixtureAliceID, Instance: fixtureWgID, Policy: fixtureAllowID, KeyGeneration: 1}
+		if err = nodestore.InsertResource(tx, h.ID, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"/status", "/start"} {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/telegram", strings.NewReader(`{"message":{"chat":{"type":"private","id":42},"from":{"id":42},"text":"`+cmd+`"}}`))
+		r.Header.Set("X-Telegram-Bot-Api-Secret-Token", secret)
+		w := httptest.NewRecorder()
+		n.channel(w, r)
+		var reply struct{ Text string }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || !strings.Contains(reply.Text, h.ID.String()) {
+			t.Fatal(cmd, w.Code, "missing profile list")
+		}
+		if size := len([]rune(reply.Text)); size > 4096 || !strings.Contains(reply.Text, "…") {
+			t.Errorf("%s: expected abbreviated profile list, got %d characters", cmd, size)
+		}
+		if cmd == "/start" {
+			lines := strings.Split(reply.Text, "\n")
+			if uid, owner := n.consumeLaunch(lines[len(lines)-1]); uid != "42" || owner != fixtureAliceID {
+				t.Fatal("missing launch code")
+			}
+		}
+	}
 }

@@ -23,11 +23,15 @@ func TestJoinCancelsWhileReadingInvitation(t *testing.T) {
 	if _, err = w.WriteString("{"); err != nil {
 		t.Fatal(err)
 	}
+	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	unblock := time.AfterFunc(2*time.Second, func() { _ = w.Close() })
-	defer unblock.Stop()
-	if err := Run(ctx, []string{"join", t.TempDir(), "localhost:1234"}); !errors.Is(err, context.DeadlineExceeded) {
+	err = Run(ctx, []string{"join", dir, "localhost:1234"})
+	if !unblock.Stop() {
+		t.Fatal("join needed the writer to close before returning")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected deadline during partial invitation, got %v", err)
 	}
 }

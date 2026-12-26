@@ -59,7 +59,7 @@ export default function SignIn() {
         return
       }
       if (res.status === 429) {
-        setError(tr("Слишком много попыток. Повторите через минуту."))
+        setError(tr("Слишком много попыток. Повторите позже."))
         return
       }
       if (res.status !== 204) {

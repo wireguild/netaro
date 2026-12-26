@@ -343,7 +343,9 @@ func (n *Agent) permissionTTL(p domain.Resource, measured, now time.Time) (time.
 		ttl = min(ttl, time.Duration(n.remaining(p, now))*time.Second)
 	}
 
-	if p.Expires > 0 {
+	// Compare Unix seconds first. A distant int64 expiry may overflow
+	// time.Time and can never shorten the current lease.
+	if p.Expires > 0 && p.Expires <= now.Add(ttl).Unix() {
 		ttl = min(ttl, time.Unix(p.Expires, 0).Sub(now))
 	}
 

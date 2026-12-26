@@ -2,7 +2,6 @@ package agent
 
 import (
 	"database/sql"
-	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -82,6 +81,7 @@ func TestLive(t *testing.T) {
 	check(t, nodestore.Init(dir, "agent", nodestore.Invitation{ID: fixtureGwID, Epoch: 1}))
 	a, e := openAgent(dir)
 	check(t, e)
+	defer cleanupGuest(a)
 	s := example()
 	check(t, a.accept(domain.Pack(s)))
 	w := newGateway(hostRuntime{n: a})
@@ -168,9 +168,10 @@ func TestLive(t *testing.T) {
 	if _, e = runTool("", "ip", "link", "show", iface(fixtureWgID)); e == nil {
 		t.Fatal("interface retained")
 	}
-	_, _, e = a.Target()
-	if errors.Is(e, sql.ErrNoRows) {
-		t.Fatal("empty target lost")
+	saved, applied, e := a.Target()
+	check(t, e)
+	if saved.Revision != s.Revision || applied != s.Revision || len(saved.Items) != 0 {
+		t.Fatalf("empty target lost: revision %d, applied %d, items %d", saved.Revision, applied, len(saved.Items))
 	}
 }
 
@@ -237,7 +238,7 @@ func cleanupGuest(a *Agent) {
 	if owned, e := w.owned(fixtureWgID); e == nil && owned {
 		runTool("", "ip", "link", "del", iface(fixtureWgID))
 	}
-	for _, suffix := range []string{"", "acct"} {
+	for _, suffix := range []string{"", "hold", "acct"} {
 		runTool("", "nft", "delete", "table", "inet", iface(a.Link.ID)+suffix)
 	}
 }

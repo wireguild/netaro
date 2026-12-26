@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -294,7 +295,7 @@ func (n *Master) beginCeremony(r *http.Request, k keyRing, rp *webauthn.WebAuthn
 	)
 	if action == beginKey {
 		name = strings.TrimSpace(r.PostForm.Get("name"))
-		if name == "" || len(name) > 128 || len(k.Keys) >= 16 {
+		if name == "" || !utf8.ValidString(name) || len(name) > 128 || len(k.Keys) >= 16 {
 			return nil, domain.ErrInvalid
 		}
 

@@ -302,6 +302,21 @@ func TestConsoleDirectorySize(t *testing.T) {
 	}
 }
 
+func TestConsoleExactExpiry(t *testing.T) {
+	const end = 9223372036854775807
+	const want = "9223372036854775807"
+	row := consoleView{Accounts: []consoleAccount{{User: "user", Device: "phone", Expires: end, DeviceExpires: end, Until: end}}}
+	row.preserveLimits()
+	if row.ExactExpiry["user"] != want || row.ExactDeviceExpiry["phone"] != want || row.ExactUntil["user"] != want {
+		t.Fatal("missing exact expiration")
+	}
+	shared := consoleView{Quotas: map[uuid.UUID]nodestore.AccountQuota{fixtureUID: {Until: end}}}
+	shared.preserveLimits()
+	if shared.ExactUntil[fixtureUID.String()] != want {
+		t.Fatal("missing shared directory expiration")
+	}
+}
+
 func TestConsoleExactLimitsAndInheritedBlock(t *testing.T) {
 	n := addressMaster(t)
 	if _, err := n.DB.ExecContext(t.Context(), `UPDATE users SET global_limit=9007199254740993 WHERE id=x'018f0000000070008000750000000000';

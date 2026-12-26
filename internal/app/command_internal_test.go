@@ -22,7 +22,7 @@ func TestSettleTotalCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.DB.Close()
+	defer m.Close()
 	if _, err = m.DB.ExecContext(ctx, `INSERT INTO totals(owner,gateway,month,seq,bytes,fault,reading) VALUES
  (x'018f0000000070008000616c69636500',x'018f0000000070008000677700000000','2026-01',7,123,1,99),(x'018f0000000070008000616c69636500',x'018f0000000070008000677732000000','2026-01',7,123,1,99)`); err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestPanelDNSOverrideCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.DB.Close()
+	defer store.Close()
 	order, err := store.Renewal(ctx)
 	if err != nil || order.Host != host || order.Status != nodestore.PendingSkipDNS {
 		t.Fatalf("order %+v: %v", order, err)

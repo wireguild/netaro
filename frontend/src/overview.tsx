@@ -286,6 +286,7 @@ function networkNode(g: Gateway) {
       id: i.ID,
       name: g.Names?.[i.ID] || i.ID,
       ip: i.Address,
+      ip6: i.Address6,
       owner: owners.get(String(i.Owner)) || i.Owner,
       device: g.Names?.[String(i.Device)] || i.Device,
       protocol: services.get(i.Instance),
@@ -349,7 +350,7 @@ export function Overview({
     () =>
       rows(router?.profiles)
         .filter((c) =>
-          [c.name, c.ip, c.owner, c.device]
+          [c.name, c.ip, c.ip6, c.owner, c.device]
             .join(" ")
             .toLowerCase()
             .includes(search.trim().toLowerCase())

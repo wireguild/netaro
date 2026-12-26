@@ -12,8 +12,11 @@ if [[ ${1:-} == verify ]]; then
   exit
 fi
 if [[ ${1:-} == agent && -e stage/trial ]]; then
-  ln -f stage/previous stage/restore
-  mv -f stage/restore netaro
+  # A previous rollback may have restored the binary before being interrupted.
+  if [[ ! stage/previous -ef netaro ]]; then
+    ln -f stage/previous stage/restore
+    mv -f stage/restore netaro
+  fi
   if [[ -f stage/old-installed ]]; then
     cp -f stage/old-installed stage/installed
   else

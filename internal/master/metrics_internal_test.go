@@ -2,13 +2,14 @@ package master
 
 import (
 	"bytes"
-	"github.com/wireguild/netaro/internal/nodestore"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
+	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/protection"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
@@ -120,5 +121,44 @@ func TestGatewayChart(t *testing.T) {
 	host, err := n.metrics(ctx, h.ID, "15m")
 	if err != nil || len(host) != 1 || host[0].SyncMicros != 4500 || host[0].Release != "restart" {
 		t.Fatal(host, err)
+	}
+}
+
+func TestGatewayChartProfileWindow(t *testing.T) {
+	n, h := performanceGateway(t, 1)
+	ctx := t.Context()
+	tx, err := n.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+
+	// The server is up for the whole interval, but its only profile
+	// has measurements for just the two middle minutes.
+	start := time.Now().Unix()/300*5 - 5
+	server, profile := h.Report.Status[0], h.Report.Status[2]
+	for i := range int64(4) {
+		server.Measured = 600 + i*60
+		rows := []domain.Status{server}
+		if i == 1 || i == 2 {
+			profile.Measured = server.Measured
+			profile.RX += 60
+			profile.TX += 120
+			rows = append(rows, profile)
+		}
+		if err := recordTraffic(tx, h.ID, rows, (start+i)*60); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	points, err := n.GatewayTraffic(ctx, h.ID, 1440, 5)
+	if err != nil || len(points) != 2 || points[0].Bucket != start+1 || points[1].Bucket != start+2 {
+		t.Fatalf("profile samples = %+v, error = %v", points, err)
+	}
+	last := points[1]
+	if last.RXRate == nil || last.TXRate == nil || *last.RXRate != 1 || *last.TXRate != 2 {
+		t.Fatalf("missing or incorrect rate: %+v", last)
 	}
 }

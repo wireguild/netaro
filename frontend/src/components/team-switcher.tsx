@@ -95,6 +95,7 @@ export function TeamSwitcher({
           >
             <a
               href="#/overview"
+              onClick={() => setOpenMobile(false)}
               aria-label={iconsOnly ? tr("Netaro, обзор") : undefined}
             >
               {content}

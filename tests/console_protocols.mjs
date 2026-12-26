@@ -12,6 +12,7 @@ export async function protocolEditors({
   textIn,
   shown,
   size,
+  capture,
 }) {
   const servers = [
     ["wireguard", "WireGuard"],
@@ -126,6 +127,8 @@ export async function protocolEditors({
             }, group);
           await accountItem(name);
           await shown('[role="dialog"] input[name="name"]');
+          if (width === 1440 && kind === "awg3.1" && capture)
+            await capture("server");
           const fields = await evaluate(() => {
             const d = document.querySelector('[role="dialog"]');
             return [
@@ -182,6 +185,16 @@ export async function protocolEditors({
               assert.match(values[1], /^\d+\.\d+\.\d+\.1\/24$/, name);
               assert.match(values[2], /^fd[0-9a-f:]+::1\/64$/, name);
             }
+          }
+          if (registration) {
+            // Registration suggests an unused name. Exercise the empty field explicitly.
+            const suggested = await evaluate(() => {
+              const input = document.querySelector('[role="dialog"] input[name="name"]');
+              const value = input.value;
+              input.value = "";
+              return value;
+            });
+            assert.match(suggested, /^warp(?:-\d+)?$/);
           }
           // Required fields must prevent the operation before it reaches the master.
           assert.ok(

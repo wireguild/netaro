@@ -202,7 +202,9 @@ func TestCycleReplyBoundary(t *testing.T) {
 
 func TestCycleUnknownFields(t *testing.T) {
 	var c master.Change
-	if json.Unmarshal([]byte(`{"Action":"stop","Resource":{"ID":"wg0"},"Bath":[{"Action":"revoke"}]}`), &c) == nil {
+	body := `{"Action":"stop","Resource":{"ID":"` + fixtureWgID.String() + `"},"Batch":[{"Action":"revoke"}]}`
+	check(t, json.Unmarshal([]byte(body), &c))
+	if json.Unmarshal([]byte(strings.Replace(body, "Batch", "Bath", 1)), &c) == nil {
 		t.Error("misspelled batch accepted")
 	}
 	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
@@ -220,7 +222,7 @@ func TestCycleBadFormRevision(t *testing.T) {
 	check(t, err)
 	_, err = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=? WHERE id=?", domain.Digest(m.Cert), nodestore.IDKey(i.ID))
 	check(t, err)
-	req := httptest.NewRequestWithContext(t.Context(), "POST", "/change", strings.NewReader("gateway="+i.ID.String()+"&action=user&id=alice&revision=oops"))
+	req := httptest.NewRequestWithContext(t.Context(), "POST", "/change", strings.NewReader("gateway="+i.ID.String()+"&action=user&id="+fixtureAliceID.String()+"&revision=oops"))
 	testsession.Authenticate(t, m.ServeAdmin, m.Admin, req)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	res := httptest.NewRecorder()

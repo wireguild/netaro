@@ -233,6 +233,11 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if bot {
+			// Leave room for the one-minute launch code appended by /start.
+			text = limitBotLines(text, settings.message("Показаны не все профили.", "Some profiles are omitted.", "仅显示部分配置。"))
+		}
+
 		reply(text)
 
 		return

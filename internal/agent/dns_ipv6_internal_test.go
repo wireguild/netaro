@@ -193,3 +193,24 @@ func TestClientDNSRefreshIPv6(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectDNSOutboundFamily(t *testing.T) {
+	s := example()
+	p := &s.Items[1]
+	p.DNSTLS = true
+	p.DNS, p.DNSFallback = "1.1.1.1", "2606:4700:4700::1001"
+	for pos, source := range []string{"198.18.1.1", "2001:db8::1"} {
+		p.Outbound = source
+		check(t, s.Validate())
+		r := clientDNSRoute(s.Items[2], s.ByID(), nil)
+		if len(r.servers) != 2 {
+			t.Fatal("expected both direct resolvers")
+		}
+		if local := r.servers[pos].dial.LocalAddr; local == nil || local.String() != net.JoinHostPort(source, "0") {
+			t.Errorf("missing source %s, got %v", source, local)
+		}
+		if local := r.servers[1-pos].dial.LocalAddr; local != nil {
+			t.Errorf("incompatible source %v for %s", local, r.servers[1-pos].addr)
+		}
+	}
+}

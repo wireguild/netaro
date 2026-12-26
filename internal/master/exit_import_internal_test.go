@@ -266,3 +266,28 @@ func TestConfirmExitReplacement(t *testing.T) {
 		}
 	}
 }
+
+func TestBotRouteAfterExclusion(t *testing.T) {
+	n := addressMaster(t)
+	exit := domain.Resource{ID: domain.NewID(), Kind: domain.ExitWG, Address: "10.7.0.1/24",
+		Endpoint: "192.0.2.1:51820", Port: 51115, PublicKey: base64.StdEncoding.EncodeToString([]byte(strings.Repeat("y", 32))),
+		CheckSeconds: 30, FailureThreshold: 2}
+	direct := domain.Resource{ID: domain.NewID(), Kind: domain.ExitSOCKS, Address: "10.8.0.1/24", Endpoint: "192.0.2.2:1080"}
+	if err := n.Change(Change{Gateway: fixtureGwID, Revision: 1, Action: domain.ActionCreate, Resource: exit,
+		Batch: []Change{{Action: domain.ActionCreate, Resource: direct}}}); err != nil {
+		t.Fatal(err)
+	}
+	via := fixtureGwID.String() + "/" + exit.ID.String()
+	form := url.Values{"action": {"configure-bot"}, "token": {"123456:abcdefghijklmnopqrstu"}, "via": {via}}
+	submitBot(t, n, form, 200)
+	if err := n.Change(Change{Gateway: fixtureGwID, Revision: 2, Action: "exclude", Resource: domain.Resource{ID: fixtureGwID}}); err != nil {
+		t.Fatal(err)
+	}
+	if endpoint, err := botProxy(t.Context(), n.DB, via); err != nil || endpoint != "" {
+		t.Errorf("excluded tunnel still available: %q, %v", endpoint, err)
+	}
+	submitBot(t, n, form, 409)
+	// The master connects to passwordless SOCKS5 without the gateway.
+	form.Set("via", fixtureGwID.String()+"/"+direct.ID.String())
+	submitBot(t, n, form, 200)
+}

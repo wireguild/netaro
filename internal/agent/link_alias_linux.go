@@ -36,6 +36,7 @@ func readLink(name string, counters *linkCounters) (alias string, exists, ok boo
 	}
 
 	msg := netlink.Message{Header: netlink.Header{Type: unix.RTM_GETLINK, Flags: netlink.Request}, Data: append(make([]byte, unix.SizeofIfInfomsg), attrs...)}
+
 	replies, err := c.Execute(msg)
 	if errors.Is(err, unix.ENODEV) {
 		return "", false, true

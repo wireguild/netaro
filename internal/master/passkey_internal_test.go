@@ -55,6 +55,7 @@ func TestPasskeyLifecycle(t *testing.T) {
 	}
 	pwd := url.Values{"password": {n.Admin}}
 	call(loginPath, pwd, 204)
+	call(passkeyPath, url.Values{"action": {beginKey}, "name": {"bad\xff"}}, 403)
 	auth := NewAuthenticator(t)
 	c := begin(beginKey)
 	finish(c, finishKey, auth.Register(t, c.Options, origin), 204)

@@ -60,14 +60,14 @@ func TestLiveCatalogGateway(t *testing.T) {
 	check(t, err)
 	defer client.CloseIdleConnections()
 	hello := syncwire.Hello{Version: syncwire.Contract, ID: inv.ID, Epoch: inv.Epoch, Token: inv.Token, Capabilities: detect()}
-	syncState := func() syncwire.Reply {
+	syncState := func(t *testing.T) syncwire.Reply {
 		t.Helper()
 		reply, err := exchange(t.Context(), client, strings.TrimPrefix(ts.URL, "https://"), hello)
 		check(t, err)
 		hello.Token = ""
 		return reply
 	}
-	syncState()
+	syncState(t)
 	revision := 0
 	change := func(action string, resource domain.Resource) {
 		t.Helper()
@@ -136,7 +136,7 @@ func TestLiveCatalogGateway(t *testing.T) {
 			check(t, err)
 			post(t, "/api", "application/json", string(body))
 			revision++
-			reply := syncState()
+			reply := syncState(t)
 			if reply.Snapshot == nil {
 				t.Fatal("no snapshot")
 			}
@@ -275,7 +275,7 @@ func TestLiveCatalogGateway(t *testing.T) {
 			check(t, err)
 			post(t, "/api", "application/json", string(body))
 			revision++
-			reply := syncState()
+			reply := syncState(t)
 			check(t, a.accept(reply.Snapshot))
 			target, _, err := a.loopTarget()
 			check(t, err)
@@ -336,7 +336,7 @@ func TestLiveCatalogGateway(t *testing.T) {
 					if j%20 == 0 {
 						hello.Report, err = a.reconcile(w)
 						check(t, err)
-						syncState()
+						syncState(t)
 					}
 					time.Sleep(50*time.Millisecond - time.Since(start))
 				}
@@ -352,7 +352,7 @@ func TestLiveCatalogGateway(t *testing.T) {
 
 	if dest := os.Getenv("NETARO_CATALOG_EXPORT"); dest != "" && !t.Failed() {
 		ts.Close()
-		check(t, m.DB.Close())
+		check(t, m.Close())
 		check(t, a.DB.Close())
 		check(t, os.Rename(m.Dir, filepath.Join(dest, "master")))
 		check(t, os.Rename(a.Dir, filepath.Join(dest, "agent")))

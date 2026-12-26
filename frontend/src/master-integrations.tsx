@@ -14,7 +14,7 @@ import {
 import { FactGrid, Notice, Status, type DialogSpec } from "./ui"
 import { post, useMonitor } from "./monitor-api"
 import { archiveFields, archivePass } from "./master-monitor"
-import { tr } from "./locale"
+import { tr, fullTimestamp } from "./locale"
 import { resourceName } from "./master"
 
 type IntegrationsInfo = {
@@ -219,7 +219,7 @@ export default function Integrations({
       label: tr("Выход Telegram"),
       type: "select",
       help: tr(
-        "Туннели WireGuard, AmneziaWG и WARP используют выбранный шлюз. SOCKS5 должен быть доступен с мастера."
+        "WireGuard, AmneziaWG, WARP и SOCKS5 с паролем используют выбранный шлюз. К SOCKS5 без пароля мастер подключается напрямую."
       ),
       options: [
         { label: tr("По умолчанию"), value: "default" },
@@ -328,6 +328,7 @@ export default function Integrations({
             ...routeFields,
             {
               key: "secret",
+              presenceKey: "hasSecret",
               autoComplete: "new-password",
               type: "password",
               label: "Webhook secret · 24–256",
@@ -339,7 +340,7 @@ export default function Integrations({
               key: "clear_secret",
               type: "switch",
               label: tr("Удалить секрет вебхука"),
-              visibleWhen: (v) => data.Webhook && !v.secret && !v.control,
+              visibleWhen: (v) => data.Webhook && !v.hasSecret && !v.control,
             },
             {
               key: "lang",
@@ -476,10 +477,7 @@ export default function Integrations({
                       k.Gateway)
                   : tr("Только чтение")}
               </span>
-              {new Date(k.Expires * 1000).toLocaleString(
-                document.documentElement.lang,
-                { timeZone: "UTC" }
-              )}
+              {fullTimestamp(k.Expires * 1000)}
               <Button
                 size="sm"
                 variant="outline"
@@ -638,10 +636,7 @@ export default function Integrations({
                 ? tr(
                     "Следующая отправка в чат {0} — {1}",
                     data.Schedule.Chat,
-                    new Date(data.Schedule.Due * 1000).toLocaleString(
-                      undefined,
-                      { timeZone: "UTC" }
-                    )
+                    fullTimestamp(data.Schedule.Due * 1000)
                   )
                 : tr(
                     "Зашифрованные копии мастера и шлюзов будут отправлены в чат {0} без ключа восстановления.",

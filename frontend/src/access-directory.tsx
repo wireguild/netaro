@@ -1,3 +1,4 @@
+import { utcInput } from "./utc"
 import { useListValue } from "./list-memory"
 import { useMemo, type ReactNode } from "react"
 import { ArrowLeft, Laptop, Plus } from "lucide-react"
@@ -48,10 +49,10 @@ type Props = {
 }
 const line = "flex flex-wrap items-center justify-between gap-2"
 const muted = "text-xs text-muted-foreground"
-const date = (v: number) =>
-  v && Math.abs(v) <= 8640000000000
-    ? new Date(v * 1000).toISOString().slice(0, 19).replace("T", " ") + " UTC"
-    : "—"
+const date = (v: number) => {
+  const value = utcInput(v)
+  return value ? value.replace("T", " ") + " UTC" : "—"
+}
 const amount = (limit: number) => (limit ? bytes(limit) : "∞")
 
 export default function AccessDirectory({

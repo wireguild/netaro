@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -98,4 +99,30 @@ func TestConsoleAssets(t *testing.T) {
 	if compressed == 0 {
 		t.Fatal("no compressed entry assets tested")
 	}
+}
+
+func TestGatewayName(t *testing.T) {
+	n := testPanel(t)
+	if _, err := n.CreateDemoGateway(t.Context(), fixtureGwID); err != nil {
+		t.Fatal(err)
+	}
+	rename := func(name string, want int) {
+		t.Helper()
+		form := url.Values{"id": {fixtureGwID.String()}, "name": {name}}
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/console/name", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		testsession.Authenticate(t, n.ServeAdmin, n.Admin, r)
+		w := httptest.NewRecorder()
+		n.ServeAdmin(w, r)
+		if w.Code != want {
+			t.Errorf("rename %q returned %d, want %d", name, w.Code, want)
+		}
+	}
+	rename("Москва", 204)
+	rename("bad\xff", 400)
+	views, err := n.Views()
+	if err != nil || len(views) != 1 || views[0].name != "Москва" {
+		t.Fatalf("previous name lost: %v, %v", views, err)
+	}
+	rename("", 204)
 }

@@ -235,7 +235,10 @@ func TestProxyPolicyGroups(t *testing.T) {
 				}
 			}
 		}
-		blocked := index[uuid.MustParse("018f0000-0000-7000-8000-69a5da912651")]
+		blocked := index[groupPeerID(count-1)]
+		if !strings.Contains(up, fmt.Sprintf("meta mark %d ", blocked.Mark())) {
+			t.Fatal("profile missing before failure")
+		}
 		excluded := w.proxyRules(index, map[uuid.UUID]bool{blocked.ID: true}, "")
 		if strings.Contains(excluded, fmt.Sprintf("meta mark %d ", blocked.Mark())) || strings.Contains(excluded, fmt.Sprintf("%d : jump", blocked.Mark())) {
 			t.Fatal("failed profile still dispatched")

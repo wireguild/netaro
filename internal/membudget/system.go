@@ -115,6 +115,14 @@ func (b *Budget) memoryLimit(root fs.FS, dir, limit, current string) {
 	}
 
 	ceiling, e := strconv.ParseInt(raw, 10, 64)
+	// A zero cgroup ceiling leaves no headroom. Keep the positive host
+	// total since Start treats a zero total as a missing measurement.
+	if e == nil && ceiling == 0 {
+		b.Available = 0
+		b.UsedPercent = 100
+
+		return
+	}
 
 	used, err := strconv.ParseInt(readLimit(root, dir, current), 10, 64)
 	if e != nil || err != nil || ceiling < 0 || used < 0 {

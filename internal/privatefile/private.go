@@ -65,12 +65,22 @@ func Create(path string, raw []byte) error {
 	}
 	defer root.Close()
 
-	f, e := root.OpenFile(filepath.Base(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	name := filepath.Base(path)
+
+	f, e := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if e != nil {
 		return e
 	}
 
 	_, e = f.Write(raw)
+	info, _ := f.Stat()
 
-	return errors.Join(e, f.Sync(), f.Close())
+	if e = errors.Join(e, f.Sync(), f.Close()); e != nil && info != nil {
+		// Leave a replacement alone if the destination changed during the write.
+		if entry, err := root.Lstat(name); err == nil && os.SameFile(info, entry) {
+			return errors.Join(e, root.Remove(name))
+		}
+	}
+
+	return e
 }

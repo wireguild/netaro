@@ -16,7 +16,7 @@ import {
   CardContent,
   CardAction,
 } from "@/components/ui/card"
-import { tr } from "./locale"
+import { tr, fullTimestamp, locale, hourCycle } from "./locale"
 import { post, useMonitor } from "./monitor-api"
 import { HistorySettings } from "./master-monitor"
 import { featureError, section, resourceName, type Gateway } from "./master"
@@ -127,10 +127,8 @@ function Versions({
       {data.map((old) => (
         <details key={old.Updated}>
           <summary>
-            {new Date(old.Updated * 1000).toLocaleString(undefined, {
-              timeZone: "UTC",
-            })}{" "}
-            · {old.Entries.split("\n").length}
+            {fullTimestamp(old.Updated * 1000)} ·{" "}
+            {old.Entries.split("\n").length}
           </summary>
           <p className="break-all">{old.Source}</p>
           <pre className="max-h-44 overflow-auto">{old.Entries}</pre>
@@ -433,10 +431,12 @@ function Scenarios({
             ID: p.ID,
             Disabled: p.Disabled,
             Generation: p.Generation,
-            ...(preset
+            // Country presets supply plain DNS addresses without TLS identities.
+            ...(preset && !p.DNSHTTPS && !p.DNSTLS
               ? {
                   DNS: p.DNS || preset[0],
-                  DNSFallback: p.DNS === preset[0] ? preset[1] : preset[0],
+                  DNSFallback:
+                    !p.DNS || p.DNS === preset[0] ? preset[1] : preset[0],
                 }
               : {}),
             Domains: domains,
@@ -529,7 +529,7 @@ function Scenarios({
                         )
                       }
                     }
-                    refresh()
+                    refresh("silent")
                     return { content: <pre>{results.join("\n")}</pre> }
                   },
                 })
@@ -620,7 +620,7 @@ type Props = {
   go: (page: string, id?: string) => void
   g?: Gateway
   show: (spec: DialogSpec) => void
-  refresh: () => void
+  refresh: (mode?: "silent") => void
   tab: string
 }
 export function Lists({ gateways = [], go, g, show, refresh, tab }: Props) {
@@ -1013,11 +1013,7 @@ export function Lists({ gateways = [], go, g, show, refresh, tab }: Props) {
         <strong>{row.Name || row.ID}</strong> ·{" "}
         {row.Count ?? row.Entries.split("\n").length}
         <p className="text-sm break-all text-muted-foreground">
-          {row.Source} ·{" "}
-          {new Date(row.Updated * 1000).toLocaleString(
-            document.documentElement.lang,
-            { timeZone: "UTC" }
-          )}
+          {row.Source} · {fullTimestamp(row.Updated * 1000)}
         </p>
         {row.Failed && (
           <Notice
@@ -1339,7 +1335,7 @@ export function Protection({
 }: {
   gateways: Gateway[]
   show: Props["show"]
-  refresh: () => void
+  refresh: (mode?: "silent") => void
 }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -1414,7 +1410,7 @@ export function Protection({
             break
           }
         }
-        refresh()
+        refresh("silent")
         return {
           content: (
             <div>
@@ -1485,8 +1481,8 @@ export function Protection({
                   <span>
                     {tr("До")}{" "}
                     {new Date(Number(i.TrialUntil) * 1000).toLocaleTimeString(
-                      undefined,
-                      { timeZone: "UTC" }
+                      locale,
+                      { timeZone: "UTC", hourCycle }
                     )}{" "}
                     · {i.TrialSources.join(", ")}
                   </span>

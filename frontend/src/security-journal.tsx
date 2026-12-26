@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/card"
 import { rows, str, sessionBase, type RecordData } from "./api"
 import { useResource } from "./hooks"
-import { locale, tr } from "./locale"
+import { tr, fullTimestamp } from "./locale"
 import { Blank, Loading, Notice, SearchBox } from "./ui"
 import type { PageTools } from "./page-tools"
 
@@ -58,14 +58,7 @@ function details(e: RecordData) {
     parts.push(tr("Порог — {0} ошибок за {1} с", e.count, e.window))
   else if (e.count) parts.push(tr("Пакетов — {0}", e.count))
   if (e.until)
-    parts.push(
-      tr(
-        "Срок до {0}",
-        new Date(Number(e.until) * 1000).toLocaleString(locale, {
-          timeZone: "UTC",
-        })
-      )
-    )
+    parts.push(tr("Срок до {0}", fullTimestamp(Number(e.until) * 1000)))
   if (e.viaMaster) parts.push(tr("Через общую панель"))
   return parts.filter(Boolean).join(" · ")
 }
@@ -120,12 +113,7 @@ export function JournalView({
     if (group && category(k) !== group) return false
     return (
       !query.trim() ||
-      [
-        source,
-        labels[k],
-        details(e),
-        new Date(Number(e.at)).toLocaleString(locale, { timeZone: "UTC" }),
-      ]
+      [source, labels[k], details(e), fullTimestamp(Number(e.at))]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase())
@@ -150,7 +138,7 @@ export function JournalView({
           {panel
             ? tr("Общая панель")
             : tr(
-                "Последние {0} событий каждого источника. Отброшенные пакеты суммируются раз в минуту.",
+                "До {0} последних событий защиты шлюза.",
                 journal.data?.limit ?? 512
               )}
         </CardDescription>
@@ -200,9 +188,7 @@ export function JournalView({
               >
                 <ItemContent className="min-w-0 text-muted-foreground">
                   <time className="tabular-nums">
-                    {new Date(Number(e.at)).toLocaleString(locale, {
-                      timeZone: "UTC",
-                    })}
+                    {fullTimestamp(Number(e.at))}
                   </time>
                   <div className="text-xs break-all">{source}</div>
                 </ItemContent>
@@ -217,6 +203,7 @@ export function JournalView({
                         "journal_error",
                         "code_failed",
                         "login_failed",
+                        "auth_denied",
                       ].includes(k)
                         ? "text-destructive"
                         : "")

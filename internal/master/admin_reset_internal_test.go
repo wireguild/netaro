@@ -17,7 +17,7 @@ func TestOfflineAdminReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.DB.Close()
+	defer store.Close()
 	m := &Master{Store: store}
 	ctx := t.Context()
 	if _, err := m.DB.ExecContext(ctx, "INSERT INTO passkeys(id,body) VALUES(1,x'CAFE')"); err != nil {

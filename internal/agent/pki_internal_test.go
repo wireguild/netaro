@@ -58,13 +58,13 @@ func TestCertificates(t *testing.T) {
  umask 077;cat >/tmp/client; : >/tmp/log
  openvpn --config /tmp/client --disable-dco --log /tmp/log --daemon --writepid /tmp/pid`)
 		check(t, e)
-		_, e = runTool("", "docker", "exec", name+"-client", "timeout", "3", "bash", "-ec", "until grep -q 'Initialization Sequence Completed' /tmp/log;do sleep .1;done")
-		if (e == nil) != want {
+		connected := dockerProbe(t, name+"-client", "124", "timeout", "3", "bash", "-ec", "until grep -q 'Initialization Sequence Completed' /tmp/log; do test $? = 1; sleep .1; done")
+		if connected != want {
 			log, _ := runTool("", "docker", "exec", name+"-client", "tail", "-8", "/tmp/log")
 			t.Fatal(log)
 		}
 	}
-	old, e := a.ovpnFile(server.Link(), peer.Peer())
+	old, e := a.ovpnFile(server.Link(), peer.Peer(), peer.Inbound)
 	check(t, e)
 	connect(old, true)
 	_, e = runTool("", "docker", "exec", name+"-client", "ping", "-6", "-c", "1", "-W", "3", "fd77::1")
@@ -81,13 +81,13 @@ func TestCertificates(t *testing.T) {
 	check(t, w.vpn.removeClient(peer.Peer(), domain.FamilyOpenVPN, false))
 	time.Sleep(150 * time.Millisecond)
 	connect(old, false)
-	if _, e = a.ovpnFile(server.Link(), peer.Peer()); e == nil {
+	if _, e = a.ovpnFile(server.Link(), peer.Peer(), peer.Inbound); e == nil {
 		t.Fatal("revoked export")
 	}
 	peer.KeyGeneration++
 	peer.Generation++
 	start()
-	renewed, e := a.ovpnFile(server.Link(), peer.Peer())
+	renewed, e := a.ovpnFile(server.Link(), peer.Peer(), peer.Inbound)
 	check(t, e)
 	connect(renewed, true)
 	base := t.TempDir()
@@ -99,7 +99,7 @@ func TestCertificates(t *testing.T) {
 	check(t, e)
 	defer restored.DB.Close()
 	restored.Storage = b.Storage
-	same, e := restored.ovpnFile(server.Link(), peer.Peer())
+	same, e := restored.ovpnFile(server.Link(), peer.Peer(), peer.Inbound)
 	check(t, e)
 	if same != renewed || same == old {
 		t.Fatal("credential recovery")

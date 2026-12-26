@@ -64,12 +64,12 @@ If an earlier version already revoked an OpenVPN or IKEv2 certificate during a p
 
 ## Console settings
 
-- For an installed master open `/<panel.path>/login` with the value from `/opt/netaro/master/panel.path`. On startup the master generates a missing path and replaces a legacy 48-character path with a fresh 10-character path. Enable WebCrypto Ed25519 and IndexedDB. The browser generates a non-exportable private key and signs requests. The server binds the session to its public key. Sign in again on a different device or after clearing site data. On signature failure check client and master clocks. Allowed skew is two minutes. Sessions default to 240 minutes. The sign-in policy allows 5–240 minutes. Restarting the master ends all sessions. Under cluster security, save the suggested random password and confirm within five minutes. The previous password expires upon confirmation.
+- For an installed master open `/<panel.path>/login` with the value from `/opt/netaro/master/panel.path`. On startup the master generates a missing path and replaces a legacy 48-character path with a fresh 10-character path. Enable WebCrypto Ed25519 and IndexedDB. The browser generates a non-exportable private key and signs requests. The server binds the session to its public key. Sign in again on a different device or after clearing site data. On signature failure check client and master clocks. Allowed skew is two minutes. Sessions default to 240 minutes. The sign-in policy allows 5–240 minutes. Restarting the master ends all sessions. To change your password, open Settings → Security (`#/account/access`) from the administrator menu. Save the suggested random password and confirm within five minutes. The previous password expires upon confirmation.
 - Use an authenticator supporting TOTP with HMAC-SHA-256, six digits and a 30-second step. Wait for the next code after enabling it. Password changes and toggling TOTP close all sessions.
 - Add a passkey in administrator security settings. Registration requires HTTPS, a discoverable WebAuthn credential with EdDSA and on-device user verification. You can register up to 16 passkeys. Passkeys can replace password and TOTP at sign-in. Before making them mandatory, sign in with one on the same domain and port. Mandatory mode disables password login. Restoring a set clears passkeys. The console prevents removal of the last mandatory passkey's domain.
-- The HTTPS tab shows the fingerprint and public certificate download. For a separate console domain upload a leaf-first PEM chain and matching unencrypted PEM key. Use ECDSA P-384 and an ECDSA SHA-384 leaf signature. Check browser trust independently. SNI switches immediately. The netaro.internal certificate and gateway connections remain intact. Upload the console certificate again after restoration.
+- The HTTPS tab shows the fingerprint of the master certificate. Copy the public certificate `master/master.pem` over a trusted channel. For a separate console domain upload a leaf-first PEM chain and matching unencrypted PEM key. Use ECDSA P-384 and an ECDSA SHA-384 leaf signature. Check browser trust independently. SNI switches immediately. The netaro.internal certificate and gateway connections remain intact. Upload the console certificate again after restoration.
 - After sign-in, only changing the password and disabling TOTP require the current password.
-- Update the master before agents so it recognizes new report fields. Linux `/proc` supplies CPU, memory and uptime. Container readings may describe the entire VM. Exchange time measures the previous synchronization, not VPN client latency. Resource history supports 15 minutes, 1 or 6 hours, and 1, 7, 30 or 90 days.
+- Update the master before agents so it recognizes new report fields. Linux `/proc` supplies CPU, memory and uptime. Container readings may describe the entire VM. Exchange time measures the previous synchronization, not VPN client latency. Resource history supports 15 minutes, 1, 3 or 6 hours, and 1, 7, 30 or 90 days.
 - Under API and integrations, issue a key for 1–365 days and save it immediately. Send `Authorization: Bearer <key>` for `GET /api`. Read keys cannot modify resources or export profiles. Operator keys can allow start, stop and restart on one gateway. Verify the numeric Telegram recipient ID before binding it. Binding permits profile download and revocation.
 - Restoring an archive creates a new administrator account. Configure TOTP again, issue fresh API keys and recreate verified Telegram bindings. Restoration removes stored bindings.
 - For a downloaded backup confirm a separate password of at least 12 characters and at most 1024 UTF-8 bytes. Store it separately and supply it on restore. Without a password Netaro uses `NETARO_BACKUP_KEY_FILE` created by `netaro backup-key`. Mount the key read-only in a container. For combined sets see Telegram backups below.
@@ -259,8 +259,11 @@ For `clock confirmation required` check both UTC clocks and master connectivity.
 Limited profiles wait for the first reading. Missing initial samples alone require no manual reconciliation. Later gaps retain the last RX/TX baseline. Xray requires both directions from the same run. The started field records container StartedAt. After restart the first new readings count fully and the prior remainder requires reconciliation. A decreasing counter adds the new value and marks a source generation change. Uncertainty blocks the owner's limited profiles on that gateway. Inspect the corresponding local database read-only.
 
 ```bash
-sqlite3 -readonly gateway/gateway.sqlite 'SELECT id,owner,rx,tx,epoch,started,missing FROM samples WHERE uncertain=1'
-sqlite3 -readonly master/master.sqlite 'SELECT owner,gateway,month,seq,bytes,reading FROM totals WHERE fault=1'
+format_ids() {
+  sed -E 's/([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})/\1-\2-\3-\4-\5/g'
+}
+sqlite3 -readonly gateway/gateway.sqlite "SELECT CASE typeof(id) WHEN 'blob' THEN lower(hex(id)) ELSE id END,lower(hex(owner)),rx,tx,epoch,started,missing FROM samples WHERE uncertain=1" | format_ids
+sqlite3 -readonly master/master.sqlite 'SELECT lower(hex(owner)),lower(hex(gateway)),month,seq,bytes,reading FROM totals WHERE fault=1' | format_ids
 ```
 
 After checking readings and the cause of the reset, acknowledge only the affected row. Substitute its values for the field names.
@@ -300,7 +303,7 @@ Netaro checks the role and database format with `PRAGMA application_id`. Each ro
 
 To roll back after a successful upgrade, stop services, retain the current state separately and run the previous binary's `recover` on the pre-upgrade backups in a new directory. Check the report before switching services. Changes since the backup will be absent. Reverting binaries and image tags leaves the database upgraded. Never lower `user_version` manually.
 
-Expiration times, calendar months, hourly chart windows, application logs and panel dates use UTC. A date-only client expiration uses 23:59:59 UTC on the selected day. Existing Unix timestamps keep their original instant.
+Expiration times, calendar months, hourly chart windows, application logs and panel dates use UTC. Enter both the date and time for client access to expire. To include the entire last day, set expiration to 00:00 UTC on the following day. Existing Unix timestamps keep their original instant.
 
 ## Backups
 

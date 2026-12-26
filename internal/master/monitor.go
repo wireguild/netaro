@@ -11,8 +11,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/buildinfo"
@@ -245,7 +243,7 @@ func (n *Master) consoleAction(w http.ResponseWriter, r *http.Request) {
 	id := r.PostForm.Get("id")
 
 	name := strings.TrimSpace(r.PostForm.Get("name"))
-	if !domain.ValidID(id) || utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+	if !domain.ValidID(id) || name != "" && !validName(name) {
 		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}

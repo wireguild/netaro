@@ -3,6 +3,7 @@ package nodestore
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 	"uuid"
 )
@@ -12,6 +13,19 @@ func checkVersion(t *testing.T, db *sql.DB, want int) {
 	var got int
 	if err := db.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&got); err != nil || got != want {
 		t.Fatalf("database version %d, want %d: %v", got, want, err)
+	}
+}
+
+func requireUnsupportedFormat(t *testing.T, dir, role string) {
+	t.Helper()
+	s, err := Open(dir, role)
+	if err == nil {
+		s.Close()
+		t.Fatal("opened incompatible database", role)
+	}
+	// A later migration failure on the current schema is not a format rejection.
+	if !strings.HasPrefix(err.Error(), "unsupported Netaro database format") {
+		t.Fatalf("unexpected %s database error: %v", role, err)
 	}
 }
 
@@ -64,10 +78,7 @@ func TestMigrationVersions(t *testing.T) {
 			if _, err = db.ExecContext(t.Context(), "PRAGMA user_version=999"); err != nil {
 				t.Fatal(err)
 			}
-			if s, err := Open(dir, role); err == nil {
-				s.Close()
-				t.Fatal("future database opened")
-			}
+			requireUnsupportedFormat(t, dir, role)
 			checkVersion(t, db, 999)
 		})
 	}
@@ -265,7 +276,13 @@ func TestAgentRejectsLegacyTargetWithoutChecksum(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.ExecContext(t.Context(), "ALTER TABLE target DROP COLUMN checksum; PRAGMA user_version=1"); err != nil {
+	if _, err = db.ExecContext(t.Context(), `PRAGMA user_version=1;
+ DROP TRIGGER queue_report;
+ DROP TRIGGER recheck_report;
+ DROP TRIGGER queue_sample;
+ DROP TRIGGER queue_delta;
+ DROP TABLE pending_usage;
+ ALTER TABLE target DROP COLUMN checksum;`); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := Open(dir, RoleAgent); err == nil {
@@ -273,6 +290,16 @@ func TestAgentRejectsLegacyTargetWithoutChecksum(t *testing.T) {
 		t.Fatal("upgraded incompatible target")
 	}
 	checkVersion(t, db, 1)
+	// Restoring just the checksum column must make the same database upgradeable.
+	if _, err = db.ExecContext(t.Context(), "ALTER TABLE target ADD COLUMN checksum BLOB NOT NULL"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, RoleAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	checkVersion(t, s.DB, 2)
 }
 
 func TestLegacyBaselineRejectedWithoutChanges(t *testing.T) {
@@ -281,6 +308,7 @@ func TestLegacyBaselineRejectedWithoutChanges(t *testing.T) {
 		version, format int
 	}{
 		{RoleMaster, 10, 0}, {RoleAgent, 3, 0}, {RoleMaster, 1, 0}, {RoleAgent, 2, 0}, {RoleMaster, 2, agentFormat}, {RoleAgent, 1, masterFormat},
+		{RoleMaster, 5, 0}, {RoleMaster, 5, agentFormat}, {RoleAgent, 2, masterFormat},
 	} {
 		role, version := tc.role, tc.version
 		dir := t.TempDir()
@@ -295,11 +323,12 @@ func TestLegacyBaselineRejectedWithoutChanges(t *testing.T) {
 		if _, err = db.ExecContext(t.Context(), fmt.Sprintf("PRAGMA application_id=%d; PRAGMA user_version=%d", tc.format, version)); err != nil {
 			t.Fatal(err)
 		}
-		if s, err := Open(dir, role); err == nil {
-			s.Close()
-			t.Fatal("opened legacy database", role)
-		}
+		requireUnsupportedFormat(t, dir, role)
 		checkVersion(t, db, version)
+		var format int
+		if err := db.QueryRowContext(t.Context(), "PRAGMA application_id").Scan(&format); err != nil || format != tc.format {
+			t.Fatalf("application_id = %x, want %x: %v", format, tc.format, err)
+		}
 	}
 }
 

@@ -46,3 +46,20 @@ func TestPressureRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestZeroCgroupCeiling(t *testing.T) {
+	for _, name := range []string{"memory.high", "memory.max"} {
+		t.Run(name, func(t *testing.T) {
+			files := fstest.MapFS{
+				"proc/meminfo":                       {Data: []byte("MemTotal: 1048576 kB\nMemAvailable: 921600 kB")},
+				"proc/self/cgroup":                   {Data: []byte("0::/slice/job")},
+				"sys/fs/cgroup/slice/" + name:        {Data: []byte("0\n")},
+				"sys/fs/cgroup/slice/memory.current": {Data: []byte("4096")},
+			}
+			b := Read(files, 8)
+			if b.Total <= 0 || b.Available != 0 || level(Normal, b) != Critical {
+				t.Fatalf("zero ceiling should leave no headroom and keep pressure monitoring active: %+v", b)
+			}
+		})
+	}
+}

@@ -416,10 +416,10 @@ export const adminMessages = {
       "Restricts VPN client access to the gateway, Docker and other clients. Set exceptions under VPN client access.",
       "限制 VPN 客户端访问网关、Docker 和其他客户端。请在“VPN 客户端权限”中设置例外。",
     ],
-  "В журнал безопасности попадают IP источника и причина блокировки входящего пакета.":
+  "Ядро записывает IP источника и метку правила при блокировке входящих пакетов. Частота записей ограничена.":
     [
-      "Records the source IP and reason for dropping an inbound packet in the security log.",
-      "在安全日志中记录入站数据包被丢弃时的来源 IP 和原因。",
+      "The kernel logs the source IP and rule label for dropped inbound packets. The log rate is limited.",
+      "内核会记录被丢弃的入站数据包的来源 IP 和规则标签。日志记录频率受限。",
     ],
   "Закрывает внешний доступ к SSH и панели. Для управления через VPN нужен клиент с правами на SSH и панель.":
     [
@@ -601,6 +601,7 @@ export const adminMessages = {
     "VPN 隔离丢弃数据包",
   ],
   "Ошибка проверки пароля": ["Password check failed", "密码验证失败"],
+  "Ошибка аутентификации": ["Authentication failed", "身份验证失败"],
   "Неверный код подтверждения": ["Invalid verification code", "验证码错误"],
   "Достигнут лимит попыток входа": [
     "Sign-in attempt limit reached",
@@ -640,10 +641,10 @@ export const adminMessages = {
   "Через общую панель": ["Via shared panel", "通过共享面板"],
   "Общая панель": ["Shared panel", "共享面板"],
   "Журнал безопасности": ["Security log", "安全日志"],
-  "Последние {0} событий каждого источника. Отброшенные пакеты суммируются раз в минуту.":
+  "До {0} последних событий защиты шлюза.":
     [
-      "Last {0} events per source. Dropped packets are counted once a minute.",
-      "每个来源最近 {0} 条事件。每分钟统计一次丢弃的数据包。",
+      "Up to {0} recent gateway security events.",
+      "最多显示最近 {0} 条网关安全事件。",
     ],
   "Поиск по IP или событию": ["Search by IP or event", "按 IP 或事件搜索"],
   "Подходящих событий нет": ["No matching events", "没有匹配的事件"],

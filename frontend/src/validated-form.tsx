@@ -7,7 +7,7 @@ function problem(input: HTMLInputElement | HTMLTextAreaElement) {
   if (valid.valueMissing && input.type === "checkbox")
     return tr("Установите флажок для продолжения.")
   if (valid.badInput)
-    return input.type === "date"
+    return input.type === "date" || input.type === "datetime-local"
       ? tr("Введите дату полностью.")
       : tr("Введите число.")
   if (valid.valueMissing)

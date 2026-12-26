@@ -249,7 +249,7 @@ func TestTwoBackups(t *testing.T) {
 	}
 	restored, e := openMaster(dir + "/full/master")
 	check(t, e)
-	defer restored.DB.Close()
+	defer restored.Close()
 	var credentials int
 	check(t, restored.DB.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM passkeys)+(SELECT count(*) FROM web_address)+(SELECT count(*) FROM web_identity)+(SELECT count(*) FROM second_factor)+(SELECT count(*) FROM read_tokens)+(SELECT count(*) FROM telegram_users)`).Scan(&credentials))
 	var digest []byte

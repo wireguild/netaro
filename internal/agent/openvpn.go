@@ -14,7 +14,7 @@ import (
 
 const openVPNCrypto = "tls-version-min 1.3\ntls-groups X25519:secp384r1\ndata-ciphers AES-256-GCM:CHACHA20-POLY1305\n"
 
-func (n *Agent) ovpnFile(v domain.LinkSpec, p domain.PeerSpec) (string, error) {
+func (n *Agent) ovpnFile(v domain.LinkSpec, p domain.PeerSpec, inbound string) (string, error) {
 	ca, e := n.issue(v, namedKey("@ca"), 1)
 	if e != nil {
 		return "", e
@@ -25,7 +25,13 @@ func (n *Agent) ovpnFile(v domain.LinkSpec, p domain.PeerSpec) (string, error) {
 		return "", e
 	}
 
-	return fmt.Sprintf(openVPNCrypto+"client\ndev tun\nproto %s\nremote %s %d\nnobind\nremote-cert-tls server\nverify-x509-name %s name\nauth-nocache\n<ca>\n%s</ca>\n<cert>\n%s</cert>\n<key>\n%s</key>\n", v.Transport("client"), v.Endpoint, v.Port, v.Endpoint, ca.crt(), cert.crt(), cert.private()), nil
+	// A profile can dial a different address family while retaining the server certificate name.
+	serverName := v.Endpoint
+	if inbound != "" {
+		v.Endpoint = inbound
+	}
+
+	return fmt.Sprintf(openVPNCrypto+"client\ndev tun\nproto %s\nremote %s %d\nnobind\nremote-cert-tls server\nverify-x509-name %s name\nauth-nocache\n<ca>\n%s</ca>\n<cert>\n%s</cert>\n<key>\n%s</key>\n", v.Transport("client"), v.Endpoint, v.Port, serverName, ca.crt(), cert.crt(), cert.private()), nil
 }
 
 func (w *vpnEngine) mountFile(id uuid.UUID, path, content string) error {

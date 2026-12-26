@@ -18,7 +18,7 @@ func TestDirectoryUUIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer n.DB.Close()
+	defer n.Close()
 	g, u, d := domain.NewID(), domain.NewID(), domain.NewID()
 	instance, policy, profile := domain.NewID(), domain.NewID(), domain.NewID()
 	if _, err = n.CreateDemoGateway(ctx, g); err != nil {

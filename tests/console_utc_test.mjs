@@ -18,3 +18,8 @@ test("expiry uses UTC even during a missing browser hour", (t) => {
   assert.equal(utcInput(0), "");
   assert.throws(() => utcSeconds("bad"), RangeError);
 });
+
+test("extended UTC years keep seconds in the access directory", () => {
+  assert.equal(utcInput(253402300799), "9999-12-31T23:59:59");
+  assert.equal(utcInput(253402300817), "+010000-01-01T00:00:17");
+});

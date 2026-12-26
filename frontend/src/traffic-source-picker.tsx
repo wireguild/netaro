@@ -45,6 +45,7 @@ export function TrafficSourcePicker({
           label(i),
           detail(i),
           i.Address,
+          i.Address6,
           i.Endpoint,
           i.ID,
           i.Owner,

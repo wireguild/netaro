@@ -6,10 +6,15 @@ import { tr } from "./locale"
 
 const failed = () => tr("Не удалось выполнить операцию")
 
-export function useMonitor<T>(url: string | null, revision = 0) {
+export function useMonitor<T>(
+  url: string | null,
+  revision = 0,
+  keepOnError = false
+) {
   const [state, set] = useState<{
     url: string
     revision: number
+    receivedAt?: number
     data?: T
     error?: string
   }>()
@@ -26,9 +31,26 @@ export function useMonitor<T>(url: string | null, revision = 0) {
         })
         if (!response.ok) throw Error(failed())
         const data: T = await response.json()
-        if (!signal.aborted) set({ url, revision, data })
+        if (!signal.aborted)
+          set({
+            url,
+            revision,
+            data,
+            receivedAt: Math.floor(Date.now() / 1000),
+          })
       } catch {
-        if (!signal.aborted) set({ url, revision, error: failed() })
+        if (!signal.aborted)
+          set((previous) => ({
+            url,
+            revision,
+            error: failed(),
+            data:
+              keepOnError &&
+              previous?.url === url &&
+              previous.revision === revision
+                ? previous.data
+                : undefined,
+          }))
       }
       if (!signal.aborted) timer = window.setTimeout(poll, 10000)
     }
@@ -37,10 +59,10 @@ export function useMonitor<T>(url: string | null, revision = 0) {
       controller.abort()
       clearTimeout(timer)
     }
-  }, [url, revision])
+  }, [url, revision, keepOnError])
   return state?.url === url && state.revision === revision
     ? state
-    : { data: undefined, error: undefined }
+    : { data: undefined, error: undefined, receivedAt: undefined }
 }
 export async function post(
   path: string,

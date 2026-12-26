@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { StatusBadge } from "@/components/status-badge"
 import { RollbackCountdown } from "./rollback-countdown"
-import { tr, locale } from "./locale"
+import { tr, fullTimestamp } from "./locale"
 import { message, request, sessionBase, str, type RecordData } from "./api"
 import { labels } from "./security-kinds"
 import { differences, type Target } from "./protection-plan"
@@ -43,11 +43,7 @@ function format(p: Policy, key: keyof Policy) {
             r.Source || tr("Любой IP-адрес"),
             "→",
             r.Destination || tr("Любой IP-адрес"),
-            r.Until
-              ? new Date(r.Until * 1000).toLocaleString(locale, {
-                  timeZone: "UTC",
-                })
-              : tr("Без срока"),
+            r.Until ? fullTimestamp(r.Until * 1000) : tr("Без срока"),
           ]
             .filter(Boolean)
             .join(" ")

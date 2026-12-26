@@ -57,7 +57,7 @@ import {
   GatewayName,
   type AuditRow,
 } from "./master-monitor"
-import { tr } from "./locale"
+import { tr, fullTimestamp } from "./locale"
 import { useListValue } from "./list-memory"
 import { Suspense, useState, type ReactNode } from "react"
 
@@ -186,14 +186,9 @@ type Props = {
   go: (page: string, id?: string) => void
   switchGateway: (id: string, destination?: string, key?: string) => void
   show: (spec: DialogSpec) => void
-  refresh: () => void
+  refresh: (mode?: "silent") => void
 }
-const time = (n: number) =>
-  n
-    ? new Date(n * 1000).toLocaleString(document.documentElement.lang, {
-        timeZone: "UTC",
-      })
-    : "—"
+const time = (n: number) => (n ? fullTimestamp(n * 1000) : "—")
 function probeResult(value: string) {
   const [prefix, micros, ip] = value.split("/")
   if (prefix !== "probe") return value
@@ -1008,12 +1003,14 @@ function ActivityLog({
   const [period, setPeriod] = useState("")
   const [level, setLevel] = useState("")
   const [category, setCategory] = useState("")
-  const [now] = useState(() => Date.now() / 1000)
-  const { data, error } = useMonitor<AuditRow[]>("/console/events", revision)
+  const { data, error, receivedAt } = useMonitor<AuditRow[]>(
+    g ? null : "/console/events",
+    revision
+  )
   if (security) {
     const kinds: Record<string, string> = {
       login: "panel_login",
-      denied: "login_failed",
+      denied: "auth_denied",
       access: "access_changed",
     }
     const items = g
@@ -1038,8 +1035,8 @@ function ActivityLog({
         panel={!g}
         source={g?.Name || g?.ID || tr("Общая панель")}
         refresh={() => {
-          update((x) => x + 1)
-          refresh?.()
+          if (g) refresh?.()
+          else update((x) => x + 1)
         }}
         journal={{ data: items ? { items, limit: 512 } : undefined, error }}
       />
@@ -1059,7 +1056,8 @@ function ActivityLog({
               (category === "admin"
                 ? r.Action.startsWith("admin.")
                 : !!r.Gateway)) &&
-            (!period || r.At >= now - (period === "day" ? 86400 : 604800))
+            (!period ||
+              r.At >= (receivedAt ?? 0) - (period === "day" ? 86400 : 604800))
         )}
         identity={(r) => String(r.Seq)}
         alwaysSearch
@@ -2712,7 +2710,9 @@ export function MasterPages(props: Props) {
                       <ResourceDetails g={g} item={detail} go={go} />
                     </CardContent>
                   </Card>
-                  {page === "profiles" && <History g={g} initial={detail.ID} />}
+                  {page === "profiles" && (
+                    <History key={detail.ID} g={g} initial={detail.ID} />
+                  )}
                 </div>
                 <div className="flex min-w-0 flex-col gap-4">
                   {(shareActions.length > 0 ||
@@ -2773,7 +2773,13 @@ export function MasterPages(props: Props) {
                 )
                 if (tab === "engine") return settings()
                 if (tab === "security-log")
-                  return <ActivityLog security g={g} refresh={refresh} />
+                  return (
+                    <ActivityLog
+                      security
+                      g={g}
+                      refresh={() => refresh("silent")}
+                    />
+                  )
                 if (["sources", "catalog", "lists"].includes(tab))
                   return (
                     <Lists

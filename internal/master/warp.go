@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"strconv"
 	"time"
-	"uuid"
 
 	"github.com/wireguild/netaro/internal/boundedjson"
 	"github.com/wireguild/netaro/internal/domain"
@@ -257,7 +256,7 @@ func (n *Master) registerWarp(w http.ResponseWriter, r *http.Request, client *ht
 	}
 
 	c := Change{Action: domain.ActionCreate, AutoPort: f("port") == "", Resource: v, Gateway: domain.LookupID(f("gateway")), Revision: rev}
-	if c.Resource.ID == uuid.Nil() {
+	if f("id") == "" {
 		c.Resource.ID = domain.NewID()
 
 		c.displayName = f("name")

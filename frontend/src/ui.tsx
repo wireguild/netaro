@@ -884,6 +884,7 @@ export type FormField = {
   required?: boolean
   autoComplete?: "current-password" | "new-password"
   confirm?: string
+  presenceKey?: string
   optional?: boolean
   resourceName?: boolean
   placeholder?: string
@@ -1615,6 +1616,13 @@ export function EditorDialog({
                         ].includes(field.type)) && (
                         <Input
                           {...attrs}
+                          onChange={(event) => {
+                            if (field.presenceKey)
+                              changeField(
+                                field.presenceKey,
+                                Boolean(event.currentTarget.value.trim())
+                              )
+                          }}
                           {...(managed && {
                             defaultValue: undefined,
                             value: defaultValue,

@@ -61,7 +61,7 @@ export default function AgentRollout({
   active: boolean
   plan?: Plan
   show: (spec: DialogSpec) => void
-  refresh: () => void
+  refresh: (mode?: "silent") => void
 }) {
   const [selected, choose] = useState<string[]>([])
   const [pause, setPause] = useState(true)
@@ -241,7 +241,7 @@ export default function AgentRollout({
                 )}
               </p>
             )}
-            <Button size="sm" variant="ghost" onClick={refresh}>
+            <Button size="sm" variant="ghost" onClick={() => refresh("silent")}>
               {tr("Обновить данные")}
             </Button>
           </div>

@@ -13,6 +13,7 @@ export const labels: Record<string, string> = {
   host_drop: tr("Пакеты отброшены на сервере"),
   vpn_drop: tr("Пакеты отброшены изоляцией VPN"),
   login_failed: tr("Ошибка проверки пароля"),
+  auth_denied: tr("Ошибка аутентификации"),
   code_failed: tr("Неверный код подтверждения"),
   login_limit: tr("Достигнут лимит попыток входа"),
   panel_login: tr("Вход в панель"),

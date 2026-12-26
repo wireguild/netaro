@@ -1,6 +1,5 @@
 import { lazyView } from "./lazy-view"
 import { Suspense } from "react"
-import { Templates } from "./protection-templates"
 import {
   clusterSections,
   gatewaySections,
@@ -9,7 +8,6 @@ import {
 import { memoryUsage, usagePercent } from "./resource-usage"
 import { EnginePanel } from "./engine-panel"
 import { SecurityJournal } from "./security-journal"
-import { Protection, TemplatePolicyEditor } from "./protection"
 import { ListSourcesSettings } from "./list-sources-settings"
 import { routingSections } from "./routing-sections"
 import { reorderRuleIds } from "./routing-order"
@@ -3391,6 +3389,12 @@ function CertificateSettings({
   )
 }
 
+const Protection = lazyView(async () => ({
+  default: (await import("./protection")).Protection,
+}))
+const PolicyTemplates = lazyView(async () => ({
+  default: (await import("./protection")).PolicyTemplates,
+}))
 const AccessPanel = lazyView(async () => ({
   default: (await import("./access-panel")).AccessPanel,
 }))
@@ -3443,7 +3447,7 @@ export function ClusterSettingsPage(tools: PageTools) {
           <SecurityJournal tools={tools} panel />
         ) : section === "templates" ? (
           <SectionCard stickyActions icon={Shield} title={tr("Шаблоны защиты")}>
-            <Templates tools={tools} policyEditor={TemplatePolicyEditor} />
+            <PolicyTemplates tools={tools} />
           </SectionCard>
         ) : section === "maintenance" ? (
           <SectionCard icon={Activity} title={tr("Поэтапное обновление")}>

@@ -60,11 +60,11 @@ import {
   type Gateway,
   type Item,
 } from "./master"
-import { tr } from "./locale"
+import { tr, fullTimestamp } from "./locale"
 
 type Props = {
   g: Gateway
-  refresh: () => void
+  refresh: (mode?: "silent") => void
   tab: string
   stop: (item: Item) => void
   editListener: (item: Item) => void
@@ -701,11 +701,7 @@ export default function GatewaySettings({
                   className="grid gap-1 border-b py-2 text-sm wrap-anywhere sm:grid-cols-4"
                   key={i}
                 >
-                  <time>
-                    {new Date(row.At * 1000).toLocaleString(undefined, {
-                      timeZone: "UTC",
-                    })}
-                  </time>
+                  <time>{fullTimestamp(row.At * 1000)}</time>
                   <div>
                     <strong>{row.Name}</strong>
                     {row.Client && (

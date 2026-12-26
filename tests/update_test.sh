@@ -21,6 +21,12 @@ touch "$base/master/identity" "$gateway/agent/identity" "$base/promote" "$gatewa
 echo old >"$base/netaro"
 chmod 755 "$base/netaro"
 cp "$base/netaro" "$gateway/netaro"
+# Both services previously installed a binary through the panel.
+old_sum=$(sha256sum "$base/netaro")
+for home in "$base" "$gateway"; do
+  mkdir "$home/stage"
+  echo "${old_sum%% *}" >"$home/stage/installed"
+done
 sed -e 's|^base=/opt/netaro$|base=$FIXTURE/netaro-host|' \
     -e 's|^export PATH=.*|export PATH=$FIXTURE/bin:$PATH|' \
     -e 's|^\[\[ $EUID .*|:|' \
@@ -109,6 +115,9 @@ reject() {
   for name in update engines uninstall; do grep -qx "# old $name" "$base/scripts/$name.sh"; done
   grep -qx old "$base/netaro"
   grep -qx old "$gateway/netaro"
+  for home in "$base" "$gateway"; do
+    grep -Fxq "${old_sum%% *}" "$home/stage/installed"
+  done
   [[ ! -s $gateway/promote ]]
   grep -qx "NETARO_PKI_IMAGE=$old" "$gateway/environment"
   grep -qx "netaro-engine:pki-amd64 $old" "$gateway/engine-images"
@@ -158,6 +167,10 @@ for name in update engines uninstall; do
 done
 cmp valid "$base/netaro"
 cmp valid "$gateway/netaro"
+new_sum=$(sha256sum valid)
+for home in "$base" "$gateway"; do
+  grep -Fxq "${new_sum%% *}" "$home/stage/installed"
+done
 cmp netaro/scripts/promote.sh "$gateway/promote"
 test -x "$gateway/promote"
 grep -qx OTHER=keep "$gateway/environment"

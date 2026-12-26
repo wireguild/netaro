@@ -21,7 +21,7 @@ func TestRestoreReports(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { s.DB.Close() })
+		t.Cleanup(func() { s.Close() })
 		return s
 	}
 	m, a := open(nodestore.RoleMaster), open(nodestore.RoleAgent)

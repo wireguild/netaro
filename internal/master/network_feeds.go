@@ -51,8 +51,8 @@ func (n *Master) fetchNetworks(ctx context.Context, kind, value string) (string,
 		return n.fetchFeed(ctx, address, provider)
 	}
 	for _, key := range []string{kind, kind + "Backup"} {
-		if entries, e := fetch(key); e == nil {
-			return entries, nil
+		if entries, e := fetch(key); e == nil || key == feedASNBackup {
+			return entries, e
 		}
 	}
 
@@ -229,6 +229,10 @@ func prefixRows(dec *json.Decoder, kind string, add func(string, int) error) err
 			}
 
 			continue
+		}
+
+		if row.IPv4Prefix == "" && row.IPv6Prefix == "" {
+			return domain.ErrInvalid
 		}
 
 		if row.IPv4Prefix != "" && add(row.IPv4Prefix, 32) != nil || row.IPv6Prefix != "" && add(row.IPv6Prefix, 128) != nil {

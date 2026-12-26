@@ -1,6 +1,7 @@
 import { lazyView } from "./lazy-view"
 import { languageError, locale } from "./locale"
 import { toast } from "sonner"
+import { Toaster } from "@/components/ui/sonner"
 import { StrictMode, Suspense, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 
@@ -52,6 +53,10 @@ function Console() {
   useMobileViewport()
   const [scheme, setScheme] = useState<string>()
   useEffect(() => {
+    if (languageError)
+      toast.error("Не удалось загрузить перевод. Обновите страницу.", {
+        id: "language-error",
+      })
     if (insideTelegram) {
       telegram?.ready()
       telegram?.expand()
@@ -68,6 +73,7 @@ function Console() {
       disableTransitionOnChange
     >
       <ThemeSync sync={setScheme} />
+      <Toaster />
       <TooltipProvider>
         <Suspense fallback={<Loading />}>
           <Screen />
@@ -84,6 +90,3 @@ createRoot(document.getElementById("root")!).render(
     <Console />
   </StrictMode>
 )
-
-if (languageError)
-  toast.error("Не удалось загрузить перевод. Обновите страницу.")

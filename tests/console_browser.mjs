@@ -181,8 +181,44 @@ try {
  await send("Page.navigate",{url:address.href})
  await heading("Вход в Netaro")
  await checkScripts("login",500_000)
+ if(process.env.NETARO_DISPOSABLE==="yes"&&process.env.NETARO_EMPTY_MASTER==="yes"){
+   await evaluate(()=>{
+     const original=Storage.prototype.setItem
+     Storage.prototype.setItem=function(key,value){
+       if(key==="awgr.lang")throw new DOMException("Storage full","QuotaExceededError")
+       return original.call(this,key,value)
+     }
+     window.restoreStorage=()=>{Storage.prototype.setItem=original;delete window.restoreStorage}
+   })
+   try {
+     await fill('[role="combobox"][aria-label="Язык интерфейса"]',"en")
+     await textIn("body","Не удалось сохранить язык")
+   } finally {
+     await evaluate(()=>window.restoreStorage())
+   }
+ }
  assert.equal(await evaluate(()=>document.querySelectorAll('input[name="username"],input[name="login"]').length),0)
  await fill('input[name="password"]',password)
+ if(process.env.NETARO_DISPOSABLE==="yes"&&process.env.NETARO_EMPTY_MASTER==="yes"){
+   // The server can enforce a configurable IP ban without sending Retry-After.
+   await evaluate(()=>{
+     const original=window.fetch
+     window.fetch=async(url,init)=>new URL(url,location.href).pathname.endsWith("/login")
+       ? new Response("limited",{status:429}) : original(url,init)
+     window.restoreLogin=()=>{window.fetch=original;delete window.restoreLogin}
+   })
+   try {
+     await button("Войти")
+     await textIn("main","Слишком много попыток")
+     assert.equal(await evaluate(()=>document.querySelector("main").textContent.includes("через минуту")),false)
+   } finally {
+     await evaluate(()=>window.restoreLogin())
+   }
+ }
+ const successfulReads=(path,count)=>{
+   const reads=performance.getEntriesByType("resource").filter(r=>new URL(r.name).pathname.endsWith(path)&&r.responseStatus===200).length
+   return reads>count&&reads
+ }
  await button("Войти")
  if(process.env.NETARO_EMPTY_MASTER==="yes"){
  await textIn("main","Скачать приглашение")
@@ -190,6 +226,35 @@ try {
  assert.equal(await evaluate(async()=> (await window.netaroSession.request("/console/state")).status),200)
  assert.equal(await evaluate(async()=> (await window.netaroSession.request("/forms")).status),404)
  console.log("Session proof and removal of fallback forms PASS")
+ await openTab("cluster/maintenance")
+ await textIn("main","Версии мастера и шлюзов")
+ await textIn("main","Обновить данные")
+ const beforeReload=await wait(successfulReads,"/console/system",0)
+ await button("Обновить данные","main")
+ await wait(successfulReads,"/console/system",beforeReload)
+ assert.equal(await evaluate(()=>document.body.textContent.includes("Мастер принял изменение")),false)
+ await openTab("cluster/templates")
+ await textIn("main","Шаблонов пока нет")
+ const beforeTemplates=await wait(successfulReads,"/console/templates",0)
+ await button("Обновить данные","main")
+ await wait(successfulReads,"/console/templates",beforeTemplates)
+ assert.equal(await evaluate(()=>document.body.textContent.includes("Мастер принял изменение")),false)
+ // A larger browser font moves the 48rem desktop breakpoint above 850px.
+ await send("Page.setFontSizes",{fontSizes:{standard:20}})
+ await size(850)
+ await shown('nav[aria-label="Навигация"] button[aria-haspopup="dialog"]')
+ await button("Ещё",'nav[aria-label="Навигация"]')
+ await click('[data-mobile="true"] [data-sidebar="header"] a[href="#/overview"]')
+ await wait(()=>location.hash==="#/overview"&&!document.querySelector('[data-mobile="true"][role="dialog"]'))
+ await send("Page.setFontSizes",{fontSizes:{standard:16}})
+ await openTab("cluster/templates")
+ await size(390)
+ await wait(()=>!document.querySelector('[data-sidebar="sidebar"]'))
+ await click('[data-sidebar="trigger"]')
+ await click('[data-mobile="true"] [data-sidebar="header"] a[href="#/overview"]')
+ await wait(()=>location.hash==="#/overview")
+ await wait(()=>!document.querySelector('[data-mobile="true"][role="dialog"]'))
+ await size(1440)
  await section("cluster","Настройки кластера")
  await button("HTTPS","main")
  await textIn("main","SHA-256")
@@ -240,6 +305,7 @@ try {
  await wait(()=>document.querySelector('[role="dialog"]').innerText.includes("раз в 15 минут"))
  await click('[role="dialog"] [name="notify"]')
  await fill('[role="dialog"] input[name="token"]',"123456:synthetic_fixture_token_123456")
+ await fill('[role="dialog"] input[name="secret"]',"synthetic_webhook_fixture_123")
  await fill('[role="dialog"] input[name="chat_id"]',"-1001234567890")
  await confirmTelegram()
  await textIn("main","-1001234567890")
@@ -249,6 +315,12 @@ try {
  await wait(()=>!document.querySelector('[role="dialog"]'))
  await button("Настроить Telegram","main")
  await wait(()=>document.querySelector('[role="dialog"] input[name="token"]')?.value==="" && document.querySelector('[role="dialog"] input[name="chat_id"]')?.value==="-1001234567890")
+ const clearSecret='[role="dialog"] input[name="clear_secret"]'
+ await shown(clearSecret)
+ await fill('[role="dialog"] input[name="secret"]',"replacement_webhook_fixture_123")
+ await wait(()=>!document.querySelector('[role="dialog"]').innerText.includes("Удалить секрет вебхука"))
+ await fill('[role="dialog"] input[name="secret"]',"")
+ await shown(clearSecret)
  await fill('[role="dialog"] input[name="backup_pw"]',"acceptance-only-secret")
  await fill('[role="dialog"] input[name="repeat_pw"]',"acceptance-only-secret")
  await fill('[role="dialog"] input[name="chat_id"]',"987654321")
@@ -261,6 +333,20 @@ try {
  await textIn("main","Укажите ID чата в настройках Telegram.")
  await openTab("cluster/security")
  await textIn("main","Сохранить правила входа")
+ if(process.env.NETARO_DISPOSABLE==="yes"){
+   // Simulate another tab updating the session duration between polls.
+   const minutes=await evaluate(async()=>{
+     const {policy}=await (await window.netaroSession.request("/console/access")).json()
+     policy.Minutes=policy.Minutes===240?239:240
+     const response=await window.netaroSession.request("/console/access",{
+       method:"POST",body:new URLSearchParams({policy:JSON.stringify(policy)})
+     })
+     if(response.status!==204)throw Error("Policy update failed")
+     return String(policy.Minutes)
+   })
+   await wait(value=>document.querySelector("#access-Minutes")?.value===value,minutes)
+   console.log("Login policy refresh after another tab saved PASS")
+ }
  await openTab("account/sessions")
  await button("Выйти","main")
  await heading("Вход в Netaro")
@@ -269,6 +355,52 @@ try {
  }else{
  await heading("Обзор сети")
  await checkScripts("overview",900_000)
+ if(process.env.NETARO_DISPOSABLE==="yes"){
+   await evaluate(()=>{
+     const original=window.fetch
+     let at
+     window.fetch=async(url,init)=>{
+       if(!new URL(url,location.href).pathname.endsWith("/console/events")) return original(url,init)
+       at??=Math.floor(Date.now()/1000)
+       return Response.json([
+         {Seq:2,Action:"recent.event",At:at},
+         {Seq:1,Action:"expiring.event",At:at-86400+5},
+       ])
+     }
+     window.restoreEvents=()=>{window.fetch=original;delete window.restoreEvents}
+   })
+   await openTab("events")
+   await textIn("main","expiring.event")
+   await fill('[role="combobox"][aria-label="Период журнала"]',"day")
+   await textIn("main","За сутки")
+   await textIn("main","expiring.event")
+   await wait(()=>document.querySelector("main").textContent.includes("recent.event")&&!document.querySelector("main").textContent.includes("expiring.event"))
+   await evaluate(()=>window.restoreEvents())
+   await openTab("server/protection")
+   await button("Добавить правило","main")
+   const duration='[data-protection-rule] [id^="protection-duration-"][role="combobox"]'
+   await shown(duration)
+   const opened=await evaluate(()=>Math.floor(Date.now()/1000))
+   const selectedAt=await wait(t=>Math.floor(Date.now()/1000)>t&&Math.floor(Date.now()/1000),opened)
+   await fill(duration,"900")
+   await wait((selector,start)=>{
+     const label=document.querySelector(selector)?.textContent
+     for(let i=start;i<=Math.floor(Date.now()/1000);i++){
+       if(label===new Date((i+900)*1000).toLocaleString("ru",{timeZone:"UTC"})) return true
+     }
+   },duration,selectedAt)
+   await button("Отмена","main")
+ }
+ const journalRefresh='#main button[aria-label="Обновить данные"]'
+ for(const [route,path] of [["cluster/security-log","/console/events"],["server/security-log","/console/state"]]){
+   await openTab(route)
+   await wait(page=>document.querySelector("#main")?.dataset.page===page,route.split("/")[0])
+   await shown(journalRefresh)
+   const beforeRefresh=await wait(successfulReads,path,0)
+   await click(journalRefresh)
+   await wait(successfulReads,path,beforeRefresh)
+   assert.equal(await evaluate(()=>document.body.textContent.includes("Мастер принял изменение")),false)
+ }
  await click('[aria-keyshortcuts="Control+k Meta+k"]')
  await shown('[cmdk-input]')
  await textIn('[cmdk-list]',"Выдать профиль")
@@ -334,7 +466,7 @@ try {
  await capture("settings-mobile")
  await size(1440)
  }
- if(process.env.NETARO_DISPOSABLE==="yes")await protocolEditors({openTab, wait, evaluate, button, click, accountItem, textIn, shown, size})
+ if(process.env.NETARO_DISPOSABLE==="yes")await protocolEditors({openTab, wait, evaluate, button, click, accountItem, textIn, shown, size, capture:process.env.NETARO_SCREENSHOTS?capture:undefined})
  await section("settings","Настройки шлюза")
  if(process.env.NETARO_DISPOSABLE==="yes"){
  const nameInput='main input[name="gateway-name"]'
@@ -499,6 +631,28 @@ try {
  await shown("main details:has(input[name=ratekb]) summary")
  const strictState=on=>wait(value=>[...document.querySelectorAll("main label")].some(el=>el.textContent.includes("Строгая маршрутизация")&&el.querySelector("input:not(:disabled)")?.checked===value),on)
  await strictState(true)
+ await button("Списки","main")
+ await button("Добавить список","main")
+ await fill('[role="dialog"] input[name="name"]',prefix+"_domain")
+ await fill('[role="dialog"] textarea[name="entries"]',"example.org")
+ await button("Сохранить",'[role="dialog"]')
+ await textIn("main",prefix+"_domain")
+ const domainID=await evaluate(async name=>(await (await window.netaroSession.request("/console/lists?summary")).json()).find(l=>l.Name===name).ID,prefix+"_domain")
+ await button("Правила","main")
+ await button("Добавить правило","main")
+ await fill('[data-rule-editor] [aria-label="Добавить список"]',domainID)
+ await textIn('[data-rule-editor]',"Динамические шаблоны DNS")
+ await evaluate(()=>[...document.querySelectorAll("[data-rule-editor] label")].find(el=>el.textContent.includes("Динамические шаблоны DNS")).click())
+ await wait(()=>!document.querySelector('[data-rule-editor] input[name="dns"]'))
+ await button("Сохранить",'[data-rule-editor]')
+ await textIn('[data-rule-editor] [role="alert"]',"Для доменных правил укажите основной DNS политики.")
+ await fill('[data-rule-editor] input[name="dns"]',"1.1.1.1")
+ assert.equal(await evaluate(()=>document.querySelector('[data-rule-editor] input[name="dns"]')?.value),"1.1.1.1")
+ await button("Отмена",'[data-rule-editor]')
+ await button("Списки","main")
+ await button("Удалить","main")
+ await button("Удалить",'[role="dialog"]')
+ await wait(name=>!document.querySelector('[role="dialog"]')&&!document.querySelector("main").innerText.includes(name),prefix+"_domain")
  await section("server","VPN-сервер")
  await button("DNS","main")
  await button("Расширенные настройки DNS","main")
@@ -529,9 +683,30 @@ try {
  await wait(()=>["dns","dnsfallback","dnstlsname","dnsttl","dnstimeout"].map(key=>document.querySelector('input[name="'+key+'"]').value).join(",")==="8.8.8.8,1.1.1.1,dns.google,25,800")
  await click('input[name="transport"][value="udp"]')
  await wait(()=>document.querySelector('input[name="dnstlsname"]').disabled)
+ await button("Популярные DNS",'[role="dialog"]')
+ await click('[role="menuitem"][data-dns="77.88.8.8"]')
+ await wait(()=>document.querySelector('input[name="transport"][value="doh"]').disabled)
+ await button("Популярные DNS",'[role="dialog"]')
+ await click('[role="menuitem"][data-dns="1.1.1.1"]')
+ await click('input[name="transport"][value="doh"]')
+ await wait(()=>document.querySelector('input[name="dnstlsname"]').value==="cloudflare-dns.com")
+ // Undo must not apply a UDP/TCP-only preset over an encrypted transport.
+ assert.equal(await evaluate(()=>[...document.querySelectorAll('[role="dialog"] button')].find(b=>b.textContent==="Отменить").disabled),true)
+ await click('input[name="transport"][value="udp"]')
+ await button("Отменить",'[role="dialog"]')
+ await wait(()=>document.querySelector('input[name="dns"]').value==="77.88.8.8")
+ await button("Популярные DNS",'[role="dialog"]')
+ await click('[role="menuitem"][data-dns="1.1.1.1"]')
  await click('input[name="transport"][value="doh"]')
  await shown('input[name="dnsfallbacktlsname"]')
+ await button("Популярные DNS",'[role="dialog"]')
+ await click('[role="menuitem"][data-dns="9.9.9.9"]')
+ await wait(()=>document.querySelector('input[name="dnsfallbacktlsname"]').value==="dns.quad9.net")
  await fill('input[name="dns"]',"8.8.4.4")
+ await fill('input[name="dnstlsname"]',"dns.google")
+ await fill('input[name="dnsfallback"]',"1.1.1.1")
+ assert.equal(await evaluate(()=>document.querySelector('input[name="dnsfallbacktlsname"]').value),"")
+ assert.equal(await evaluate(()=>document.querySelector('input[name="dnstlsname"]').value),"dns.google")
  await button("Применить",'[role="dialog"]')
  await wait(()=>!document.querySelector('[role="dialog"]'))
  await textIn("main","8.8.4.4, 1.1.1.1")
@@ -812,7 +987,19 @@ try {
    })
  }
  await click('form[action="/export"] button[value="qr"]')
- await shown('[role="dialog"] img[alt="QR"]')
+ await wait(()=>{
+   const qr=document.querySelector('[role="dialog"] canvas[role="img"][aria-label="QR-код профиля подключения"]')
+   if(!qr?.getClientRects().length || qr.width!==qr.height) return false
+   // Verify that the export was drawn without sending credential pixels to the test runner.
+   const pixels=qr.getContext("2d").getImageData(0,0,qr.width,qr.height).data
+   let dark=0, light=0
+   for(let i=0;i<pixels.length;i+=4){
+     if(pixels[i+3]!==255) continue
+     if(pixels[i]===0) dark++
+     if(pixels[i]===255) light++
+   }
+   return dark>qr.width && light>qr.width
+ })
  await click('[role="dialog"] button[aria-label="Увеличить QR-код"]')
  await shown('[role="dialog"] button[aria-label="Уменьшить QR-код"]')
  await button("Закрыть",'[role="dialog"]')
@@ -960,8 +1147,17 @@ try {
  await section("overview","Обзор сети")
  await shown('[data-map-node="client"]')
  }
- if(process.env.NETARO_SCREENSHOTS){
+ if(process.env.NETARO_SCREENSHOTS&&process.env.NETARO_DISPOSABLE!=="yes"){
  await button("Добавить сервер")
+ await wait(()=>{
+   const rows=[...document.querySelectorAll('[role="menuitem"]')]
+   if(rows.some(row=>row.textContent.trim()==="AmneziaWG 3.1"))return true
+   const group=rows.find(row=>row.textContent.trim()==="AmneziaWG")
+   if(!group)return false
+   group.focus()
+   group.dispatchEvent(new KeyboardEvent("keydown",{bubbles:true,key:"ArrowRight",cancelable:true}))
+   return true
+ })
  await accountItem("AmneziaWG 3.1")
  await shown('[role="dialog"]')
  await capture("server")
@@ -1078,7 +1274,7 @@ try {
  await textIn("[data-route-row]",prefix+"_patterns")
  await wait(async name=>(await (await window.netaroSession.request("/console/state")).json())[0].Items.some(i=>Object.values(i.RuleSets??{}).some(s=>s.Lists?.some(l=>l.Name===name&&l.Static&&l.Names.includes("docs.example.net")))),prefix+"_patterns")
  if(process.env.NETARO_TEST_WG==="yes"&&process.env.NETARO_DISPOSABLE==="yes"){
- await resourceLifecycle({wait, button, accountItem, openTab, textIn, fill, prefix, evaluate})
+ await resourceLifecycle({wait, button, accountItem, openTab, textIn, fill, prefix, evaluate, send})
  }
  await send("WebAuthn.enable")
  const {authenticatorId}=await send("WebAuthn.addVirtualAuthenticator",{options:{

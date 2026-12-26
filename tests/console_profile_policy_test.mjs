@@ -22,8 +22,21 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       querySelector: () => null,
       documentElement: { lang: "ru" },
     };
-    const { editFields,quotaBytes,expandDirectory, creationFields, changeDialog, incompatibleGateways, compatibilityState, featureError } =
+    const { editFields,quotaBytes,expandDirectory, creationFields, changeDialog, incompatibleGateways, compatibilityState, featureError, withRates } =
       await import("../frontend/src/master.ts");
+    await t.test("overview rates resume after two readings in the same UTC month", () => {
+      const midnight = Date.UTC(2026, 11, 1) / 1000;
+      const sample = (seconds, RX, TX) => [{
+        ID: "gw",
+        Items: [{ Kind: "profile", ID: "p" }],
+        States: { p: { Measured: midnight + seconds, Generation: 1, RX, TX } },
+      }];
+      const before = sample(-5, 1000, 500);
+      const first = sample(0, 2000, 800);
+      assert.equal(withRates(first, before)[0].Rates, undefined);
+      assert.deepEqual(withRates(sample(5, 2500, 1800), first)[0].Rates,
+        { rxBps: 100, txBps: 200 });
+    });
     await t.test("compact gateway preserves download permissions and status", () => {
       const status = { ID: "ok", State: "running" };
       const formats = [{ID:"zip", Label:"Download"}];
@@ -80,6 +93,18 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       assert.match(featureError(response), /IPv4 и IPv6/);
     });
     const request = await import(mock);
+    await t.test("AWG listener edits preserve the selected kernel engine", async () => {
+      const gateway = { ID: "gw", Revision: 7, Accounts: [] };
+      for (const kind of ["awg1.5", "awg2.0", "awg3.1"]) {
+        const fields = editFields(kind).listener;
+        const spec = changeDialog(gateway, () => {}, "", "listener", fields,
+          { id: "server", kind, kernelawg: true });
+        const draft = Object.fromEntries(fields.map(({key}) => [key, spec.values[key]]));
+        await spec.submit(draft, new AbortController().signal);
+        assert.equal(request.sent.get("kernelawg"), "on", kind);
+        assert.ok(creationFields(gateway, kind).some(f => f.key === "kernelawg"), kind);
+      }
+    });
     await t.test("changing device expiry preserves suspension and the exact UTC instant", async () => {
       const gateway = {
         ID: "gw", Revision: 7,
@@ -93,6 +118,42 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       assert.equal(request.sent.get("expires"), String(Date.parse("2026-03-08T23:59:59Z") / 1000));
       assert.equal(request.sent.has("enabled"), false);
       assert.equal(request.sent.has("disabled"), false);
+    });
+    await t.test("only an empty expiry removes the time limit", async () => {
+      const gateway = { ID: "gw", Revision: 7, Accounts: [] };
+      const spec = changeDialog(gateway, () => {}, "", "expire-user",
+        editFields("")["expire-user"], { id: "u", expires: 60 });
+      const submit = expires => spec.submit({ ...spec.values, expires }, new AbortController().signal);
+      await assert.rejects(submit("1970-01-01T00:00"), RangeError);
+      await submit("1970-01-01T00:00:01");
+      assert.equal(request.sent.get("expires"), "1");
+      await submit("");
+      assert.equal(request.sent.get("expires"), "0");
+    });
+    await t.test("editing a quota preserves expiry beyond the calendar range", async () => {
+      const gateway = { ID: "gw", Revision: 7, Accounts: [] };
+      for (const expires of [253402300800, 9000000000000]) {
+        const spec = changeDialog(gateway, () => {}, "", "limit",
+          editFields("").limit, { id: "u", quota: 10, expires });
+        await spec.submit({ ...spec.values, quota: "20" }, new AbortController().signal);
+        assert.equal(request.sent.get("expires"), String(expires));
+      }
+    });
+    await t.test("shared accounts keep exact user, device and gateway expiries", async () => {
+      const raw = "9223372036854775807";
+      const [, g] = expandDirectory([
+        { ID: "a", Accounts: [{ User: "u", Device: "d" }], ExactExpiry: { u: raw }, ExactDeviceExpiry: { d: raw } },
+        { ID: "b", SharedDirectory: true, ExactUntil: { u: raw } },
+      ]);
+      for (const action of ["limit", "expire-user", "expire-device"]) {
+        const id = action === "expire-device" ? "d" : "u";
+        const spec = changeDialog(g, () => {}, "", action, editFields("")[action],
+          { id, expires: Number(raw) });
+        await spec.submit(spec.values, new AbortController().signal);
+        assert.equal(request.sent.get("expires"), raw);
+        for (const expires of ["0", "-1", "9223372036854775808", "1e10"])
+          await assert.rejects(spec.submit({ ...spec.values, expires }, new AbortController().signal), RangeError);
+      }
     });
     await t.test("quotas round-trip exact int64 bytes even when only changing expiry", async () => {
       assert.equal(quotaBytes("1,5","GiB"),"1610612736");

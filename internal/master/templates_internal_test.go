@@ -41,6 +41,9 @@ func TestTemplateIdentity(t *testing.T) {
 		t.Fatal("create")
 	}
 	first := read()
+	if change(saveAction, id.String(), "bad\xff", first.Revision) != 409 || read().Name != first.Name {
+		t.Fatal("invalid template name accepted")
+	}
 	if first.ID != id || first.Name != "name" || first.Revision == 0 {
 		t.Fatal(first)
 	}

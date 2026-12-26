@@ -59,6 +59,12 @@ func TestWarpRegistration(t *testing.T) {
 	}
 	call(400)
 	form.Set("terms", "yes")
+	form.Set("id", "invalid")
+	call(409)
+	if count != 0 {
+		t.Fatal("invalid exit ID reached the provider")
+	}
+	form.Del("id")
 	call(409)
 	if count != 2 || deleted != 1 {
 		t.Fatal(count, deleted)

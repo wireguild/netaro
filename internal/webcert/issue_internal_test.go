@@ -119,6 +119,11 @@ func testOrder(t *testing.T, method, identifier string, failCleanup bool) {
 		case "/order":
 			fmt.Fprintf(w, `{"status":"ready","finalize":"%s/final"}`, base)
 		case "/final":
+			if !ready.Load() {
+				t.Error("order finalized before challenge acceptance")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			var envelope struct{ Payload string }
 			var payload struct{ CSR string }
 			_ = json.NewDecoder(r.Body).Decode(&envelope)

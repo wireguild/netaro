@@ -25,7 +25,7 @@ func TestPanelCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.DB.Close()
+	defer store.Close()
 	derived := sha256.Sum256(store.Key)
 	if len(store.Storage) != 32 || bytes.Equal(store.Storage, derived[:]) {
 		t.Fatal("storage requires a separate 256-bit key")
@@ -78,10 +78,7 @@ func TestRejectPreviousDatabase(t *testing.T) {
 		if err = db.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if store, err := Open(dir, role); err == nil {
-			store.DB.Close()
-			t.Fatal("opened unversioned database", role)
-		}
+		requireUnsupportedFormat(t, dir, role)
 	}
 }
 
@@ -132,7 +129,7 @@ func TestConcurrentInit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.DB.Close()
+	defer store.Close()
 	var digest []byte
 	if err := store.DB.QueryRowContext(t.Context(), "SELECT digest FROM admin_password WHERE id=1").Scan(&digest); err != nil ||
 		password == "" || !bytes.Equal(digest, domain.Digest([]byte(password))) {
@@ -215,7 +212,7 @@ func TestLegacyAdminPasswordMigration(t *testing.T) {
 				var digest []byte
 
 				err = store.DB.QueryRowContext(t.Context(), "SELECT digest FROM admin_password WHERE id=1").Scan(&digest)
-				if err := errors.Join(err, store.DB.Close()); err != nil || store.Admin != "" || !bytes.Equal(digest, domain.Digest([]byte(want))) {
+				if err := errors.Join(err, store.Close()); err != nil || store.Admin != "" || !bytes.Equal(digest, domain.Digest([]byte(want))) {
 					t.Fatal("migration lost verifier or kept plaintext", err)
 				}
 			}
@@ -243,7 +240,7 @@ func TestOpenRejectsSymlinkDirectory(t *testing.T) {
 	}
 	for _, suffix := range []string{"", "/", "/."} {
 		if store, err := Open(link+suffix, RoleMaster); err == nil {
-			store.DB.Close()
+			store.Close()
 			t.Errorf("opened symbolic link with suffix %q", suffix)
 		}
 	}
@@ -318,11 +315,11 @@ func TestOpenAddsMasterIndexes(t *testing.T) {
 			var got string
 			err = store.DB.QueryRowContext(t.Context(), "SELECT coalesce(group_concat(coalesce(name,cid) ORDER BY seqno),'') FROM pragma_index_info(?)", index).Scan(&got)
 			if err != nil || got != want {
-				store.DB.Close()
+				store.Close()
 				t.Fatalf("%s columns = %q, want %q, err = %v", index, got, want, err)
 			}
 		}
-		if err := store.DB.Close(); err != nil {
+		if err := store.Close(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -369,7 +366,7 @@ func TestOpenRequiresPrivateIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s, err := Open(dir, RoleMaster); err == nil {
-		s.DB.Close()
+		s.Close()
 		t.Fatal("accepted public identity")
 	}
 }

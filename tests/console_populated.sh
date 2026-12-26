@@ -10,5 +10,6 @@ profile=$(mktemp -d)
 pid=$!
 trap 'kill "$pid" || true; wait "$pid" || true; rm -rf "$profile"' EXIT
 for i in {1..50}; do test -f "$profile/DevToolsActivePort" && break; sleep .1; done
-export NETARO_TEST_BROWSER=$(head -1 "$profile/DevToolsActivePort")
+NETARO_TEST_BROWSER=$(head -1 "$profile/DevToolsActivePort")
+export NETARO_TEST_BROWSER
 node tests/console_populated.mjs "$1" frontend/dist "${2:-.cache/populated}"

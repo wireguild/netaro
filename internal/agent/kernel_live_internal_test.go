@@ -195,8 +195,10 @@ func guestSwitch(t *testing.T, kind string) {
 	if _, err := runTool("", "ip", "link", "show", iface(server.ID)); err == nil {
 		t.Fatal("server still present")
 	}
-	_, err := runTool("", "nft", "delete", "table", "inet", iface(inv.ID))
-	check(t, err)
+	for _, suffix := range []string{"", "hold", "acct"} {
+		_, err := runTool("", "nft", "delete", "table", "inet", iface(inv.ID)+suffix)
+		check(t, err)
+	}
 }
 
 func guestPing(t *testing.T, profile string, kernel bool, refresh func()) {

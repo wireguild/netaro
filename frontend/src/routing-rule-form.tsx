@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Picker, PickerOption } from "@/components/ui/picker"
-import { locale, tr } from "./locale"
+import { tr, fullTimestamp, locale } from "./locale"
 import { panelRequest } from "./browser-session"
 import { post, useMonitor } from "./monitor-api"
 
@@ -111,7 +111,7 @@ function useSelection({
               " · " +
               l.Count.toLocaleString(locale) +
               " · " +
-              new Date(l.Updated * 1000).toLocaleString(locale)
+              fullTimestamp(l.Updated * 1000)
             }
           >
             <strong className="me-auto wrap-anywhere">{l.Name || l.ID}</strong>
@@ -266,8 +266,13 @@ export function RoutingRuleForm({
   const [enabled, enable] = useState(!initial?.Disabled)
   const [manualVisible, showManual] = useState(!!manual)
   const [dnsError, setDNSError] = useState("")
+  const [serverNeedsDNS, setServerNeedsDNS] = useState(false)
+  function resetDNS() {
+    setServerNeedsDNS(false)
+    setDNSError("")
+  }
   const selection = useSelection({
-    clearError: () => setDNSError(""),
+    clearError: resetDNS,
     initial: initial?.Lists ?? [],
     manual: manualVisible ? undefined : () => showManual(true),
   })
@@ -276,8 +281,9 @@ export function RoutingRuleForm({
   const destination = normalizeDestination(address)
   const manualDNS =
     isDomainTarget(destination) && !domains?.[destination]?.length
-  const required = !policyDNS && enabled && (selection.needsDNS || manualDNS)
-  const showDNS = !policyDNS && (required || !!dnsError)
+  const required =
+    !policyDNS &&
+    (serverNeedsDNS || (enabled && (selection.needsDNS || manualDNS)))
   const reserves = [
     { value: "deny", label: tr("Блокировать") },
     { value: "direct", label: tr("Напрямую") },
@@ -313,6 +319,7 @@ export function RoutingRuleForm({
             ? tr("Для доменных правил укажите основной DNS политики.")
             : await submit(values)
         if (error) {
+          setServerNeedsDNS(true)
           setDNSError(error)
           requestAnimationFrame(() => dns.current?.focus())
         }
@@ -331,7 +338,7 @@ export function RoutingRuleForm({
               name="enabled"
               checked={enabled}
               onChange={() => {
-                setDNSError("")
+                resetDNS()
                 enable(!enabled)
               }}
               label={tr("Правило включено")}
@@ -341,7 +348,7 @@ export function RoutingRuleForm({
           )}
         </div>
         <div
-          className={`grid items-start gap-4 ${showDNS ? "md:grid-cols-3" : "md:grid-cols-2"}`}
+          className={`grid items-start gap-4 ${required ? "md:grid-cols-3" : "md:grid-cols-2"}`}
         >
           <div className="grid gap-1.5">
             <span className="font-medium">{tr("Выход")}</span>
@@ -359,12 +366,9 @@ export function RoutingRuleForm({
               ))}
             </Picker>
           </div>
-          {showDNS && (
+          {required && (
             <label className="grid min-w-0 gap-1.5 font-medium">
-              <span>
-                {tr("Основной DNS")}
-                {required && " *"}
-              </span>
+              <span>{tr("Основной DNS")} *</span>
               <Input
                 ref={dns}
                 onChange={() => setDNSError("")}
@@ -417,7 +421,7 @@ export function RoutingRuleForm({
                 name="destination"
                 value={address}
                 onChange={(e) => {
-                  setDNSError("")
+                  resetDNS()
                   setAddress(e.target.value)
                 }}
                 placeholder="192.0.2.0/24"

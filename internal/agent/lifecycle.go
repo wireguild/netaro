@@ -106,6 +106,16 @@ func (l lifecycle) replaceImage(v domain.Resource, image string) bool {
 	return l.Good.ID == v.ID && l.Good.Kind == v.Kind && imageID.MatchString(l.Image) && imageID.MatchString(image) && l.Image != image
 }
 
+func (n *Agent) saveLaunch(id uuid.UUID, l lifecycle) error {
+	err := n.SaveLifecycle(id, l)
+	if err != nil {
+		// Rebuild the retry timer from the last committed state.
+		delete(n.timers, id)
+	}
+
+	return err
+}
+
 func (n *Agent) start(host engine, v domain.Resource, index map[uuid.UUID]domain.Resource, now time.Time) (domain.Status, error) {
 	l, timer, e := n.launchState(v, now)
 	if e != nil {
@@ -113,15 +123,6 @@ func (n *Agent) start(host engine, v domain.Resource, index map[uuid.UUID]domain
 	}
 
 	image := resourceImage(v)
-	save := func() error {
-		err := n.SaveLifecycle(v.ID, l)
-		if err != nil {
-			// Rebuild the retry timer from the last committed state.
-			delete(n.timers, v.ID)
-		}
-
-		return err
-	}
 	st := domain.Status{LastAttempt: l.Last, Problem: l.Reason}
 
 	if v.Idle(index) {
@@ -172,7 +173,7 @@ func (n *Agent) start(host engine, v domain.Resource, index map[uuid.UUID]domain
 
 	if err == nil {
 		if l.noteLaunch(timer, v, image, now) {
-			if e = save(); e != nil {
+			if e = n.saveLaunch(v.ID, l); e != nil {
 				return domain.Status{}, e
 			}
 		}
@@ -200,7 +201,7 @@ func (n *Agent) start(host engine, v domain.Resource, index map[uuid.UUID]domain
 		l.Fallback = true
 		l.Last = now.Unix()
 
-		if e = save(); e != nil {
+		if e = n.saveLaunch(v.ID, l); e != nil {
 			return domain.Status{}, e
 		}
 
@@ -234,7 +235,7 @@ func (n *Agent) start(host engine, v domain.Resource, index map[uuid.UUID]domain
 	st.Problem = l.Reason
 	st.LastAttempt = l.Last
 
-	return st, save()
+	return st, n.saveLaunch(v.ID, l)
 }
 
 func (l *lifecycle) recordFailure(timer *launchTimer, now time.Time, err error) {
@@ -319,7 +320,7 @@ func (n *Agent) restoreAWG(host engine, v domain.Resource, index map[uuid.UUID]d
 		l.recordFailure(timer, now, err)
 		l.Reason = domain.AWGRestoreFailed
 
-		return domain.Status{Problem: l.Reason, LastAttempt: l.Last}, n.SaveLifecycle(v.ID, l)
+		return domain.Status{Problem: l.Reason, LastAttempt: l.Last}, n.saveLaunch(v.ID, *l)
 	}
 
 	st.Problem = domain.AWGRollback

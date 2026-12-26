@@ -37,17 +37,13 @@ func TestBrowserRecovery(t *testing.T) {
 	m.Recover = recovery.Attach(nil).Recover
 	url := restorePath + "?preview=1"
 	var restoredPassword, report string
-	request := func(b []byte, want int, pass ...string) string {
+	request := func(field string, b []byte, want int, pass ...string) string {
 		var buf bytes.Buffer
 		writer := multipart.NewWriter(&buf)
 		if len(pass) > 0 {
 			if e := writer.WriteField(archivePassword, pass[0]); e != nil {
 				t.Fatal(e)
 			}
-		}
-		field := "master"
-		if bytes.HasPrefix(b, []byte("PK")) {
-			field = "bundle"
 		}
 		f, e := writer.CreateFormFile(field, "../../master")
 		if e != nil {
@@ -81,15 +77,15 @@ func TestBrowserRecovery(t *testing.T) {
 		restoredPassword, report = data.Password, data.Report
 		return data.Directory
 	}
-	request(raw[:10], 409)
-	if request(raw, 200) != "" || restoredPassword != "" {
+	request("master", raw[:10], 409)
+	if request("master", raw, 200) != "" || restoredPassword != "" {
 		t.Fatal("preview retained files or revealed unused credentials")
 	}
 	if paths, e := filepath.Glob(filepath.Join(m.Dir, "restore-*")); e != nil || len(paths) != 0 {
 		t.Fatal(paths, e)
 	}
 	url = restorePath
-	target := request(raw, 200)
+	target := request("master", raw, 200)
 	paths, err := filepath.Glob(filepath.Join(m.Dir, "restore-*"))
 	if err != nil || len(paths) != 1 || target != filepath.Join(paths[0], "cluster") {
 		t.Fatal("restore cleanup", paths, err)
@@ -98,7 +94,7 @@ func TestBrowserRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer clone.DB.Close()
+	defer clone.Close()
 	cloneMaster := Master{Store: clone}
 	if restoredPassword == "" || !cloneMaster.password(restoredPassword) || cloneMaster.password(m.Admin) || clone.Admin != "" || !m.password(m.Admin) {
 		t.Fatal("identity")
@@ -111,12 +107,12 @@ func TestBrowserRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request(bundle[:len(bundle)/2], 409)
-	request(bundle, 200)
+	request("bundle", bundle[:len(bundle)/2], 409)
+	request("bundle", bundle, 200)
 	t.Setenv("NETARO_BACKUP_KEY_FILE", "")
 	const password = "long test passphrase"
-	for _, cluster := range []bool{false, true} {
-		path, e := m.exportBackup(t.Context(), t.TempDir(), password, cluster)
+	for _, field := range []string{"master", "bundle"} {
+		path, e := m.exportBackup(t.Context(), t.TempDir(), password, field == "bundle")
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -124,10 +120,10 @@ func TestBrowserRecovery(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		request(data, 409, "incorrect passphrase")
-		request(data, 200, password)
+		request(field, data, 409, "incorrect passphrase")
+		request(field, data, 200, password)
 		data[len(data)/2] ^= 1
-		request(data, 409, password)
+		request(field, data, 409, password)
 	}
 	// An explicit master-only restore must still work with registered gateways.
 	inv, err := m.Invite()
@@ -157,13 +153,13 @@ func TestBrowserRecovery(t *testing.T) {
 	if err = zipWriter.Close(); err != nil {
 		t.Fatal(err)
 	}
-	request(partial.Bytes(), 409, password)
+	request("bundle", partial.Bytes(), 409, password)
 	url = restorePath + "?preview=1"
-	if request(data, 200, password) != "" || restoredPassword != "" || !strings.Contains(report, inv.ID.String()+" missing") || !strings.HasSuffix(report, "complete=false\n") {
+	if request("master", data, 200, password) != "" || restoredPassword != "" || !strings.Contains(report, inv.ID.String()+" missing") || !strings.HasSuffix(report, "complete=false\n") {
 		t.Fatal("missing incomplete preview", report)
 	}
 	url = restorePath
-	result := request(data, 200, password)
+	result := request("master", data, 200, password)
 	if result == "" || restoredPassword == "" || !strings.Contains(report, inv.ID.String()+" missing") {
 		t.Fatal("missing restored master", report)
 	}

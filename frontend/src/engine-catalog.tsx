@@ -51,7 +51,7 @@ import sing from "./brands/sing.svg"
 type Props = {
   g: Gateway
   show: (spec: DialogSpec) => void
-  refresh: () => void
+  refresh: (mode?: "silent") => void
 }
 type Engine = ImageGroup | "wg"
 const catalog = [
@@ -730,12 +730,13 @@ function AWGServers({
           Resource: { ID: server.ID, KernelAWG: !server.KernelAWG },
         }),
       })
-      if (!response.ok) setRequest({ ...change, failed: true })
+      if (!response.ok) throw Error()
     } catch {
       setRequest({ ...change, failed: true })
-    } finally {
-      refresh()
+      refresh("silent")
+      return
     }
+    refresh()
   }
   return (
     <div className="mt-5 border-t pt-4">

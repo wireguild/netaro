@@ -14,7 +14,7 @@ The [protocol catalog](../internal/domain/catalog.go) defines the transport, eng
 
 ## Exits
 
-Choose WireGuard, AmneziaWG, SOCKS5 or WARP. SOCKS5 and WARP require a sing-box container and access to `/dev/net/tun`. SOCKS5 runs without authentication. Transfer AmneziaWG parameters to the external server manually. See [exit settings](operations.md#other-inbounds-and-exits).
+Choose WireGuard, AmneziaWG, SOCKS5 or WARP. SOCKS5 and WARP require a sing-box container and access to `/dev/net/tun`. SOCKS5 supports connections with or without a username and password. Transfer AmneziaWG parameters to the external server manually. See [exit settings](operations.md#other-inbounds-and-exits).
 
 ## Images
 

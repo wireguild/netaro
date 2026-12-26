@@ -82,10 +82,17 @@ function DNSPresets({ values, update, busy }: Parameters<Action["render"]>[0]) {
   const secure = values.transport === "dot" || values.transport === "doh"
   function apply(provider: Provider) {
     save(
-      Object.fromEntries([...keys, "preset"].map((key) => [key, values[key]]))
+      Object.fromEntries(
+        [...keys, "preset", "presetPrimary", "presetFallback"].map((key) => [
+          key,
+          values[key],
+        ])
+      )
     )
     update({
       preset: provider.dns,
+      presetPrimary: true,
+      presetFallback: true,
       dns: provider.dns,
       dnsfallback: provider.dnsfallback,
       fallback: true,
@@ -98,7 +105,6 @@ function DNSPresets({ values, update, busy }: Parameters<Action["render"]>[0]) {
     update({
       ...before,
       ...(prior && tlsFields(prior, values.transport)),
-      ...(secure && plainDnsOnly(before) && { preset: undefined }),
     })
     save(undefined)
   }
@@ -157,7 +163,7 @@ function DNSPresets({ values, update, busy }: Parameters<Action["render"]>[0]) {
           {before && (
             <Button
               type="button"
-              disabled={busy}
+              disabled={busy || (secure && plainDnsOnly(before))}
               variant="link"
               className="ms-auto"
               onClick={undo}
@@ -180,15 +186,18 @@ export function dnsPresets(section: string): Action {
       const provider = selected(values)
       if (key === "transport" && provider)
         return { ...values, transport: value, ...tlsFields(provider, value) }
-      if (!provider || key === "fallback" || !keys.includes(key))
+      if (key === "fallback" || !keys.includes(key))
         return { ...values, [key]: value }
-      // A replacement address must not inherit the preset's certificate name.
+      // Editing one server leaves the other server's preset name in place.
+      const primary = key === "dns" || key === "dnstlsname"
       return {
         ...values,
         [key]: value,
         preset: undefined,
-        ...(key === "dns" && { dnstlsname: "" }),
-        ...(key === "dnsfallback" && { dnsfallbacktlsname: "" }),
+        [primary ? "presetPrimary" : "presetFallback"]: false,
+        ...(key === "dns" && !!values.presetPrimary && { dnstlsname: "" }),
+        ...(key === "dnsfallback" &&
+          !!values.presetFallback && { dnsfallbacktlsname: "" }),
       }
     },
   }

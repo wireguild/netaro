@@ -215,7 +215,7 @@ func checkRestoredSeq(t *testing.T, amount int64) {
 	check(t, recovery.Confirm(path, a.Link.ID.String()+"/2"))
 	m2, e := openMaster(dir + "/out/master")
 	check(t, e)
-	defer m2.DB.Close()
+	defer m2.Close()
 	a2, e := openAgent(path)
 	check(t, e)
 	defer a2.DB.Close()

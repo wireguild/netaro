@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 	"uuid"
@@ -155,6 +156,13 @@ func TestIdlePermissions(t *testing.T) {
 	s.Items[2].Quota = 1000
 	if !a.auditWindow(r, now).until.Equal(now.Add(5 * time.Second)) {
 		t.Fatal("insufficient lease margin")
+	}
+	s.Items[2].Expires = math.MaxInt64
+	if !a.auditWindow(r, now).until.Equal(now.Add(5 * time.Second)) {
+		t.Error("distant expiry shortened audit window")
+	}
+	if ttl, ok := a.permissionTTL(s.Items[2], now, now); !ok || ttl != 10*time.Second {
+		t.Errorf("distant expiry invalidated accounting lease: %v, %v", ttl, ok)
 	}
 	s.Items[2].Expires = now.Unix() + 2
 	if !a.auditWindow(r, now).until.Equal(now.Add(2 * time.Second)) {

@@ -20,7 +20,7 @@ func TestBackupCanceledWhileWaitingForDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.DB.Close()
+	defer s.Close()
 	key, path := filepath.Join(dir, "key"), filepath.Join(dir, "archive")
 	if err := privatefile.Create(key, make([]byte, 32)); err != nil {
 		t.Fatal(err)
@@ -65,7 +65,7 @@ func TestRejectedArchiveDoesNotReturnPrivateData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.DB.Close()
+	defer s.Close()
 	key, path := filepath.Join(dir, "key"), filepath.Join(dir, "archive")
 	if err := privatefile.Create(key, make([]byte, 32)); err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestBackupRestoresPanelPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.DB.Close()
+	defer store.Close()
 
 	key, archive := filepath.Join(dir, "key"), filepath.Join(dir, "archive")
 	if err := privatefile.Create(key, make([]byte, 32)); err != nil {
@@ -126,7 +126,7 @@ func TestBackupRestoresPanelPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer restored.DB.Close()
+	defer restored.Close()
 
 	path, err := ReadPanelPath(dest)
 	if err != nil || string(path) != panelPath {

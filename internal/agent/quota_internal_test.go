@@ -16,7 +16,7 @@ func TestQuota(t *testing.T) {
 	check(t, nodestore.Init(dir, "agent", nodestore.Invitation{}))
 	n, e := openAgent(dir)
 	check(t, e)
-	defer func() { n.DB.Close() }()
+	defer n.Close()
 	now := time.Date(2026, 12, 31, 23, 59, 57, 0, time.UTC)
 	profiles := map[uuid.UUID]domain.Resource{fixtureAID: {ProfileConfig: domain.ProfileConfig{Owner: fixtureAliceID, Quota: 100}}, fixtureBID: {ProfileConfig: domain.ProfileConfig{Owner: fixtureAliceID, Quota: 100}}, uuid.MustParse("018f0000-0000-7000-8000-630000000000"): {ProfileConfig: domain.ProfileConfig{Owner: fixtureBobID, Expires: now.Unix() + 1}}}
 	samples := map[uuid.UUID]reading{fixtureAID: {rx: 20, tx: 20}, fixtureBID: {rx: 25, tx: 25}, uuid.MustParse("018f0000-0000-7000-8000-630000000000"): {}}
@@ -37,9 +37,10 @@ func TestQuota(t *testing.T) {
 	now = now.Add(time.Second)
 	samples[fixtureBID] = reading{rx: 35, tx: 25}
 	verify(true)
-	check(t, n.DB.Close())
+	check(t, n.Close())
 	n, e = openAgent(dir)
 	check(t, e)
+	defer n.Close()
 	verify(true)
 	now = now.Add(3 * time.Second)
 	verify(false)

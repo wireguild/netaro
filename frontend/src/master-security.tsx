@@ -152,6 +152,10 @@ export function Security({
       set(tr("Не удалось выполнить операцию"))
     }
   }
+  function refreshSessions() {
+    set("")
+    refresh((v) => v + 1)
+  }
   const others = data.Sessions.some((s) => !s.Current)
   return (
     <>
@@ -210,7 +214,7 @@ export function Security({
                 variant="outline"
                 onClick={() =>
                   void post("security", { action: "terminate-others" })
-                    .then(() => refresh((v) => v + 1))
+                    .then(refreshSessions)
                     .catch(() => set(tr("Не удалось выполнить операцию")))
                 }
               >
@@ -238,7 +242,7 @@ export function Security({
                       id: String(row.id),
                     })
                     if (row.current) location.replace(panelPath("/login"))
-                    else refresh((v) => v + 1)
+                    else refreshSessions()
                   } catch {
                     set(tr("Не удалось выполнить операцию"))
                   }

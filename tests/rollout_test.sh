@@ -34,6 +34,20 @@ prepare 2
 if ./promote verify; then exit 1; fi
 ./promote agent
 [[ -e stage/rollback && $(./netaro version) == v1.0 && $(cat stage/installed) == old ]]
+# A restart can interrupt rollback after restoring the binary but before
+# restoring the digest and moving the trial marker.
+mv stage/rollback stage/trial
+echo interrupted >stage/installed
+./promote agent
+[[ -e stage/rollback && ! -e stage/trial && $(cat stage/installed) == old ]]
+# The restored executable and previous are hard links to the same file.
+mkdir agent
+cp netaro stage/netaro
+manual=$(sha256sum stage/netaro)
+echo "${manual%% *}" >stage/sha256
+mkdir "agent/activate-${manual%% *}"
+./promote agent
+[[ ! -e stage/netaro && $(cat stage/installed) == "${manual%% *}" ]]
 prepare 2 v1.1.0-rc.4
 ./promote agent
 mv stage/trial stage/healthy

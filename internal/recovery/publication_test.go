@@ -20,7 +20,7 @@ func TestRecoveryPublishesOnlyCommittedState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.DB.Close()
+	defer s.Close()
 	if err = privatefile.Create(key, make([]byte, 32)); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestRecoveryPublishesOnlyCommittedState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.DB.Close()
+	defer m.Close()
 	var epoch int
 	if err = m.DB.QueryRowContext(t.Context(), "SELECT epoch FROM gateways WHERE id=x'018f0000000070008000677700000000'").Scan(&epoch); err != nil || epoch != 2 {
 		t.Fatalf("epoch=%d, err=%v", epoch, err)
@@ -73,7 +73,7 @@ func TestRecoveryOmitsFailedUnpack(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer s.DB.Close()
+		defer s.Close()
 		if role == nodestore.RoleAgent {
 			if _, err = s.DB.ExecContext(t.Context(), "DELETE FROM clock"); err != nil {
 				t.Fatal(err)

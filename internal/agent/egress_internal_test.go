@@ -300,7 +300,8 @@ func TestEgress(t *testing.T) {
 				}
 			}
 			check(t, w.remove(v))
-			if _, e = w.local("", "dig", "+short", "+tries=1", "+time=1", "@198.18.12.1", "proof.test"); e == nil {
+			// dig returns 9 when no server replies.
+			if dockerProbe(t, name, "9", "dig", "+short", "+tries=1", "+time=1", "@198.18.12.1", "proof.test") {
 				t.Fatal("direct fallback")
 			}
 		})

@@ -26,6 +26,7 @@ for tool in flock apt-cache apt-get modprobe modinfo awg curl systemctl useradd 
   cat >"$work/bin/$tool" <<'STUB'
 #!/usr/bin/env bash
 case ${0##*/} in
+  flock) [[ ! -e $FIXTURE/maintenance-busy ]] ;;
   apt-cache) if [[ $2 == docker-buildx ]]; then echo '  Candidate: 1.0'; fi ;;
   apt-get)
     echo "$*" >>"$FIXTURE/apt-requests"
@@ -230,6 +231,19 @@ chmod +x "$NETARO_BINARY"
 reject() {
   if bash "$work/install" "$@" >/dev/null 2>&1; then echo "Accepted invalid installation: $*" >&2; exit 1; fi
 }
+reject master
+mkdir "$work/scripts"
+cp scripts/*.sh "$work/scripts/"
+sed -e 's|/usr/bin/apt-get|"$FIXTURE/bin/apt-get"|g' \
+    -e 's|/opt/netaro/awg-status|"$FIXTURE/netaro/awg-status"|g' \
+    scripts/awg-install.sh >"$work/scripts/awg-install.sh"
+mv "$work/scripts/update.sh" "$work/update"
+reject master
+ln -s "$work/update" "$work/scripts/update.sh"
+reject master
+rm "$work/scripts/update.sh"
+mv "$work/update" "$work/scripts/update.sh"
+# Keep all maintenance scripts available so an unrelated missing file cannot mask a bad installation.
 reject --panel-domain example.org master 127.0.0.1:8443
 reject --panel-domain example.org agent 127.0.0.1:443
 reject --panel-domain https://example.org master
@@ -245,18 +259,6 @@ reject --update
 mkdir "$work/previous"
 reject master
 rmdir "$work/previous"
-reject master
-mkdir "$work/scripts"
-cp scripts/*.sh "$work/scripts/"
-sed -e 's|/usr/bin/apt-get|"$FIXTURE/bin/apt-get"|g' \
-    -e 's|/opt/netaro/awg-status|"$FIXTURE/netaro/awg-status"|g' \
-    scripts/awg-install.sh >"$work/scripts/awg-install.sh"
-mv "$work/scripts/update.sh" "$work/update"
-reject master
-ln -s "$work/update" "$work/scripts/update.sh"
-reject master
-rm "$work/scripts/update.sh"
-mv "$work/update" "$work/scripts/update.sh"
 check_scripts() {
   for script in update engines uninstall; do
     cmp "scripts/$script.sh" "$work/netaro/scripts/$script.sh"
@@ -458,6 +460,11 @@ bash "$work/install" master 127.0.0.1:8443
 cp "$work/netaro.service" "$work/before-attach.service"
 cp "$work/netaro/master/panel.path" "$work/before-attach.path"
 : >"$work/systemctl"
+touch "$work/maintenance-busy"
+reject local-agent 127.0.0.1:8443
+test ! -e "$work/netaro/gateway"
+test ! -s "$work/systemctl"
+rm "$work/maintenance-busy"
 run_menu '2\n8443\n2\ny\n'
 run_menu '3\n'
 grep -Fxq "Panel URL: https://netaro.internal:8443/$(cat "$work/netaro/master/panel.path")/login" "$work/menu-output"

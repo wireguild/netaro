@@ -18,7 +18,7 @@ func TestChannelSharesPreferencesTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer n.DB.Close()
+	defer n.Close()
 	prefs := settings.Preferences{ListHours: 12, DNSLimit: 25, RawHours: 6}
 	network := settings.Network{Channel: settings.Stable, Hours: 8, Resolver: "1.1.1.1"}
 	if err := nodestore.WritePreferences(ctx, n.DB, prefs, &network); err != nil {

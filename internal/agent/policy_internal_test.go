@@ -45,7 +45,7 @@ func TestDomainRefresh(t *testing.T) {
 	calls := 0
 	w := newGateway(hostRuntime{lookup: func(_ context.Context, dns, name string) ([]netip.Addr, error) {
 		if dns != "198.18.11.3" || name != "server.test" {
-			t.Fatal(dns, name)
+			t.Error(dns, name)
 		}
 		calls++
 		if calls > 1 {
@@ -64,7 +64,7 @@ func TestDomainRefresh(t *testing.T) {
 			if !failed[p.ID] || !ready[p.ID].Disabled {
 				t.Fatal("lookup failed open")
 			}
-		} else if ready[p.ID].Domains["server.test"][0] != "198.18.11.22" {
+		} else if ips := ready[p.ID].Domains["server.test"]; len(ips) != 1 || ips[0] != "198.18.11.22" {
 			t.Fatal(ready)
 		}
 	}

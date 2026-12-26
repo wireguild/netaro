@@ -51,7 +51,7 @@ func TestUnpackRejectsBrokenReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.DB.Close()
+	defer s.Close()
 	// Create an inconsistent fixture on the single connection, then re-enable checks.
 	if _, err = s.DB.ExecContext(t.Context(), "PRAGMA foreign_keys=OFF; INSERT INTO devices(id,owner) VALUES(x'018f0000000070008000646576696365',x'018f0000000070008000616273656e74'); PRAGMA foreign_keys=ON"); err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestUnpackRejectsBrokenReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	if restored, _, err := Unpack(box, file, RoleMaster, filepath.Join(dir, "restore")); err == nil {
-		restored.DB.Close()
+		restored.Close()
 		t.Fatal("accepted device with missing owner")
 	}
 }

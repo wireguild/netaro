@@ -13,22 +13,31 @@ const list = (x: unknown) => (Array.isArray(x) ? x.join(", ") : "")
 type AccessProps = { show: (s: DialogSpec) => void; refresh: () => void }
 export function AccessPanel({ show, refresh }: AccessProps) {
   const [revision, set] = useState(0)
-  const { data, error } = useMonitor<RecordData>("/console/access", revision)
+  const { data, error } = useMonitor<RecordData>(
+    "/console/access",
+    revision,
+    true
+  )
   if (!data) return error ? <Notice error={error} /> : <Loading />
   return (
     <>
-      <FactGrid
-        entries={[
-          [
-            tr("Коды из приложения (TOTP)"),
-            data.totp ? tr("Настроены") : tr("Не настроены"),
-          ],
-          [tr("Ошибки пароля и кода"), Number(data.failures)],
-          [tr("Заблокированные IP и подсети"), Number(data.locked)],
-        ]}
-      />
+      {error ? (
+        <Notice error={error} />
+      ) : (
+        <FactGrid
+          entries={[
+            [
+              tr("Коды из приложения (TOTP)"),
+              data.totp ? tr("Настроены") : tr("Не настроены"),
+            ],
+            [tr("Ошибки пароля и кода"), Number(data.failures)],
+            [tr("Заблокированные IP и подсети"), Number(data.locked)],
+          ]}
+        />
+      )}
       <Settings
-        key={str(object(data.policy).Revision)}
+        disabled={!!error}
+        key={String(object(data.policy).Revision)}
         data={data}
         show={show}
         refresh={() => {
@@ -39,7 +48,12 @@ export function AccessPanel({ show, refresh }: AccessProps) {
     </>
   )
 }
-function Settings({ data, refresh, show }: AccessProps & { data: RecordData }) {
+function Settings({
+  data,
+  refresh,
+  show,
+  disabled,
+}: AccessProps & { data: RecordData; disabled: boolean }) {
   const [p, set] = useState(object(data.policy))
   const [allowed, edit] = useState(list(p.Allowed))
   const [vpn, editVPN] = useState(list(p.VPN))
@@ -66,7 +80,7 @@ function Settings({ data, refresh, show }: AccessProps & { data: RecordData }) {
     })
   }
   return (
-    <FieldSet className="grid min-w-0 gap-4">
+    <FieldSet className="grid min-w-0 gap-4" disabled={disabled}>
       <p className="text-muted-foreground">
         {tr(
           "Сервер видит ваш IP как {0}. Новый список должен разрешать этот адрес. Учитывайте NAT и прокси.",

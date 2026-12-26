@@ -901,6 +901,8 @@ else
         *) fail 'Use the existing master loopback address.' ;;
       esac
       [[ -d $base && ! -L $base && -d $base/master && ! -L $base/master ]] || fail 'An installed master is required.'
+      exec 9<"$base"
+      flock -n 9 || fail 'Another Netaro maintenance command is running.'
       [[ $(systemctl show -p User --value netaro.service) == netaro ]] &&
         systemctl is-active --quiet netaro.service || fail 'Start the installed Netaro master first.'
       install_root=$base/gateway

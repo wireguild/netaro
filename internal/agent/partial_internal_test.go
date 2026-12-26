@@ -24,7 +24,7 @@ func TestLivePartial(t *testing.T) {
 	check(t, nodestore.Init(masterDir, "master", nodestore.Invitation{}))
 	m, e := openMaster(masterDir)
 	check(t, e)
-	defer m.DB.Close()
+	defer m.Close()
 	i, e := m.Invite()
 	check(t, e)
 	dir := t.TempDir()
@@ -93,7 +93,7 @@ func TestLivePartial(t *testing.T) {
 	}
 	save("after")
 	check(t, a.DB.Close())
-	check(t, m.DB.Close())
+	check(t, m.Close())
 	_, e = runTool("", "ip", "link", "del", iface(fixtureWgID))
 	check(t, e)
 	a, e = openAgent(dir)

@@ -256,9 +256,20 @@ export async function walk({
         if (path === "settings/compatibility") {
           await textIn("main", "Часть функций недоступна");
           await textIn("main", "Нужна служба systemd с поддержкой отката");
-          assert.equal(await evaluate(() => document.querySelectorAll("main [data-feature] .text-emerald-600").length), 13);
           await textIn("main", "Удалённое обновление агента");
-          assert.equal(await evaluate(() => document.querySelectorAll("main [data-feature]").length), 14);
+          const { catalog, rows, missing } = await evaluate(async () => {
+            const [gateway] = await (await window.netaroSession.request("/console/state")).json();
+            const features = [...document.querySelectorAll("main [data-feature]")];
+            return {
+              catalog: gateway.FeatureCatalog,
+              rows: features.map((row) => row.dataset.feature),
+              missing: features.filter((row) => !row.querySelector(".text-emerald-600"))
+                .map((row) => row.dataset.feature),
+            };
+          });
+          assert.deepEqual(rows.sort(), catalog.sort());
+          // The disposable gateway has no systemd service for staged updates.
+          assert.deepEqual(missing, ["agent-pull-v1"]);
         }
         if (path === "server/dns") {
           for (const [name, key] of [
@@ -661,6 +672,7 @@ export async function checkAccessChanges({
 
 // Destructive lifecycle checks run last in the disposable cluster.
 export async function resourceLifecycle({
+  send,
   evaluate,
   wait,
   button,
@@ -677,7 +689,20 @@ export async function resourceLifecycle({
   const edit = async (label, field, value) => {
     await rowMenu(wait, label === "Изменить срок доступа устройства" ? 1 : 0);
     await accountItem(label);
+    if (field === "quota")
+      await textIn(dialog, "Между замерами возможен перерасход.");
     if (field) await fill(dialog + ' input[name="' + field + '"]', value);
+    if (field === "expires" && value) {
+      const input = dialog + ' input[name="expires"]';
+      await evaluate((selector) => document.querySelector(selector).focus(), input);
+      for (const type of ["keyDown", "keyUp"])
+        await send("Input.dispatchKeyEvent", {
+          type, key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8,
+        });
+      await button("Применить", dialog);
+      await textIn(dialog, "Введите дату полностью.");
+      await fill(input, value);
+    }
     await button(field ? "Применить" : label, dialog);
     await closed();
   };
@@ -701,11 +726,18 @@ export async function resourceLifecycle({
     await edit(label, "quota", String(quota));
     await checkItem("profile", key, quota);
   }
-  for (const label of [
-    "Изменить срок доступа пользователя",
-    "Изменить срок доступа устройства",
+  for (const [label, field] of [
+    ["Изменить срок доступа пользователя", "Expires"],
+    ["Изменить срок доступа устройства", "DeviceExpires"],
   ]) {
-    await edit(label, "expires", "2099-12-01T10:00");
+    const expires = "2099-12-01T10:00";
+    await edit(label, "expires", expires);
+    const expected = Date.parse(expires + "Z") / 1000;
+    await checkItem("profile", "Expires", expected);
+    assert.equal(await evaluate(async (field) => {
+      const [g] = await (await window.netaroSession.request("/console/state")).json();
+      return g.Accounts[0][field];
+    }, field), expected, label);
     await edit(label, "expires", "");
     await checkItem("profile", "Expires", 0);
   }

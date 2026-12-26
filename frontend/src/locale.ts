@@ -57,3 +57,10 @@ function preferredClock() {
   }
 }
 export const hourCycle = preferredClock()
+
+export function fullTimestamp(milliseconds: number) {
+  return new Date(milliseconds).toLocaleString(locale, {
+    timeZone: "UTC",
+    hourCycle,
+  })
+}

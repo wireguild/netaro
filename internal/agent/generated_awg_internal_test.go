@@ -126,7 +126,7 @@ func generatedAWGPair(t *testing.T, kind string) {
 	docker("exec", exit, "ip", "rule", "add", "to", "198.18.62.2", "lookup", domain.TableID(x.ID))
 	blocked := func() {
 		t.Helper()
-		if _, err := runTool("", "docker", "exec", exit, "timeout", "1", "bash", "-ec", "exec 3<>/dev/tcp/198.18.62.2/8443"); err == nil {
+		if dockerProbe(t, exit, "124", "timeout", "1", "bash", "-ec", "exec 3<>/dev/tcp/198.18.62.2/8443") {
 			t.Fatal("panel accessible without profile permission")
 		}
 	}
@@ -150,7 +150,7 @@ func generatedAWGPair(t *testing.T, kind string) {
  read -r line <&3
  test "$line" = hello`)
 	docker("exec", server, "bash", "-ec", "exec 3<>/dev/tcp/198.18.62.2/8444")
-	if _, err := runTool("", "docker", "exec", exit, "timeout", "1", "bash", "-ec", "exec 3<>/dev/tcp/198.18.62.2/8444"); err == nil {
+	if dockerProbe(t, exit, "124", "timeout", "1", "bash", "-ec", "exec 3<>/dev/tcp/198.18.62.2/8444") {
 		t.Fatal("unrelated host port accessible")
 	}
 	setAccess(false)
@@ -163,12 +163,12 @@ func generatedAWGPair(t *testing.T, kind string) {
 	srv.setPanelEndpoints("", "198.18.62.3:8443")
 	for _, allow := range []bool{false, true, false} {
 		setAccess(allow)
-		_, e := runTool("", "docker", "exec", exit, "timeout", "3", "bash", "-ec", `exec 3<>/dev/tcp/198.18.62.3/8443
+		ok := dockerProbe(t, exit, "124", "timeout", "3", "bash", "-ec", `exec 3<>/dev/tcp/198.18.62.3/8443
  echo hello >&3
  read -r line <&3
  test "$line" = hello`)
-		if (e == nil) != allow {
-			t.Fatalf("remote panel granted=%t: %v", allow, e)
+		if ok != allow {
+			t.Fatalf("remote panel granted=%t: connected=%t", allow, ok)
 		}
 	}
 	t.Log("remote panel denied, allowed, revoked")

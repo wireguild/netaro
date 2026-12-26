@@ -26,6 +26,7 @@ func TestInspectionCapacity(t *testing.T) {
 		{"fractional quota", 8, 2048, "0::/", map[string]string{"cpu.max": "150000 100000"}, 1},
 		{"nested quota", 8, 2048, "0::/slice/service", map[string]string{"slice/service/cpu.max": "max 100000", "slice/cpu.max": "400000 100000"}, 4},
 		{"parent memory", 8, 2048, "0::/slice/service", map[string]string{"slice/service/memory.max": "max", "slice/memory.max": "1073741824", "slice/memory.current": "805306368"}, 2},
+		{"zero soft limit", 8, 2048, "0::/", map[string]string{"memory.high": "0", "memory.current": "4096"}, 1},
 		{"soft limit", 8, 2048, "0::/", map[string]string{"memory.max": "max", "memory.high": "536870912", "memory.current": "134217728"}, 4},
 		{"usage unavailable", 8, 2048, "0::/", map[string]string{"memory.max": "1073741824"}, 1},
 		{"v1", 16, 4096, "2:cpu,cpuacct:/job\n3:memory:/job", map[string]string{"cpu,cpuacct/job/cpu.cfs_quota_us": "500000", "cpu,cpuacct/job/cpu.cfs_period_us": "100000", "memory/job/memory.limit_in_bytes": "536870912", "memory/job/memory.usage_in_bytes": "268435456"}, 2},

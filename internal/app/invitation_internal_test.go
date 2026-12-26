@@ -19,7 +19,7 @@ func TestInvitationDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.DB.Close()
+	defer store.Close()
 	invite, err := (&master.Master{Store: store}).Invite()
 	if err != nil {
 		t.Fatal(err)

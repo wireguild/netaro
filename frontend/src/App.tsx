@@ -25,7 +25,6 @@ import {
   Smartphone,
 } from "lucide-react"
 import { toast } from "sonner"
-import { Toaster } from "@/components/ui/sonner"
 import { AppSidebar } from "./components/app-sidebar"
 import {
   SidebarInset,
@@ -259,10 +258,10 @@ function Workspace() {
   const [[page, id = "", row = ""], route] = useState(currentRoute)
   const [revision, reload] = useState(0)
   const refresh = useCallback(() => reload((v) => v + 1), [])
-  const { setOpenMobile, state: sidebarState } = useSidebar()
+  const { setOpenMobile, state: sidebarState, isMobile } = useSidebar()
   useEffect(() => {
-    if (window.innerWidth >= 768) savePreference("netaro-sidebar", sidebarState)
-  }, [sidebarState])
+    if (!isMobile) savePreference("netaro-sidebar", sidebarState)
+  }, [isMobile, sidebarState])
 
   const current = pages.find((p) => p.id === page) ?? overviewPage
   const gateway = list?.find((g) => g.ID === selected) ?? list?.[0]
@@ -407,9 +406,9 @@ function Workspace() {
       clearTimeout(timer)
     }
   }, [revision])
-  const updated = () => {
+  const updated = (mode?: "silent") => {
     refresh()
-    toast.success(tr("Мастер принял изменение"))
+    if (mode !== "silent") toast.success(tr("Мастер принял изменение"))
   }
   return (
     <>
@@ -593,7 +592,6 @@ function Workspace() {
           close={() => show(undefined)}
         />
       )}
-      <Toaster />
     </>
   )
 }

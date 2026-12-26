@@ -234,6 +234,14 @@ if [[ -n $gateway ]]; then
 fi
 for i in "${!homes[@]}"; do
   replace "$work/new-$i" "${homes[i]}/netaro"
+  # A previous staged installation left a digest used in gateway reports.
+  marker=${homes[i]}/stage/installed
+  if [[ -f $marker ]]; then
+    sum=$(sha256sum "$candidate")
+    printf '%s\n' "${sum%% *}" >"$work/installed-$i"
+    chmod 0644 "$work/installed-$i"
+    replace "$work/installed-$i" "$marker"
+  fi
 done
 step 4/4 "Restarting and verifying services"
 restart=1
