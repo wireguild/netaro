@@ -1,6 +1,7 @@
 package nodestore
 
 import (
+	"context"
 	"math"
 	"reflect"
 	"strings"
@@ -133,10 +134,10 @@ func TestTrafficCounterRangeAndRetention(t *testing.T) {
 }
 
 func TestProfileBinaryBounds(t *testing.T) {
-	if reflect.TypeFor[domain.ProfileConfig]().NumField() != 10 {
+	if reflect.TypeFor[domain.ProfileConfig]().NumField() != 11 {
 		t.Fatal("review binary profile fields")
 	}
-	want := domain.Resource{Kind: domain.KindProfile, ID: uuid.MustParse("018f0000-0000-7000-8000-0426edc5034c"), Generation: 123, Address: "192.0.2.1", Address6: "::1", Disabled: true, Inbound: "in", Instance: uuid.MustParse("018f0000-0000-7000-8000-489ad04ff4b3"), Policy: uuid.MustParse("018f0000-0000-7000-8000-13c43d05388c"), Owner: domain.LookupID(strings.Repeat("я", 200)), Device: uuid.MustParse("018f0000-0000-7000-8000-898bec38e72a"), Suspended: true, KeyGeneration: 1024, Quota: math.MaxInt64, Expires: math.MinInt64, Global: 555}
+	want := domain.Resource{Kind: domain.KindProfile, ID: uuid.MustParse("018f0000-0000-7000-8000-0426edc5034c"), Generation: 123, Address: "192.0.2.1", Address6: "::1", Disabled: true, Inbound: "in", Instance: uuid.MustParse("018f0000-0000-7000-8000-489ad04ff4b3"), Policy: uuid.MustParse("018f0000-0000-7000-8000-13c43d05388c"), Owner: domain.LookupID(strings.Repeat("я", 200)), Device: uuid.MustParse("018f0000-0000-7000-8000-898bec38e72a"), Suspended: true, PanelAccess: true, KeyGeneration: 1024, Quota: math.MaxInt64, Expires: math.MinInt64, Global: 555}
 	data, err := resourceConfig(want)
 	if err != nil || data[0] != profileV2 {
 		t.Fatal(err)
@@ -238,5 +239,58 @@ func TestBinaryTrafficKeys(t *testing.T) {
 			t.Fatal(i, v, e)
 		}
 		rows.Close()
+	}
+}
+
+func TestGatewayHistoryIndependentOfWriter(t *testing.T) {
+	dir := t.TempDir()
+	if err := Init(dir, RoleMaster, Invitation{}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := Open(dir, RoleMaster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	var mode string
+	if err = n.DB.QueryRowContext(t.Context(), "PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+		t.Fatalf("journal mode %q, err %v", mode, err)
+	}
+	t.Logf("journal_mode=%s", mode)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	// Keep a read snapshot open across an actual commit on the main connection.
+	if _, err = n.DB.ExecContext(ctx, "CREATE TABLE history_writer_test (id INTEGER); INSERT INTO history_writer_test VALUES (1),(2)"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := n.history.QueryContext(ctx, "SELECT id FROM history_writer_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("missing initial row", rows.Err())
+	}
+	if _, err = n.DB.ExecContext(ctx, "INSERT INTO history_writer_test VALUES (3)"); err != nil {
+		t.Fatal(err)
+	}
+	if !rows.Next() || rows.Next() {
+		t.Fatal("reader snapshot changed", rows.Err())
+	}
+	if err = rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := n.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "INSERT INTO history_writer_test VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = n.GatewayTraffic(ctx, domain.NewID(), 60, 1); err != nil {
+		t.Fatal(err)
 	}
 }

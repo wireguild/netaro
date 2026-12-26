@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	cmdPanelAccess = "restore-panel-access"
 	cmdSettleTotal = "settle-total"
 	cmdWarpKey     = "warp-key"
 	cmdInviteLocal = "invite-local"
@@ -38,6 +39,7 @@ const cliUsage = `usage: netaro COMMAND [arguments]
   check-panel-dns LISTEN DOMAIN [--report]  Check A and AAAA against local public addresses
   check-panel-cert DOMAIN          Validate the PEM chain and key on stdin
   panel-https DIR [ip|DOMAIN [--import|--skip-dns-once]]  Read or select automatic panel HTTPS
+  restore-panel-access DIR         Allow a user to reach the panel over local VPN
   reset-admin-password DIR --offline  Rotate the password with the master stopped
   public-ip LISTEN                 Print the public IP selected for automatic HTTPS
   invite DIR                       Write a single-use invitation to stdout
@@ -131,7 +133,7 @@ func runCommand(ctx context.Context, args []string) error {
 		return master.Demo(ctx, strconv.FormatUint(port, 10))
 	case "backup-key", syncwire.ActionBackup, "recover", "confirm":
 		return recoveryCommand(ctx, args)
-	case "init", syncwire.CommandInvite, cmdInviteLocal:
+	case "init", syncwire.CommandInvite, cmdInviteLocal, cmdPanelAccess:
 		if len(args) != 2 {
 			return usage
 		}
@@ -229,7 +231,7 @@ func runRole(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		defer db.DB.Close()
+		defer db.Close()
 
 		return (&agent.Agent{Store: db}).ImportWarpContext(ctx, domain.LookupID(args[2]), stdin(ctx))
 	}
@@ -238,7 +240,7 @@ func runRole(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer store.DB.Close()
+	defer store.Close()
 
 	m := &master.Master{Store: store, Recover: recovery.Attach(offlineGateway).Recover}
 
@@ -266,6 +268,8 @@ func runRole(ctx context.Context, args []string) error {
 		_, err = fmt.Fprintln(os.Stdout, host, status)
 
 		return err
+	case cmdPanelAccess:
+		return m.RestorePanelAccess(ctx, stdin(ctx), os.Stderr)
 	case "reset-admin-password":
 		password, err := m.ResetAdminPassword(ctx)
 		if err != nil {
@@ -312,7 +316,7 @@ func settleCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer store.DB.Close()
+	defer store.Close()
 
 	if role == nodestore.RoleMaster {
 		return (&master.Master{Store: store}).SettleTotalContext(ctx, domain.LookupID(args[2]), domain.LookupID(args[3]), args[4], first, second)

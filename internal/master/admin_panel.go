@@ -45,6 +45,11 @@ func (c *Change) PanelOptions(f func(string) string) error {
 		return errors.New("проверьте массив дополнительных операций Batch")
 	}
 
+	if c.Action == setPanelAccess {
+		c.Resource.PanelAccess = f("panelaccess") == "on"
+		return nil
+	}
+
 	if c.Action == domain.ActionCreate && c.Resource.Kind == domain.KindProfile {
 		if f("policy") == "+" {
 			if c.Batch != nil || c.displayName == "" {
@@ -63,6 +68,10 @@ func (c *Change) PanelOptions(f func(string) string) error {
 		return readPolicy(&c.Resource, f)
 	}
 
+	return c.readExitOptions(f)
+}
+
+func (c *Change) readExitOptions(f func(string) string) error {
 	if c.Action == domain.ActionCreate || c.Action == editExit {
 		url, err := domain.ExitCheckURL(f("checkurl"))
 		if err != nil {

@@ -290,12 +290,15 @@ func TestIntegrityAWGPort(t *testing.T) {
 	t.Setenv(domain.AwgImage, domain.ReleaseImages[runtime.GOARCH][domain.AwgImage].Config)
 	port := filepath.Join(t.TempDir(), "port")
 	t.Setenv("PORT_FILE", port)
+	key, e := g.wg.linkKey(v.Link())
+	check(t, e)
+	t.Setenv("EXPECTED_KEY", public(key))
 	check(t, os.WriteFile(port, []byte("37098"), 0600))
 	check(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), "docker"), []byte(`#!/bin/bash
 case $1 in
 inspect) echo "$NETARO_AWG_IMAGE 018f0000-0000-7000-8000-677700000000:018f0000-0000-7000-8000-776700000000 true running";;
 exec) case "$4" in
- show) echo "$(<"$PORT_FILE")";;
+ show) if [[ $6 == public-key ]]; then echo "$EXPECTED_KEY"; else echo "$(<"$PORT_FILE")"; fi;;
  set) if [[ -z "$IGNORE" ]]; then echo "$7" >"$PORT_FILE"; fi;;
  esac;;
 esac

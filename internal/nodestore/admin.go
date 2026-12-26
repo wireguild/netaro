@@ -80,6 +80,11 @@ func ReadViewConfigs(ctx context.Context, tx *sql.Tx, id uuid.UUID) ([]string, e
 	if err != nil {
 		return nil, err
 	}
+
+	return scanConfigs(rows)
+}
+
+func scanConfigs(rows *sql.Rows) ([]string, error) {
 	defer rows.Close()
 
 	var (

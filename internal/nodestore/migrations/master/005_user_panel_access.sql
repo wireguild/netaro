@@ -1,0 +1,1 @@
+ALTER TABLE users ADD COLUMN panel_access INTEGER NOT NULL DEFAULT 0 CHECK(panel_access IN (0,1));

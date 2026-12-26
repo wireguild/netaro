@@ -71,6 +71,7 @@ const accountingReadSize = 128
 
 func requestedIDs(count int) string {
 	var b strings.Builder
+	b.Grow(36 + 8*count)
 	b.WriteString("WITH requested(pos,id) AS (VALUES ")
 
 	for i := range count {
@@ -115,12 +116,61 @@ func (a *Accounting) ReadUsage(month string, batch []AccountingRecord, statuses 
 	return nil
 }
 
-func (a *Accounting) Total(owner uuid.UUID, month string) (int64, error) {
-	var total int64
+// ReadTotals fills one monthly total per requested owner after all updates.
+// A missing total must fail the transaction, never imply unused quota.
+func (a *Accounting) ReadTotals(month string, totals map[uuid.UUID]int64) error {
+	if len(totals) == 0 {
+		return nil
+	}
 
-	err := a.tx.QueryRowContext(context.Background(), "SELECT "+UsageBytesSQL+" FROM usage WHERE owner=? AND month=?", owner[:], month).Scan(&total)
+	owners := make([]uuid.UUID, 0, len(totals))
+	for owner := range totals {
+		owners = append(owners, owner)
+	}
 
-	return total, err
+	args := make([]any, 0, min(len(owners), accountingReadSize)+1)
+	for len(owners) > 0 {
+		count := min(len(owners), accountingReadSize)
+		args = args[:0]
+
+		for i := range count {
+			args = append(args, owners[i][:])
+		}
+
+		args = append(args, month)
+		// #nosec G202 -- positions are integers and all keys are bound.
+		rows, err := a.tx.QueryContext(context.Background(), requestedIDs(count)+"SELECT j.pos,(SELECT "+UsageBytesSQL+" FROM usage WHERE owner=j.id AND month=?) FROM requested j", args...)
+		if err != nil {
+			return err
+		}
+
+		if err = scanTotals(rows, owners[:count], totals); err != nil {
+			return err
+		}
+
+		owners = owners[count:]
+	}
+
+	return nil
+}
+
+func scanTotals(rows *sql.Rows, owners []uuid.UUID, totals map[uuid.UUID]int64) error {
+	defer rows.Close()
+
+	var (
+		pos   int
+		total int64
+	)
+
+	for rows.Next() {
+		if err := rows.Scan(&pos, &total); err != nil {
+			return err
+		}
+
+		totals[owners[pos]] = total
+	}
+
+	return rows.Err()
 }
 
 type Sample struct {
@@ -198,9 +248,15 @@ func (a *Accounting) RecordBatch(month string, batch []AccountingRecord) error {
 
 	args := make([]any, 0, 9*min(len(batch), batchSize))
 
+	var writes accountingWrites
+
 	for len(batch) > 0 {
 		size := min(len(batch), batchSize)
-		if err := a.writeBatch(month, batch[:size], args); err != nil {
+		if writes.samples == "" || size < batchSize {
+			writes = batchWrites(size)
+		}
+
+		if err := a.writeBatch(month, batch[:size], args, writes); err != nil {
 			return err
 		}
 
@@ -210,7 +266,22 @@ func (a *Accounting) RecordBatch(month string, batch []AccountingRecord) error {
 	return nil
 }
 
-func (a *Accounting) writeBatch(month string, batch []AccountingRecord, args []any) error {
+// Reuse the SQL text across full chunks of the same transaction.
+type accountingWrites struct{ samples, usage string }
+
+func batchWrites(size int) accountingWrites {
+	return accountingWrites{
+		samples: "INSERT OR REPLACE INTO samples(id,rx,tx,observed,uncertain,owner,missing,epoch,started) VALUES " + valuesSQL("(?,?,?,?,?,?,?,?,?)", size),
+		// Saturate before addition so SQLite never converts byte totals to REAL.
+		usage: "INSERT INTO usage(month,id,owner,rx,tx) VALUES " + valuesSQL("(?1,?,?,?,?)", size) + `
+ ON CONFLICT(id,month) DO UPDATE SET
+ rx=rx+min(excluded.rx,9223372036854775807-rx),
+ tx=tx+min(excluded.tx,9223372036854775807-tx)
+ WHERE excluded.rx<>0 OR excluded.tx<>0`,
+	}
+}
+
+func (a *Accounting) writeBatch(month string, batch []AccountingRecord, args []any, writes accountingWrites) error {
 	ctx := context.Background()
 
 	for i := range batch {
@@ -218,8 +289,8 @@ func (a *Accounting) writeBatch(month string, batch []AccountingRecord, args []a
 		s := &r.Sample
 		args = append(args, r.sourceKey, s.RX, s.TX, s.Observed, s.Uncertain, r.ownerKey, s.Missing, s.Epoch, s.Started)
 	}
-	// #nosec G202 -- Only static placeholder groups repeat. All data is bound.
-	_, err := a.tx.ExecContext(ctx, "INSERT OR REPLACE INTO samples(id,rx,tx,observed,uncertain,owner,missing,epoch,started) VALUES "+valuesSQL("(?,?,?,?,?,?,?,?,?)", len(batch)), args...)
+
+	_, err := a.tx.ExecContext(ctx, writes.samples, args...)
 	if err != nil {
 		return err
 	}
@@ -231,13 +302,8 @@ func (a *Accounting) writeBatch(month string, batch []AccountingRecord, args []a
 		r := &batch[i]
 		args = append(args, r.resourceKey, r.ownerKey, r.RX, r.TX)
 	}
-	// Saturate before addition so SQLite never converts byte totals to REAL.
-	// #nosec G202 -- Only static placeholder groups repeat. All data is bound.
-	_, err = a.tx.ExecContext(ctx, "INSERT INTO usage(month,id,owner,rx,tx) VALUES "+valuesSQL("(?1,?,?,?,?)", len(batch))+`
- ON CONFLICT(id,month) DO UPDATE SET
- rx=rx+min(excluded.rx,9223372036854775807-rx),
- tx=tx+min(excluded.tx,9223372036854775807-tx)
- WHERE excluded.rx<>0 OR excluded.tx<>0`, args...)
+
+	_, err = a.tx.ExecContext(ctx, writes.usage, args...)
 	if err != nil {
 		return err
 	}

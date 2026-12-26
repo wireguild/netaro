@@ -34,7 +34,7 @@ func freshAgent(t *testing.T, i nodestore.Invitation) *Agent {
 	}
 	n, e := openAgent(dir)
 	check(t, e)
-	t.Cleanup(func() { n.DB.Close() })
+	t.Cleanup(func() { n.Close() })
 	for _, path := range []string{dir, filepath.Join(dir, "identity")} {
 		fi, e := os.Stat(path)
 		check(t, e)
@@ -113,7 +113,7 @@ func TestMissingDatabase(t *testing.T) {
 	check(t, nodestore.Init(dir, "agent", nodestore.Invitation{}))
 	check(t, os.Remove(filepath.Join(dir, "gateway.sqlite")))
 	if n, e := openAgent(dir); e == nil {
-		n.DB.Close()
+		n.Close()
 		t.Fatal("created replacement database")
 	}
 }
@@ -136,7 +136,7 @@ func freshMaster(t *testing.T) *testMaster {
 	m, err := openMaster(dir)
 	check(t, err)
 	m.Admin = password
-	t.Cleanup(func() { m.DB.Close() })
+	t.Cleanup(func() { m.Close() })
 	return m
 }
 

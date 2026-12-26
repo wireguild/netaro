@@ -304,6 +304,11 @@ panel_action() (
     if [[ $line == "$prefix"* ]]; then listen=${line#"$prefix"}; fi
   done <"$unit_dir/netaro.service"
   help=$("$base/netaro" --help)
+  if [[ $action == access ]]; then
+    [[ $help == *restore-panel-access* ]] || fail 'Update Netaro before restoring VPN access to the panel.'
+    runuser -u netaro -- "$base/netaro" restore-panel-access "$base/master"
+    exit
+  fi
   if [[ $help == *panel-https* ]]; then panel_https; fi
   if [[ $action == https ]]; then
     [[ $help == *check-panel-dns* ]] || fail 'Update Netaro before changing panel HTTPS.'
@@ -364,7 +369,9 @@ maintenance_menu() {
   else
     fail "No panel or gateway found in $base."
   fi
-  if [[ -d $base/master ]]; then remove=6; fi
+  if [[ -d $base/master ]]; then
+    remove=7
+  fi
   version=$("$base/netaro" version)
   while :; do
     header "Maintenance  /  $version"
@@ -372,9 +379,10 @@ maintenance_menu() {
     echo '    1  Update Netaro' >&2
     if [[ -n $gateway ]]; then echo '    2  Manage gateway engines' >&2
     else echo '    2  Add a local gateway' >&2; fi
-    if [[ $remove == 6 ]]; then
+    if [[ -d $base/master ]]; then
       printf '%s\n' '    3  Show panel URL' '    4  Reset admin password' '    5  Panel HTTPS (IP or domain)' >&2
     fi
+    if [[ $remove == 7 ]]; then echo '    6  Restore admin panel access for a VPN user' >&2; fi
     printf '    %s%s  Uninstall Netaro%s\n    0  Exit\n' "$red" "$remove" "$plain" >&2
     ask 'Action [0]'
     case $answer in
@@ -394,8 +402,11 @@ maintenance_menu() {
         ;;
       "$remove") exec "$base/netaro" uninstall ;;
       3) panel_action view; exit ;;
+      6)
+        if [[ $remove == 7 ]]; then panel_action access; exit; fi
+        echo '  This gateway has no local panel.' >&2 ;;
       4|5)
-        if [[ $remove == 6 ]]; then
+        if [[ -d $base/master ]]; then
           if [[ $answer == 4 ]]; then panel_action reset >&2; else panel_action https; fi
           exit
         fi
@@ -959,7 +970,7 @@ for n in $engines; do
 done
 if [[ $mode != master ]]; then
   packages=()
-  for dependency in ip:iproute2 nft:nftables wg:wireguard-tools curl:curl; do
+  for dependency in ip:iproute2 nft:nftables wg:wireguard-tools curl:curl sysctl:procps; do
     if ! command -v "${dependency%%:*}" >/dev/null; then
       packages+=("${dependency#*:}")
     fi

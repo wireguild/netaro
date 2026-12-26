@@ -17,6 +17,7 @@ func TestGeneratedAWGImport(t *testing.T) {
 	if os.Getenv("NETARO_AWG_IMAGE") == "" {
 		t.Skip("requires isolated Docker networks")
 	}
+	pinAWGFixture(t)
 	for _, kind := range []string{domain.KindAWG15, domain.KindAWG20, domain.KindAWG31} {
 		t.Run(kind, func(t *testing.T) { generatedAWGPair(t, kind) })
 	}
@@ -61,10 +62,11 @@ func generatedAWGPair(t *testing.T, kind string) {
 		t.Setenv("NETARO_GATEWAY_CONTAINER", id)
 		a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 		return newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
-			return runTool(input, "docker", append([]string{"exec", "-i", id, tool}, args...)...)
+			return dockerFixtureTool(id, input, tool, args...)
 		}})
 	}
 	srv := start(server)
+	srv.setPanelEndpoints(syncedPanel(t, "[::]:8443", true), "")
 	s := example()
 	s.ID = srv.n.Link.ID
 	v := &s.Items[0]
@@ -92,6 +94,12 @@ func generatedAWGPair(t *testing.T, kind string) {
 	if kind == domain.KindAWG31 && key == "" {
 		t.Fatal("missing header key")
 	}
+	if kind == domain.KindAWG31 {
+		if !strings.Contains(file, "MTU = 1280\n") {
+			t.Fatal("missing AWG 3.1 MTU")
+		}
+		file += "AdvancedSecurity = on\n"
+	}
 	profile, config, err := domain.ParseExitImport(domain.ExitAWG, file)
 	check(t, err)
 	out := start(exit)
@@ -110,7 +118,60 @@ func generatedAWGPair(t *testing.T, kind string) {
 		t.Fatal("handshake failed")
 	}
 	t.Log("import and handshake OK")
+	// Both ports listen on the same host. Only the panel socket should
+	// be reachable over the tunnel, even with a direct routing policy.
+	for _, port := range []string{"8443", "8444"} {
+		docker("exec", "-d", server, "socat", "TCP4-LISTEN:"+port+",reuseaddr,fork", "EXEC:cat")
+	}
+	docker("exec", exit, "ip", "rule", "add", "to", "198.18.62.2", "lookup", domain.TableID(x.ID))
+	blocked := func() {
+		t.Helper()
+		if _, err := runTool("", "docker", "exec", exit, "timeout", "1", "bash", "-ec", "exec 3<>/dev/tcp/198.18.62.2/8443"); err == nil {
+			t.Fatal("panel accessible without profile permission")
+		}
+	}
+	setAccess := func(allow bool) {
+		t.Helper()
+		s.Revision++
+		s.Items[2].Generation++
+		s.Items[2].PanelAccess = allow
+		check(t, srv.n.accept(domain.Pack(s)))
+		r, err := srv.n.reconcile(srv)
+		check(t, err)
+		if r.Applied != s.Revision {
+			t.Fatal(r.Status)
+		}
+	}
+	docker("exec", server, "bash", "-ec", "exec 3<>/dev/tcp/198.18.62.2/8443")
+	blocked()
+	setAccess(true)
+	docker("exec", exit, "timeout", "3", "bash", "-ec", `exec 3<>/dev/tcp/198.18.62.2/8443
+ echo hello >&3
+ read -r line <&3
+ test "$line" = hello`)
+	docker("exec", server, "bash", "-ec", "exec 3<>/dev/tcp/198.18.62.2/8444")
+	if _, err := runTool("", "docker", "exec", exit, "timeout", "1", "bash", "-ec", "exec 3<>/dev/tcp/198.18.62.2/8444"); err == nil {
+		t.Fatal("unrelated host port accessible")
+	}
+	setAccess(false)
+	blocked()
+	t.Log("panel blocked by default, allowed, then blocked again; other port isolated")
 	docker("exec", exit, "ip", "rule", "add", "to", "198.18.62.3", "lookup", domain.TableID(x.ID))
+	// Switch to a remote master. Ordinary internet forwarding must not
+	// bypass the grant, including after it has been revoked.
+	docker("exec", "-d", target, "socat", "TCP4-LISTEN:8443,reuseaddr,fork", "EXEC:cat")
+	srv.setPanelEndpoints("", "198.18.62.3:8443")
+	for _, allow := range []bool{false, true, false} {
+		setAccess(allow)
+		_, e := runTool("", "docker", "exec", exit, "timeout", "3", "bash", "-ec", `exec 3<>/dev/tcp/198.18.62.3/8443
+ echo hello >&3
+ read -r line <&3
+ test "$line" = hello`)
+		if (e == nil) != allow {
+			t.Fatalf("remote panel granted=%t: %v", allow, e)
+		}
+	}
+	t.Log("remote panel denied, allowed, revoked")
 	route := docker("exec", exit, "ip", "route", "get", "198.18.62.3")
 	if !strings.Contains(route, "dev "+iface(x.ID)+" ") {
 		t.Fatal("unexpected route", route)

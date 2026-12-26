@@ -20,7 +20,10 @@ export function useMonitor<T>(url: string | null, revision = 0) {
     let timer: number
     const poll = async () => {
       try {
-        const response = await panelRequest(url, { signal, cache: "no-store" })
+        const response = await panelRequest(url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+          cache: "no-store",
+        })
         if (!response.ok) throw Error(failed())
         const data: T = await response.json()
         if (!signal.aborted) set({ url, revision, data })

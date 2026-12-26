@@ -194,3 +194,40 @@ func TestPendingSequenceOverflow(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestChargeQuotaAcrossBatches(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{})
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	index := map[uuid.UUID]domain.Resource{}
+	samples := map[uuid.UUID]reading{}
+	for i := range 137 {
+		id := domain.NewID()
+		index[id] = domain.Resource{Owner: domain.NewID(), Quota: 100}
+		samples[id] = reading{rx: int64(i)}
+	}
+	// Two more profiles share a quota. The second one is idle
+	// and absent from the second poll, but its usage must still count.
+	index[fixtureAID] = domain.Resource{Owner: fixtureSharedID, Quota: 100}
+	index[fixtureBID] = index[fixtureAID]
+	samples[fixtureAID] = reading{rx: 39}
+	samples[fixtureBID] = reading{tx: 60}
+	st, err := a.charge(index, samples, now)
+	check(t, err)
+	if st[fixtureAID].Blocked != "" || st[fixtureBID].Blocked != "" {
+		t.Fatal("premature block")
+	}
+	delete(samples, fixtureBID)
+	samples[fixtureAID] = reading{rx: 40}
+	st, err = a.charge(index, samples, now.Add(time.Second))
+	check(t, err)
+	for id, r := range samples {
+		v, ok := st[id]
+		want := ""
+		if id == fixtureAID || r.rx >= 100 {
+			want = domain.BlockedMonthlyLimit
+		}
+		if !ok || v.Blocked != want || v.RX != uint64(r.rx) {
+			t.Fatalf("profile %s got %+v want %q", id, v, want)
+		}
+	}
+}

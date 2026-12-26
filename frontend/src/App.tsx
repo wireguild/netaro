@@ -375,7 +375,9 @@ function Workspace() {
     let timer: number
     async function poll() {
       try {
-        const data = await readGateways(controller.signal)
+        const data = await readGateways(
+          AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+        )
         if (!controller.signal.aborted) {
           setList((prev) => withRates(data, prev))
           setError("")

@@ -18,6 +18,7 @@ const (
 	actionObfuscation = "obfuscation"
 	deviceAction      = "device"
 	actionStart       = "start"
+	setPanelAccess    = "panel-access-user"
 	disableProfile    = "disable-profile"
 	enableProfile     = "enable-profile"
 	actionDelete      = "delete"
@@ -292,7 +293,7 @@ func (n *Master) applyChange(tx *sql.Tx, c Change, rev int) error {
 		}
 
 		return nodestore.ExcludeGateway(tx, c.Gateway, time.Now().Unix())
-	case enableUser, enableDevice, disableDevice, disableUser, syncwire.ExpireUser, syncwire.ExpireDevice, syncwire.ActionGlobal:
+	case setPanelAccess, enableUser, enableDevice, disableDevice, disableUser, syncwire.ExpireUser, syncwire.ExpireDevice, syncwire.ActionGlobal:
 		return updateAccess(tx, c)
 	case domain.UserField:
 		return nodestore.CreateUser(tx, v.ID, c.displayName)
@@ -329,6 +330,8 @@ func updateAccess(tx *sql.Tx, c Change) error {
 
 	device := strings.HasSuffix(c.Action, deviceAction)
 	switch c.Action {
+	case setPanelAccess:
+		return nodestore.SetPanelAccess(tx, v.ID, v.PanelAccess)
 	case syncwire.ActionGlobal:
 		if v.Global < 0 {
 			return domain.ErrInvalid

@@ -120,7 +120,7 @@ func TestCompactConsolePermissions(t *testing.T) {
 }
 
 func TestConsoleResourceRoundTrip(t *testing.T) {
-	p := domain.Resource{Kind: domain.KindProfile, ID: domain.NewID(), Generation: 5, Address: "10.1.1.1", Address6: "fd00::1", Disabled: true, Device: domain.NewID(), Policy: domain.NewID(), Owner: domain.NewID(), Instance: domain.NewID(), KeyGeneration: 4, Quota: 700, Expires: 9, Global: 11, Suspended: true, Inbound: "wireguard"}
+	p := domain.Resource{Kind: domain.KindProfile, ID: domain.NewID(), Generation: 5, Address: "10.1.1.1", Address6: "fd00::1", Disabled: true, Device: domain.NewID(), Policy: domain.NewID(), Owner: domain.NewID(), Instance: domain.NewID(), KeyGeneration: 4, Quota: 700, Expires: 9, Global: 11, Suspended: true, PanelAccess: true, Inbound: "wireguard"}
 	extended := p
 	extended.ID = domain.NewID()
 	extended.Endpoint = "example.net"

@@ -2,6 +2,7 @@ package master
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,5 +138,83 @@ INSERT INTO resources(id,gateway,kind,generation,config,owner,deleted) VALUES(x'
 	}
 	if notices := n.limitNotices(ctx, botSettings{}, fixtureAID, "42", now); len(notices) != 1 {
 		t.Fatal(notices)
+	}
+}
+
+func TestAggregateBatchesPreserveReadingOrder(t *testing.T) {
+	n, h := performanceGateway(t, 67)
+	ctx := t.Context()
+	tx, err := n.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	now := time.Unix(h.Totals[0].At, 0).UTC()
+	for i := range h.Totals {
+		h.Totals[i].Seq = 1
+		h.Totals[i].Bytes = 10
+	}
+	// A fault on another gateway denies only that owner, without copying
+	// the fault into the current gateway's own ledger.
+	other := h.Totals[1]
+	if _, err := tx.ExecContext(ctx, "INSERT INTO totals VALUES(?,?,?,1,5,0,1,5)", other.Owner[:], fixtureOtherID[:], other.Month); err != nil {
+		t.Fatal(err)
+	}
+	replay := h.Totals[0]
+	reset := replay
+	reset.Seq, reset.Bytes = 2, 3
+	next := reset
+	next.Seq, next.Bytes = 3, 5
+	previous := replay
+	previous.Month = now.AddDate(0, 0, -now.Day()).Format("2006-01")
+	h.Totals = append(h.Totals, replay, reset, next, previous)
+
+	grants, accepted, err := Aggregate(tx, h, now)
+	if err != nil || len(accepted) != 70 || len(grants) != 66 {
+		t.Fatalf("accepted %d grants %d err %v", len(accepted), len(grants), err)
+	}
+	if !slices.Equal(accepted[:67], h.Totals[:67]) || !slices.Equal(accepted[67:], []syncwire.Total{reset, next, previous}) {
+		t.Fatal("wrong accepted order or replay accepted")
+	}
+	for i, g := range grants {
+		j := i
+		if i > 0 {
+			j++
+		}
+		if g.Owner != h.Totals[j].Owner || g.Limit != 1<<30 || g.Month != now.Format("2006-01") {
+			t.Fatal("unexpected grant", i, g)
+		}
+	}
+	var seq, amount, reading, fault int64
+	if err := tx.QueryRowContext(ctx, "SELECT seq,bytes,reading,fault FROM totals WHERE owner=? AND gateway=? AND month=?", replay.Owner[:], h.ID[:], replay.Month).Scan(&seq, &amount, &reading, &fault); err != nil || seq != 3 || amount != 12 || reading != 5 || fault != 1 {
+		t.Fatal(seq, amount, reading, fault, err)
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT fault FROM totals WHERE owner=? AND gateway=? AND month=?", other.Owner[:], h.ID[:], other.Month).Scan(&fault); err != nil || fault != 0 {
+		t.Fatal(fault, err)
+	}
+}
+
+func TestAggregateRollbackAfterFirstBatch(t *testing.T) {
+	n, h := performanceGateway(t, 65)
+	tx, err := n.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for i := range h.Totals {
+		h.Totals[i].Seq = 1
+	}
+	h.Totals[64].Bytes = 123
+	_, err = tx.ExecContext(t.Context(), "CREATE TRIGGER reject_total BEFORE INSERT ON totals WHEN NEW.bytes=123 BEGIN SELECT RAISE(ABORT,'write failed'); END")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := SyncReply(tx, h, time.Unix(h.Totals[0].At, 0))
+	if err != nil || !reply.AccountingFailed || len(reply.Accepted) != 0 || len(reply.Grants) != 0 {
+		t.Fatalf("unexpected accounting result %v %v", reply.AccountingFailed, err)
+	}
+	var rows int
+	if err := tx.QueryRowContext(t.Context(), "SELECT count(*) FROM totals").Scan(&rows); err != nil || rows != 0 {
+		t.Fatal("partial ledger", rows, err)
 	}
 }

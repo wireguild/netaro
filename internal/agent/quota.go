@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -55,7 +56,44 @@ func (n *Agent) accountingTime(tx *nodestore.Accounting, now time.Time) (time.Ti
 	return now, nil
 }
 
+func prepareReadings(index map[uuid.UUID]domain.Resource, samples map[uuid.UUID]reading) ([]nodestore.AccountingRecord, map[uuid.UUID]int64, error) {
+	// Visit nearby primary keys together, before Bind takes references
+	// into the records. The SQLite page cache is deliberately small.
+	ids := make([]uuid.UUID, 0, len(samples))
+	for id := range samples {
+		ids = append(ids, id)
+	}
+
+	slices.SortFunc(ids, uuid.UUID.Compare)
+
+	totals := map[uuid.UUID]int64{}
+
+	batch := make([]nodestore.AccountingRecord, len(ids))
+	for i, id := range ids {
+		p := index[id]
+		if p.Quota > 0 {
+			totals[p.Owner] = 0
+		}
+
+		source := ""
+		if index[p.Instance].IsProxy() {
+			source = p.Email()
+		}
+
+		if err := batch[i].Bind(source, id, p.Owner); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	return batch, totals, nil
+}
+
 func (n *Agent) charge(index map[uuid.UUID]domain.Resource, samples map[uuid.UUID]reading, now time.Time) (map[uuid.UUID]domain.Status, error) {
+	batch, totals, e := prepareReadings(index, samples)
+	if e != nil {
+		return nil, e
+	}
+
 	tx, e := n.BeginAccounting()
 	if e != nil {
 		return nil, e
@@ -70,21 +108,6 @@ func (n *Agent) charge(index map[uuid.UUID]domain.Resource, samples map[uuid.UUI
 	}
 
 	month := stamp.UTC().Format(domain.AccountingMonthLayout)
-
-	batch := make([]nodestore.AccountingRecord, 0, len(samples))
-	for id := range samples {
-		p := index[id]
-
-		source := ""
-		if index[p.Instance].IsProxy() {
-			source = p.Email()
-		}
-
-		batch = batch[:len(batch)+1]
-		if err := batch[len(batch)-1].Bind(source, id, p.Owner); err != nil {
-			return nil, err
-		}
-	}
 
 	if e = tx.ReadBaselines(batch); e != nil {
 		return nil, e
@@ -107,8 +130,11 @@ func (n *Agent) charge(index map[uuid.UUID]domain.Resource, samples map[uuid.UUI
 	if e != nil {
 		return nil, e
 	}
-	// All readings are persisted before this loop. Each owner shares one monthly total.
-	totals := map[uuid.UUID]int64{}
+
+	// Include all devices, even those absent from this poll.
+	if e = tx.ReadTotals(month, totals); e != nil {
+		return nil, e
+	}
 
 	for i := range batch {
 		id, owner := batch[i].ID, batch[i].Owner
@@ -118,19 +144,8 @@ func (n *Agent) charge(index map[uuid.UUID]domain.Resource, samples map[uuid.UUI
 			st.Blocked = domain.BlockedAccountingUncertain
 		}
 
-		if p.Quota > 0 {
-			total, ok := totals[owner]
-			if !ok {
-				if total, e = tx.Total(owner, month); e != nil {
-					return nil, e
-				}
-
-				totals[owner] = total
-			}
-
-			if total >= p.Quota {
-				st.Blocked = domain.BlockedMonthlyLimit
-			}
+		if p.Quota > 0 && totals[owner] >= p.Quota {
+			st.Blocked = domain.BlockedMonthlyLimit
 		}
 
 		if p.Global > 0 && st.Blocked == "" && n.remainingFor(owner, p.Global, now) <= 0 {

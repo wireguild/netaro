@@ -234,14 +234,14 @@ func Unpack(box cipher.AEAD, path, role, out string) (*Store, Archive, error) {
 
 	var ok string
 	if n.DB.QueryRowContext(context.Background(), "PRAGMA integrity_check").Scan(&ok) != nil || ok != "ok" {
-		n.DB.Close()
+		n.Close()
 		return nil, b, domain.ErrInvalid
 	}
 
 	// integrity_check does not check references between tables.
 	var broken bool
 	if err := n.DB.QueryRowContext(context.Background(), "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil || broken {
-		n.DB.Close()
+		n.Close()
 		return nil, b, errors.Join(domain.ErrInvalid, err)
 	}
 

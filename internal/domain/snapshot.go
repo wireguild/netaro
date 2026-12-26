@@ -462,7 +462,7 @@ func (s Snapshot) validateProfiles(index map[uuid.UUID]Resource, profiles int) e
 				return ErrInvalid
 			}
 
-			if v.Address != "" || v.Address6 != "" || marks[v.Mark()] {
+			if v.PanelAccess || v.Address != "" || v.Address6 != "" || marks[v.Mark()] {
 				return ErrInvalid
 			}
 

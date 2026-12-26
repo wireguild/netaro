@@ -9,13 +9,14 @@ import (
 )
 
 type Access struct {
-	Owner     uuid.UUID
-	Global    int64
-	Quota     int64
-	UserEnd   int64
-	DeviceEnd int64
-	QuotaEnd  int64
-	Disabled  bool
+	Owner       uuid.UUID
+	Global      int64
+	Quota       int64
+	UserEnd     int64
+	DeviceEnd   int64
+	QuotaEnd    int64
+	Disabled    bool
+	PanelAccess bool
 }
 
 type AffectedProfile struct {
@@ -25,13 +26,13 @@ type AffectedProfile struct {
 	Inherited bool
 }
 
-const accessFields = `d.owner,u.global_limit,coalesce(q.bytes,0),coalesce(u.expires,0),coalesce(d.expires,0),coalesce(q.expires,0),d.disabled OR u.disabled`
+const accessFields = `d.owner,u.global_limit,coalesce(q.bytes,0),coalesce(u.expires,0),coalesce(d.expires,0),coalesce(q.expires,0),d.disabled OR u.disabled,u.panel_access`
 
 func DeviceAccess(tx *sql.Tx, gateway, id uuid.UUID) (Access, error) {
 	var a Access
 
 	err := tx.QueryRowContext(context.Background(), "SELECT "+accessFields+`
- FROM devices d JOIN users u ON d.owner=u.id LEFT JOIN quotas q ON q.owner=d.owner AND q.gateway=? WHERE d.id=?`, IDKey(gateway), IDKey(id)).Scan(ScanUUID(&a.Owner), &a.Global, &a.Quota, &a.UserEnd, &a.DeviceEnd, &a.QuotaEnd, &a.Disabled)
+ FROM devices d JOIN users u ON d.owner=u.id LEFT JOIN quotas q ON q.owner=d.owner AND q.gateway=? WHERE d.id=?`, IDKey(gateway), IDKey(id)).Scan(ScanUUID(&a.Owner), &a.Global, &a.Quota, &a.UserEnd, &a.DeviceEnd, &a.QuotaEnd, &a.Disabled, &a.PanelAccess)
 
 	return a, err
 }
@@ -59,7 +60,7 @@ func AffectedProfiles(tx *sql.Tx, owners, devices []uuid.UUID) ([]AffectedProfil
 		)
 
 		a := &v.Access
-		if err = rows.Scan(ScanUUID(&v.Gateway), &raw, ScanUUID(&device), &v.Inherited, ScanUUID(&a.Owner), &a.Global, &a.Quota, &a.UserEnd, &a.DeviceEnd, &a.QuotaEnd, &a.Disabled); err != nil {
+		if err = rows.Scan(ScanUUID(&v.Gateway), &raw, ScanUUID(&device), &v.Inherited, ScanUUID(&a.Owner), &a.Global, &a.Quota, &a.UserEnd, &a.DeviceEnd, &a.QuotaEnd, &a.Disabled, &a.PanelAccess); err != nil {
 			return nil, err
 		}
 

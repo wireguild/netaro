@@ -36,5 +36,7 @@ type Master struct {
 	panelBase    string
 	trustedProxy netip.Addr
 	PanelPort    int
+	panelListen  string
+	panelPublic  []string
 	Recover      func(out, key, primary string, agents []string) (recovery.Report, error)
 }

@@ -16,7 +16,7 @@ func checkVersion(t *testing.T, db *sql.DB, want int) {
 }
 
 func TestMigrationVersions(t *testing.T) {
-	for role, want := range map[string]int{RoleMaster: 4, RoleAgent: 2} {
+	for role, want := range map[string]int{RoleMaster: 5, RoleAgent: 2} {
 		t.Run(role, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := Init(dir, role, Invitation{}); err != nil {
@@ -90,7 +90,8 @@ func TestLegacyUpdateChannel(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			if _, err = db.ExecContext(ctx, `ALTER TABLE panel_network DROP COLUMN dns_transport;
+			if _, err = db.ExecContext(ctx, `ALTER TABLE users DROP COLUMN panel_access;
+ ALTER TABLE panel_network DROP COLUMN dns_transport;
  ALTER TABLE panel_network DROP COLUMN fallback;
  ALTER TABLE panel_network DROP COLUMN fallback_tls_name;
  ALTER TABLE panel_network DROP COLUMN prerelease;
@@ -141,6 +142,7 @@ func TestMasterMigrationRollback(t *testing.T) {
 	// An initial snapshot without several lookup indexes. A
 	// conflicting table deliberately breaks the totals index.
 	if _, err = db.ExecContext(t.Context(), `PRAGMA user_version=1;
+ ALTER TABLE users DROP COLUMN panel_access;
  ALTER TABLE panel_network DROP COLUMN dns_transport;
  ALTER TABLE panel_network DROP COLUMN fallback;
  ALTER TABLE panel_network DROP COLUMN fallback_tls_name;
@@ -173,7 +175,7 @@ func TestMasterMigrationRollback(t *testing.T) {
 	}
 	defer s.Close()
 	checkObjects(3)
-	checkVersion(t, db, 4)
+	checkVersion(t, db, 5)
 }
 
 func TestMasterReadContracts(t *testing.T) {

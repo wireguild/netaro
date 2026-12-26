@@ -298,10 +298,10 @@ func (w *router) inspectClients(b *strings.Builder, index map[uuid.UUID]domain.R
 	v6.write(domain.NftIPv6, web, dns, history, &rules, &replies)
 
 	if replies.Len() > 0 {
-		fmt.Fprintf(b, "chain inspect_answers { type filter hook forward priority -7;\n%s}\n", replies.String())
+		fmt.Fprintf(b, "chain inspect_answers { type filter hook forward priority -7;\n%s}\n", w.remotePanel.inbound+replies.String())
 	}
 
-	fmt.Fprintf(b, "chain inspect_clients { type filter hook prerouting priority -91;\n%s}\n", rules.String())
+	fmt.Fprintf(b, "chain inspect_clients { type filter hook prerouting priority -91;\n%s%s}\n", w.panel+w.remotePanel.outbound, rules.String())
 
 	return nil
 }

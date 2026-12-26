@@ -3,6 +3,7 @@ package nodestore
 import (
 	"context"
 	"database/sql"
+	"math"
 	"strings"
 	"time"
 	"uuid"
@@ -99,48 +100,117 @@ func ReportingRevision(tx *sql.Tx, id uuid.UUID, epoch int) (int, error) {
 	return rev, err
 }
 
-// TotalLedger reuses bound gateway and owner keys across a heartbeat.
-type TotalLedger struct {
-	tx      *sql.Tx
-	gateway any
-	seen    int64
+// TotalBatchSize bounds the number of owners in one ledger statement.
+const TotalBatchSize = 64
+
+// TotalUpdate carries one reading and the decision made for that reading.
+// A zero limit requests acknowledgement only.
+type TotalUpdate struct {
+	Owner               uuid.UUID
+	Seq, Reading, Limit int64
+	Recorded, Granted   bool
 }
 
-func NewTotalLedger(tx *sql.Tx, gateway uuid.UUID, now time.Time) TotalLedger {
-	return TotalLedger{tx: tx, gateway: gateway[:], seen: now.Unix()}
-}
-
-type OwnerMonth struct {
-	owner any
-	month string
-}
-
-func NewOwnerMonth(owner uuid.UUID, month string) OwnerMonth {
-	return OwnerMonth{owner: owner[:], month: month}
-}
-
-func (l TotalLedger) Record(k OwnerMonth, seq, reading int64) (bool, error) {
-	// After a counter reset the accumulated value may exceed the new
-	// reading. SQLite promotes overflowing integer sums to lossy REALs.
-	r, e := l.tx.ExecContext(context.Background(), `INSERT INTO totals(owner,gateway,month,seq,bytes,seen,fault,reading) VALUES(?,?,?,?,?,?,0,?5) ON CONFLICT(owner,gateway,month) DO UPDATE SET
- seq=excluded.seq, bytes=bytes+max(0,excluded.reading-reading),reading=excluded.reading,seen=excluded.seen,fault=max(fault,excluded.reading<reading) WHERE excluded.seq>seq
- AND bytes<=9223372036854775807-max(0,excluded.reading-reading)`, k.owner, l.gateway, k.month, seq, reading, l.seen)
-	if e != nil {
-		return false, e
+// RecordTotals reads and writes distinct owners in one transaction. Each
+// owner occurs at most once in this batch, so no decision needs an earlier
+// uncommitted value from the same statement.
+func RecordTotals(tx *sql.Tx, gateway uuid.UUID, month string, now time.Time, updates []TotalUpdate) error {
+	if len(updates) == 0 || len(updates) > TotalBatchSize {
+		return domain.ErrInvalid
 	}
 
-	count, err := r.RowsAffected()
+	prior := make([]ledgerBalance, len(updates))
 
-	return count == 1, err
+	args := make([]any, 0, 5*len(updates)+3)
+	for i := range updates {
+		args = append(args, updates[i].Owner[:])
+	}
+
+	args = append(args, gateway[:], month)
+	// #nosec G202 -- positions are integers and all keys are bound.
+	rows, err := tx.QueryContext(context.Background(), requestedIDs(len(updates))+`
+ SELECT j.pos,t.gateway=?,t.seq,t.bytes,t.reading,t.fault
+ FROM requested j CROSS JOIN totals t WHERE t.owner=j.id AND t.month=?`, args...)
+	if err != nil {
+		return err
+	}
+
+	if err = scanBalances(rows, prior); err != nil {
+		return err
+	}
+
+	args = append(args[:0], gateway[:], month, now.Unix())
+	written := 0
+
+	for i := range updates {
+		u, old := &updates[i], prior[i]
+		u.Recorded, u.Granted = false, false
+		// A reset starts a new reading without lowering charged bytes.
+		// Reject overflow before adding the delta.
+		delta := max(0, u.Reading-old.reading)
+		if u.Seq <= old.seq || delta > math.MaxInt64-old.bytes {
+			continue
+		}
+
+		amount := old.bytes + delta
+		fault := old.fault || u.Reading < old.reading
+		u.Recorded = true
+		u.Granted = !fault && !old.otherFault && amount < u.Limit && old.other < u.Limit-amount
+		args = append(args, u.Owner[:], u.Seq, amount, fault, u.Reading)
+		written++
+	}
+
+	if written == 0 {
+		return nil
+	}
+	// #nosec G202 -- only static placeholder groups repeat.
+	result, err := tx.ExecContext(context.Background(), `INSERT INTO totals(gateway,month,seen,owner,seq,bytes,fault,reading) VALUES `+valuesSQL("(?1,?2,?3,?,?,?,?,?)", written)+`
+ ON CONFLICT(owner,gateway,month) DO UPDATE SET
+ seq=excluded.seq, bytes=excluded.bytes,reading=excluded.reading,seen=excluded.seen,fault=excluded.fault WHERE excluded.seq>seq`, args...)
+	if err != nil {
+		return err
+	}
+
+	count, err := result.RowsAffected()
+	if err == nil && count != int64(written) {
+		return domain.ErrInvalid
+	}
+
+	return err
 }
 
-func (l TotalLedger) Usage(k OwnerMonth) (int64, bool, error) {
+type ledgerBalance struct {
+	seq, bytes, reading, other int64
+	fault, otherFault          bool
+}
+
+func scanBalances(rows *sql.Rows, balances []ledgerBalance) error {
+	defer rows.Close()
+
 	var (
-		usage int64
-		fault bool
+		pos                  int
+		own, fault           bool
+		seq, amount, reading int64
 	)
 
-	err := l.tx.QueryRowContext(context.Background(), "SELECT "+quotaTotalSQL+",max(fault) FROM totals WHERE owner=? AND month=?", k.owner, k.month).Scan(&usage, &fault)
+	for rows.Next() {
+		if err := rows.Scan(&pos, &own, &seq, &amount, &reading, &fault); err != nil {
+			return err
+		}
 
-	return usage, fault, err
+		if amount < 0 || reading < 0 {
+			return domain.ErrInvalid
+		}
+
+		b := &balances[pos]
+		if own {
+			b.seq, b.bytes, b.reading, b.fault = seq, amount, reading, fault
+		} else {
+			// Only the comparison with an int64 limit matters across gateways.
+			b.other += min(amount, math.MaxInt64-b.other)
+			b.otherFault = b.otherFault || fault
+		}
+	}
+
+	return rows.Err()
 }

@@ -166,7 +166,7 @@ cat >"$NETARO_BINARY" <<'STUB'
 #!/usr/bin/env bash
 case $1 in
   version) echo test ;;
-  --help) echo 'check-panel-dns LISTEN HOST; panel-https DIR; reset-admin-password DIR --offline' ;;
+  --help) echo 'check-panel-dns LISTEN HOST; panel-https DIR; restore-panel-access DIR; reset-admin-password DIR --offline' ;;
   check-panel-dns)
     echo "$*" >>"$FIXTURE/dns-checks"
     [[ $4 == --report ]] || exit 1
@@ -190,6 +190,10 @@ case $1 in
     fi
     if [[ $# -ge 3 ]]; then echo "$3" >"$2/test-host"; fi
     if [[ -f $2/test-host ]]; then echo "$(cat "$2/test-host") valid"; else echo "ip auto"; fi ;;
+  restore-panel-access)
+    [[ $# == 2 && $2 == "$FIXTURE/netaro/master" ]] || exit 1
+    read -r choice && [[ $choice == 2 ]] || exit 1
+    echo 'selected VPN user 2' ;;
   reset-admin-password)
     [[ $2 == "$FIXTURE/netaro/master" && $3 == --offline ]] || exit 1
     echo reset >>"$FIXTURE/systemctl"
@@ -267,6 +271,7 @@ TEST_PUBLIC_IP=192.0.2.1 bash "$work/install" master >"$work/master-output"
 check_scripts
 run_menu '\n'
 grep -Fq 'Add a local gateway' "$work/menu-output"
+grep -Fq 'Restore admin panel access' "$work/menu-output"
 test ! -e "$work/commands"
 if TEST_OWNER=1000:755 run_menu '1\ny\n'; then exit 1; fi
 if TEST_OWNER=0:775 run_menu '1\ny\n'; then exit 1; fi
@@ -278,7 +283,7 @@ printf '1\ny\n' >"$work/answers"
 NETARO_ENGINES='' bash <"$work/menu" >"$work/piped" 2>&1
 [[ $(cat "$work/commands") == $'update channel\nupdate' ]]
 : >"$work/commands"
-if run_menu '6\nno\n'; then exit 1; fi
+if run_menu '7\nno\n'; then exit 1; fi
 [[ $(cat "$work/commands") == uninstall ]]
 TEST_PUBLIC_IP=192.0.2.1 run_menu '3\n'
 grep -Fxq "Panel URL: https://192.0.2.1/$(cat "$work/netaro/master/panel.path")/login" "$work/menu-output"
@@ -370,7 +375,7 @@ printf '3\n[2001:db8::1]:8443\n%s\n2\ny\n' "$work/invitation file" |
 if grep -Fxq invitation "$work/enroll"; then exit 1; fi
 run_menu '2\n1\n0\n0\n'
 grep -Fq 'Remote gateway' "$work/menu-output"
-if grep -Eq 'Show panel URL|Reset admin password' "$work/menu-output"; then exit 1; fi
+if grep -Eq 'Show panel URL|Reset admin password|Restore admin panel access' "$work/menu-output"; then exit 1; fi
 grep -Fq 'WireGuard only' "$work/menu-output"
 test -x "$work/netaro/awg-install"
 grep -Fxq "ExecStart=$work/netaro/awg-install" "$work/netaro-awg.service"
@@ -414,6 +419,12 @@ test -z "$(grep -Fx 'start netaro-agent.service' "$work/systemctl" || true)"
 
 : >"$work/systemctl"
 bash "$work/install" >"$work/standalone-output"
+cp "$work/systemctl" "$work/before-access"
+run_menu '6\n2\n'
+grep -Fq 'Restore admin panel access for a VPN user' "$work/menu-output"
+grep -Fq 'selected VPN user 2' "$work/menu-output"
+grep -Fq '7  Uninstall Netaro' "$work/menu-output"
+cmp "$work/systemctl" "$work/before-access"
 grep -Fxq "Panel URL: https://netaro.internal/$(cat "$work/netaro/master/panel.path")/login" "$work/standalone-output"
 grep -Fq 'Internal TLS certificate:' "$work/standalone-output"
 test -x "$work/netaro/netaro"

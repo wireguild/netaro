@@ -125,7 +125,7 @@ func (w *wgEngine) importedPeer(v domain.EgressSpec, peers string) error {
 
 	for row := range strings.SplitSeq(peers, "\n") {
 		f := strings.Fields(row)
-		if len(f) >= 8 && f[0] == v.PublicKey && f[2] == v.Endpoint && sameRoutes(f[3], p.Routes) && (f[7] == p.Keepalive || f[7] == "off" && p.Keepalive == "0") && (f[1] == p.PSK || p.PSK == "" && f[1] == "(none)") {
+		if len(f) >= 8 && f[0] == v.PublicKey && f[2] == v.Endpoint && sameRoutes(f[3], p.Routes) && (f[7] == p.Keepalive || f[7] == "off" && p.Keepalive == "0") && (f[1] == p.PSK || p.PSK == "" && f[1] == unsetAWGKey) {
 			return nil
 		}
 	}
@@ -137,10 +137,8 @@ func (w *wgEngine) importedPeer(v domain.EgressSpec, peers string) error {
 		fmt.Fprintf(&input, "PresharedKey = %s\n", p.PSK)
 	}
 
-	if p.AdvancedSecurity != "" {
-		fmt.Fprintf(&input, "AdvancedSecurity = %s\n", p.AdvancedSecurity)
-	}
-
+	// AdvancedSecurity is a legacy client flag. The pinned awg tool
+	// uses the interface parameters and rejects that peer directive.
 	if v.Kind == domain.ExitWG {
 		_, e = w.local(input.String(), "wg", "addconf", iface(v.ID), "/dev/stdin")
 		return e

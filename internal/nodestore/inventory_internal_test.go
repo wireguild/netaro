@@ -3,6 +3,7 @@ package nodestore
 import (
 	"errors"
 	"testing"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -67,5 +68,44 @@ func TestRetireListenerRollsBackOnReplacementFailure(t *testing.T) {
 	var state int
 	if err := s.LoadLifecycle(fixtureListenerID, &state); err != nil || state != 7 {
 		t.Fatalf("lost previous lifecycle: %d %v", state, err)
+	}
+}
+
+func TestInventoryOrderAndPending(t *testing.T) {
+	s := inventoryStore(t)
+	ctx := t.Context()
+	stmt, err := s.DB.PrepareContext(ctx, insertLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stmt.Close()
+	a, b := domain.NewID(), domain.NewID()
+	for _, id := range []uuid.UUID{b, a} {
+		if err := insertInventory(stmt, domain.Resource{ID: id, Kind: domain.KindProfile, Address: id.String(), Generation: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DB.ExecContext(ctx, "UPDATE local SET denied=0 WHERE id=?", a[:]); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.Inventory(false)
+	if err != nil || len(all) != 2 || all[0].ID != a || all[1].ID != b {
+		t.Fatal("unordered inventory", all, err)
+	}
+	pending, err := s.Inventory(true)
+	if err != nil || len(pending) != 1 || pending[0].ID != b {
+		t.Fatal("unexpected pending inventory", pending, err)
+	}
+	if _, err := s.DB.ExecContext(ctx, "UPDATE local SET denied=0,config=x''"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Inventory(true); err != nil || got != nil {
+		t.Fatal("empty inventory", got, err)
+	}
+	if got, err := s.Inventory(false); !errors.Is(err, domain.ErrInvalid) || got != nil {
+		t.Fatal("bad config accepted", got, err)
+	}
+	if all[0].Address != a.String() || all[1].Address != b.String() {
+		t.Fatal("previous inventory changed")
 	}
 }

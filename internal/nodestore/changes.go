@@ -90,6 +90,7 @@ func SetQuota(tx *sql.Tx, owner, gateway uuid.UUID, quota, expires int64) error 
 }
 
 type GatewayRecord struct {
+	Local        bool
 	Configs      []string
 	ID           uuid.UUID
 	Name         string
@@ -101,7 +102,7 @@ type GatewayRecord struct {
 }
 
 func ActiveGateways(tx *sql.Tx) ([]GatewayRecord, error) {
-	rows, e := tx.QueryContext(context.Background(), `SELECT g.id,g.revision,g.seen,g.capabilities,g.report,coalesce(n.name,''),coalesce(f.features,'')
+	rows, e := tx.QueryContext(context.Background(), `SELECT g.id,g.revision,g.seen,g.capabilities,g.report,coalesce(n.name,''),coalesce(f.features,''),EXISTS(SELECT 1 FROM local_gateways l WHERE l.gateway=g.id)
  FROM gateways g LEFT JOIN gateway_names n ON n.gateway=g.id
  LEFT JOIN gateway_features f ON f.gateway=g.id AND f.epoch=g.epoch
  WHERE g.peer IS NOT NULL ORDER BY g.id`)
@@ -114,7 +115,7 @@ func ActiveGateways(tx *sql.Tx) ([]GatewayRecord, error) {
 
 	for rows.Next() {
 		var g GatewayRecord
-		if e = rows.Scan(ScanUUID(&g.ID), &g.Revision, &g.Seen, &g.Capabilities, &g.Report, &g.Name, &g.Features); e != nil {
+		if e = rows.Scan(ScanUUID(&g.ID), &g.Revision, &g.Seen, &g.Capabilities, &g.Report, &g.Name, &g.Features, &g.Local); e != nil {
 			return nil, e
 		}
 
@@ -270,6 +271,15 @@ func SetExpiry(tx *sql.Tx, id uuid.UUID, device bool, expires int64) error {
 	}
 
 	return setAccess(tx, id, expires, "SELECT coalesce(expires,0) FROM users WHERE id=?", "UPDATE users SET expires=NULLIF(?,0) WHERE id=?")
+}
+
+func SetPanelAccess(tx *sql.Tx, id uuid.UUID, enabled bool) error {
+	var value int64
+	if enabled {
+		value = 1
+	}
+
+	return setAccess(tx, id, value, "SELECT panel_access FROM users WHERE id=?", "UPDATE users SET panel_access=? WHERE id=?")
 }
 
 func SetGlobalLimit(tx *sql.Tx, id uuid.UUID, value int64) error {

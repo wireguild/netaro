@@ -28,6 +28,8 @@ type xrayEngine struct {
 }
 
 type router struct {
+	panel               string
+	remotePanel         panelForward
 	forwardPorts        string
 	forwardCheck        time.Time
 	live                map[uuid.UUID]*liveDNS
@@ -217,6 +219,10 @@ func (w *gateway) ensure(v domain.Resource, index map[uuid.UUID]domain.Resource)
 			delete(w.awgExits, v.ID)
 
 			st, err = check()
+		}
+
+		if err == nil && v.Address != "" {
+			err = w.reversePath(v.ID)
 		}
 
 		if err == nil {

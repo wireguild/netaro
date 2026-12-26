@@ -16,6 +16,8 @@ import (
 	"github.com/wireguild/netaro/internal/domain"
 )
 
+const unsetAWGKey = "(none)"
+
 var imageID = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 
 func (w *hostRuntime) container(id uuid.UUID) string {
@@ -170,7 +172,21 @@ func (w *wgEngine) startAWG(v domain.LinkSpec, key *ecdh.PrivateKey, exists bool
 			return err
 		}
 
-		return nil
+		// A crash can leave an owned TUN and running process before setconf.
+		pk, e := runTool("", "docker", "exec", name, domain.FamilyAWG, "show", dev, "public-key")
+		if e != nil {
+			return e
+		}
+
+		if pk == public(key) {
+			return nil
+		}
+		// Only repair an uninitialized interface. Never overwrite another key.
+		if pk != unsetAWGKey && pk != "" {
+			return domain.ErrInvalid
+		}
+
+		return w.configureAWG(v, key)
 	}
 
 	if e := w.removeContainer(v.ID, true); e != nil {
@@ -201,11 +217,11 @@ func (w *wgEngine) startAWG(v domain.LinkSpec, key *ecdh.PrivateKey, exists bool
 		return e
 	}
 
-	if v.ImportedAWG {
-		if e = w.setProfileMTU(v); e != nil {
-			return e
-		}
-	}
+	return w.configureAWG(v, key)
+}
+
+func (w *wgEngine) configureAWG(v domain.LinkSpec, key *ecdh.PrivateKey) error {
+	dev := iface(v.ID)
 
 	params, e := w.params(v)
 	if e != nil {
@@ -213,7 +229,11 @@ func (w *wgEngine) startAWG(v domain.LinkSpec, key *ecdh.PrivateKey, exists bool
 	}
 
 	input := fmt.Sprintf("[Interface]\nPrivateKey = %s\nListenPort = %d\n%s", base64.StdEncoding.EncodeToString(key.Bytes()), v.SocketPort(), params)
-	_, e = runTool(input, "docker", "exec", "-i", name, domain.FamilyAWG, "setconf", dev, "/dev/stdin")
+	if v.KernelAWG {
+		_, e = w.local(input, domain.FamilyAWG, "setconf", dev, "/dev/stdin")
+	} else {
+		_, e = runTool(input, "docker", "exec", "-i", w.container(v.ID), domain.FamilyAWG, "setconf", dev, "/dev/stdin")
+	}
 
 	return e
 }
@@ -228,6 +248,10 @@ func (w *wgEngine) startKernelAWG(v domain.LinkSpec, key *ecdh.PrivateKey, exist
 		pk, e := w.local("", domain.FamilyAWG, "show", dev, "public-key")
 		if e != nil {
 			return e
+		}
+
+		if pk == unsetAWGKey || pk == "" {
+			return w.configureAWG(v, key)
 		}
 
 		if pk != public(key) {
@@ -251,15 +275,7 @@ func (w *wgEngine) startKernelAWG(v domain.LinkSpec, key *ecdh.PrivateKey, exist
 		return err
 	}
 
-	params, err := w.params(v)
-	if err != nil {
-		return err
-	}
-
-	input := fmt.Sprintf("[Interface]\nPrivateKey = %s\nListenPort = %d\n%s", base64.StdEncoding.EncodeToString(key.Bytes()), v.SocketPort(), params)
-	_, err = w.local(input, domain.FamilyAWG, "setconf", dev, "/dev/stdin")
-
-	return err
+	return w.configureAWG(v, key)
 }
 
 // Parse only the normalized lines returned by ParseExitProfile or awgParams.

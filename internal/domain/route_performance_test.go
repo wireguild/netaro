@@ -141,7 +141,7 @@ func BenchmarkNameExpressions(b *testing.B) {
 func BenchmarkSnapshotIndex(b *testing.B) {
 	s := domain.Snapshot{Items: make([]domain.Resource, 2050)}
 	for i := range s.Items {
-		s.Items[i].ID = domain.LookupID(strconv.Itoa(i))
+		s.Items[i].ID = uuid.UUID{6: 0x70, 8: 0x80, 14: byte(i >> 8), 15: byte(i)}
 	}
 	b.Run("values", func(b *testing.B) {
 		b.ReportAllocs()

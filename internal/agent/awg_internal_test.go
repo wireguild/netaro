@@ -97,7 +97,7 @@ func managedPair(t *testing.T, kind string) {
 	defer removeManagedFixture(t, "rm", "-f", name)
 	a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 	w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
-		return runTool(input, "docker", append([]string{"exec", "-i", name, tool}, args...)...)
+		return dockerFixtureTool(name, input, tool, args...)
 	}})
 	defer w.stopContainer(fixtureAwgID)
 	s := example()
@@ -246,7 +246,9 @@ func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
 		}
 		_, e = runTool(file.File, "docker", "exec", "-i", client, "bash", "-eu", "-c", setup+`
  addr=$(cat)
- echo "$addr" | sed '/^Address/d' | `+tool+` setconf cli /dev/stdin
+ mtu=$(echo "$addr" | awk '/^MTU/ {print $3}')
+ if [[ -n "$mtu" ]]; then ip link set cli mtu "$mtu"; fi
+ echo "$addr" | sed '/^Address/d; /^MTU/d' | `+tool+` setconf cli /dev/stdin
  IFS=, read -r ip4 ip6 <<<"$(echo "$addr" | awk '/^Address/ {print $3}')"
  ip addr add "$ip4" dev cli
  ip -6 addr add "$ip6" dev cli nodad

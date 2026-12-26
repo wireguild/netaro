@@ -29,6 +29,10 @@ func resourceConfig(v domain.Resource) ([]byte, error) {
 		flags |= 2
 	}
 
+	if v.PanelAccess {
+		flags |= 4
+	}
+
 	fields := [...]string{v.Address, v.Address6, v.Inbound}
 
 	size := 32 + 5*16
@@ -73,7 +77,7 @@ func DecodeConfig(raw string, dst *domain.Resource) error {
 		return cbor.Unmarshal(data, dst)
 	}
 
-	if len(data) < 82 || data[0] != profileV2 || data[1] > 3 {
+	if len(data) < 82 || data[0] != profileV2 || data[1] > 7 {
 		return domain.ErrInvalid
 	}
 
@@ -110,7 +114,7 @@ func DecodeConfig(raw string, dst *domain.Resource) error {
 
 	*dst = domain.Resource{
 		ID: uuid.UUID(keys), Kind: domain.KindProfile, Generation: int(numbers[0]), Disabled: flags&1 != 0, Address: fields[0], Address6: fields[1],
-		Inbound: fields[2], Instance: uuid.UUID(keys[16:]), Policy: uuid.UUID(keys[32:]), Device: uuid.UUID(keys[48:]), Owner: uuid.UUID(keys[64:]), KeyGeneration: int(numbers[1]), Suspended: flags&2 != 0, Quota: numbers[2], Expires: numbers[3], Global: numbers[4],
+		Inbound: fields[2], Instance: uuid.UUID(keys[16:]), Policy: uuid.UUID(keys[32:]), Device: uuid.UUID(keys[48:]), Owner: uuid.UUID(keys[64:]), KeyGeneration: int(numbers[1]), Suspended: flags&2 != 0, PanelAccess: flags&4 != 0, Quota: numbers[2], Expires: numbers[3], Global: numbers[4],
 	}
 
 	return nil

@@ -105,7 +105,8 @@ Run `sudo ./install.sh` without arguments in a terminal. On an existing installa
 - **3. Show panel URL.** On a panel host this prints the direct login URL with the current path. It never displays a password. An external reverse proxy may use a different address.
 - **4. Reset admin password.** Type `RESET`. The installer stops a running panel, changes the password and starts the service again. All sessions end. Two-factor settings and passkeys stay unchanged. Save the new password when it appears, as it is shown only once. Update Netaro first if the installed version lacks this command.
 - **5. Panel HTTPS.** Select an IP or domain and confirm the panel restart. This ends current sessions and preserves the login path and password. If Cloudflare or an external ACME helper already manages renewals, review the HTTPS settings in the panel first.
-- **6. Uninstall Netaro (3 on a gateway-only host).** Type `DELETE` to remove local services, settings and data.
+- **6. Restore admin panel access for a VPN user.** Run `sudo ./install.sh` on the panel host over SSH or from the server console. Choose `6`. The menu lists 15 users per page with active VPN profiles and no panel permission. Enter `/name` or `/partial-ID` to search, `/` to reset, and `n` or `p` to change pages. Enter a user number, verify the name and ID and confirm with `y`. Services stay online and the password stays unchanged.
+- **7. Uninstall Netaro** (3 on a gateway-only host). Type `DELETE` to remove local services, settings and data.
 - **0 or Enter.** Exit the main menu or return from a submenu.
 
 ### Independent engine updates
@@ -210,6 +211,18 @@ If enrollment is interrupted after the identity is written, the installer keeps 
 ### Issue the first profile
 
 Check that the gateway reports its capabilities in the console. Configure a routing policy and start a server supported by the gateway. Under Clients, select Add client. Choose an existing user and device or create them together with the profile. Wait for the agent to confirm the change before downloading the profile. Share it only with the device owner.
+
+### Access the panel over VPN
+
+VPN access to the panel is off by default. Open **Users**, select a user and choose **Admin panel access** from the actions menu. The permission covers all current and future tunnel profiles on every managed gateway across all of that user’s devices. Clear the checkbox to revoke access. Each gateway applies changes on its next successful sync without reissuing profiles. Update the master and agents before enabling access.
+
+If you lock yourself out, use option 6 in `sudo ./install.sh` on the panel host.
+
+The exception applies even under strict routing policies. It grants no administrator privileges. Panel authentication, quotas and profile expiry still apply.
+
+The local gateway matches the panel HTTPS listener. Remote gateways match the TCP endpoint used for agent sync and the public addresses covered by the panel listener on the master host at startup. Other tunnel users cannot reach these endpoints through the gateway even with direct internet access enabled. The client must route the panel address through the tunnel. Separate reverse proxies, other addresses, proxy profiles and direct access outside the VPN are outside this rule.
+
+New AWG 3.1 client exports default to MTU 1280. Update existing client files separately. Explicit client and imported profile MTUs take precedence.
 
 ## Run the master with Docker Compose
 

@@ -11,6 +11,25 @@ import (
 	"github.com/wireguild/netaro/internal/domain"
 )
 
+// Leave room for IPv6, UDP, tunnel headers and AWG 3.1 data padding
+// on a 1500-byte path. A configured MTU takes precedence.
+const awg31MTU = 1280
+
+func (w *wgEngine) awgMTU(v domain.LinkSpec) (int, error) {
+	if v.ImportedAWG {
+		p, err := w.n.linkProfile(v)
+		if err != nil || p.MTU != 0 {
+			return p.MTU, err
+		}
+	}
+
+	if v.Kind == domain.KindAWG31 || v.Kind == domain.ExitAWG {
+		return awg31MTU, nil
+	}
+
+	return 0, nil
+}
+
 func (w *wgEngine) ensureLink(v domain.LinkSpec) (domain.Status, error) {
 	var st domain.Status
 
@@ -36,6 +55,17 @@ func (w *wgEngine) ensureLink(v domain.LinkSpec) (domain.Status, error) {
 	if domain.Protocols[v.Kind].Family == domain.FamilyAWG {
 		if e = w.startAWG(v, key, exists); e != nil {
 			return st, e
+		}
+
+		mtu, err := w.awgMTU(v)
+		if err != nil {
+			return st, err
+		}
+
+		if mtu > 0 {
+			if _, err = w.local("", "ip", "link", "set", "dev", name, "mtu", strconv.Itoa(mtu)); err != nil {
+				return st, err
+			}
 		}
 	} else {
 		if !exists {

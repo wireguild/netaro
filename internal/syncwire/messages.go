@@ -85,7 +85,17 @@ type BotDial struct {
 	Revision int
 }
 
+// LocalPanelHeader keeps the listener outside the strict JSON contract so
+// older agents can still decode replies during a rolling update.
+const (
+	LocalPanelHeader  = "Netaro-Local-Panel"
+	RemotePanelHeader = "Netaro-Remote-Panel"
+	PublicPanelHeader = "Netaro-Public-Panel"
+)
+
 type Reply struct {
+	LocalPanel       string      `json:"-"`
+	RemotePanel      string      `json:"-"`
 	Update           *Update     `json:",omitempty"`
 	Trace            *TraceQuery `json:",omitempty"`
 	Telegram         *BotDial    `json:",omitempty"`

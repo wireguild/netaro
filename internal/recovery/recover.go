@@ -75,7 +75,7 @@ func (attach Attach) Recover(target, key, master string, agents []string) (repor
 	}
 	defer func() {
 		if m.DB != nil {
-			_ = m.DB.Close()
+			_ = m.Close()
 		}
 	}()
 	// Disable every old invitation and pin, including nodes with missing backups.
@@ -115,7 +115,7 @@ func (attach Attach) Recover(target, key, master string, agents []string) (repor
 		return Report{}, e
 	}
 
-	if e = m.DB.Close(); e != nil {
+	if e = m.Close(); e != nil {
 		return Report{}, e
 	}
 
@@ -162,7 +162,7 @@ func (batch *recoveryBatch) recoverAgent(path, dir string) (err error) {
 		return nil
 	}
 	defer func() {
-		if closeErr := store.DB.Close(); closeErr != nil {
+		if closeErr := store.Close(); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("close agent file %s: %w", filepath.Base(path), closeErr))
 		}
 	}()

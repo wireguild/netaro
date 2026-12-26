@@ -21,6 +21,7 @@ func TestNegotiateFeatures(t *testing.T) {
 
 func TestFeatureRegistry(t *testing.T) {
 	cases := map[string]domain.Resource{
+		syncwire.PanelAccess:       {ProfileConfig: domain.ProfileConfig{PanelAccess: true}},
 		syncwire.ProfileSuspension: {ProfileConfig: domain.ProfileConfig{Suspended: true}},
 		syncwire.ExitRollback:      {PreviousExit: &domain.ExitSettings{Generation: 1}},
 		syncwire.AWGSwitch:         {AWGSwitch: 2},

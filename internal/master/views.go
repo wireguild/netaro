@@ -15,6 +15,7 @@ import (
 )
 
 type View struct {
+	Local            bool     `json:",omitempty"`
 	AwaitingRevision bool     `json:",omitempty"`
 	RequiredFeatures []string `json:",omitempty"`
 	AgentFeatures    syncwire.Features
@@ -163,7 +164,7 @@ func (n *Master) readViews(ctx context.Context, opts viewOptions) ([]View, []nod
 	result := make([]View, len(gateways))
 	for j, g := range gateways {
 		v := &result[j]
-		*v = View{ID: g.ID, Revision: g.Revision, Seen: g.Seen, name: g.Name}
+		*v = View{ID: g.ID, Local: g.Local, Revision: g.Revision, Seen: g.Seen, name: g.Name}
 
 		gateways[j].Configs, e = nodestore.ReadViewConfigs(ctx, tx, g.ID)
 		if e != nil {

@@ -80,6 +80,29 @@ func (w *router) exitReservation(id uuid.UUID, family string) (bool, bool, error
 	return bound, routed, nil
 }
 
+// Policy-routed replies arrive on a different link than the main default.
+// Linux uses max(all, interface), so loose mode on this owned exit also
+// handles a strict host default without changing unrelated interfaces.
+func (w *router) reversePath(id uuid.UUID) error {
+	key := "net.ipv4.conf." + iface(id) + ".rp_filter"
+
+	current, err := w.local("", "sysctl", "-n", key)
+	if err != nil || current == "2" {
+		return err
+	}
+
+	if current == "0" {
+		all, err := w.local("", "sysctl", "-n", "net.ipv4.conf.all.rp_filter")
+		if err != nil || all != "1" {
+			return err
+		}
+	}
+
+	_, err = w.local("", "sysctl", "-w", key+"=2")
+
+	return err
+}
+
 func (w *router) bindExit(v domain.EgressSpec) error {
 	for _, address := range domain.AddressPair(v.Address, v.Address6) {
 		if err := w.bindFamily(v, domain.IPFlag(address)); err != nil {

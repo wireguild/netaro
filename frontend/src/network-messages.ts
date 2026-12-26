@@ -1,4 +1,10 @@
 export const networkMessages = {
+  "Доступ к админке": ["Admin panel access", "管理面板访问权限"],
+  "Разрешить доступ через все текущие и будущие VPN-профили пользователя на всех шлюзах. Для входа нужна авторизация.":
+    [
+      "Allow all current and future VPN profiles of this user on every gateway to reach the panel. Signing in is still required.",
+      "允许此用户在所有网关上的所有当前和未来 VPN 配置访问管理面板。仍需登录。",
+    ],
   "Изменить параметры обфускации": [
     "Edit obfuscation settings",
     "修改混淆参数",

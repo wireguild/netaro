@@ -9,6 +9,7 @@ import type { RecordData } from "./api"
 import type { FormField, DialogSpec } from "./ui"
 
 export type Item = RecordData & {
+  PanelAccess?: boolean
   ID: string
   Kind: string
   Disabled: boolean
@@ -31,6 +32,7 @@ export type Account = RecordData & {
   User: string
   Device: string
   Disabled: boolean
+  PanelAccess?: boolean
   DeviceDisabled: boolean
   Global: number
   Quota: number
@@ -56,6 +58,7 @@ export type VPNListener = {
   Address: string
 }
 export type Gateway = RecordData & {
+  Local?: boolean
   AgentFeatures?: string
   MasterVersion?: string
   FeatureCatalog?: string[]
@@ -358,6 +361,12 @@ export const resourceName = field("name", tr("Имя"), {
   required: true,
   resourceName: true,
 })
+const panelAccess = field("panelaccess", tr("Доступ к админке"), {
+  type: "checkbox",
+  help: tr(
+    "Разрешить доступ через все текущие и будущие VPN-профили пользователя на всех шлюзах. Для входа нужна авторизация."
+  ),
+})
 export function creationFields(g: Gateway, kind: string): FormField[] {
   const fields = [resourceName]
   const tunnel = kind !== "vless" && kind !== "shadowsocks"
@@ -579,6 +588,7 @@ const quotaUnits: FormField = {
   options: quotaNames.map((value) => ({ value, label: value })),
 }
 export const editFields = (kind: string): Record<string, FormField[]> => ({
+  "panel-access-user": [panelAccess],
   listener: listener(kind),
   ipv6: [address6],
   port: [port],
@@ -758,6 +768,7 @@ export function compatibilityState(g: Gateway) {
 }
 
 const featureLabels: Record<string, string> = {
+  "profile-panel-access-v1": tr("Доступ к админке"),
   "profile-suspension-v1": tr("Отключение с сохранением IP и ключей"),
   "exit-rollback-v1": tr("Замена выхода с автоматическим откатом"),
   "awg-engine-switch-v1": tr("Переключение движка AmneziaWG с откатом"),

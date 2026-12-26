@@ -118,6 +118,10 @@ func (n *Agent) renderProfile(t *syncwire.Ticket, p, server domain.Resource, pol
 		}
 	}
 
+	if server.Kind == domain.KindAWG31 && server.ClientMTU == 0 {
+		server.ClientMTU = awg31MTU
+	}
+
 	if server.ClientMTU != 0 {
 		params += fmt.Sprintf("MTU = %d\n", server.ClientMTU)
 	}

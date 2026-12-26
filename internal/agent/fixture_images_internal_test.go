@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"runtime"
 	"testing"
 
@@ -35,4 +37,14 @@ func pinAWGFixture(t *testing.T) {
 	if tag := os.Getenv("NETARO_TEST_AWG_TAG"); tag != "" {
 		pinFixture(t, domain.AwgImage, tag)
 	}
+}
+
+// Docker reports a missing optional tool as exit 127 instead of ErrNotFound.
+func dockerFixtureTool(container, input, tool string, args ...string) (string, error) {
+	out, err := runTool(input, "docker", append([]string{"exec", "-i", container, tool}, args...)...)
+	var exit *exec.ExitError
+	if (tool == "iptables" || tool == "ip6tables") && errors.As(err, &exit) && exit.ExitCode() == 127 {
+		return "", exec.ErrNotFound
+	}
+	return out, err
 }

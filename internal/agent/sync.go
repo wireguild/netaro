@@ -11,11 +11,13 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/wireguild/netaro/internal/rollout"
@@ -114,7 +116,16 @@ func exchange(ctx context.Context, c *http.Client, addr string, h syncwire.Hello
 	req.Header.Set(syncwire.TraceHeader, "1")
 	updateHeaders(req.Header, h.Update)
 
-	resp, err := c.Do(req)
+	// Use the authenticated connection's actual peer, including after DNS
+	// changes or NAT. Never give an arbitrary hostname a routing exception.
+	var peer atomic.Pointer[net.TCPAddr]
+
+	trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		addr, _ := info.Conn.RemoteAddr().(*net.TCPAddr)
+		peer.Store(addr)
+	}}
+
+	resp, err := c.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
 	if err != nil {
 		return result, err
 	}
@@ -139,6 +150,11 @@ func exchange(ctx context.Context, c *http.Client, addr string, h syncwire.Hello
 
 	if domain.DecodeMessage(resp.Body, &result) != nil || result.Version != syncwire.Contract {
 		return syncwire.Reply{}, errors.New("invalid master response")
+	}
+
+	result.LocalPanel = resp.Header.Get(syncwire.LocalPanelHeader)
+	if addr := peer.Load(); addr != nil && resp.Header.Get(syncwire.RemotePanelHeader) == "peer" {
+		result.RemotePanel = strings.Join(append([]string{addr.String()}, resp.Header.Values(syncwire.PublicPanelHeader)...), ",")
 	}
 
 	if result.Snapshot != nil {
@@ -333,6 +349,14 @@ type syncResult struct {
 }
 
 func (n *Agent) waitForSync(ctx context.Context, incoming <-chan syncResult, cmd string, host engine, last **domain.Report) syncResult {
+	var wake <-chan struct{}
+	if g, ok := host.(*gateway); ok && cmd == nodestore.RoleAgent {
+		wake = g.inspection.wake
+	}
+
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -342,7 +366,11 @@ func (n *Agent) waitForSync(ctx context.Context, incoming <-chan syncResult, cmd
 			return syncResult{err: ctx.Err()}
 		case response := <-incoming:
 			return response
-		case <-time.After(time.Second):
+		case <-wake:
+			if _, err := n.reconcileHost(host, false); err != nil {
+				log.Print(err)
+			}
+		case <-tick.C:
 			if cmd == nodestore.RoleAgent {
 				var err error
 
@@ -357,6 +385,10 @@ func (n *Agent) waitForSync(ctx context.Context, incoming <-chan syncResult, cmd
 
 func (n *Agent) applyReply(host engine, cmd string, ans syncwire.Reply, reported bool, sent time.Time, last *domain.Report) (*domain.Report, error) {
 	changed := cmd == nodestore.RoleAgent && n.applyGrants(ans, reported, sent, time.Now())
+	if g, ok := host.(*gateway); ok && cmd == nodestore.RoleAgent && g.setPanelEndpoints(ans.LocalPanel, ans.RemotePanel) {
+		changed = true
+	}
+
 	if ans.Snapshot != nil {
 		if err := n.accept(ans.Snapshot); err != nil {
 			if changed {

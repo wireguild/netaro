@@ -310,6 +310,11 @@ func Open(dir, role string) (*Store, error) {
 	err = n.upgradeDatabase(context.Background())
 	if err == nil && role == RoleMaster {
 		err = n.migrateAdminPassword(root, disk.Admin)
+		if err == nil {
+			// SQLite runs in WAL mode. Keep long chart scans off the serialized
+			// writer, with at most one concurrent history scan per master.
+			n.history, err = database(dir, role, false)
+		}
 	}
 
 	if err != nil {
@@ -326,8 +331,15 @@ type Store struct {
 	Identity
 	Admin         string `json:"-"` // In-memory only.
 	DB            *sql.DB
+	history       *sql.DB
 	TLS           tls.Certificate
 	ClockDisputed bool
 }
 
-func (n *Store) Close() error { return n.DB.Close() }
+func (n *Store) Close() error {
+	if n.history != nil {
+		return errors.Join(n.history.Close(), n.DB.Close())
+	}
+
+	return n.DB.Close()
+}

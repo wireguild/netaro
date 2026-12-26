@@ -34,7 +34,7 @@ func Demo(ctx context.Context, port string) error {
 	if e != nil {
 		return e
 	}
-	defer db.DB.Close()
+	defer db.Close()
 
 	n := &Master{Store: db}
 

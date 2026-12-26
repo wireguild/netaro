@@ -50,7 +50,7 @@ func (w *router) prepare(index map[uuid.UUID]domain.Resource, failed map[uuid.UU
 
 	w.prepareLists(ready)
 
-	w.checkGroupedExits(ready, down, now)
+	w.checkExits(ready, down, now)
 	w.history = slices.DeleteFunc(w.history, func(o domain.DNSObservation) bool {
 		p := ready[o.Policy]
 		if o.Client != "" {
@@ -79,7 +79,7 @@ func (w *router) prepare(index map[uuid.UUID]domain.Resource, failed map[uuid.UU
 			if len(a.ips) == 0 {
 				down[id] = true
 				p.Disabled = true
-				p.Rules = nil
+				p.PolicyConfig = p.WithoutRoutes()
 
 				break
 			}
@@ -108,7 +108,7 @@ func (w *router) prepare(index map[uuid.UUID]domain.Resource, failed map[uuid.UU
 		if !p.DomainsReady() || (p.Strict && w.live[id] != nil && len(w.live[id].conflicts) > 0) {
 			down[id] = true
 			p.Disabled = true
-			p.Rules = nil
+			p.PolicyConfig = p.WithoutRoutes()
 		}
 
 		ready[id] = p
@@ -166,7 +166,7 @@ func (w *router) exitReady(v domain.Resource, now time.Time) bool {
 	return c.ready
 }
 
-func (w *router) checkGroupedExits(index map[uuid.UUID]domain.Resource, down map[uuid.UUID]bool, now time.Time) {
+func (w *router) checkExits(index map[uuid.UUID]domain.Resource, down map[uuid.UUID]bool, now time.Time) {
 	started := time.Now()
 	checked := map[uuid.UUID]bool{}
 
@@ -214,6 +214,50 @@ func (w *router) checkGroupedExits(index map[uuid.UUID]domain.Resource, down map
 			}
 
 			check(p.BalanceFallbacks[group].ID)
+		}
+	}
+
+	w.checkSingleAWG(index, checked, down, now.Add(time.Since(started)))
+}
+
+// With keepalives disabled a healthy idle peer can have an old handshake.
+func (w *router) checkSingleAWG(index map[uuid.UUID]domain.Resource, checked, down map[uuid.UUID]bool, now time.Time) {
+	started := time.Now()
+
+	for id, v := range index {
+		if checked[id] || v.Kind != domain.ExitAWG || v.Disabled || down[id] || v.PublicKey == "" {
+			continue
+		}
+
+		if prior := w.checks[id]; prior.generation == v.Generation && now.Before(prior.next) {
+			checked[id] = true
+			if !prior.ready {
+				down[id] = true
+			}
+
+			continue
+		}
+
+		if v.ImportedAWG {
+			profile, err := w.n.linkProfile(v.Link())
+			if err != nil {
+				down[id] = true
+				continue
+			}
+
+			if profile.Keepalive == "0" {
+				continue
+			}
+		}
+
+		checked[id] = true
+
+		if v.CheckSeconds == 0 {
+			v.CheckSeconds = 5
+		}
+
+		if !w.exitReady(v, now.Add(time.Since(started))) {
+			down[id] = true
 		}
 	}
 }

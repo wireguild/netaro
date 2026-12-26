@@ -79,6 +79,7 @@ type consoleAccount struct {
 	Name           string
 	Device         string
 	Disabled       bool
+	PanelAccess    bool `json:",omitempty"`
 	DeviceDisabled bool
 	Expires        int64
 	DeviceExpires  int64
@@ -109,6 +110,8 @@ func consoleAccounts(rows []accountRow) []consoleAccount {
 	for i, r := range rows {
 		a := &out[i]
 		a.User = appendID(r.User)
+
+		a.PanelAccess = r.PanelAccess
 
 		a.Name = r.Name
 		if a.Name == "" {

@@ -36,6 +36,19 @@ func agentTLS(r *http.Request) bool {
 	return slices.Contains(syncwire.AgentGroups(), r.TLS.CurveID) && nodestore.ValidNodeCertificate(peer) && !time.Now().Before(peer.NotBefore) && !time.Now().After(peer.NotAfter)
 }
 
+func (n *Master) localPanelListener(tx *sql.Tx, h syncwire.Hello) (string, error) {
+	if !h.Features.Has(syncwire.PanelAccess) {
+		return "", nil
+	}
+
+	port, err := n.gatewayPanelPort(tx, h.ID)
+	if err != nil || port == 0 {
+		return "", err
+	}
+
+	return n.panelListen, nil
+}
+
 func (n *Master) syncHTTP(w http.ResponseWriter, r *http.Request) {
 	var h syncwire.Hello
 
@@ -115,10 +128,18 @@ func (n *Master) syncHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	listener, err := n.localPanelListener(tx, h)
+	if err != nil {
+		http.Error(w, "gateway lookup failed", http.StatusInternalServerError)
+		return
+	}
+
 	if err = tx.Commit(); err != nil {
 		http.Error(w, "commit failed", http.StatusInternalServerError)
 		return
 	}
+
+	n.panelHeaders(w.Header(), listener, h.Features)
 
 	if len(headers) > 0 && h.Features != "" {
 		w.Header().Set(syncwire.FeaturesHeader, string(h.Features))
@@ -292,6 +313,8 @@ func syncReply(tx *sql.Tx, h syncwire.Hello, now time.Time) (syncwire.Reply, *sy
 func (n *Master) Server(addr string) *http.Server {
 	_, port, _ := net.SplitHostPort(addr)
 	n.PanelPort, _ = strconv.Atoi(port)
+	n.panelListen = addr
+	n.panelPublic = publicPanelEndpoints(addr)
 	mux := http.NewServeMux()
 	mux.HandleFunc(syncwire.SyncPath, n.syncHTTP)
 	mux.HandleFunc("POST "+syncwire.BotConnectPath, n.botConnect)

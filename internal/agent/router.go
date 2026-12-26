@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,6 +21,93 @@ const (
 )
 
 const directIPv6Set = "direct6"
+
+// Endpoints can change independently of the snapshot revision.
+func (w *router) setPanelEndpoints(endpoint, peer string) bool {
+	next := panelRule(endpoint)
+
+	remote := forwardPanel(peer)
+	if next == w.panel && remote == w.remotePanel {
+		return false
+	}
+
+	w.panel = next
+	w.remotePanel = remote
+
+	return true
+}
+
+// Match only local destinations and the same live profile leases as forwarding.
+// The default [::] listener serves both IPv4 and IPv6 on dual-stack hosts.
+func panelRule(endpoint string) string {
+	if strings.HasPrefix(endpoint, ":") {
+		endpoint = "[::]" + endpoint
+	}
+
+	a, err := netip.ParseAddrPort(endpoint)
+	if err != nil || !domain.ValidIP(a.Addr()) || a.Port() == 0 {
+		return ""
+	}
+
+	ip := a.Addr()
+
+	rule := func(family, set, dest string) string {
+		// A grant never outlives the profile's ordinary forwarding lease.
+		return fmt.Sprintf("%sfib daddr type local tcp dport %d iifname . %s saddr @%s iifname . %s saddr @panel_%s counter accept\n", dest, a.Port(), family, set, family, family)
+	}
+	if ip.IsUnspecified() {
+		both := rule("ip", "direct", "")
+		if ip.Is6() {
+			both += rule("ip6", directIPv6Set, "")
+		}
+
+		return both
+	}
+
+	if !ip.IsGlobalUnicast() {
+		return ""
+	}
+
+	if ip.Is6() {
+		return rule("ip6", directIPv6Set, "ip6 daddr "+ip.String()+" ")
+	}
+
+	return rule("ip", "direct", "ip daddr "+ip.String()+" ")
+}
+
+// Only opted-in tunnel profiles enter the panel sets. Keep these separate
+// from the expiring direct sets used for normal VPN traffic.
+func (w *router) writePanelSets(b *strings.Builder, index map[uuid.UUID]domain.Resource) {
+	if w.panel == "" && w.remotePanel.outbound == "" {
+		return
+	}
+
+	var v4, v6 []string
+
+	for _, id := range sortedIDs(index) {
+		p := index[id]
+		if !p.PanelAccess || !p.Enabled(index) || !index[p.Instance].IsTunnel() {
+			continue
+		}
+
+		v4 = append(v4, fmt.Sprintf("%q . %s", iface(p.Instance), p.Address))
+		if p.Address6 != "" {
+			v6 = append(v6, fmt.Sprintf("%q . %s", iface(p.Instance), p.Address6))
+		}
+	}
+
+	write := func(family, addr string, peers []string) {
+		fmt.Fprintf(b, "set panel_%s { type ifname . %s;", family, addr)
+
+		if len(peers) > 0 {
+			fmt.Fprintf(b, " elements = { %s };", strings.Join(peers, ", "))
+		}
+
+		fmt.Fprintln(b, " }")
+	}
+	write("ip", "ipv4_addr", v4)
+	write("ip6", "ipv6_addr", v6)
+}
 
 func sortedIDs(index map[uuid.UUID]domain.Resource) []uuid.UUID {
 	return slices.SortedFunc(maps.Keys(index), uuid.UUID.Compare)
@@ -82,6 +170,14 @@ func (w *router) prepareTunnelProfiles(prepared map[uuid.UUID]domain.Resource, d
 			down[id] = true
 		}
 	}
+}
+
+func prependChainRules(chain, rules string) string {
+	if rules == "" {
+		return chain
+	}
+
+	return strings.Replace(chain, "\n", "\n"+rules, 1)
 }
 
 func (w *router) applyRouting(prepared map[uuid.UUID]domain.Resource, down, failed map[uuid.UUID]bool, waiting bool) error {
@@ -159,6 +255,8 @@ func (w *router) applyRouting(prepared map[uuid.UUID]domain.Resource, down, fail
 	fmt.Fprintln(&rules, "set direct6 { type ifname . ipv6_addr; flags timeout; }")
 	fmt.Fprintln(&rules, "set direct { type ifname . ipv4_addr; flags timeout; }")
 
+	w.writePanelSets(&rules, index)
+
 	writeDestinationSets(&rules, index)
 
 	timers := writeSourceFilters(&rules, index)
@@ -189,9 +287,7 @@ func (w *router) applyRouting(prepared map[uuid.UUID]domain.Resource, down, fail
 	targets.bindWriters(w.prepareWriters(layout))
 
 	ingress, guard := compileRules(layout, failed, &rules, targets)
-	if secure != "" {
-		ingress = strings.Replace(ingress, "\n", "\n"+secure, 1)
-	}
+	ingress = prependChainRules(ingress, secure+w.panel+w.remotePanel.outbound)
 
 	var replies strings.Builder
 	replyRules(&replies, layout, failed, &rules, targets)
@@ -200,18 +296,20 @@ func (w *router) applyRouting(prepared map[uuid.UUID]domain.Resource, down, fail
 
 	// Keep the NFQUEUE hooks registered while a DNS answer awaits its verdict.
 	offset := rules.Len()
-	chains := ingress + replies.String()
+
+	chains := ingress + prependChainRules(replies.String(), w.remotePanel.inbound)
 	rules.WriteString(chains)
 	dockerAccess := w.dockerAccess(&rules, index, failed)
 	fmt.Fprintln(&rules, `chain host {
  type filter hook input priority -5;
- `+secure+`
+ `+secure+w.panel+`
  iifname @gateways ct direction reply ct state established icmp type echo-reply accept
  iifname @gateways counter drop
 }
 chain transit {
  type filter hook forward priority -5;
  iifname @gateways oifname @gateways drop`)
+	rules.WriteString("\n" + w.remotePanel.outbound + w.remotePanel.inbound)
 	rules.WriteString(dockerAccess)
 	fmt.Fprintln(&rules, ` iifname @gateways ip6 daddr { `+domain.BlockedIPv6+` } drop
  iifname @gateways ip daddr { `+domain.BlockedIPv4+` } drop

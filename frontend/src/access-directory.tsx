@@ -323,6 +323,12 @@ export default function AccessDirectory({
                             owner: user.User,
                           }),
                       },
+                      action(
+                        tr("Доступ к админке"),
+                        "panel-access-user",
+                        user.User,
+                        { PanelAccess: user.PanelAccess === true }
+                      ),
                       action(tr("Изменить общий лимит"), "global", user.User, {
                         quota: user.Global,
                       }),
@@ -347,6 +353,10 @@ export default function AccessDirectory({
                   [
                     tr("Доступно профилей"),
                     tr("{0} из {1}", all.filter(available).length, all.length),
+                  ],
+                  [
+                    tr("Доступ к админке"),
+                    user.PanelAccess ? tr("Да") : tr("Нет"),
                   ],
                   [tr("Общий лимит"), amount(user.Global)],
                   [tr("Срок пользователя"), date(user.Expires)],

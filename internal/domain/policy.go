@@ -1029,6 +1029,16 @@ func (p PolicyConfig) orderedAddresses(yield func(matchedRule, string) bool) boo
 	return p.addressTargets(add, func(r matchedRule, t routeTarget) bool { return yield(r, "{ "+strings.Join(t.addresses, ", ")+" }") })
 }
 
+// WithoutRoutes invalidates compiled positions along with the source rules.
+// A failed DNS policy must never fall back to direct access.
+func (p PolicyConfig) WithoutRoutes() PolicyConfig {
+	p.Rules = nil
+	p.static = nil
+	p.Direct = false
+
+	return p
+}
+
 func (p PolicyConfig) WithStaticNetworks() PolicyConfig {
 	base := p
 	base.static = nil

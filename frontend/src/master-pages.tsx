@@ -277,6 +277,8 @@ export function ResourceDetails({
       ],
       [tr("Сервер"), g.Names?.[r.Instance] || r.Instance]
     )
+  if (profile && r.Address && !g.Released?.[r.ID])
+    facts.push([tr("Доступ к админке"), r.PanelAccess ? tr("Да") : tr("Нет")])
   if (account && g.Stale)
     facts.push([tr("Последний отчёт"), time(g.Seen) + (g.Seen ? " UTC" : "")])
   if (account && r.Expires && !g.Released?.[r.ID])

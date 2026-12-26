@@ -54,7 +54,11 @@ func inspectBuild(image string) error {
 	}
 
 	info, e := runTool("", "docker", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", image)
-	if e != nil || info != image+" linux/"+runtime.GOARCH {
+	if e != nil {
+		return e
+	}
+
+	if info != image+" linux/"+runtime.GOARCH {
 		return domain.ErrInvalid
 	}
 

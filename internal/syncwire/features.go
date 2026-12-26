@@ -10,6 +10,7 @@ import (
 
 const (
 	FeaturesHeader    = "Netaro-Features"
+	PanelAccess       = "profile-panel-access-v1"
 	ProfileSuspension = "profile-suspension-v1"
 	ExitRollback      = "exit-rollback-v1"
 	AWGSwitch         = "awg-engine-switch-v1"
@@ -47,6 +48,13 @@ type feature struct {
 
 //nolint:gochecknoglobals // Read-only registry shared by both ends of sync.
 var registry = []feature{
+	{PanelAccess, func(v *domain.Resource) any {
+		if v.PanelAccess {
+			return true
+		}
+
+		return nil
+	}},
 	{ProfileSuspension, func(v *domain.Resource) any {
 		if v.Suspended {
 			return true

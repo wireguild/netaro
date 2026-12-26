@@ -334,23 +334,21 @@ func (n *Store) Inventory(pending bool) ([]domain.Resource, error) {
 	if e != nil {
 		return nil, e
 	}
-	defer rows.Close()
-
-	var blocked []domain.Resource
-
-	for rows.Next() {
-		var (
-			raw string
-			v   domain.Resource
-		)
-		if rows.Scan(&raw) != nil || DecodeConfig(raw, &v) != nil {
-			return nil, domain.ErrInvalid
-		}
-
-		blocked = append(blocked, v)
+	// Grow a slice of strings instead of repeatedly copying large Resource
+	// values. Release SQLite before decoding into the final allocation.
+	configs, err := scanConfigs(rows)
+	if err != nil || len(configs) == 0 {
+		return nil, err
 	}
 
-	return blocked, rows.Err()
+	items := make([]domain.Resource, len(configs))
+	for i, raw := range configs {
+		if DecodeConfig(raw, &items[i]) != nil {
+			return nil, domain.ErrInvalid
+		}
+	}
+
+	return items, nil
 }
 
 func (n *Store) ForgetResource(id uuid.UUID) error {

@@ -17,7 +17,12 @@ type GatewayRate struct {
 func (n *Store) GatewayTraffic(ctx context.Context, gateway uuid.UUID, minutes, step int) ([]GatewayRate, error) {
 	// Sample before joining profiles. Keep the first minute as the baseline
 	// even on a new gateway whose entire history fits in one interval.
-	rows, err := n.DB.QueryContext(ctx, `WITH slots AS (
+	db := n.history
+	if db == nil {
+		db = n.DB
+	}
+
+	rows, err := db.QueryContext(ctx, `WITH slots AS (
  SELECT max(bucket) FROM traffic WHERE gateway=?1 AND checkpoint IN (0,1) AND bucket>=unixepoch()/60-?2 GROUP BY bucket/?3
  UNION SELECT min(bucket) FROM traffic WHERE gateway=?1 AND checkpoint IN (0,1) AND bucket>=unixepoch()/60-?2
  )

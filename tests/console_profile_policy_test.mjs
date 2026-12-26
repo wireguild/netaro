@@ -22,7 +22,7 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       querySelector: () => null,
       documentElement: { lang: "ru" },
     };
-    const { quotaBytes,expandDirectory, creationFields, changeDialog, incompatibleGateways, compatibilityState, featureError } =
+    const { editFields,quotaBytes,expandDirectory, creationFields, changeDialog, incompatibleGateways, compatibilityState, featureError } =
       await import("../frontend/src/master.ts");
     await t.test("compact gateway preserves download permissions and status", () => {
       const status = { ID: "ok", State: "running" };
@@ -135,6 +135,23 @@ test("profile creation creates direct routing when absent, assigns the sole poli
     assert.equal(field("address").visibleWhen({}), false);
     g.Items.push({ Kind: "wireguard", ID: "wg" });
     assert.equal(field("address").visibleWhen({ instance: "wg" }), true);
+    await t.test("panel access is opt-in for the user, never a profile override", async () => {
+      g.Local = true;
+      assert.equal(field("panelaccess"), undefined);
+      const fields = editFields("user")["panel-access-user"];
+      assert.equal(fields[0].type, "checkbox");
+      assert.equal(fields[0].label, "Доступ к админке");
+      for (const enabled of [true, false]) {
+        const edit = changeDialog(g, () => {}, "", "panel-access-user",
+          fields, {id: "alice", panelaccess: !enabled});
+        assert.equal(edit.values.panelaccess, !enabled);
+        await edit.submit({panelaccess: enabled}, new AbortController().signal);
+        assert.equal(request.sent.get("action"), "panel-access-user");
+        assert.equal(request.sent.get("id"), "alice");
+        assert.equal(request.sent.has("panelaccess"), enabled);
+      }
+      delete g.Local;
+    });
     assert.equal(field("address").optional, true);
     assert.equal(field("address6").visibleWhen({ instance: "wg" }), false);
     g.Items[1].Address6 = "fd77::1/64";

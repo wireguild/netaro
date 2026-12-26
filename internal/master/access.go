@@ -44,6 +44,7 @@ func inherit(tx *sql.Tx, gateway uuid.UUID, p *domain.Resource) error {
 func applyAccess(p *domain.Resource, a nodestore.Access) {
 	p.Owner, p.Global, p.Quota = a.Owner, a.Global, a.Quota
 	p.Expires = earliest(a.UserEnd, a.DeviceEnd, a.QuotaEnd)
+	p.PanelAccess = a.PanelAccess && p.Address != "" && (!p.Disabled || p.Suspended)
 	p.Disabled = p.Disabled || a.Disabled
 }
 
@@ -55,7 +56,7 @@ func refreshProfiles(tx *sql.Tx, gateway uuid.UUID, ops []Change) error {
 		switch op.Action {
 		case enableDevice, syncwire.ExpireDevice, disableDevice:
 			devices = append(devices, op.Resource.ID)
-		case enableUser, syncwire.ActionLimit, disableUser, syncwire.ExpireUser, syncwire.ActionGlobal:
+		case setPanelAccess, enableUser, syncwire.ActionLimit, disableUser, syncwire.ExpireUser, syncwire.ActionGlobal:
 			owners = append(owners, op.Resource.ID)
 		}
 	}
@@ -134,7 +135,9 @@ func changeProfileAccess(tx *sql.Tx, c Change, v *domain.Resource) error {
 
 	switch c.Action {
 	case syncwire.ActionRevoke:
+		v.PanelAccess = false
 		v.Disabled, v.Suspended = true, false
+
 		return nodestore.RevokeProfile(tx, c.Gateway, *v)
 	case enableProfile:
 		// Only an explicit pause can be reversed here. Inherited blocks and

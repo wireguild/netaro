@@ -109,30 +109,53 @@ func BenchmarkAgentCycle(b *testing.B) {
 					}
 				}
 			})
-			b.Run("Charge", func(b *testing.B) {
-				index := s.ByID()
-				samples := make(map[uuid.UUID]reading, count)
-				for _, p := range s.Items[2:] {
-					samples[p.ID] = reading{}
-				}
-				id := s.Items[2].ID
-				var rx int64
-				if err := n.DB.QueryRowContext(b.Context(), "SELECT coalesce(max(rx),0) FROM samples").Scan(&rx); err != nil {
-					b.Fatal(err)
-				}
-				for b.Loop() {
-					rx += 1024
-					for key := range samples {
-						samples[key] = reading{rx: rx}
-					}
-					st, err := n.charge(index, samples, time.Now())
-					if err != nil || len(st) != count || st[id].RX != uint64(rx) {
-						b.Fatal("bad charge", err)
-					}
-				}
-			})
+			b.Run("Charge", func(b *testing.B) { benchmarkCharge(b, n, s, 0) })
+			b.Run("ChargeQuota", func(b *testing.B) { benchmarkCharge(b, n, s, 1<<40) })
 		})
 	}
+}
+
+func benchmarkCharge(b *testing.B, n *Agent, s domain.Snapshot, quota int64) {
+	index := s.ByID()
+	profiles := s.Items[2:]
+	samples := make(map[uuid.UUID]reading, len(profiles))
+	for _, p := range profiles {
+		p.Quota = quota
+		index[p.ID] = p
+		samples[p.ID] = reading{}
+	}
+
+	var rx int64
+	if err := n.DB.QueryRowContext(b.Context(), "SELECT coalesce(max(rx),0) FROM samples").Scan(&rx); err != nil {
+		b.Fatal(err)
+	}
+	now := time.Now()
+	charge := func() map[uuid.UUID]domain.Status {
+		rx += 1024
+		for key := range samples {
+			samples[key] = reading{rx: rx}
+		}
+		st, err := n.charge(index, samples, now)
+		if err != nil || len(st) != len(profiles) || st[profiles[0].ID].RX != uint64(rx) {
+			b.Fatal("bad charge", err)
+		}
+		return st
+	}
+	last := charge() // Create baselines and monthly rows before timing updates.
+	for b.Loop() {
+		last = charge()
+	}
+	for id := range samples {
+		if last[id].RX != uint64(rx) || last[id].Blocked != domain.BlockedGlobalConfirmation {
+			b.Fatal("unexpected usage", id, last[id])
+		}
+	}
+	var rows int
+	var total int64
+	if err := n.DB.QueryRowContext(b.Context(), "SELECT count(*),sum(rx) FROM usage").Scan(&rows, &total); err != nil || rows != len(profiles) || total != rx*int64(rows) {
+		b.Fatal("bad persisted usage", err, rows, total)
+	}
+	b.ReportMetric(float64(rows), "rows/op")
 }
 
 func inspectionFixture() [2]map[netip.Addr]clientPolicy {

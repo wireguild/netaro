@@ -89,6 +89,7 @@ type ProfileConfig struct {
 	Device        uuid.UUID `json:",omitzero"`
 	Owner         uuid.UUID `json:",omitzero"`
 	KeyGeneration int
+	PanelAccess   bool `json:",omitempty"`
 	Suspended     bool `json:",omitempty"`
 	Quota         int64
 	Expires       int64

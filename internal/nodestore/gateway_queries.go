@@ -13,6 +13,7 @@ type AccountRecord struct {
 	Name           string
 	Device         uuid.UUID
 	Disabled       bool
+	PanelAccess    bool `json:",omitempty"`
 	DeviceDisabled bool
 	Expires        int64
 	DeviceExpires  int64
@@ -22,7 +23,7 @@ type AccountRecord struct {
 }
 
 func PanelAccounts(ctx context.Context, tx *sql.Tx, gateway uuid.UUID) (*Rows[AccountRecord], error) {
-	rows, err := tx.QueryContext(ctx, `SELECT CAST(u.id||coalesce(d.id,x'') AS BLOB),coalesce(n.name,''),u.disabled,coalesce(u.expires,0),u.global_limit,
+	rows, err := tx.QueryContext(ctx, `SELECT CAST(u.id||coalesce(d.id,x'') AS BLOB),coalesce(n.name,''),u.disabled,u.panel_access,coalesce(u.expires,0),u.global_limit,
  coalesce(q.bytes,0),coalesce(q.expires,0),coalesce(d.disabled,0),coalesce(d.expires,0)
  FROM users u LEFT JOIN user_names n ON n.owner=u.id LEFT JOIN devices d ON d.owner=u.id LEFT JOIN quotas q ON q.owner=u.id AND q.gateway=?
  ORDER BY u.id,d.id`, gateway[:])
@@ -32,7 +33,7 @@ func PanelAccounts(ctx context.Context, tx *sql.Tx, gateway uuid.UUID) (*Rows[Ac
 	var keys sql.RawBytes
 
 	return records(rows, err, func(r *sql.Rows, v *AccountRecord) error {
-		if err := r.Scan(&keys, &v.Name, &v.Disabled, &v.Expires, &v.Global, &v.Quota, &v.Until, &v.DeviceDisabled, &v.DeviceExpires); err != nil {
+		if err := r.Scan(&keys, &v.Name, &v.Disabled, &v.PanelAccess, &v.Expires, &v.Global, &v.Quota, &v.Until, &v.DeviceDisabled, &v.DeviceExpires); err != nil {
 			return err
 		}
 

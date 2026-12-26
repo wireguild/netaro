@@ -37,7 +37,7 @@ func recoveryCommand(ctx context.Context, args []string) error {
 		if e != nil {
 			return e
 		}
-		defer n.DB.Close()
+		defer n.Close()
 
 		return n.BackupContext(ctx, args[3], args[4])
 	case "recover":
