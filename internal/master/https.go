@@ -89,13 +89,23 @@ func validAddress(raw string) bool {
 	return true
 }
 
-func (n *Master) publicAddress() string {
-	var base string
-	if n.DB != nil {
-		_ = n.WebAddress(context.Background()).Scan(&base)
+func (n *Master) publicAddress(ctx context.Context) string {
+	if n.DB == nil {
+		return ""
 	}
 
+	base, _ := n.readPublicAddress(ctx)
+
 	return base
+}
+
+func (n *Master) readPublicAddress(ctx context.Context) (string, error) {
+	var base string
+	if err := n.WebAddress(ctx).Scan(&base); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+
+	return base, nil
 }
 
 func parseWebIdentity(host string, chain, key []byte) (*webIdentity, error) {
@@ -196,8 +206,18 @@ func (n *Master) loadWebIdentity() error {
 	return nil
 }
 
-func (n *Master) webInfo() webInfo {
-	info := webInfo{Proxy: proxyEnabled(), Approved: approvedDomain(), Automatic: n.automation(context.Background()), Address: n.publicAddress()}
+func (n *Master) webInfo(ctx context.Context) (webInfo, error) {
+	record, err := n.Renewal(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return webInfo{}, err
+	}
+
+	address, err := n.readPublicAddress(ctx)
+	if err != nil {
+		return webInfo{}, err
+	}
+
+	info := webInfo{Proxy: proxyEnabled(), Approved: approvedDomain(), Automatic: automation(record), Address: address}
 
 	info.Automatic.Status = publicRenewalStatus(info.Automatic.Status)
 	if ip := n.web.directACME.address; ip.IsValid() {
@@ -216,7 +236,7 @@ func (n *Master) webInfo() webInfo {
 		info.Until = pair.Leaf.NotAfter.Unix()
 	}
 
-	return info
+	return info, nil
 }
 
 func (n *Master) changeWeb(r *http.Request) error {
@@ -357,8 +377,14 @@ func (n *Master) storeWeb(r *http.Request, started int64) error {
 
 func (n *Master) httpsSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
+		info, err := n.webInfo(r.Context())
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+
 		w.Header().Set("Content-Type", jsonType)
-		_ = json.NewEncoder(w).Encode(n.webInfo())
+		_ = json.NewEncoder(w).Encode(info)
 
 		return
 	}

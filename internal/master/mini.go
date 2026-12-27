@@ -20,7 +20,7 @@ type launch struct {
 }
 
 func (n *Master) IssueCode(uid string) string {
-	return n.issueCode(uid, n.telegramOwner(uid))
+	return n.issueCode(uid, n.telegramOwner(context.Background(), uid))
 }
 
 func (n *Master) issueCode(uid string, owner uuid.UUID) string {
@@ -40,7 +40,7 @@ func (n *Master) issueCode(uid string, owner uuid.UUID) string {
 	return code
 }
 
-func (n *Master) consumeLaunch(code string) (string, uuid.UUID) {
+func (n *Master) consumeLaunch(ctx context.Context, code string) (string, uuid.UUID) {
 	x, ok := n.launches.LoadAndDelete(string(domain.Digest([]byte(code))))
 	if !ok {
 		return "", uuid.Nil()
@@ -51,7 +51,7 @@ func (n *Master) consumeLaunch(code string) (string, uuid.UUID) {
 		return "", uuid.Nil()
 	}
 
-	if !time.Now().Before(v.expires) || v.owner != n.telegramOwner(v.uid) {
+	if !time.Now().Before(v.expires) || v.owner != n.telegramOwner(ctx, v.uid) {
 		return "", uuid.Nil()
 	}
 
@@ -103,19 +103,23 @@ func (n *Master) app(w http.ResponseWriter, r *http.Request) {
 }
 
 func (n *Master) Menu(w http.ResponseWriter, uid string, owner uuid.UUID) {
-	rows, e := n.OwnedProfiles(owner)
+	n.menu(context.Background(), w, uid, owner)
+}
+
+func (n *Master) menu(ctx context.Context, w http.ResponseWriter, uid string, owner uuid.UUID) {
+	rows, e := n.ownedProfiles(ctx, owner)
 	if e != nil {
 		http.Error(w, "offline", http.StatusServiceUnavailable)
 		return
 	}
 
-	usage, err := n.monthlyUsage(owner)
+	usage, err := n.monthlyUsage(ctx, owner)
 	if err != nil {
 		http.Error(w, "offline", http.StatusServiceUnavailable)
 		return
 	}
 
-	page := n.newMiniPage(context.Background())
+	page := n.newMiniPage(ctx)
 	page.Code, page.Rows, page.Usage = n.issueCode(uid, owner), rows, usage
 	_ = mini.Execute(w, page)
 }
@@ -129,7 +133,7 @@ func (n *Master) notifyOwners(ctx context.Context, last map[string]string, send 
 
 	var profiles map[uuid.UUID][]profileRow
 
-	users, err := n.telegramUsers()
+	users, err := n.telegramUsers(ctx)
 	if err != nil {
 		return
 	}
@@ -143,14 +147,14 @@ func (n *Master) notifyOwners(ctx context.Context, last map[string]string, send 
 			continue
 		}
 
-		if !n.ownerActive(owner) {
+		if !n.ownerActive(ctx, owner) {
 			continue
 		}
 
 		if profiles == nil {
 			var err error
 
-			profiles, err = n.profilesByOwner()
+			profiles, err = n.profilesByOwner(ctx)
 			if err != nil {
 				return
 			}
@@ -185,7 +189,7 @@ func (n *Master) notifyOwners(ctx context.Context, last map[string]string, send 
 		}
 
 		if len(lines) > 0 {
-			if n.telegramOwner(uid) != owner || !n.ownerActive(owner) || send(uid, strings.Join(lines, "\n")) != nil {
+			if n.telegramOwner(ctx, uid) != owner || !n.ownerActive(ctx, owner) || send(uid, strings.Join(lines, "\n")) != nil {
 				continue
 			}
 

@@ -127,7 +127,7 @@ INSERT INTO resources(id,gateway,kind,generation,config,owner,deleted) VALUES(x'
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	usage, err := n.monthlyUsage(fixtureAID)
+	usage, err := n.monthlyUsage(t.Context(), fixtureAID)
 	if err != nil || !strings.Contains(usage, "9223372036854775808") {
 		t.Fatal(usage, err)
 	}

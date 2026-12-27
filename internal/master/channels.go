@@ -34,17 +34,21 @@ type profileRow struct {
 }
 
 func (n *Master) OwnedProfiles(owner uuid.UUID) ([]profileRow, error) {
-	rows, e := n.profilesByOwner()
+	return n.ownedProfiles(context.Background(), owner)
+}
+
+func (n *Master) ownedProfiles(ctx context.Context, owner uuid.UUID) ([]profileRow, error) {
+	rows, e := n.profilesByOwner(ctx)
 	return rows[owner], e
 }
 
-func (n *Master) profilesByOwner() (map[uuid.UUID][]profileRow, error) {
-	views, e := n.loadViews(context.Background(), viewOptions{names: true})
+func (n *Master) profilesByOwner(ctx context.Context) (map[uuid.UUID][]profileRow, error) {
+	views, e := n.loadViews(ctx, viewOptions{names: true})
 	if e != nil {
 		return nil, e
 	}
 
-	b := n.botConfig(context.Background())
+	b := n.botConfig(ctx)
 	rows := map[uuid.UUID][]profileRow{}
 	now := time.Now().Unix()
 
@@ -91,28 +95,32 @@ func (n *Master) profilesByOwner() (map[uuid.UUID][]profileRow, error) {
 }
 
 func (n *Master) OwnedStatus(owner uuid.UUID) (string, error) {
-	rows, e := n.OwnedProfiles(owner)
+	return n.ownedStatus(context.Background(), owner)
+}
+
+func (n *Master) ownedStatus(ctx context.Context, owner uuid.UUID) (string, error) {
+	rows, e := n.ownedProfiles(ctx, owner)
 	if e != nil {
 		return "", e
 	}
 
-	usage, err := n.monthlyUsage(owner)
+	usage, err := n.monthlyUsage(ctx, owner)
 	if err != nil {
 		return "", err
 	}
 
-	return usage + "\n" + n.botConfig(context.Background()).profileText(rows), nil
+	return usage + "\n" + n.botConfig(ctx).profileText(rows), nil
 }
 
-func (n *Master) monthlyUsage(owner uuid.UUID) (string, error) {
+func (n *Master) monthlyUsage(ctx context.Context, owner uuid.UUID) (string, error) {
 	month := time.Now().UTC().Format(domain.AccountingMonthLayout)
 
-	bytes, err := n.OwnerUsage(context.Background(), owner, month)
+	bytes, err := n.OwnerUsage(ctx, owner, month)
 	if err != nil {
 		return "", err
 	}
 
-	b := n.botConfig(context.Background())
+	b := n.botConfig(ctx)
 
 	return fmt.Sprintf(b.message("Учтено за %s UTC по отчётам шлюзов — %s Б", "Gateway reports for %s UTC — %s B", "网关报告 %s UTC — %s 字节"), month, bytes), nil
 }
@@ -148,10 +156,10 @@ func (b botSettings) formatProfiles(rows []profileRow, notification bool) string
 	return out.String()
 }
 
-func (n *Master) ownerActive(owner uuid.UUID) bool {
+func (n *Master) ownerActive(ctx context.Context, owner uuid.UUID) bool {
 	var enabled bool
 
-	err := n.OwnerEnabled(context.Background(), time.Now().Unix(), owner).Scan(&enabled)
+	err := n.OwnerEnabled(ctx, time.Now().Unix(), owner).Scan(&enabled)
 
 	return err == nil && enabled
 }
@@ -208,22 +216,22 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		owner = n.telegramOwner(uid)
+		owner = n.telegramOwner(r.Context(), uid)
 	case !validChannelForm(r):
 		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	default:
 		if r.URL.Path == appPath {
-			uid, owner = n.consumeLaunch(r.PostForm.Get("code"))
+			uid, owner = n.consumeLaunch(r.Context(), r.PostForm.Get("code"))
 		} else {
 			uid = telegram.MiniAppUser(r.Header.Get(telegram.MiniAppInitHeader), settings.Token, time.Now())
-			owner = n.telegramOwner(uid)
+			owner = n.telegramOwner(r.Context(), uid)
 		}
 
 		command = r.PostForm.Get("command")
 	}
 
-	if uid == "" || settings.DisableClients || !domain.IsID(owner) || !n.ownerActive(owner) {
+	if uid == "" || settings.DisableClients || !domain.IsID(owner) || !n.ownerActive(r.Context(), owner) {
 		http.Error(w, "denied", http.StatusForbidden)
 		return
 	}
@@ -233,7 +241,7 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", jsonType)
 
 			msg := map[string]any{"method": sendMessage, chatField: uid, textField: text, "protect_content": true, "link_preview_options": map[string]bool{"is_disabled": true}}
-			if base := n.publicAddress(); command == startCommand && strings.HasPrefix(base, "https://") {
+			if base := n.publicAddress(r.Context()); command == startCommand && strings.HasPrefix(base, "https://") {
 				msg[textField] = text + settings.message("\nКод входа на минуту (не пересылайте)\n", "\nOne-minute code. Do not share.\n", "\n一分钟有效的验证码，请勿转发。\n") + n.issueCode(uid, owner)
 				msg["reply_markup"] = map[string]any{"inline_keyboard": [][]any{{map[string]any{textField: settings.message("Мои профили", "My profiles", "我的配置"), webAppField: map[string]string{urlField: base + appPath}}}}}
 			}
@@ -251,11 +259,11 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 	args := strings.Fields(command)
 	if command == "/status" || command == startCommand {
 		if r.URL.Path == appPath {
-			n.Menu(w, uid, owner)
+			n.menu(r.Context(), w, uid, owner)
 			return
 		}
 
-		text, e := n.OwnedStatus(owner)
+		text, e := n.ownedStatus(r.Context(), owner)
 		if e != nil {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
@@ -278,7 +286,7 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 
 	gateway, instance, id := domain.LookupID(args[1]), domain.LookupID(args[2]), domain.LookupID(args[3])
 
-	v, source, e := n.ExportProfile(gateway, id)
+	v, source, e := n.exportProfile(r.Context(), gateway, id)
 	if e != nil || v.Owner != owner || v.Instance != instance {
 		http.Error(w, "denied", http.StatusForbidden)
 		return
@@ -292,7 +300,7 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			base := n.publicAddress()
+			base := n.publicAddress(r.Context())
 			if !strings.HasPrefix(base, "https://") {
 				reply(settings.message("Запросите файл через Mini App", "Request the file in the Mini App", "请在小程序中获取文件"))
 				return
@@ -308,7 +316,7 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 		n.serveProfile(w, r, &share{uid, gateway, v, time.Now().Add(time.Minute)})
 	case "/revoke":
 		var rev int
-		if n.CurrentRevision(context.Background(), gateway).Scan(&rev) != nil || n.Change(Change{Gateway: gateway, Action: syncwire.ActionRevoke, Revision: rev, Resource: domain.Resource{ID: id}}) != nil {
+		if n.CurrentRevision(r.Context(), gateway).Scan(&rev) != nil || n.changeContext(r.Context(), Change{Gateway: gateway, Action: syncwire.ActionRevoke, Revision: rev, Resource: domain.Resource{ID: id}}) != nil {
 			http.Error(w, "conflict", http.StatusConflict)
 			return
 		}
@@ -373,9 +381,11 @@ func (n *Master) webhookCommand(w http.ResponseWriter, r *http.Request, settings
 		return uid, command, true
 	}
 
-	if uid != "" && settings.Control && uid == settings.adminChat() && (command == startCommand || command == "/admin") && n.publicAddress() != "" {
-		n.adminButton(w, settings, uid, command)
-		return uid, command, true
+	if uid != "" && settings.Control && uid == settings.adminChat() && (command == startCommand || command == "/admin") {
+		if base := n.publicAddress(r.Context()); base != "" {
+			n.adminButton(r.Context(), w, settings, uid, command, base)
+			return uid, command, true
+		}
 	}
 
 	return uid, command, false

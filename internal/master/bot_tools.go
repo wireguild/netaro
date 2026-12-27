@@ -134,7 +134,7 @@ func (n *Master) botTool(w http.ResponseWriter, r *http.Request) {
 
 		if action == inviteClient {
 			owner := r.PostForm.Get("owner")
-			if b.DisableClients || !n.ownerActive(domain.LookupID(owner)) {
+			if b.DisableClients || !n.ownerActive(r.Context(), domain.LookupID(owner)) {
 				http.Error(w, "invalid client", http.StatusConflict)
 				return
 			}
@@ -178,12 +178,11 @@ func (n *Master) sendBotText(ctx context.Context, b botSettings, uid, text strin
 
 // The Web App button opens the normal login page. A Telegram ID never
 // grants an administrative session or bypasses a second factor.
-func (n *Master) adminButton(w http.ResponseWriter, b botSettings, uid, command string) {
-	base := n.publicAddress()
+func (n *Master) adminButton(ctx context.Context, w http.ResponseWriter, b botSettings, uid, command, base string) {
 	buttons := [][]any{{map[string]any{textField: b.message("Открыть Netaro", "Open Netaro", "打开 Netaro"), webAppField: map[string]string{urlField: base + n.panelBase + loginPath}}}}
 
 	text := b.message("Вход в Netaro", "Sign in to Netaro", "登录 Netaro")
-	if owner := n.telegramOwner(uid); command == startCommand && !b.DisableClients && owner != uuid.Nil() && n.ownerActive(owner) {
+	if owner := n.telegramOwner(ctx, uid); command == startCommand && !b.DisableClients && owner != uuid.Nil() && n.ownerActive(ctx, owner) {
 		buttons = append(buttons, []any{map[string]any{textField: b.message("Мои профили", "My profiles", "我的配置"), webAppField: map[string]string{urlField: base + appPath}}})
 		text += b.message("\nКод кабинета на минуту\n", "\nOne-minute profile code\n", "\n一分钟有效的验证码\n") + n.issueCode(uid, owner)
 	}
@@ -200,5 +199,5 @@ const (
 
 func (n *Master) validInvitation(r *http.Request) bool {
 	pending := n.invitation.pending()
-	return pending != nil && pending.UID == r.PostForm.Get("id") && pending.Owner == r.PostForm.Get("owner") && n.ownerActive(domain.LookupID(pending.Owner))
+	return pending != nil && pending.UID == r.PostForm.Get("id") && pending.Owner == r.PostForm.Get("owner") && n.ownerActive(r.Context(), domain.LookupID(pending.Owner))
 }

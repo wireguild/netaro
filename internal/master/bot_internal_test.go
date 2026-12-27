@@ -151,7 +151,7 @@ func TestBotControls(t *testing.T) {
 	hook(group, code, secret, 403)
 	hook(personal, code, secret, 204)
 	hook(personal, code, secret, 403)
-	if n.invitation.pending() == nil || n.telegramOwner("42") != uuid.Nil() {
+	if n.invitation.pending() == nil || n.telegramOwner(t.Context(), "42") != uuid.Nil() {
 		t.Fatal("invitation requires confirmation")
 	}
 	invite.Set("action", "approve-client")
@@ -159,7 +159,7 @@ func TestBotControls(t *testing.T) {
 	submitBot(t, n, invite, 409)
 	invite.Set("id", "42")
 	submitBot(t, n, invite, 200)
-	if n.telegramOwner("42") != fixtureAliceID || n.invitation.pending() != nil {
+	if n.telegramOwner(t.Context(), "42") != fixtureAliceID || n.invitation.pending() != nil {
 		t.Fatal("wrong client")
 	}
 	submitBot(t, n, invite, 409)
@@ -525,7 +525,7 @@ func TestLongProfileReply(t *testing.T) {
 		}
 		if cmd == "/start" {
 			lines := strings.Split(reply.Text, "\n")
-			if uid, owner := n.consumeLaunch(lines[len(lines)-1]); uid != "42" || owner != fixtureAliceID {
+			if uid, owner := n.consumeLaunch(t.Context(), lines[len(lines)-1]); uid != "42" || owner != fixtureAliceID {
 				t.Fatal("missing launch code")
 			}
 		}

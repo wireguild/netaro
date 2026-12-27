@@ -381,7 +381,7 @@ func (n *Master) watchBot(ctx context.Context, b botSettings, last *botWatch, no
 		n.monthlyReport(ctx, b, last, period, stats)
 	}
 
-	n.statusMessages(b, last, now)
+	n.statusMessages(ctx, b, last, now)
 	n.systemAlerts(ctx, b, last, now)
 }
 
@@ -410,14 +410,14 @@ func (b botSettings) recoveryMessage(gateway string, elapsed time.Duration) stri
 		"🟢 网关 %s 已恢复在线。离线时长为 %s。"), gateway, b.duration(elapsed))
 }
 
-func (n *Master) statusMessages(b botSettings, last *botWatch, now time.Time) {
+func (n *Master) statusMessages(ctx context.Context, b botSettings, last *botWatch, now time.Time) {
 	if !slices.ContainsFunc(b.Events, func(category string) bool {
 		return category == eventMonthly || category == eventSystem || category == eventClients || category == eventExit || category == eventServer
 	}) {
 		return
 	}
 
-	gateways, err := n.loadViews(context.Background(), viewOptions{names: true})
+	gateways, err := n.loadViews(ctx, viewOptions{names: true})
 	if err != nil {
 		return
 	}

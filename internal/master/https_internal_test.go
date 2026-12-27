@@ -162,7 +162,7 @@ func TestBrowserIdentity(t *testing.T) {
 	}
 	verify(clusterHost, n.TLS.Leaf)
 	submit(url.Values{"action": {"address"}, "address": {"https://vpn.example.org:8443/"}}, 204)
-	if n.publicAddress() != "https://vpn.example.org:8443" {
+	if n.publicAddress(t.Context()) != "https://vpn.example.org:8443" {
 		t.Fatal("address")
 	}
 	for _, bad := range []string{"http://test.example", "https://bad.example:0", "https://user@bad.example", "https://ok.example/path", "https://ok.example?x=1"} {
@@ -214,7 +214,7 @@ func TestScheduledIdentity(t *testing.T) {
 	if err := n.changeWeb(req); err != nil {
 		t.Fatal(err)
 	}
-	if n.webInfo().Automatic.Status != "pending" {
+	if info, err := n.webInfo(t.Context()); err != nil || info.Automatic.Status != "pending" {
 		t.Fatal("not scheduled")
 	}
 	if _, err := n.DB.ExecContext(t.Context(), "UPDATE web_auto SET next=17,status='running'"); err != nil {
@@ -225,7 +225,7 @@ func TestScheduledIdentity(t *testing.T) {
 	if err := n.storeWeb(req, 17); err != nil {
 		t.Fatal(err)
 	}
-	if n.webInfo().Automatic.Status != "valid" || n.webInfo().Host != host {
+	if info, err := n.webInfo(t.Context()); err != nil || info.Automatic.Status != "valid" || info.Host != host {
 		t.Fatal("not installed")
 	}
 	req.PostForm.Set("action", manualWeb)
@@ -233,7 +233,10 @@ func TestScheduledIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.PostForm.Set("action", installAction)
-	if n.storeWeb(req, 17) == nil || n.webInfo().Host != host || n.webInfo().Automatic.Host != "" {
+	if n.storeWeb(req, 17) == nil {
+		t.Fatal("stale renewal accepted")
+	}
+	if info, err := n.webInfo(t.Context()); err != nil || info.Host != host || info.Automatic.Host != "" {
 		t.Fatal("stale renewal")
 	}
 }

@@ -99,7 +99,7 @@ func (n *Master) traceView(w http.ResponseWriter, r *http.Request) (View, domain
 			return View{}, domain.Resource{}, false
 		}
 
-		if err := n.AttachSections(domain.Snapshot{Items: []domain.Resource{p}}, nil); err != nil {
+		if err := n.AttachSectionsContext(r.Context(), domain.Snapshot{Items: []domain.Resource{p}}, nil); err != nil {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return View{}, domain.Resource{}, false
 		}

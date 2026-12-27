@@ -62,7 +62,7 @@ func (n *Master) previewPolicy(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		if err := (domain.Snapshot{Items: []domain.Resource{c.Resource}}).AttachIndexes(func(hash string) (string, error) { return nodestore.ReadSection(tx, hash) }); err != nil {
+		if err := (domain.Snapshot{Items: []domain.Resource{c.Resource}}).AttachIndexes(func(hash string) (string, error) { return nodestore.ReadSectionContext(r.Context(), tx, hash) }); err != nil {
 			return err
 		}
 
@@ -72,7 +72,7 @@ func (n *Master) previewPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	views, e := n.Views()
+	views, e := n.loadViews(r.Context(), viewOptions{})
 	if e != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
@@ -83,7 +83,7 @@ func (n *Master) previewPolicy(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		if err := n.AttachSections(domain.Snapshot{Items: []domain.Resource{v.index[c.Resource.ID]}}, nil); err != nil {
+		if err := n.AttachSectionsContext(r.Context(), domain.Snapshot{Items: []domain.Resource{v.index[c.Resource.ID]}}, nil); err != nil {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}

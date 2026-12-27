@@ -29,9 +29,13 @@ type exportSource struct {
 }
 
 func (n *Master) ExportProfile(gateway, id uuid.UUID) (domain.Resource, exportSource, error) {
+	return n.exportProfile(context.Background(), gateway, id)
+}
+
+func (n *Master) exportProfile(ctx context.Context, gateway, id uuid.UUID) (domain.Resource, exportSource, error) {
 	var v, server, policy domain.Resource
 
-	record, err := n.ExportableProfile(context.Background(), id, gateway, time.Now().Unix())
+	record, err := n.ExportableProfile(ctx, id, gateway, time.Now().Unix())
 	raw, serverRaw, policyRaw := record.Profile, record.Server, record.Policy
 
 	if err != nil || nodestore.DecodeResource(raw, &v) != nil || nodestore.DecodeResource(serverRaw, &server) != nil || nodestore.DecodeResource(policyRaw, &policy) != nil || !v.CurrentProfile(time.Now().Unix()) {
@@ -104,19 +108,19 @@ func (n *Master) once(w http.ResponseWriter, r *http.Request) {
 
 func (n *Master) Download(w http.ResponseWriter, r *http.Request) { n.serveProfile(w, r, nil) }
 
-func (n *Master) validShare(x *share, v domain.Resource) bool {
+func (n *Master) validShare(ctx context.Context, x *share, v domain.Resource) bool {
 	if x == nil {
 		return true
 	}
 
-	return time.Now().Before(x.until) && reflect.DeepEqual(v, x.profile) && (x.uid == "" || n.telegramOwner(x.uid) == v.Owner)
+	return time.Now().Before(x.until) && reflect.DeepEqual(v, x.profile) && (x.uid == "" || n.telegramOwner(ctx, x.uid) == v.Owner)
 }
 
 func (n *Master) serveProfile(w http.ResponseWriter, r *http.Request, x *share) {
 	id, g := domain.LookupID(r.PostFormValue("id")), domain.LookupID(r.PostFormValue("gateway"))
 
-	v, source, e := n.ExportProfile(g, id)
-	if e != nil || !source.enabled || !n.validShare(x, v) {
+	v, source, e := n.exportProfile(r.Context(), g, id)
+	if e != nil || !source.enabled || !n.validShare(r.Context(), x, v) {
 		http.Error(w, "unavailable", http.StatusForbidden)
 		return
 	}
@@ -149,8 +153,8 @@ func (n *Master) serveProfile(w http.ResponseWriter, r *http.Request, x *share) 
 	case <-time.After(12 * time.Second):
 		http.Error(w, "offline", http.StatusGatewayTimeout)
 	case file := <-req.Answer:
-		current, currentSource, e := n.ExportProfile(g, id)
-		if e != nil || currentSource != source || !reflect.DeepEqual(current, v) || file == "" || !n.validShare(x, current) {
+		current, currentSource, e := n.exportProfile(r.Context(), g, id)
+		if e != nil || currentSource != source || !reflect.DeepEqual(current, v) || file == "" || !n.validShare(r.Context(), x, current) {
 			http.Error(w, "unavailable", http.StatusForbidden)
 			return
 		}

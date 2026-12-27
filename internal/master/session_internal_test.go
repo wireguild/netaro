@@ -225,13 +225,13 @@ func TestConsoleIntegrations(t *testing.T) {
 	}
 	binding := url.Values{"action": {"bind"}, "id": {"8374912281"}, "owner": {fixtureAliceID.String()}}
 	call("POST", integrationPath, "", binding, 200)
-	if n.telegramOwner(binding.Get("id")) != fixtureAliceID {
+	if n.telegramOwner(t.Context(), binding.Get("id")) != fixtureAliceID {
 		t.Fatal("wrong owner")
 	}
 	code := n.IssueCode(binding.Get("id"))
 	binding.Set("action", "unbind")
 	call("POST", integrationPath, "", binding, 200)
-	if uid, _ := n.consumeLaunch(code); uid != "" || n.telegramOwner(binding.Get("id")) != uuid.Nil() {
+	if uid, _ := n.consumeLaunch(t.Context(), code); uid != "" || n.telegramOwner(t.Context(), binding.Get("id")) != uuid.Nil() {
 		t.Fatal("stale authorization")
 	}
 }

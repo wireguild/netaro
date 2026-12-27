@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/wireguild/netaro/internal/nodestore"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -236,6 +237,91 @@ func TestConsoleStateCancellationWhileWaitingForDatabase(t *testing.T) {
 			t.Error(w.Code)
 		}
 	})
+}
+
+func TestTelegramReadsCancelWhileWaitingForDatabase(t *testing.T) {
+	n, b := testAlertBot(t, `["system"]`)
+	t.Run("integrations", func(t *testing.T) {
+		checkDatabaseCancellation(t, n, func(ctx context.Context) {
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/console/integrations", nil)
+			if _, err := n.integrationStatus(req); !errors.Is(err, context.Canceled) {
+				t.Errorf("integration status error = %v, want cancellation", err)
+			}
+		})
+	})
+	t.Run("owners", func(t *testing.T) {
+		checkDatabaseCancellation(t, n, func(ctx context.Context) {
+			n.notifyOwners(ctx, map[string]string{}, func(string, string) error {
+				t.Error("unexpected delivery")
+				return nil
+			}, time.Now(), "")
+		})
+	})
+	t.Run("gateways", func(t *testing.T) {
+		checkDatabaseCancellation(t, n, func(ctx context.Context) {
+			watch := botWatch{recipient: b.notificationID()}
+			n.watchBot(ctx, b, &watch, time.Now())
+		})
+	})
+}
+
+func TestPanelReadsCancelWhileWaitingForDatabase(t *testing.T) {
+	n := testPanel(t)
+	t.Run("profile", func(t *testing.T) {
+		checkDatabaseCancellation(t, n, func(ctx context.Context) {
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/export", nil)
+			req.PostForm = map[string][]string{"id": {fixtureOldID.String()}, "gateway": {fixtureGwID.String()}}
+			n.Download(httptest.NewRecorder(), req)
+		})
+	})
+	t.Run("sections", func(t *testing.T) {
+		checkDatabaseCancellation(t, n, func(ctx context.Context) {
+			policy := domain.Resource{Kind: domain.KindPolicy, RuleSets: map[string]domain.RuleSet{
+				"set": {Parts: []domain.RoutePart{{Hash: domain.RouteHash("missing")}}},
+			}}
+			if err := n.AttachSectionsContext(ctx, domain.Snapshot{Items: []domain.Resource{policy}}, nil); !errors.Is(err, context.Canceled) {
+				t.Errorf("section read error = %v, want cancellation", err)
+			}
+		})
+	})
+	t.Run("https", func(t *testing.T) {
+		checkDatabaseCancellation(t, n, func(ctx context.Context) {
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, httpsPath, nil)
+			n.httpsSettings(httptest.NewRecorder(), req)
+		})
+	})
+}
+
+func TestLaunchReadCancellation(t *testing.T) {
+	n, _ := testAlertBot(t, `["system"]`)
+	code := n.issueCode("42", fixtureAliceID)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	body, writer := io.Pipe()
+	defer writer.Close()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, appPath, body)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer body.Close()
+		n.channel(httptest.NewRecorder(), req)
+	}()
+
+	// Configuration has been read when the handler starts reading the form.
+	// Pause before EOF to occupy SQLite just before the owner lookup.
+	if _, err := io.WriteString(writer, "command=/status&code="+code); err != nil {
+		t.Fatal(err)
+	}
+	checkDatabaseCancellation(t, n, func(wait context.Context) {
+		stop := context.AfterFunc(wait, cancel)
+		defer stop()
+		_ = writer.Close()
+		<-done
+	})
+	if _, ok := n.launches.Load(string(domain.Digest([]byte(code)))); ok {
+		t.Fatal("canceled lookup restored a spent launch code")
+	}
 }
 
 func TestConsoleQueueCancellation(t *testing.T) {

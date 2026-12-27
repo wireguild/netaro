@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"uuid"
@@ -18,7 +19,7 @@ const (
 	integrationPath = "/console/integrations"
 )
 
-func (n *Master) telegramOwner(uid string) uuid.UUID {
+func (n *Master) telegramOwner(ctx context.Context, uid string) uuid.UUID {
 	if uid == "" {
 		return uuid.Nil()
 	}
@@ -27,7 +28,7 @@ func (n *Master) telegramOwner(uid string) uuid.UUID {
 		return uuid.Nil()
 	}
 
-	owner, err := n.TelegramOwner(context.Background(), uid)
+	owner, err := n.TelegramOwner(ctx, uid)
 	if err != nil {
 		return uuid.Nil()
 	}
@@ -35,10 +36,10 @@ func (n *Master) telegramOwner(uid string) uuid.UUID {
 	return owner
 }
 
-func (n *Master) telegramUsers() (map[string]uuid.UUID, error) {
+func (n *Master) telegramUsers(ctx context.Context) (map[string]uuid.UUID, error) {
 	result := map[string]uuid.UUID{}
 
-	rows, err := n.TelegramUsers(context.Background())
+	rows, err := n.TelegramUsers(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +86,7 @@ type readKey struct {
 }
 
 func (n *Master) integrationStatus(r *http.Request) (any, error) {
-	users, err := n.telegramUsers()
+	users, err := n.telegramUsers(r.Context())
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +144,20 @@ func (n *Master) integrationStatus(r *http.Request) (any, error) {
 		return nil, e
 	}
 
-	bot := n.botConfig(r.Context())
+	bot, err := n.readBot(r.Context(), n.DB)
+	if err != nil {
+		return nil, err
+	}
+
+	schedule, err := n.BackupSchedule(r.Context())
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	address, err := n.readPublicAddress(r.Context())
+	if err != nil {
+		return nil, err
+	}
 
 	return struct {
 		Via               string
@@ -168,13 +182,13 @@ func (n *Master) integrationStatus(r *http.Request) (any, error) {
 		Bindings          []binding
 		Keys              []readKey
 	}{
-		Via: bot.Via, Fallback: bot.Fallback, Routes: routes, Events: bot.Events, Schedule: n.backupSchedule(r.Context()), BackupReady: bot.backupReady(),
+		Via: bot.Via, Fallback: bot.Fallback, Routes: routes, Events: bot.Events, Schedule: backupSchedule(schedule), BackupReady: bot.backupReady(),
 		HasBackupPassword: bot.BackupPassword != "", BackupChat: bot.BackupChat, Bot: telegram.ValidToken(bot.Token),
 		Webhook: len(bot.Secret) >= webhookSecretMin, Notifications: bot.Notify, Enabled: !bot.Paused,
-		Clients: !bot.DisableClients, Control: bot.Control, Public: n.publicAddress() != "",
+		Clients: !bot.DisableClients, Control: bot.Control, Public: address != "",
 		ControlChat: bot.ControlChat, Language: bot.Language, DetectedChat: n.detection.result(),
 		Invitation: n.invitation.pending(), Bindings: bindings, Keys: keys,
-	}, err
+	}, nil
 }
 
 func changeIntegration(tx *sql.Tx, r *http.Request) (string, error) {

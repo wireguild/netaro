@@ -213,7 +213,7 @@ func (n *Master) consoleAction(w http.ResponseWriter, r *http.Request) {
 	case "/console/share":
 		g := r.PostForm.Get("gateway")
 
-		v, src, err := n.ExportProfile(domain.LookupID(g), domain.LookupID(r.PostForm.Get("id")))
+		v, src, err := n.exportProfile(r.Context(), domain.LookupID(g), domain.LookupID(r.PostForm.Get("id")))
 		if err != nil || !src.enabled {
 			http.Error(w, "unavailable", http.StatusForbidden)
 			return
