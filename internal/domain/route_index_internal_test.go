@@ -166,3 +166,98 @@ func TestPolicyWriterClientCounters(t *testing.T) {
 		}
 	}
 }
+
+func hostCoveragePolicy(t *testing.T, full bool, fixed []string) (PolicyConfig, map[uuid.UUID]Resource) {
+	t.Helper()
+	key := "@" + NewID().String()
+	ip := netip.MustParseAddr("8.8.8.8")
+	exit := NewID()
+	index := map[uuid.UUID]Resource{exit: {ID: exit, Kind: ExitWG, Disabled: true}}
+
+	var b IndexBuilder
+	if full {
+		// Cover every IPv4 address except the host with sibling prefixes.
+		for bit := range 32 {
+			addr := ip.As4()
+			addr[bit/8] ^= 1 << (7 - bit%8)
+			b.Add(netip.PrefixFrom(netip.AddrFrom4(addr), bit+1).Masked().String())
+		}
+	} else {
+		b.Add(HostPrefix(ip.String()))
+	}
+	raw := b.Encode()
+	idx, err := DecodeRouteIndex(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := PolicyConfig{
+		DNS: "1.1.1.1", Direct: full,
+		Domains:  map[string][]string{"host.example": fixed},
+		Rules:    []Rule{{"host.example", RouteTarget{ID: exit}}, {key, Route(RouteDirect)}},
+		RuleSets: map[string]RuleSet{key: {Parts: []RoutePart{{Hash: RouteHash(raw), Index: idx}}}},
+	}
+	if !p.ValidPolicy(index) {
+		t.Fatal("invalid fixture")
+	}
+	return p, index
+}
+
+func TestCanCompleteIPv4(t *testing.T) {
+	p, _ := hostCoveragePolicy(t, true, nil)
+	// IPv6 and duplicate networks must not fill or hide the one-address gap.
+	p.Rules = append(p.Rules, Rule{DefaultIPv6, Route(RouteDirect)}, Rule{"8.8.8.9/32", Route(RouteDirect)})
+	if p.CanCompleteIPv4(0) || !p.CanCompleteIPv4(1) {
+		t.Fatal("wrong number of missing IPv4 addresses")
+	}
+	p.Rules = append(p.Rules, Rule{"8.8.8.8/32", Route(RouteDirect)})
+	if p.CanCompleteIPv4(1) {
+		t.Fatal("DNS cannot change a complete policy")
+	}
+	for id, set := range p.RuleSets {
+		set.Disabled = true
+		p.RuleSets[id] = set
+	}
+	if p.CanCompleteIPv4(1) {
+		t.Fatal("disabled networks counted toward coverage")
+	}
+}
+
+func TestStaticNetworksRespectFixedHosts(t *testing.T) {
+	fixed := []string{"8.8.8.8"}
+	p, index := hostCoveragePolicy(t, false, fixed)
+	if !p.Unavailable(index, nil) || !p.WithStaticNetworks().Unavailable(index, nil) {
+		t.Error("shadowed direct route kept a policy available")
+	}
+
+	p, _ = hostCoveragePolicy(t, true, fixed)
+	want := p.PrepareWriter().targets
+	got := p.WithStaticNetworks().PrepareWriter().targets
+	if len(got) == 0 || !slices.Equal(got, want) || got[len(got)-1].rule.Exit != Route(RouteDeny) {
+		t.Error("compiled policy lost full IPv4 coverage including the fixed host")
+	}
+}
+
+func TestStaticNetworksAfterDNSResolution(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		p, index := hostCoveragePolicy(t, full, nil)
+		compiled := p.WithStaticNetworks()
+		for _, answer := range []string{"8.8.8.8", "9.9.9.9", "8.8.8.8"} {
+			compiled.Domains = p.ActiveDomains()
+			compiled.Domains["host.example"] = []string{answer}
+			wantUnavailable := !full && answer == "8.8.8.8"
+			if got := compiled.Unavailable(index, nil); got != wantUnavailable {
+				t.Errorf("full=%t answer=%s: unavailable=%t, want %t", full, answer, got, wantUnavailable)
+			}
+			var rules strings.Builder
+			compiled.PrepareWriter().WritePolicy(&rules, "iifname wg ip6 saddr 2001:db8::1", uuid.Nil(), index, nil, false, false, nil)
+			decision := compiled.Trace(netip.MustParseAddr("2001:db8::2"), uuid.Nil(), index, nil)
+			wantExit, wantRule := RouteDeny, "iifname wg ip6 saddr 2001:db8::1 drop\n"
+			if full && answer != "8.8.8.8" {
+				wantExit, wantRule = RouteDirect, "iifname wg ip6 saddr 2001:db8::1 meta mark set 0 accept\n"
+			}
+			if !strings.HasSuffix(rules.String(), wantRule) || decision.Exit != Route(wantExit) {
+				t.Errorf("full=%t answer=%s: want %s, trace=%v, rules=%q", full, answer, wantExit, decision, rules.String())
+			}
+		}
+	}
+}

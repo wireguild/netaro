@@ -16,10 +16,11 @@ type dnsOwner struct {
 }
 
 type dnsMembership struct {
-	owners  map[domain.DNSAnswerKey]dnsOwner
-	refs    map[string]map[string]int
-	values  map[string][]string
-	version uint64
+	owners   map[domain.DNSAnswerKey]dnsOwner
+	refs     map[string]map[string]int
+	values   map[string][]string
+	version  uint64
+	networks domain.BoundNetworks
 }
 
 func (m *dnsMembership) change(owner dnsOwner, delta int, dirty map[string]bool) {
@@ -115,10 +116,11 @@ func (m *dnsMembership) update(matcher *dnsMatcher, answers map[domain.DNSAnswer
 
 	if len(dirty) > 0 {
 		m.version++
+		m.networks = domain.BoundNetworks{}
 	}
 }
 
-func (list *dynamicList) bind(p domain.Resource, answers map[domain.DNSAnswerKey]domain.DNSAnswer, now int64) {
+func (list *dynamicList) bind(p domain.Resource, answers map[domain.DNSAnswerKey]domain.DNSAnswer, now int64) domain.PolicyConfig {
 	list.members.update(list.matcher, answers, now)
 
 	for name, ips := range list.members.values {
@@ -135,4 +137,11 @@ func (list *dynamicList) bind(p domain.Resource, answers map[domain.DNSAnswerKey
 			p.Domains[name] = ips
 		}
 	}
+
+	p.RuleSets = list.resolve(p)
+	if len(list.members.values) > 0 {
+		return list.members.networks.Bind(p.PolicyConfig)
+	}
+
+	return p.PolicyConfig
 }

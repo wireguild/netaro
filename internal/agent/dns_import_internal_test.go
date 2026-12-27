@@ -87,11 +87,11 @@ func TestDNSImportedExit(t *testing.T) {
 		t.Fatal("IPv6-capable exit hidden")
 	}
 	failed := map[uuid.UUID]bool{fixtureAwgID: true}
-	if p.UnavailableWithDNS(idx, failed, l.activeFamilies) {
+	if p.UnavailableWithDNS(idx, failed, l.ActiveFamilies) {
 		t.Fatal("healthy learned exit unavailable")
 	}
 	failed[fixtureTabletID] = true
-	if !p.UnavailableWithDNS(idx, failed, l.activeFamilies) {
+	if !p.UnavailableWithDNS(idx, failed, l.ActiveFamilies) {
 		t.Fatal("unavailable exits accepted")
 	}
 }

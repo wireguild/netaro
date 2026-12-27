@@ -17,6 +17,41 @@ type dnsSelector struct {
 	exit     domain.RouteTarget
 }
 
+// Live sets update addresses without recompiling the default verdict. Use
+// the full compiler if DNS can complete IPv4 coverage and change that verdict
+// for unmatched IPv6. The policy and resolver are immutable within a scope.
+func (w *router) dnsChangesDefault(p domain.Resource, scope domain.LearnedScope) bool {
+	if !p.Direct || p.RequireDomain {
+		return false
+	}
+
+	if fallback, ok := w.dnsCoverage[scope]; ok {
+		return fallback
+	}
+
+	possible := int64(maxCompactBindings)
+
+	for name, ips := range p.Domains {
+		if len(ips) == 0 && !domain.IsPattern(name) {
+			// A resolver-managed host can return many A records. Even their
+			// address bytes alone must fit in a DNS message.
+			possible += maxDNSMessage / 4
+		} else {
+			possible += int64(len(ips))
+		}
+	}
+
+	fallback := p.CanCompleteIPv4(possible)
+
+	if w.dnsCoverage == nil {
+		w.dnsCoverage = make(map[domain.LearnedScope]bool)
+	}
+
+	w.dnsCoverage[scope] = fallback
+
+	return fallback
+}
+
 // The kernel stores one pair of sets per rule, regardless of how many
 // host names, explicit patterns and packed indexes contribute to it.
 func liveSelectors(p domain.Resource) []dnsSelector {
@@ -302,19 +337,90 @@ func (s *dnsSet) adjust(ip netip.Addr, d int) {
 	}
 }
 
-func (l *liveDNS) activeFamilies(yield func(int, bool) bool) {
+// StagedContains includes changes awaiting publication, including removals.
+func (l *liveDNS) StagedContains(ip netip.Addr) bool {
+	return l.claimed(l.positions, ip)
+}
+
+func (l *liveDNS) claimed(positions []int, ip netip.Addr) bool {
+	for _, pos := range positions {
+		s := l.groups[pos]
+		if s.references(ip)+s.delta[ip] > 0 {
+			return true
+		}
+	}
+
+	return false
+}
+
+// A later rule only contributes if at least one of its addresses survives
+// first-match ordering. The first active family needs no address scan.
+func (l *liveDNS) reachable(earlier []int, set *dnsSet, ipv6 bool) bool {
+	if len(earlier) == 0 {
+		return true
+	}
+
+	for ip := range set.stagedAddresses(ipv6) {
+		if !l.claimed(earlier, ip) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (s *dnsSet) stagedAddresses(ipv6 bool) iter.Seq[netip.Addr] {
+	return func(yield func(netip.Addr) bool) {
+		for ip, n := range s.delta {
+			if ip.Is6() == ipv6 && n > 0 && s.references(ip) == 0 && !yield(ip) {
+				return
+			}
+		}
+
+		if ipv6 {
+			for raw, n := range s.refs6 {
+				ip := netip.AddrFrom16(raw)
+				if n+s.delta[ip] > 0 && !yield(ip) {
+					return
+				}
+			}
+
+			return
+		}
+
+		for raw, n := range s.refs4 {
+			ip := netip.AddrFrom4(raw)
+			if n+s.delta[ip] > 0 && !yield(ip) {
+				return
+			}
+		}
+	}
+}
+
+// ActiveFamilies yields only reachable rule positions in kernel order.
+func (l *liveDNS) ActiveFamilies(yield func(int, bool) bool) {
 	if l == nil {
 		return
 	}
 
-	for _, pos := range l.positions {
+	var earlier4, earlier6 []int
+
+	for i, pos := range l.positions {
 		s := l.groups[pos]
-		if s.v4 > 0 && !yield(pos, false) {
-			return
+		if s.v4 > 0 {
+			if l.reachable(earlier4, s, false) && !yield(pos, false) {
+				return
+			}
+
+			earlier4 = l.positions[:i+1]
 		}
 
-		if s.v6 > 0 && !yield(pos, true) {
-			return
+		if s.v6 > 0 {
+			if l.reachable(earlier6, s, true) && !yield(pos, true) {
+				return
+			}
+
+			earlier6 = l.positions[:i+1]
 		}
 	}
 }

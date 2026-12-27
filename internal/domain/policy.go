@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"iter"
@@ -323,11 +324,11 @@ func (p PolicyConfig) ordered(yield func(matchedRule, string) bool) {
 // Yield reachable destinations in first-match order. Empty means default.
 func (p PolicyConfig) orderedTargets(include func(netip.Prefix) bool) iter.Seq2[matchedRule, routeTarget] {
 	return func(yield func(matchedRule, routeTarget) bool) {
-		p.walkTargets(include, yield)
+		p.walkTargets(include, nil, yield)
 	}
 }
 
-func (p PolicyConfig) walkTargets(include func(netip.Prefix) bool, yield func(matchedRule, routeTarget) bool) {
+func (p PolicyConfig) walkTargets(include func(netip.Prefix) bool, dns StagedDNS, yield func(matchedRule, routeTarget) bool) {
 	seen := Coverage{}
 	for _, prefix := range blockedPrefixes {
 		seen.Add(prefix)
@@ -337,7 +338,7 @@ func (p PolicyConfig) walkTargets(include func(netip.Prefix) bool, yield func(ma
 		return (include == nil || include(prefix)) && seen.Add(prefix)
 	}
 
-	if !p.addressTargets(func(ip netip.Addr) bool {
+	if dns == nil && !p.addressTargets(func(ip netip.Addr) bool {
 		// DNS host routes precede network rules. Only a blocked prefix or
 		// an identical host can cover this IP at this stage. Still merge
 		// siblings so subsequent network rules see exactly the same coverage.
@@ -359,7 +360,16 @@ func (p PolicyConfig) walkTargets(include func(netip.Prefix) bool, yield func(ma
 		return
 	}
 
-	if !p.RequireDomain && !p.walkNetworks(include, add, yield) {
+	emit := yield
+	if dns != nil {
+		// Live sets already include fixed and resolver-managed names. Only
+		// test network candidates, without adding all hosts to Coverage.
+		emit = func(r matchedRule, t routeTarget) bool {
+			return r.Exit.Name == RouteDeny || !seen.unclaimed(t.prefix, dns) || yield(r, t)
+		}
+	}
+
+	if !p.RequireDomain && !p.walkNetworks(include, add, emit) {
 		return
 	}
 
@@ -413,13 +423,116 @@ func (p PolicyConfig) walkNetworks(include, add func(netip.Prefix) bool, yield f
 	return true
 }
 
+// CanCompleteIPv4 reports whether adding up to hosts distinct addresses
+// could complete the permanent blocks and enabled IPv4 network rules.
+func (p PolicyConfig) CanCompleteIPv4(hosts int64) bool {
+	ipv4 := func(prefix netip.Prefix) bool { return prefix.Addr().Is4() }
+	networks := func(yield func(netip.Prefix) bool) {
+		for _, block := range blockedPrefixes {
+			if ipv4(block) && !yield(block) {
+				return
+			}
+		}
+
+		p.walkNetworks(ipv4, ipv4, func(_ matchedRule, t routeTarget) bool { return yield(t.prefix) })
+	}
+
+	// Most catalogs cannot cover IPv4 even if no prefixes overlap.
+	// Avoid allocating and sorting intervals for them.
+	const space = 1 << 32
+
+	var count int
+
+	possible := hosts
+
+	for prefix := range networks {
+		if prefix.Bits() == 0 {
+			return false
+		}
+
+		possible += 1 << (32 - prefix.Bits())
+		count++
+	}
+
+	if possible < space {
+		return false
+	}
+
+	type interval struct{ start, end int64 }
+
+	ranges := make([]interval, 0, count)
+
+	for prefix := range networks {
+		ip := prefix.Masked().Addr().As4()
+		start := int64(binary.BigEndian.Uint32(ip[:]))
+		ranges = append(ranges, interval{start, start + 1<<(32-prefix.Bits())})
+	}
+
+	// Prefixes in different rules can overlap and arrive in any order.
+	slices.SortFunc(ranges, func(a, b interval) int { return cmp.Compare(a.start, b.start) })
+
+	var end, gaps int64
+	for _, r := range ranges {
+		gaps += max(0, r.start-end)
+		end = max(end, r.end)
+	}
+
+	gaps += space - end
+
+	return gaps > 0 && gaps <= hosts
+}
+
 func (p PolicyConfig) Unavailable(index map[uuid.UUID]Resource, down map[uuid.UUID]bool) bool {
 	return p.UnavailableWithDNS(index, down, nil)
 }
 
+// StagedDNS describes the complete host rules of a pending live update.
+// Live policies guarantee that DNS cannot change the default verdict.
+type StagedDNS interface {
+	ActiveFamilies(func(int, bool) bool)
+	StagedContains(netip.Addr) bool
+}
+
+// The current prefix was just inserted. Its children still describe earlier
+// routes. Skip whole covered subtrees, stopping at the first free host.
+func (seen Coverage) unclaimed(prefix netip.Prefix, dns StagedDNS) bool {
+	addr := prefix.Addr()
+	if prefix.IsSingleIP() {
+		return !dns.StagedContains(addr)
+	}
+
+	bits := prefix.Bits() + 1
+
+	left := netip.PrefixFrom(addr, bits)
+	if !seen[left] && seen.unclaimed(left, dns) {
+		return true
+	}
+
+	raw := addr.As16()
+	pos := prefix.Bits() + 128 - addr.BitLen()
+	raw[pos/8] |= 1 << (7 - pos%8)
+	right := netip.PrefixFrom(netip.AddrFrom16(raw).Unmap(), bits)
+
+	return !seen[right] && seen.unclaimed(right, dns)
+}
+
 // UnavailableWithDNS includes the address families present in dynamic
-// kernel sets without materializing every learned address.
+// kernel sets when only family counts are available.
 func (p PolicyConfig) UnavailableWithDNS(index map[uuid.UUID]Resource, down map[uuid.UUID]bool, active iter.Seq2[int, bool]) bool {
+	return p.unavailable(index, down, active, nil)
+}
+
+// UnavailableWithStagedDNS accounts for first-match ordering across host
+// and network rules without materializing every learned address.
+func (p PolicyConfig) UnavailableWithStagedDNS(index map[uuid.UUID]Resource, down map[uuid.UUID]bool, dns StagedDNS) bool {
+	if dns == nil {
+		return p.Unavailable(index, down)
+	}
+
+	return p.unavailable(index, down, dns.ActiveFamilies, dns)
+}
+
+func (p PolicyConfig) unavailable(index map[uuid.UUID]Resource, down map[uuid.UUID]bool, active iter.Seq2[int, bool], dns StagedDNS) bool {
 	// A local verdict cannot depend on the health of an exit.
 	if !slices.ContainsFunc(p.Rules, func(r Rule) bool { return r.Exit.Name != RouteDirect && r.Exit.Name != RouteDeny }) {
 		return false
@@ -436,12 +549,42 @@ func (p PolicyConfig) UnavailableWithDNS(index map[uuid.UUID]Resource, down map[
 
 		return r.Exit.Name == RouteDirect || p.selectExit(r, uuid.Nil(), index, down, ipv6) != (RouteTarget{})
 	}
+
+	hasHosts := false
+
 	if active != nil {
 		for pos, ipv6 := range active {
+			hasHosts = true
+
 			if usable(p.Rules[pos], ipv6) {
 				return false
 			}
 		}
+	}
+
+	if hasHosts && dns != nil {
+		// Avoid expanding large precompiled lists when no prefix can
+		// change the outcome or the default is known to be direct.
+		if len(p.static) > 0 {
+			if p.static[len(p.static)-1].rule.Exit.Name == RouteDirect {
+				return false
+			}
+
+			if needed && !slices.ContainsFunc(p.static, func(t compiledTarget) bool {
+				return usable(t.rule.Rule, IsIPv6(t.destination))
+			}) {
+				return true
+			}
+		}
+
+		available := false
+
+		p.walkTargets(nil, dns, func(r matchedRule, t routeTarget) bool {
+			available = usable(r.Rule, t.prefix.Addr().Is6())
+			return !available
+		})
+
+		return needed && !available
 	}
 
 	for r, destination := range p.ordered {
@@ -1039,16 +1182,51 @@ func (p PolicyConfig) WithoutRoutes() PolicyConfig {
 	return p
 }
 
-func (p PolicyConfig) WithStaticNetworks() PolicyConfig {
-	base := p
-	base.static = nil
+// BoundNetworks caches network coverage for one policy generation and one
+// set of learned addresses. Reset it whenever either changes.
+type BoundNetworks struct {
+	targets []compiledTarget
+}
 
-	base.Domains = make(map[string][]string, len(p.Domains))
-	for name := range p.Domains {
-		base.Domains[name] = nil
+// Bind recalculates precompiled network coverage after binding DNS hosts.
+// Policies with unresolved names already defer ordering to the writer.
+func (c *BoundNetworks) Bind(p PolicyConfig) PolicyConfig {
+	if p.static == nil {
+		return p
 	}
 
-	p.static = base.PrepareWriter().targets
+	if c.targets == nil {
+		c.targets = p.WithStaticNetworks().static
+	}
+
+	p.static = c.targets
+
+	return p
+}
+
+// WithStaticNetworks compiles a validated policy before DNS resolution.
+// Fixed hosts contribute to network coverage and the default verdict. Emit
+// hosts only at runtime, alongside newly resolved answers in rule order.
+func (p PolicyConfig) WithStaticNetworks() PolicyConfig {
+	p.static = nil
+
+	if len(p.RuleSets) == 0 {
+		return p
+	}
+
+	// An unresolved host can shadow a prefix or complete IPv4 coverage.
+	// Defer ordering until the resolver supplies its current addresses.
+	for name, ips := range p.Domains {
+		if len(ips) == 0 && !IsPattern(name) {
+			return p
+		}
+	}
+
+	for r, d := range p.compiled {
+		if d == "" || strings.Contains(d, "/") {
+			p.static = append(p.static, compiledTarget{rule: r, destination: d})
+		}
+	}
 
 	return p
 }

@@ -352,15 +352,21 @@ func (w *router) livePolicies(index map[uuid.UUID]domain.Resource) (map[uuid.UUI
 		scope := p.LearnedPrefix()
 
 		scopes[p.ID] = scope
+
 		if selectors := liveSelectors(p); len(selectors) != 0 {
 			l := w.live[p.ID]
 			if l == nil || l.scope != scope || !slices.Equal(l.selectors, selectors) {
+				if w.dnsChangesDefault(p, scope) {
+					continue
+				}
+
 				l = buildLive(p, selectors)
 			}
 
 			next[p.ID] = l
 		}
 	}
+
 	// Proxy output chains do not use the tunnel DNS sets.
 	for _, v := range index {
 		if v.Kind == domain.KindProfile && index[v.Instance].IsProxy() {
@@ -404,6 +410,10 @@ func (w *router) collectChanges(index map[uuid.UUID]domain.Resource, now time.Ti
 	i.expireAnswers(now.Unix())
 
 	if !maps.Equal(i.scopes, scopes) || !maps.Equal(w.live, next) {
+		maps.DeleteFunc(w.dnsCoverage, func(scope domain.LearnedScope, _ bool) bool {
+			return scopes[scope.Policy] != scope
+		})
+
 		for key := range i.learned {
 			k := key.question()
 			if scopes[k.Scope.Policy] != k.Scope {

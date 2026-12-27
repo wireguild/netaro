@@ -197,7 +197,7 @@ func (w *router) applyRouting(prepared map[uuid.UUID]domain.Resource, down, fail
 	}
 
 	for id, p := range prepared {
-		if p.Kind == domain.KindPolicy && p.UnavailableWithDNS(prepared, down, w.live[id].activeFamilies) {
+		if p.Kind == domain.KindPolicy && p.UnavailableWithStagedDNS(prepared, down, w.live[id]) {
 			down[id] = true
 		}
 	}

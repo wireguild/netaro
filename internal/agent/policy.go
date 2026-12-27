@@ -97,8 +97,7 @@ func (w *router) prepare(index map[uuid.UUID]domain.Resource, failed map[uuid.UU
 			if list, ok := w.dynamicLists[id]; ok && len(p.RuleSets) == 0 {
 				p.ApplyLearnedWithRules(w.learned, now.Unix(), list.matcher.rules)
 			} else if ok {
-				list.bind(p, w.learned, now.Unix())
-				p.RuleSets = list.resolve(p)
+				p.PolicyConfig = list.bind(p, w.learned, now.Unix())
 				w.dynamicLists[id] = list
 			} else {
 				p.ApplyLearned(w.learned, now.Unix())

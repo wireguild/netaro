@@ -34,6 +34,7 @@ type router struct {
 	forwardPorts        string
 	forwardCheck        time.Time
 	live                map[uuid.UUID]*liveDNS
+	dnsCoverage         map[domain.LearnedScope]bool
 	installedLive       map[int]*dnsSet
 	hookSchema          string
 	learnedCounts       map[uuid.UUID]int
