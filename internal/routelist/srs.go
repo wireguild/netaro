@@ -226,42 +226,45 @@ func (r *srsReader) ranges(add func(string) error) error {
 		}
 
 		for start.IsValid() && !end.Less(start) {
-			bits := start.BitLen()
-			for bits > 8 {
-				p := netip.PrefixFrom(start, bits-1).Masked()
-				if p.Addr() != start {
-					break
-				}
-
-				next := pLast(p)
-				if end.Less(next) {
-					break
-				}
-
-				bits--
-			}
-
-			p := netip.PrefixFrom(start, bits)
+			p, last := rangePrefix(start, end)
 			if err := add(p.String()); err != nil {
 				return err
 			}
 
-			start = pLast(p).Next()
+			start = last.Next()
 		}
 	}
 
 	return nil
 }
 
-func pLast(p netip.Prefix) netip.Addr {
-	b := p.Addr().AsSlice()
-	for i := p.Bits(); i < len(b)*8; i++ {
-		b[i/8] |= 128 >> (i % 8)
+// Grow the aligned prefix one bit at a time, keeping the previous high
+// address when the next block would cross end. SRS output stops at /8.
+func rangePrefix(start, end netip.Addr) (netip.Prefix, netip.Addr) {
+	last := start
+	high := start.AsSlice()
+	bits := start.BitLen()
+
+	for bits > 8 {
+		i := (bits - 1) / 8
+		mask := byte(128 >> ((bits - 1) % 8))
+
+		if high[i]&mask != 0 {
+			break
+		}
+
+		high[i] |= mask
+		next, _ := netip.AddrFromSlice(high)
+
+		if end.Less(next) {
+			break
+		}
+
+		last = next
+		bits--
 	}
 
-	addr, _ := netip.AddrFromSlice(b)
-
-	return addr
+	return netip.PrefixFrom(start, bits), last
 }
 
 func (r *srsReader) readRule(add func(string) error) error {

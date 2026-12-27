@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
+	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -115,5 +117,64 @@ func TestTrieSelectors(t *testing.T) {
 		if (err == nil) != (tc.want != "") || err == nil && got != tc.want {
 			t.Errorf("edges %b: got %q, err=%v", tc.edges, got, err)
 		}
+	}
+}
+
+func rangeData(start, end string) []byte {
+	data := binary.BigEndian.AppendUint64([]byte{1}, 1)
+	for _, raw := range []string{start, end} {
+		addr := netip.MustParseAddr(raw).AsSlice()
+		data = append(data, byte(len(addr)))
+		data = append(data, addr...)
+	}
+	return data
+}
+
+func TestSRSRangeBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		start, end string
+		want       []string
+	}{
+		{"192.0.2.1", "192.0.2.6", []string{"192.0.2.1/32", "192.0.2.2/31", "192.0.2.4/31", "192.0.2.6/32"}},
+		{"10.0.0.0", "11.255.255.255", []string{"10.0.0.0/8", "11.0.0.0/8"}},
+		{"255.255.255.255", "255.255.255.255", []string{"255.255.255.255/32"}},
+		{"2001:db8::", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", []string{"2001:db8::/32"}},
+		{"2001:db8::ffff:fffe", "2001:db8::1:0:2", []string{"2001:db8::ffff:fffe/127", "2001:db8::1:0:0/127", "2001:db8::1:0:2/128"}},
+		{"ffff:ffff:ffff:ffff::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", []string{"ffff:ffff:ffff:ffff::/64"}},
+	} {
+		r := srsReader{in: bufio.NewReader(bytes.NewReader(rangeData(tc.start, tc.end)))}
+		var got []string
+		err := r.ranges(func(s string) error { got = append(got, s); return nil })
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s to %s: %v, %v; want %v", tc.start, tc.end, got, err, tc.want)
+		}
+	}
+}
+
+func BenchmarkSRSRanges(b *testing.B) {
+	for _, tc := range []struct {
+		name, start, end string
+		count            int
+	}{
+		{"IPv4", "192.0.2.0", "192.0.2.255", 1},
+		{"IPv6", "2001:db8::", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", 1},
+		{"Partial", "192.0.2.1", "192.0.2.254", 14},
+		{"Host", "2001:db8::1", "2001:db8::1", 1},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			data := rangeData(tc.start, tc.end)
+			src := bytes.NewReader(data)
+			r := srsReader{in: bufio.NewReader(src)}
+			b.ReportAllocs()
+			for b.Loop() {
+				src.Reset(data)
+				r.in.Reset(src)
+				n := 0
+				err := r.ranges(func(string) error { n++; return nil })
+				if err != nil || n != tc.count {
+					b.Fatal(n, err)
+				}
+			}
+		})
 	}
 }
