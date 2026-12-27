@@ -51,7 +51,8 @@ func fetch(ctx context.Context, path string, out any) error {
 	_ = reader.Close()
 
 	if e := cmd.Wait(); e != nil {
-		return fmt.Errorf("%s: %w", path, e)
+		// Wait reports a killed subprocess as ExitError even on cancellation.
+		return fmt.Errorf("%s: %w", path, errors.Join(ctx.Err(), e))
 	}
 
 	if err != nil || len(data) > maxReleaseBytes {

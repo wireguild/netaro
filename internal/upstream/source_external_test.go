@@ -3,10 +3,13 @@
 package upstream_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wireguild/netaro/internal/upstream"
 )
@@ -50,5 +53,47 @@ esac
 	}
 	if got, err := upstream.Resolve(t.Context(), "egress", "arm64"); err == nil || got != "" {
 		t.Fatalf("curl exit returned %q, %v", got, err)
+	}
+}
+
+func TestResolveCancelRunningProcess(t *testing.T) {
+	dir := t.TempDir()
+	const script = `#!/bin/sh
+: > "$READY"
+exec /bin/sleep 30
+`
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(dir, "ready")
+	t.Setenv("READY", ready)
+	t.Setenv("PATH", dir)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := upstream.Resolve(ctx, "xray", "amd64")
+		done <- err
+	}()
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("exited before cancellation: %v", err)
+		case <-ctx.Done():
+			t.Fatal("curl fixture did not start")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected cancellation, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("process did not stop")
 	}
 }
