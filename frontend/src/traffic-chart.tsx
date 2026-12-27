@@ -14,7 +14,8 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "@/components/ui/chart"
-import { bytes, dateTime } from "./api"
+import { rate, type RateUnit } from "./traffic-units"
+import { dateTime } from "./api"
 import {
   showsTrafficDot,
   type TrafficPoint,
@@ -32,7 +33,9 @@ export default function TrafficChart({
   keys,
   timeline,
   latencyLabel,
+  unit = "bytes",
 }: {
+  unit?: RateUnit
   latencyLabel?: string
   timeline?: { domain: [number, number]; ticks: number[] }
   points: TrafficPoint[]
@@ -51,7 +54,7 @@ export default function TrafficChart({
         : tr("{0} ms", latencyFormat.format(value))
       : percent
         ? latencyFormat.format(value) + "%"
-        : bytes(value, tr("/s"))
+        : rate(value, unit)
   const scale = points.filter((point) => point.time !== undefined)
   const idle =
     !percent &&

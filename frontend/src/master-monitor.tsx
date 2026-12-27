@@ -8,7 +8,9 @@ import { post, useMonitor } from "./monitor-api"
 import { ruleName, ruleSets, routingDefault } from "./routing-default"
 import { toast } from "sonner"
 import { panelRequest } from "./browser-session"
-import { TrafficChart, TrafficView } from "./traffic-card"
+import { useRateUnit } from "./use-rate-unit"
+import { rate, trafficTotals, volume } from "./traffic-units"
+import { RateSwitch, TrafficChart, TrafficView } from "./traffic-card"
 import { Picker, PickerOption } from "@/components/ui/picker"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
@@ -32,6 +34,7 @@ import { useHistoryHour } from "./hooks"
 import {
   isSamples,
   isGatewayRates,
+  inTrafficWindow,
   sampleRates,
   trafficTimeline,
   withHistoryGaps,
@@ -623,6 +626,8 @@ export function TrafficHistory({
       ? sampleRates(samples, hour ? "1h" : period, item.Kind === "profile")
       : (totals ?? []).map((s) => ({
           time: s.Bucket * 60000,
+          rxBytes: s.RXRate === null ? undefined : s.RXBytes,
+          txBytes: s.TXRate === null ? undefined : s.TXBytes,
           rx: s.RXRate ?? undefined,
           tx: s.TXRate ?? undefined,
           latency: s.SyncMicros ? s.SyncMicros / 1000 : undefined,
@@ -632,11 +637,11 @@ export function TrafficHistory({
     end ?? Math.max(anchor, rates.at(-1)?.time ?? 0)
   )
   const points = rates
-    .filter(
-      (p) => p.time >= timeline.domain[0] && (end === undefined || p.time < end)
-    )
+    .filter((p) => inTrafficWindow(p.time, timeline.domain))
     .map((p) => ({
       at_ms: p.time,
+      rxBytes: p.rxBytes,
+      txBytes: p.txBytes,
       rxBps: p.rx,
       txBps: p.tx,
       latency_ms: p.latency,
@@ -944,6 +949,7 @@ function Graph({
   period: Period
 }) {
   const { anchor } = useHistoryHour()
+  const units = useRateUnit()
   const { data, error } = useMonitor<unknown>(
     "/console/traffic?" + new URLSearchParams({ gateway, id, range: period })
   )
@@ -954,9 +960,18 @@ function Graph({
     return <Notice error={tr("Сервер вернул ответ в неожиданном формате.")} />
   const points = sampleRates(data, period, true)
   const last = points.at(-1)
-  return points.some((p) => p.rx !== undefined) ? (
+  const totals = trafficTotals(points)
+  return totals ? (
     <Suspense fallback={<Loading />}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm tabular-nums">
+        <span>
+          Total traffic · {volume(totals.total)} (↓ {volume(totals.rx)} · ↑{" "}
+          {volume(totals.tx)})
+        </span>
+        <RateSwitch {...units} />
+      </div>
       <TrafficChart
+        unit={units.unit}
         timeline={trafficTimeline(period, Math.max(anchor, last?.time ?? 0))}
         points={withHistoryGaps(points, hostWindows[period].step * 60000)}
         keys={["rx", "tx"]}
@@ -964,7 +979,8 @@ function Graph({
       <p className="text-sm text-muted-foreground">
         {date(data.at(-1)?.Measured ?? 0)}{" "}
         {last?.rx !== undefined &&
-          `↓ ${bytes(last.rx, tr("/s"))} ↑ ${bytes(last.tx, tr("/s"))}`}
+          last.tx !== undefined &&
+          `↓ ${rate(last.rx, units.unit)} ↑ ${rate(last.tx, units.unit)}`}
       </p>
     </Suspense>
   ) : (

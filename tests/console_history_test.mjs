@@ -147,3 +147,37 @@ test("chart placement follows receipt minutes but speed uses elapsed seconds", (
   assert.equal(points[1].rx,4);
   assert.equal(points[2].tx,2);
 });
+
+test("traffic units scale decimal bits and binary bytes independently", async () => {
+  const {rate, volume} = await import("../frontend/src/traffic-units.ts");
+  assert.equal(rate(0, "bits"), "0 bit/s");
+  assert.equal(rate(125, "bits"), "1 kbit/s");
+  assert.equal(rate(654.9 * 1024, "bits"), "5.36 Mbit/s");
+  assert.equal(rate(125e6, "bits"), "1 Gbit/s");
+  assert.equal(rate(125e9, "bits"), "1 Tbit/s");
+  assert.equal(rate(1024, "bytes"), "1 KiB/s");
+  assert.equal(rate(2 ** 40, "bytes"), "1 TiB/s");
+  assert.equal(volume(816754927), "778.92 MiB");
+});
+
+test("period volumes use measured deltas, skipping gaps and counter resets", async () => {
+  const {trafficTotals} = await import("../frontend/src/traffic-units.ts");
+  const values = [[0,100,200],[57,110,400],[121,120,660],[500,200,800],[560,0,0],[620,20,90]]
+    .map(([Measured,RX,TX]) => ({Measured,Generation:1,RX,TX}));
+  const points = sampleRates(values,"1h",false);
+  assert.deepEqual(trafficTotals(points), {rx:40,tx:550,total:590});
+  assert.deepEqual(trafficTotals(sampleRates(values,"1h",true)), {rx:550,tx:40,total:590});
+  assert.deepEqual(trafficTotals(points.slice(-1)), {rx:20,tx:90,total:110});
+  assert.equal(trafficTotals(points.slice(0,1)), undefined);
+  assert.deepEqual(trafficTotals([{rxBytes:0,txBytes:0}]), {rx:0,tx:0,total:0});
+});
+
+test("hourly totals include the last interval and exclude the previous hour", async () => {
+  const {inTrafficWindow, trafficTimeline} = await import("../frontend/src/traffic-history.ts");
+  const {domain} = trafficTimeline("1h", 3600000);
+  const times = Array.from({length:62}, (_, i) => i * 60000);
+  const selected = times.filter(time => inTrafficWindow(time, domain));
+  assert.equal(selected.length, 60);
+  assert.equal(selected[0], 60000);
+  assert.equal(selected.at(-1), 3600000);
+});

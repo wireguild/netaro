@@ -130,6 +130,8 @@ export type Sample = {
 type GatewayRate = {
   Bucket: number
   SyncMicros: number
+  RXBytes?: number
+  TXBytes?: number
   RXRate: number | null
   TXRate: number | null
 }
@@ -153,6 +155,8 @@ export function isGatewayRates(data: unknown): data is GatewayRate[] {
         isRecord(s) &&
         Number.isFinite(s.Bucket) &&
         Number.isFinite(s.SyncMicros) &&
+        (s.RXBytes === undefined || Number.isFinite(s.RXBytes)) &&
+        (s.TXBytes === undefined || Number.isFinite(s.TXBytes)) &&
         (s.RXRate === null || Number.isFinite(s.RXRate)) &&
         (s.TXRate === null || Number.isFinite(s.TXRate))
     )
@@ -166,7 +170,11 @@ export function sampleRates(
   return data.map((s, i) => {
     // The master groups reports by receipt minute. Agent clocks can straddle that boundary.
     const time = s.Bucket === undefined ? s.Measured * 1000 : s.Bucket * 60000
-    const point: TrafficPoint & { time: number } = {
+    const point: TrafficPoint & {
+      time: number
+      rxBytes?: number
+      txBytes?: number
+    } = {
       time,
       ...(s.SyncMicros && { latency: s.SyncMicros / 1000 }),
     }
@@ -185,10 +193,15 @@ export function sampleRates(
     )
       return point
     // Gateway RX is client upload for both tunnels and proxy profiles.
-    const rx = (s.RX - p.RX) / dt
-    const tx = (s.TX - p.TX) / dt
-    return profile ? { ...point, rx: tx, tx: rx } : { ...point, rx, tx }
+    const rxBytes = profile ? s.TX - p.TX : s.RX - p.RX
+    const txBytes = profile ? s.RX - p.RX : s.TX - p.TX
+    return { ...point, rxBytes, txBytes, rx: rxBytes / dt, tx: txBytes / dt }
   })
+}
+
+// Rates and byte deltas belong to the interval ending at the sample time.
+export function inTrafficWindow(time: number, [start, end]: [number, number]) {
+  return time > start && time <= end
 }
 
 export function trafficTimeline(period: HostPeriod, end: number) {

@@ -9,9 +9,10 @@ import (
 // GatewayRate sums individual profile rates once, at the gateway boundary.
 // Nil rates distinguish an absent baseline from an idle connection.
 type GatewayRate struct {
-	Bucket         int64
-	SyncMicros     int64
-	RXRate, TXRate *float64
+	Bucket           int64
+	SyncMicros       int64
+	RXRate, TXRate   *float64
+	RXBytes, TXBytes uint64
 }
 
 func (n *Store) GatewayTraffic(ctx context.Context, gateway uuid.UUID, minutes, step int) ([]GatewayRate, error) {
@@ -75,6 +76,9 @@ func (n *Store) GatewayTraffic(ctx context.Context, gateway uuid.UUID, minutes, 
 			point.RXRate, point.TXRate = new(float64), new(float64)
 		}
 
+		// Profiles can have different elapsed times within the same bucket.
+		point.RXBytes += s.RX - p.RX
+		point.TXBytes += s.TX - p.TX
 		*point.RXRate += float64(s.RX-p.RX) / float64(dt)
 		*point.TXRate += float64(s.TX-p.TX) / float64(dt)
 	}

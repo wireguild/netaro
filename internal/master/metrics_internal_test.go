@@ -140,7 +140,8 @@ func TestGatewayChart(t *testing.T) {
 	}
 	for i, want := range []float64{2, 1} {
 		p := points[i+1]
-		if p.RXRate == nil || *p.RXRate != want || *p.TXRate != 2*want {
+		if p.RXRate == nil || *p.RXRate != want || *p.TXRate != 2*want ||
+			p.RXBytes != uint64(60*want) || p.TXBytes != uint64(120*want) {
 			t.Fatal(p)
 		}
 	}

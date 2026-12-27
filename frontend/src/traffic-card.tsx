@@ -13,7 +13,9 @@ import { Picker, PickerOption } from "@/components/ui/picker"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Separator } from "@/components/ui/separator"
 import { tr, locale } from "./locale"
-import { bytes, dateTime, num, object, rows, type RecordData } from "./api"
+import { useRateUnit } from "./use-rate-unit"
+import { rate, trafficTotals, volume, type RateUnit } from "./traffic-units"
+import { dateTime, num, object, rows, type RecordData } from "./api"
 import { historyHours, withHistoryGaps } from "./traffic-history"
 import { MonitorText, Readout } from "./monitor"
 import { SeriesMark } from "./chart-series"
@@ -25,7 +27,26 @@ export const TrafficChart = lazyView(() => import("./traffic-chart"))
 const latencyFormat = new Intl.NumberFormat(locale, {
   maximumFractionDigits: 1,
 })
-const rate = (value: number) => bytes(value, tr("/s"))
+export function RateSwitch({
+  unit,
+  selectUnit,
+}: ReturnType<typeof useRateUnit>) {
+  return (
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      spacing={0}
+      aria-label="Speed units"
+      value={unit}
+      onValueChange={selectUnit}
+    >
+      <ToggleGroupItem value="bits">Bits/s</ToggleGroupItem>
+      <ToggleGroupItem value="bytes">Bytes/s</ToggleGroupItem>
+    </ToggleGroup>
+  )
+}
+
 const ranges = [
   ["15m", tr("15 минут")],
   ["1h", tr("1 час")],
@@ -60,7 +81,7 @@ const series = [
   },
 ] as const
 
-function readHistory(data?: RecordData) {
+function readHistory(unit: RateUnit, data?: RecordData) {
   const points = rows(data?.points).map((point) => {
     const total = object(point.total_rate)
     const time = num(point.at_ms ?? point.t)
@@ -68,6 +89,8 @@ function readHistory(data?: RecordData) {
     const tx = num(total.out_bytes_per_second ?? point.txBps)
     const latency = num(point.latency_ms)
     return {
+      rxBytes: num(point.rxBytes),
+      txBytes: num(point.txBytes),
       ...(time !== undefined && { time }),
       ...(rx !== undefined && { rx }),
       ...(tx !== undefined && { tx }),
@@ -90,14 +113,15 @@ function readHistory(data?: RecordData) {
       ? [
           {
             ...metric,
-            average: metric.format(sum / count),
-            peak: metric.format(peak),
+            average: metric.format(sum / count, unit),
+            peak: metric.format(peak, unit),
           },
         ]
       : []
   })
   return {
     metrics,
+    totals: trafficTotals(points),
     samples: points.length,
     points: withHistoryGaps(points, num(data?.step_ms)),
   }
@@ -179,9 +203,10 @@ export function TrafficView({
   anchor: number
   retry: () => void
 }) {
-  const { metrics, samples, points } = useMemo(
-    () => readHistory(history.data),
-    [history.data]
+  const units = useRateUnit()
+  const { metrics, samples, points, totals } = useMemo(
+    () => readHistory(units.unit, history.data),
+    [units.unit, history.data]
   )
   const step = num(history.data?.step_ms)
   const [hidden, setHidden] = useState<string[]>([])
@@ -218,6 +243,7 @@ export function TrafficView({
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2">
+            <RateSwitch {...units} />
             <div className="traffic-range-select">
               <Picker
                 aria-label={tr("Период трафика")}
@@ -347,6 +373,11 @@ export function TrafficView({
                           </span>
                           <span className="text-end font-normal text-foreground/75 tabular-nums">
                             {tr("Пик · {0}", peak)}
+                            {totals && key !== "latency" && (
+                              <span className="block">
+                                Total · {volume(totals[key])}
+                              </span>
+                            )}
                           </span>
                         </ToggleGroupItem>
                       )
@@ -365,6 +396,7 @@ export function TrafficView({
                 <Suspense fallback={<Loading />}>
                   <TrafficChart
                     {...(timeline !== undefined && { timeline })}
+                    unit={units.unit}
                     points={points}
                     keys={keys}
                     {...(latencyLabel !== undefined && { latencyLabel })}
@@ -385,6 +417,11 @@ export function TrafficView({
                 <span className="traffic-average-note">
                   {tr("Среднее по измерениям")}
                 </span>
+                {totals && (
+                  <span className="font-medium text-foreground tabular-nums">
+                    Total traffic · {volume(totals.total)}
+                  </span>
+                )}
                 {num(history.data.from_ms) !== undefined &&
                   num(history.data.to_ms) !== undefined && (
                     <span className="tabular-nums">
