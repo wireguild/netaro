@@ -96,3 +96,25 @@ test("stored plans require an ordered prefix of valid receipts and distinct gate
     { steps: [{ ...receipt, id: 1 }] }, { steps: plan.steps.toReversed() },
   ]) assert.equal(isUpdatePlan({ ...plan, ...patch }), false);
 });
+
+test("branch builds recognize the commit returned by the update check", () => {
+  for (const length of [40, 64]) {
+    const sha = "a".repeat(length);
+    assert.equal(releaseStep("git-" + sha, sha, true, "unstable"), "installed");
+    assert.equal(releaseStep("git-" + sha, "b".repeat(length), true, "unstable"), "install");
+    assert.equal(sameVersion("git-" + sha + "+dirty", sha), false);
+  }
+});
+
+test("rollout decisions retain numeric precision for valid Go release tags", () => {
+  for (const prefix of ["v1.0.", "v1.0.0-rc."]) {
+    const current = prefix + "9007199254740992";
+    const next = prefix + "9007199254740993";
+    assert.equal(sameVersion(current, next), false);
+    assert.equal(newerRelease(current, next, "unstable"), true);
+    assert.equal(releaseStep(next, current, true, "unstable"), "stop");
+    assert.equal(sameVersion(current, current.slice(1)), true);
+  }
+  assert.equal(newerRelease("1.0.0-9007199254740993.a", "1.0.0-9007199254740992.b", "unstable"), false);
+  assert.equal(newerRelease("1.0.0", "1.0.09007199254740993"), false);
+});

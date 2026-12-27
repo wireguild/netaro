@@ -1,13 +1,38 @@
 import { isRecord } from "./json-values.ts"
-import type { SemVer } from "semver"
 import parse from "semver/functions/parse.js"
 
 function release(value: unknown) {
   if (typeof value !== "string" || value.trim() !== value) return null
-  // Older tags omit the patch number.
-  return (
-    parse(value) ?? (value.split(".").length === 2 ? parse(value + ".0") : null)
+  // Go accepts decimal components wider than Number.MAX_SAFE_INTEGER.
+  // Validate the suffix with semver and retain the original core as integers.
+  if (value.length > 256) return null
+  const match =
+    /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*)([-+].*)?)?$/.exec(value)
+  if (!match) return null
+  const suffix = parse("0.0.0" + (match[4] ?? ""))
+  if (!suffix) return null
+  const core = [BigInt(match[1]!), BigInt(match[2]!), BigInt(match[3] ?? 0)]
+  const prerelease = suffix.prerelease.map((id) =>
+    /^\d+$/.test(String(id)) ? BigInt(id) : String(id)
   )
+  return { core, prerelease, build: suffix.build }
+}
+
+type Release = NonNullable<ReturnType<typeof release>>
+
+function compare(a: Release, b: Release) {
+  for (const [i, n] of a.core.entries()) {
+    if (n !== b.core[i]) return n < b.core[i]! ? -1 : 1
+  }
+  const x = a.prerelease
+  const y = b.prerelease
+  if (!x.length || !y.length) return y.length - x.length
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    if (x[i] === y[i]) continue
+    if (typeof x[i] !== typeof y[i]) return typeof x[i] === "bigint" ? -1 : 1
+    return x[i]! < y[i]! ? -1 : 1
+  }
+  return x.length - y.length
 }
 
 export function versionNumber(value: string) {
@@ -17,9 +42,14 @@ export function versionNumber(value: string) {
 export function sameVersion(current: unknown, target: string) {
   if (!target) return false
   if (current === target) return true
+  if (typeof current === "string" && isRevision(current) && isRevision(target))
+    return (
+      current.replace(/^git-/, "").toLowerCase() ===
+      target.replace(/^git-/, "").toLowerCase()
+    )
   const installed = release(current)
   const next = release(target)
-  return !!installed && !!next && installed.compare(next) === 0
+  return !!installed && !!next && compare(installed, next) === 0
 }
 
 function isRevision(value: string) {
@@ -30,10 +60,10 @@ function isRevision(value: string) {
   )
 }
 
-function canUpgrade(current: unknown, next: SemVer, channel: unknown) {
+function canUpgrade(current: unknown, next: Release, channel: unknown) {
   const installed = release(current)
   if (next.prerelease.length && channel !== "unstable") return false
-  if (installed) return installed.compare(next) < 0
+  if (installed) return compare(installed, next) < 0
   if (typeof current !== "string") return false
   return (
     ["devel", "(devel)", "unknown"].includes(current) || isRevision(current)
