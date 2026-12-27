@@ -227,6 +227,9 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 	stopBackups := n.startBackups(ctx, c, cmd, addr)
 	defer stopBackups()
 
+	workers, stopWorkers := sender.workerContext(ctx, updates)
+	defer stopWorkers()
+
 	for {
 		received := last
 
@@ -256,7 +259,7 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 		}
 
 		go func(request syncwire.Hello) {
-			incoming <- sender.send(ctx, c, addr, cmd, request)
+			incoming <- sender.send(workers, c, addr, cmd, request)
 		}(request)
 
 		response := n.waitForSync(ctx, incoming, cmd, host, &last)
@@ -280,7 +283,7 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 		}
 
 		if err == nil && cmd == nodestore.RoleAgent {
-			if e := updates.apply(ctx, answer.Update); e != nil {
+			if e := updates.apply(workers, answer.Update); e != nil {
 				return e
 			}
 
@@ -426,6 +429,29 @@ type syncSender struct {
 	caps            []syncwire.Capability
 	refresh         time.Time
 	meter           hostMeter
+}
+
+// Run can exit for an upgrade while the parent remains live. Only the sync
+// loop drains these results, after waitForSync has joined the current send.
+func (s *syncSender) workerContext(parent context.Context, updates *updater) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
+
+	return ctx, func() {
+		cancel()
+
+		if s.pendingVersions != nil {
+			<-s.pendingVersions
+			s.pendingVersions = nil
+		}
+
+		if updates != nil && updates.done != nil {
+			if err := <-updates.done; err != nil && !errors.Is(err, context.Canceled) {
+				log.Print("agent release download did not complete before shutdown")
+			}
+
+			updates.done = nil
+		}
+	}
 }
 
 func (s *syncSender) send(ctx context.Context, c *http.Client, addr, cmd string, h syncwire.Hello) syncResult {

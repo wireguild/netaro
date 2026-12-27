@@ -87,3 +87,48 @@ func TestReleaseReceiptAfterRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncWorkerShutdownWaitsForCleanup(t *testing.T) {
+	for _, worker := range []string{"versions", "download"} {
+		t.Run(worker, func(t *testing.T) {
+			var s syncSender
+			var updates *updater
+			if worker == "versions" {
+				s.pendingVersions = make(chan map[string]string, 1)
+			} else {
+				updates = &updater{done: make(chan error, 1)}
+			}
+			ctx, stop := s.workerContext(t.Context(), updates)
+			versions := s.pendingVersions
+			var download chan error
+			if updates != nil {
+				download = updates.done
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				stop()
+			}()
+			// A restart ends Run even with a live parent. The worker must first
+			// observe cancellation, then finish cleanup before the agent unlocks.
+			select {
+			case <-ctx.Done():
+			case <-time.After(3 * time.Second):
+				t.Fatal("worker was not canceled")
+			}
+			if versions != nil {
+				versions <- nil
+			} else {
+				download <- ctx.Err()
+			}
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("shutdown did not finish")
+			}
+			if len(versions) != 0 || len(download) != 0 {
+				t.Fatal("shutdown left a worker result unread")
+			}
+		})
+	}
+}

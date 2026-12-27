@@ -16,12 +16,12 @@ import (
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
-func moduleAvailable(name string) bool {
+func moduleAvailable(ctx context.Context, name string) bool {
 	if _, e := os.Stat("/sys/module/" + name); e == nil {
 		return true
 	}
 
-	_, e := runTool("", "modprobe", "-n", name)
+	_, e := runToolContext(ctx, "", "modprobe", "-n", name)
 
 	return e == nil
 }
@@ -29,7 +29,7 @@ func moduleAvailable(name string) bool {
 // Minimal containers often have no module tree. Creating a down, unconfigured
 // link triggers kernel autoload. Only remove the link if creation succeeded.
 func wireGuardAvailable(ctx context.Context) bool {
-	if moduleAvailable(domain.KindWireGuard) {
+	if moduleAvailable(ctx, domain.KindWireGuard) {
 		return true
 	}
 
@@ -49,11 +49,15 @@ func probeWireGuard(run func(string, string, ...string) (string, error)) bool {
 }
 
 func inspectBuild(image string) error {
+	return inspectBuildContext(context.Background(), image)
+}
+
+func inspectBuildContext(ctx context.Context, image string) error {
 	if !imageID.MatchString(image) {
 		return domain.ErrInvalid
 	}
 
-	info, e := runTool("", "docker", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", image)
+	info, e := runToolContext(ctx, "", "docker", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", image)
 	if e != nil {
 		return e
 	}
@@ -66,8 +70,12 @@ func inspectBuild(image string) error {
 }
 
 func kernelAWGAvailable() bool {
+	return kernelAWGAvailableContext(context.Background())
+}
+
+func kernelAWGAvailableContext(ctx context.Context) bool {
 	_, err := exec.LookPath(domain.FamilyAWG)
-	return err == nil && moduleAvailable("amneziawg")
+	return err == nil && moduleAvailable(ctx, "amneziawg")
 }
 
 // A version string cannot establish that both awg and the loaded module
@@ -118,13 +126,13 @@ func detectContext(ctx context.Context) []syncwire.Capability {
 		return nil
 	}
 
-	kernel := kernelAWGAvailable()
+	kernel := kernelAWGAvailableContext(ctx)
 
 	if ctx.Err() != nil {
 		return nil
 	}
 
-	xfrm := moduleAvailable("xfrm_interface")
+	xfrm := moduleAvailable(ctx, "xfrm_interface")
 	builds := map[string]bool{}
 
 	for _, kind := range slices.Sorted(maps.Keys(domain.Protocols)) {
@@ -149,7 +157,7 @@ func detectContext(ctx context.Context) []syncwire.Capability {
 		}
 
 		if v.ImageVar() == "" {
-			version, e := runTool("", "wg", "--version")
+			version, e := runToolContext(ctx, "", "wg", "--version")
 			if e != nil || !wg {
 				c.Unavailable = "wireguard kernel or wg unavailable"
 			} else {
@@ -157,7 +165,7 @@ func detectContext(ctx context.Context) []syncwire.Capability {
 			}
 		} else {
 			if _, ok := builds[c.Build]; !ok {
-				builds[c.Build] = inspectBuild(c.Build) == nil
+				builds[c.Build] = inspectBuildContext(ctx, c.Build) == nil
 			}
 
 			if !builds[c.Build] {
@@ -178,7 +186,9 @@ func detectContext(ctx context.Context) []syncwire.Capability {
 			}
 		}
 
-		finishCapability(&c, kernel && kernelCompatible(kind, runTool))
+		// Avoid starting an AWG probe after cancellation. Once started,
+		// it must finish removing its temporary link, just like WireGuard.
+		finishCapability(&c, kernel && ctx.Err() == nil && kernelCompatible(kind, runTool))
 		list = append(list, c)
 	}
 

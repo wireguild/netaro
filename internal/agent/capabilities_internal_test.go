@@ -1,13 +1,62 @@
 package agent
 
 import (
+	"context"
+	"errors"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
+
+func TestCancelEngineChecks(t *testing.T) {
+	for _, tool := range []string{"wg", "docker"} {
+		t.Run(tool, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			if tool == "docker" {
+				id := domain.ReleaseImages[runtime.GOARCH][domain.AwgImage].Config
+				if id == "" {
+					t.Skip("no packaged image for this architecture")
+				}
+				t.Setenv(domain.AwgImage, id)
+			}
+			check(t, os.WriteFile(dir+"/"+tool, []byte("#!/bin/sh\n: > \"$PATH/started\"\nexec /bin/sleep 3\n"), 0700))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- CheckEngines(ctx, nil) }()
+			deadline := time.After(3 * time.Second)
+			for {
+				if _, err := os.Stat(dir + "/started"); err == nil {
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("check returned before probing %s: %v", tool, err)
+				case <-deadline:
+					t.Fatalf("%s probe never started", tool)
+				case <-time.After(time.Millisecond):
+				}
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal(err)
+				}
+			case <-time.After(time.Second):
+				t.Errorf("%s probe ignored cancellation", tool)
+				<-done
+			}
+		})
+	}
+}
 
 func TestUpdateEngineChecks(t *testing.T) {
 	id := "sha256:" + strings.Repeat("a", 64)

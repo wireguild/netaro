@@ -17,9 +17,9 @@ func moduleVersion(name string) string {
 	return strings.TrimSpace(string(data))
 }
 
-func engineVersion(key, id string) string {
+func engineVersion(ctx context.Context, key, id string) string {
 	// Source labels preserve release tags when a daemon reports a legacy version.
-	label, err := runTool("", "docker", "image", "inspect", "--format", `{{index .Config.Labels "netaro.version"}}`, id)
+	label, err := runToolContext(ctx, "", "docker", "image", "inspect", "--format", `{{index .Config.Labels "netaro.version"}}`, id)
 	if err == nil && label != "" && label != "<no value>" && len(label) <= 160 {
 		return label
 	}
@@ -39,7 +39,7 @@ func engineVersion(key, id string) string {
 		return ""
 	}
 
-	output, err := runTool("", "docker", "run", "--rm", "--pull=never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--entrypoint", "/bin/sh", id, "-c", command)
+	output, err := runToolContext(ctx, "", "docker", "run", "--rm", "--pull=never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--entrypoint", "/bin/sh", id, "-c", command)
 	if err != nil {
 		return ""
 	}
@@ -80,7 +80,7 @@ func versionSummary(output string) string {
 }
 
 // A slow Docker daemon must not delay the gateway heartbeat.
-func (s *syncSender) probeVersions(ctx context.Context, probe func(string, string) string) {
+func (s *syncSender) probeVersions(ctx context.Context, probe func(context.Context, string, string) string) {
 	if s.pendingVersions != nil {
 		return
 	}
@@ -108,7 +108,7 @@ func (s *syncSender) probeVersions(ctx context.Context, probe func(string, strin
 				break
 			}
 
-			versions[id] = probe(key, id)
+			versions[id] = probe(ctx, key, id)
 		}
 
 		result <- versions

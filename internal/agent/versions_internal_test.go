@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +28,7 @@ func TestSharedEngineVersionCache(t *testing.T) {
 	id := "sha256:" + strings.Repeat("a", 64)
 	s := syncSender{caps: []syncwire.Capability{{Engine: "vless", Build: id}, {Engine: "shadowsocks", Build: id}}}
 	calls := 0
-	probe := func(string, string) string { calls++; return "Xray 1" }
+	probe := func(context.Context, string, string) string { calls++; return "Xray 1" }
 	s.probeVersions(t.Context(), probe)
 	deadline := time.Now().Add(time.Second)
 	for s.pendingVersions != nil && time.Now().Before(deadline) {
@@ -44,5 +46,47 @@ func TestSharedEngineVersionCache(t *testing.T) {
 	s.applyVersions()
 	if s.caps[0].Version != "" {
 		t.Fatal("stale version after image change")
+	}
+}
+
+func TestCancelVersionProbe(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	script := `#!/bin/sh
+if [ "$1" = image ]; then
+  : > "$PATH/started"
+  exec /bin/sleep 3
+fi
+echo 'Xray 1'
+`
+	check(t, os.WriteFile(dir+"/docker", []byte(script), 0700))
+	id := "sha256:" + strings.Repeat("a", 64)
+	s := syncSender{caps: []syncwire.Capability{{Engine: "vless", Build: id}}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.probeVersions(ctx, engineVersion)
+	deadline := time.After(3 * time.Second)
+	for {
+		if _, err := os.Stat(dir + "/started"); err == nil {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("version probe never started")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	s.applyVersions()
+	if s.pendingVersions == nil {
+		t.Fatal("probe exited before cancellation")
+	}
+	cancel()
+	select {
+	case got := <-s.pendingVersions:
+		if got[id] != "" {
+			t.Fatal("started fallback after cancellation")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("version probe ignored cancellation")
 	}
 }
