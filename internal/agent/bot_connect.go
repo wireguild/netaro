@@ -22,7 +22,7 @@ func (n *Agent) connectBot(ctx context.Context, c *http.Client, addr string, tic
 		return
 	}
 
-	s, applied, e := n.Target()
+	s, applied, e := n.TargetContext(ctx)
 	if e != nil || s.Revision != ticket.Revision || applied != s.Revision {
 		return
 	}

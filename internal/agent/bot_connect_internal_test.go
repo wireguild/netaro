@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/wireguild/netaro/internal/nodestore"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
@@ -101,5 +103,41 @@ func TestBotStreamShutdown(t *testing.T) {
 	}
 	if ctx.Err() != nil {
 		t.Fatal("shutdown required parent cancellation")
+	}
+}
+
+func TestBotStreamShutdownWhileReadingTarget(t *testing.T) {
+	n := freshAgent(t, nodestore.Invitation{})
+	tx, err := n.DB.BeginTx(t.Context(), nil)
+	check(t, err)
+	defer tx.Rollback()
+
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13}}}
+	start, stop := startBotStreams(t.Context(), func(ctx context.Context, ticket syncwire.BotDial) {
+		n.connectBot(ctx, client, "", ticket)
+	})
+	before := n.DB.Stats().WaitCount
+	start(syncwire.BotDial{})
+	deadline := time.After(3 * time.Second)
+	for n.DB.Stats().WaitCount == before {
+		select {
+		case <-deadline:
+			_ = tx.Rollback()
+			stop()
+			t.Fatal("bot stream did not wait for SQLite")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		stop()
+	}()
+	select {
+	case <-done:
+	case <-deadline:
+		_ = tx.Rollback()
+		<-done
+		t.Fatal("bot shutdown waited for SQLite after cancellation")
 	}
 }

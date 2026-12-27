@@ -28,7 +28,7 @@ func (n *Agent) publishArchives(ctx context.Context, c *http.Client, addr, key s
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			s, applied, err := n.Target()
+			s, applied, err := n.TargetContext(ctx)
 			if err != nil || !n.converged.Load() || s.Revision != applied || previous == applied && time.Since(at) < 4*time.Minute {
 				continue
 			}

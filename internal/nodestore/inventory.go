@@ -21,7 +21,12 @@ func (n *Store) CurrentTarget() (domain.Snapshot, int, bool, error) {
 }
 
 func (n *Store) Target() (domain.Snapshot, int, error) {
-	row, err := n.ReadTarget()
+	return n.TargetContext(context.Background())
+}
+
+// TargetContext lets background workers stop waiting for the snapshot or its route sections.
+func (n *Store) TargetContext(ctx context.Context) (domain.Snapshot, int, error) {
+	row, err := n.readTarget(ctx)
 	if err != nil {
 		return domain.Snapshot{}, 0, err
 	}
@@ -35,7 +40,7 @@ func (n *Store) Target() (domain.Snapshot, int, error) {
 		return domain.Snapshot{}, 0, err
 	}
 
-	if err := n.AttachSections(s, nil); err != nil {
+	if err := n.AttachSectionsContext(ctx, s, nil); err != nil {
 		// ErrNoRows is reserved for an agent awaiting its first target.
 		if errors.Is(err, sql.ErrNoRows) {
 			err = domain.ErrInvalid
@@ -56,9 +61,13 @@ type TargetRow struct {
 
 // ReadTarget returns nil without error before the first snapshot arrives.
 func (n *Store) ReadTarget() (*TargetRow, error) {
+	return n.readTarget(context.Background())
+}
+
+func (n *Store) readTarget(ctx context.Context) (*TargetRow, error) {
 	var row TargetRow
 
-	err := n.DB.QueryRowContext(context.Background(), "SELECT snapshot,checksum,revision,applied FROM target WHERE id=1").Scan(&row.raw, &row.Digest, &row.Revision, &row.Applied)
+	err := n.DB.QueryRowContext(ctx, "SELECT snapshot,checksum,revision,applied FROM target WHERE id=1").Scan(&row.raw, &row.Digest, &row.Revision, &row.Applied)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
