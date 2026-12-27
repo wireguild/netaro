@@ -110,6 +110,18 @@ func TestBrowserRecovery(t *testing.T) {
 	request("bundle", bundle[:len(bundle)/2], 409)
 	request("bundle", bundle, 200)
 	t.Setenv("NETARO_BACKUP_KEY_FILE", "")
+	// Older HTTP exports accepted non-UTF-8 bytes in the password.
+	const legacyPassword = "test-password-\xff"
+	legacyPath, err := m.exportBackup(t.Context(), t.TempDir(), legacyPassword, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := os.ReadFile(legacyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request("master", legacy, 200, legacyPassword)
+
 	const password = "long test passphrase"
 	for _, field := range []string{"master", "bundle"} {
 		path, e := m.exportBackup(t.Context(), t.TempDir(), password, field == "bundle")

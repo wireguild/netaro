@@ -73,6 +73,39 @@ func TestLoginRules(t *testing.T) {
 	call(loginPath, peer, credentials, 204)
 }
 
+func TestTokenReadFailure(t *testing.T) {
+	m := testPanel(t)
+	update := httptest.NewRequestWithContext(t.Context(), "POST", accessPath, nil)
+	update.PostForm = url.Values{policyField: {`{"Minutes":15,"WindowSeconds":60,"BanSeconds":60,"APIFailures":1}`}}
+	w := httptest.NewRecorder()
+	m.accessSettings(w, update, loginPolicy{}, time.Now().Unix())
+	if w.Code != 204 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+
+	check := func(method string, want int) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), method, apiPath, nil)
+		r.Header.Set("Authorization", "Bearer unknown")
+		response := httptest.NewRecorder()
+		m.ServeAdmin(response, r)
+		if response.Code != want {
+			t.Errorf("%s: status=%d, want %d, attempts=%v", method, response.Code, want, m.auth.attempts)
+		}
+	}
+
+	if _, err := m.DB.ExecContext(t.Context(), "ALTER TABLE read_tokens RENAME TO offline_tokens"); err != nil {
+		t.Fatal(err)
+	}
+	check("GET", 503)
+	check("POST", 503)
+	if _, err := m.DB.ExecContext(t.Context(), "ALTER TABLE offline_tokens RENAME TO read_tokens"); err != nil {
+		t.Fatal(err)
+	}
+	check("GET", 401)
+	check("POST", 429)
+}
+
 // Force an authorization read to finish before a restrictive policy commits,
 // while the request is still waiting for the session lock.
 func TestPendingAuthorizationRechecksPolicy(t *testing.T) {

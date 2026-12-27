@@ -494,3 +494,53 @@ func TestProtectionFormBoundaries(t *testing.T) {
 	send(body+"x", 400)
 	send(body, 204)
 }
+
+func TestFactorWriteFailure(t *testing.T) {
+	// Use the same timestamp and test vector as TestFactorPasswordPolicy.
+	secret := []byte("12345678901234567890123456789012")
+	for _, action := range []string{enableFactor, disableFactor} {
+		t.Run(action, func(t *testing.T) {
+			n := testPanel(t)
+			n.auth.owner, n.auth.pending, n.auth.until = "owner", secret, 300
+			submit := func(action, code string, active []byte) int {
+				t.Helper()
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, securityPath, nil)
+				r.PostForm = url.Values{"action": {action}, "password": {n.Admin}, "code": {code}}
+				w := httptest.NewRecorder()
+				n.security(w, r, "owner", active, 0, 59, false)
+				return w.Code
+			}
+			var active []byte
+			if action == disableFactor {
+				if status := submit(enableFactor, "119246", nil); status != http.StatusNoContent {
+					t.Fatalf("setup: %d", status)
+				}
+				active = secret
+			}
+			n.auth.sessions = map[string]session{"owner": {}}
+			if status := submit(action, "invalid", active); status != http.StatusForbidden || n.auth.failures != 1 {
+				t.Fatalf("invalid code: status=%d attempts=%d", status, n.auth.failures)
+			}
+			// Fail the audit insert after SQLite has written the factor change.
+			if _, err := n.DB.ExecContext(t.Context(), "CREATE TRIGGER reject_factor BEFORE INSERT ON activity WHEN NEW.action IN ('admin.enable','admin.disable') BEGIN SELECT RAISE(ABORT,'audit unavailable'); END"); err != nil {
+				t.Fatal(err)
+			}
+			if status := submit(action, "119246", active); status != http.StatusServiceUnavailable || n.auth.failures != 1 || len(n.auth.sessions) != 1 {
+				t.Errorf("storage failure: status=%d attempts=%d sessions=%d", status, n.auth.failures, len(n.auth.sessions))
+			}
+			var denied int
+			if err := n.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM activity WHERE action='admin.denied'").Scan(&denied); err != nil || denied != 1 {
+				t.Errorf("denials=%d, err=%v", denied, err)
+			}
+			if _, _, found, err := n.ReadFactor(t.Context()); err != nil || found != (active != nil) {
+				t.Fatalf("rollback: found=%t err=%v", found, err)
+			}
+			if _, err := n.DB.ExecContext(t.Context(), "DROP TRIGGER reject_factor"); err != nil {
+				t.Fatal(err)
+			}
+			if status := submit(action, "119246", active); status != http.StatusNoContent || len(n.auth.sessions) != 0 {
+				t.Fatalf("retry: status=%d sessions=%d", status, len(n.auth.sessions))
+			}
+		})
+	}
+}

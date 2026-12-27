@@ -291,13 +291,18 @@ func (n *Master) downloadBackup(w http.ResponseWriter, r *http.Request) {
 	viaTelegram := delivery == "telegram"
 
 	pass := r.PostForm.Get(archivePassword)
-	if pass != "" && n.password(pass) {
-		http.Error(w, "use a separate password", http.StatusBadRequest)
+	if !n.allowBackupPassword(w, r, pass) {
 		return
 	}
 
 	if viaTelegram {
-		pass = n.botConfig(r.Context()).BackupPassword
+		bot, err := n.readBot(r.Context(), n.DB)
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+
+		pass = bot.BackupPassword
 	}
 
 	cluster := delivery == "cluster" || viaTelegram

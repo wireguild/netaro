@@ -1,6 +1,7 @@
 package master
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ed25519"
@@ -75,14 +76,24 @@ type proposal struct {
 	expires int64
 }
 
-func (n *Master) password(p string) bool {
+func (n *Master) checkPassword(ctx context.Context, p string) (bool, error) {
 	if n.DB == nil {
-		return false
+		return false, domain.ErrInvalid
 	}
 
-	digest, err := n.AdminDigest()
+	digest, err := n.AdminDigestContext(ctx)
 
-	return err == nil && hmac.Equal(digest, domain.Digest([]byte(p)))
+	return err == nil && hmac.Equal(digest, domain.Digest([]byte(p))), err
+}
+
+// Failed preconditions count as a rejection. A database error means the
+// password could not be checked and must not count toward the login limit.
+func (n *Master) formPassword(r *http.Request, eligible bool) (bool, error) {
+	if !eligible {
+		return false, nil
+	}
+
+	return n.checkPassword(r.Context(), r.PostForm.Get("password"))
 }
 
 func otpStep(key []byte, code string, now, after int64) int64 {
@@ -200,7 +211,13 @@ func (n *Master) authorize(w http.ResponseWriter, r *http.Request) bool {
 			return false
 		}
 
-		if n.readToken(r, token) {
+		allowed, err := n.readToken(r, token)
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return false
+		}
+
+		if allowed {
 			return true
 		}
 
@@ -347,7 +364,13 @@ func (n *Master) login(w http.ResponseWriter, r *http.Request, secret []byte, st
 		return
 	}
 
-	if r.ParseForm() != nil || !n.password(r.PostForm.Get("password")) {
+	valid, err := n.formPassword(r, r.ParseForm() == nil)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	if !valid {
 		a.failures++
 
 		n.accountEvent(r, "denied")
@@ -509,11 +532,28 @@ func (n *Master) security(w http.ResponseWriter, r *http.Request, key string, se
 		}
 
 		allowed := a.owner == key
+
 		if op == disableFactor {
-			allowed = !requireTOTP && n.password(r.PostForm.Get("password"))
+			var err error
+
+			allowed, err = n.formPassword(r, !requireTOTP)
+			if err != nil {
+				http.Error(w, "invalid", http.StatusForbidden)
+				return
+			}
 		}
 
-		if !allowed || n.setFactor(r, secret, step, now, op) != nil {
+		if allowed {
+			var err error
+
+			allowed, err = n.setFactor(r, secret, step, now, op)
+			if err != nil {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+		}
+
+		if !allowed {
 			a.failures++
 
 			n.accountEvent(r, "denied")
@@ -537,29 +577,31 @@ func (n *Master) security(w http.ResponseWriter, r *http.Request, key string, se
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (n *Master) setFactor(r *http.Request, key []byte, step, now int64, op string) error {
+// setFactor reports whether the code was valid. A storage error rolls
+// back the change without charging the login attempt limit.
+func (n *Master) setFactor(r *http.Request, key []byte, step, now int64, op string) (bool, error) {
 	code := r.PostForm.Get("code")
 	if op == disableFactor && key != nil && otpStep(key, code, now, step) >= 0 {
-		return n.applyAdminChange(r, op, nodestore.DisableFactor())
+		return true, n.applyAdminChange(r, op, nodestore.DisableFactor())
 	}
 
 	if op != enableFactor || key != nil || n.auth.until <= now || len(n.auth.pending) != totpSecretBytes {
-		return domain.ErrInvalid
+		return false, nil
 	}
 
 	next := otpStep(n.auth.pending, code, now, 0)
 	if next < 0 {
-		return domain.ErrInvalid
+		return false, nil
 	}
 
 	box, err := n.storageBox()
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	encrypted := box.Seal(nil, nil, n.auth.pending, []byte(sessionName)) // #nosec G407 -- NewGCMWithRandomNonce requires a nil nonce.
 
-	return n.applyAdminChange(r, op, nodestore.EnableFactor(encrypted, next))
+	return true, n.applyAdminChange(r, op, nodestore.EnableFactor(encrypted, next))
 }
 
 func (n *Master) publicAsset(w http.ResponseWriter, r *http.Request) bool {
@@ -618,7 +660,14 @@ func (n *Master) rotateAdmin(w http.ResponseWriter, r *http.Request, key, op str
 	}
 
 	next, ok := a.proposed[key]
-	if !ok || next.expires <= now || a.limited(now) || !n.password(r.PostForm.Get("password")) || !hmac.Equal(next.digest, domain.Digest([]byte(r.PostForm.Get("confirm")))) {
+
+	valid, err := n.formPassword(r, ok && next.expires > now && !a.limited(now))
+	if err != nil {
+		http.Error(w, "invalid", http.StatusForbidden)
+		return
+	}
+
+	if !valid || !hmac.Equal(next.digest, domain.Digest([]byte(r.PostForm.Get("confirm")))) {
 		a.failures++
 
 		http.Error(w, "invalid", http.StatusForbidden)

@@ -54,9 +54,13 @@ func ClearStalledRelease(id uuid.UUID) AdminChange {
 }
 
 func (n *Store) AdminDigest() ([]byte, error) {
+	return n.AdminDigestContext(context.Background())
+}
+
+func (n *Store) AdminDigestContext(ctx context.Context) ([]byte, error) {
 	var digest []byte
 
-	err := n.DB.QueryRowContext(context.Background(), "SELECT digest FROM admin_password WHERE id=1").Scan(&digest)
+	err := n.DB.QueryRowContext(ctx, "SELECT digest FROM admin_password WHERE id=1").Scan(&digest)
 
 	return digest, err
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"os"
 	"path/filepath"
 	"unicode/utf8"
@@ -31,6 +32,34 @@ const (
 
 func validArchivePassword(password string) bool {
 	return utf8.RuneCountInString(password) >= minArchivePasswordRunes && len(password) <= maxArchivePasswordBytes
+}
+
+// Check new passwords at the HTTP boundary. Restoration still accepts
+// the original password bytes of older archives, including non-UTF-8 input.
+func (n *Master) allowBackupPassword(w http.ResponseWriter, r *http.Request, pass string) bool {
+	if pass == "" {
+		return true
+	}
+
+	if utf8.ValidString(pass) {
+		same, err := n.checkPassword(r.Context(), pass)
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return false
+		}
+
+		if !same {
+			return true
+		}
+	}
+
+	if r.URL.Path == integrationPath {
+		http.Error(w, "invalid bot settings", http.StatusConflict)
+	} else {
+		http.Error(w, "use a separate password", http.StatusBadRequest)
+	}
+
+	return false
 }
 
 func passwordKey(dir, password string, salt []byte) (string, error) {

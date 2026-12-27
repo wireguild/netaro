@@ -62,6 +62,29 @@ func TestBackupDocument(t *testing.T) {
 	}
 }
 
+func TestTelegramBackupSettingsReadFailure(t *testing.T) {
+	n := testPanel(t)
+	key := filepath.Join(t.TempDir(), "key")
+	if err := nodestore.CreateBackupKey(key); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(nodestore.BackupKeyEnv, key)
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO bot_settings(id,encrypted) VALUES(1,X'01')"); err != nil {
+		t.Fatal(err)
+	}
+	n.Recover = func(_, used, _ string, _ []string) (recovery.Report, error) {
+		t.Errorf("export attempted despite unreadable settings, used host key: %t", used == key)
+		return recovery.Report{}, errors.New("unexpected export")
+	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/console/backup", nil)
+	r.PostForm = url.Values{"delivery": {"telegram"}, "chat": {"123"}}
+	w := httptest.NewRecorder()
+	n.downloadBackup(w, r)
+	if w.Code != http.StatusServiceUnavailable || w.Body.String() != "unavailable\n" {
+		t.Fatalf("unexpected backup response: %d (%d bytes)", w.Code, w.Body.Len())
+	}
+}
+
 func TestScheduledBackup(t *testing.T) {
 	n := testPanel(t)
 	n.Recover = recovery.Attach(nil).Recover

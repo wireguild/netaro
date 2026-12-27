@@ -59,19 +59,21 @@ func (n *Master) telegramUsers(ctx context.Context) (map[string]uuid.UUID, error
 	return result, rows.Err()
 }
 
-func (n *Master) readToken(r *http.Request, token string) bool {
+func (n *Master) readToken(r *http.Request, token string) (bool, error) {
 	if r.URL.Path != apiPath || r.Method != http.MethodGet && r.Method != http.MethodPost || token == "" || n.DB == nil {
-		return false
+		return false, nil
 	}
 
+	lookup := n.ReadToken
 	if r.Method == http.MethodPost {
-		var allowed bool
-		return n.OperatorToken(r.Context(), domain.Digest([]byte(token))).Scan(&allowed) == nil && allowed
+		lookup = n.OperatorToken
 	}
 
 	var allowed bool
 
-	return n.ReadToken(r.Context(), domain.Digest([]byte(token))).Scan(&allowed) == nil && allowed
+	err := lookup(r.Context(), domain.Digest([]byte(token))).Scan(&allowed)
+
+	return allowed, err
 }
 
 type binding struct {
@@ -317,6 +319,11 @@ func (n *Master) integrations(w http.ResponseWriter, r *http.Request) {
 
 		_ = json.NewEncoder(w).Encode(true)
 
+		return
+	}
+
+	// Read the admin digest before the transaction takes the store's single connection.
+	if action == "configure-bot" && !n.allowBackupPassword(w, r, r.PostForm.Get("backup_pw")) {
 		return
 	}
 
