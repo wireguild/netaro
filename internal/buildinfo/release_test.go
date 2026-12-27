@@ -43,3 +43,19 @@ func TestReleasePrecedence(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeFromRevision(t *testing.T) {
+	for _, size := range []int{40, 64} {
+		rev := strings.Repeat("a", size)
+		for _, prefix := range []string{"", "git-"} {
+			if !buildinfo.NewerRelease(prefix+rev, "v1.0.0") {
+				t.Errorf("rejected revision %q", prefix+rev)
+			}
+			for _, bad := range []string{rev[1:], rev + "a", "z" + rev[1:]} {
+				if buildinfo.NewerRelease(prefix+bad, "v1.0.0") {
+					t.Errorf("accepted revision %q", prefix+bad)
+				}
+			}
+		}
+	}
+}

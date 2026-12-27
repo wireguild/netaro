@@ -63,3 +63,28 @@ func TestZeroCgroupCeiling(t *testing.T) {
 		})
 	}
 }
+
+func TestInheritedQuotas(t *testing.T) {
+	files := fstest.MapFS{}
+	for name, data := range map[string]string{
+		"proc/meminfo":     "MemTotal: 1048576 kB\nMemAvailable: 921600 kB",
+		"proc/self/cgroup": "3:memory:/job\n2:cpu,cpuacct:/parent/job",
+		"sys/fs/cgroup/memory/job/memory.limit_in_bytes":         "268435456",
+		"sys/fs/cgroup/memory/job/memory.usage_in_bytes":         "201326592",
+		"sys/fs/cgroup/cpu,cpuacct/parent/cpu.cfs_quota_us":      "200000",
+		"sys/fs/cgroup/cpu,cpuacct/parent/cpu.cfs_period_us":     "100000",
+		"sys/fs/cgroup/cpu,cpuacct/parent/job/cpu.cfs_quota_us":  "-1",
+		"sys/fs/cgroup/cpu,cpuacct/parent/job/cpu.cfs_period_us": "100000",
+	} {
+		files[name] = &fstest.MapFile{Data: []byte(data)}
+	}
+	if got := Read(files, 8); got != (Budget{CPUs: 2, Total: 256 << 20, Available: 64 << 20, UsedPercent: 75}) {
+		t.Errorf("v1: %+v", got)
+	}
+	files["proc/self/cgroup"].Data = []byte("0::/parent/job")
+	files["sys/fs/cgroup/parent/cpu.max"] = &fstest.MapFile{Data: []byte("50000 100000")}
+	files["sys/fs/cgroup/parent/job/cpu.max"] = &fstest.MapFile{Data: []byte("max 100000")}
+	if got := Read(files, 8); got.CPUs != 1 || got.Total != 1<<30 {
+		t.Errorf("v2: %+v", got)
+	}
+}
