@@ -4,16 +4,31 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 const (
 	restorePath         = "/console/recover"
 	maxArchivePartBytes = 64 << 20
 )
+
+// NextPart can return plain EOF while reading an unfinished part header,
+// just as it does after the closing delimiter. Terminate any pending header
+// lines so a truncated upload produces an incomplete part instead. A valid
+// final delimiter accepts the optional CRLF and ignores the epilogue.
+func formParts(r *http.Request) (*multipart.Reader, error) {
+	body := r.Body
+
+	r.Body = io.NopCloser(io.MultiReader(body, strings.NewReader("\r\n\r\n")))
+	defer func() { r.Body = body }()
+
+	return r.MultipartReader()
+}
 
 // Restore to a new private directory. The running master and its open
 // SQLite database are never overwritten, even if an archive is invalid.
@@ -25,7 +40,7 @@ func (n *Master) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reader, err := r.MultipartReader()
+	reader, err := formParts(r)
 	if err != nil {
 		http.Error(w, "multipart required", http.StatusBadRequest)
 		return
@@ -57,7 +72,7 @@ func (n *Master) restore(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		part, e := reader.NextPart()
-		if errors.Is(e, io.EOF) {
+		if e == io.EOF { //nolint:errorlint // NextPart wraps EOF for a truncated delimiter.
 			break
 		}
 
@@ -79,15 +94,7 @@ func (n *Master) restore(w http.ResponseWriter, r *http.Request) {
 		bundle = part.FormName() == "bundle"
 		path := filepath.Join(work, strconv.Itoa(len(files)))
 
-		file, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if e != nil {
-			http.Error(w, "storage", http.StatusServiceUnavailable)
-			return
-		}
-
-		size, e := io.Copy(file, io.LimitReader(part, maxArchivePartBytes+1))
-		if closeErr := file.Close(); closeErr != nil || e != nil || size == 0 || size > maxArchivePartBytes {
-			http.Error(w, "archive size", http.StatusRequestEntityTooLarge)
+		if !saveArchivePart(w, path, part) {
 			return
 		}
 
@@ -141,6 +148,29 @@ func (n *Master) restore(w http.ResponseWriter, r *http.Request) {
 		Report    string
 		Password  string `json:",omitempty"`
 	}{target, info.Text, password})
+}
+
+func saveArchivePart(w http.ResponseWriter, path string, part *multipart.Part) bool {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		http.Error(w, "storage", http.StatusServiceUnavailable)
+		return false
+	}
+
+	size, err := io.Copy(file, io.LimitReader(part, maxArchivePartBytes+1))
+	closeErr := file.Close()
+
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		http.Error(w, "incomplete archive", http.StatusBadRequest)
+		return false
+	}
+
+	if closeErr != nil || err != nil || size == 0 || size > maxArchivePartBytes {
+		http.Error(w, "archive size", http.StatusRequestEntityTooLarge)
+		return false
+	}
+
+	return true
 }
 
 func validRecoverySet(complete, bundle bool, files int) bool {

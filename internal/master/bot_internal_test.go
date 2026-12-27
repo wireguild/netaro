@@ -563,5 +563,17 @@ func TestChannelFormValidationBeforeLaunch(t *testing.T) {
 	form := "--form\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n" + code + "\r\n--form\r\nContent-Disposition: form-data; name=\"command\"\r\n\r\n/status\r\n--form--\r\n"
 	const multipartType = "multipart/form-data; boundary=form"
 	send(appPath, strings.Replace(form, "/status", strings.Repeat("x", maxChannelBodyBytes), 1), multipartType, 400)
+	send(appPath, strings.TrimSuffix(form, "--\r\n")+"\r\n", multipartType, 400)
 	send(appPath, form, multipartType, 200)
+}
+
+func TestChannelMultipartBoundary(t *testing.T) {
+	for _, end := range []string{"--", "--\r\n", "\r\n", "\r\nContent-Disposition: form-data; name=\"code\"\r\n"} {
+		body := "--part\r\nContent-Disposition: form-data; name=\"command\"\r\n\r\n/status\r\n--part" + end
+		r := httptest.NewRequestWithContext(t.Context(), "POST", appPath, strings.NewReader(body))
+		r.Header.Set("Content-Type", "multipart/form-data; boundary=part")
+		if validChannelForm(r) != strings.HasPrefix(end, "--") {
+			t.Errorf("unexpected form acceptance for delimiter ending in %q", end)
+		}
+	}
 }

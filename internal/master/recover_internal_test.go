@@ -202,3 +202,25 @@ func TestPasswordExportIncludesHeaderInSizeLimit(t *testing.T) {
 		t.Fatalf("oversized export: %v", err)
 	}
 }
+
+func TestRestoreTruncatedBoundary(t *testing.T) {
+	m := testPanel(t)
+	t.Setenv("NETARO_BACKUP_KEY_FILE", "unused")
+	m.Recover = func(_, _, _ string, _ []string) (recovery.Report, error) {
+		t.Error("attempted recovery without a closing multipart boundary")
+		return recovery.Report{}, nil
+	}
+	for _, end := range []string{"", "\r", "\r\n", "\r\nContent-Disposition: form-data; name=\"agent\"\r\n"} {
+		body := "--part\r\nContent-Disposition: form-data; name=\"master\"\r\n\r\narchive\r\n--part" + end
+		r := httptest.NewRequestWithContext(t.Context(), "POST", restorePath, strings.NewReader(body))
+		r.Header.Set("Content-Type", "multipart/form-data; boundary=part")
+		w := httptest.NewRecorder()
+		m.restore(w, r)
+		if w.Code != 400 {
+			t.Errorf("truncated delimiter ending in %q: status %d", end, w.Code)
+		}
+	}
+	if paths, err := filepath.Glob(filepath.Join(m.Dir, "restore-*")); err != nil || len(paths) != 0 {
+		t.Fatal(paths, err)
+	}
+}

@@ -164,7 +164,7 @@ func validChannelForm(r *http.Request) bool {
 	}
 
 	if kind == "multipart/form-data" {
-		reader, err := r.MultipartReader()
+		reader, err := formParts(r)
 		if err != nil {
 			return false
 		}
