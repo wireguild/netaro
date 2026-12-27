@@ -192,41 +192,50 @@ func TestServeDrainsHandlersBeforeReturning(t *testing.T) {
 	}
 }
 
-func TestConsoleStateCancellationWhileWaitingForDatabase(t *testing.T) {
-	n := testPanel(t)
+func checkDatabaseCancellation(t *testing.T, n *Master, run func(context.Context)) {
+	t.Helper()
 	tx, err := n.DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
-
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/console/state", nil)
-	done := make(chan int, 1)
+	done := make(chan struct{})
+	defer func() {
+		cancel()
+		_ = tx.Rollback()
+		<-done
+	}()
 	before := n.DB.Stats().WaitCount
 	go func() {
-		w := httptest.NewRecorder()
-		n.consoleState(w, req)
-		done <- w.Code
+		defer close(done)
+		run(ctx)
 	}()
 	deadline := time.After(3 * time.Second)
 	for n.DB.Stats().WaitCount == before {
 		select {
 		case <-deadline:
-			t.Fatal("handler did not wait for SQLite")
+			t.Fatal("operation did not wait for SQLite")
 		case <-time.After(time.Millisecond):
 		}
 	}
 	cancel()
 	select {
-	case code := <-done:
-		if code != http.StatusServiceUnavailable {
-			t.Fatal(code)
-		}
+	case <-done:
 	case <-deadline:
-		t.Fatal("canceled handler still waiting for SQLite")
+		t.Fatal("canceled operation still waiting for SQLite")
 	}
+}
+
+func TestConsoleStateCancellationWhileWaitingForDatabase(t *testing.T) {
+	n := testPanel(t)
+	checkDatabaseCancellation(t, n, func(ctx context.Context) {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/console/state", nil)
+		w := httptest.NewRecorder()
+		n.consoleState(w, req)
+		if w.Code != http.StatusServiceUnavailable {
+			t.Error(w.Code)
+		}
+	})
 }
 
 func TestConsoleQueueCancellation(t *testing.T) {

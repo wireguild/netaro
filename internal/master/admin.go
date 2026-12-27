@@ -147,11 +147,15 @@ func (c *Change) ensurePolicyID() {
 }
 
 func (n *Master) Change(c Change) error {
+	return n.changeContext(context.Background(), c)
+}
+
+func (n *Master) changeContext(ctx context.Context, c Change) error {
 	if !c.ValidBatch() {
 		return domain.ErrInvalid
 	}
 
-	return n.withTx(context.Background(), func(tx *sql.Tx) error {
+	return n.withTx(ctx, func(tx *sql.Tx) error {
 		return n.change(tx, c)
 	})
 }

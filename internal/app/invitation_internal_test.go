@@ -2,12 +2,15 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/wireguild/netaro/internal/master"
 	"github.com/wireguild/netaro/internal/nodestore"
+	"github.com/wireguild/netaro/internal/syncwire"
 )
 
 func TestInvitationDocument(t *testing.T) {
@@ -38,5 +41,21 @@ func TestInvitationDocument(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "test-only-token") || strings.Contains(err.Error(), invite.Token) || got.Token != "" {
 			t.Error("expected sanitized validation error")
 		}
+	}
+}
+
+func TestInviteCanceledAfterDispatch(t *testing.T) {
+	for _, cmd := range []string{syncwire.CommandInvite, cmdInviteLocal} {
+		t.Run(cmd, func(t *testing.T) {
+			dir := t.TempDir()
+			if _, err := nodestore.InitMaster(dir); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := runCommand(ctx, []string{cmd, dir}); !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected cancellation, got %v", err)
+			}
+		})
 	}
 }

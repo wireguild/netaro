@@ -12,18 +12,19 @@ import (
 )
 
 func (n *Master) Invite() (nodestore.Invitation, error) {
-	return n.invite(false)
+	return n.InviteContext(context.Background(), false)
 }
 
 // InviteLocal reserves the master's listener for the gateway on this host.
 func (n *Master) InviteLocal() (nodestore.Invitation, error) {
-	return n.invite(true)
+	return n.InviteContext(context.Background(), true)
 }
 
-func (n *Master) invite(local bool) (nodestore.Invitation, error) {
+// InviteContext issues an invitation, reserving the master's listener for a local gateway.
+func (n *Master) InviteContext(ctx context.Context, local bool) (nodestore.Invitation, error) {
 	i := nodestore.Invitation{ID: domain.NewID(), Token: rand.Text(), Server: n.Cert, Epoch: 1}
 
-	tx, err := n.DB.BeginTx(context.Background(), nil)
+	tx, err := n.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nodestore.Invitation{}, err
 	}

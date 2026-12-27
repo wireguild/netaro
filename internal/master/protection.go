@@ -74,7 +74,7 @@ func (n *Master) protect(w http.ResponseWriter, r *http.Request) {
 	c.Revision = rev
 
 	c.Batch = ops[1:]
-	if err := n.Change(c); err != nil {
+	if err := n.changeContext(r.Context(), c); err != nil {
 		if writeFeatureError(w, r, err) {
 			return
 		}

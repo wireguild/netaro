@@ -156,7 +156,7 @@ func (n *Master) RestorePanelAccess(ctx context.Context, in io.Reader, out io.Wr
 		Action: setPanelAccess, Gateway: menu.gateway, Revision: menu.revisions[menu.gateway], accessRevisions: menu.revisions,
 		Resource: domain.Resource{ID: user.id, ProfileConfig: domain.ProfileConfig{PanelAccess: true}},
 	}
-	if err = n.Change(grant); err != nil {
+	if err = n.changeContext(ctx, grant); err != nil {
 		return err
 	}
 

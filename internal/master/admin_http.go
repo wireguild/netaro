@@ -231,7 +231,7 @@ func (n *Master) submitChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if e := n.Change(c); e != nil {
+	if e := n.changeContext(r.Context(), c); e != nil {
 		n.writeChangeError(w, r, c, e)
 
 		return

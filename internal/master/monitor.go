@@ -224,7 +224,7 @@ func (n *Master) consoleAction(w http.ResponseWriter, r *http.Request) {
 
 		return
 	case "/console/invite":
-		invite, err := n.Invite()
+		invite, err := n.InviteContext(r.Context(), false)
 		if err != nil {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return

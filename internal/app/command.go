@@ -280,9 +280,9 @@ func runRole(ctx context.Context, args []string) error {
 
 		return err
 	case syncwire.CommandInvite:
-		return writeInvitation(m.Invite())
+		return writeInvitation(m.InviteContext(ctx, false))
 	case cmdInviteLocal:
-		return writeInvitation(m.InviteLocal())
+		return writeInvitation(m.InviteContext(ctx, true))
 	default:
 		return m.Serve(ctx, args[2])
 	}

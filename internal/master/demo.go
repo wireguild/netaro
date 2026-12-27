@@ -64,7 +64,7 @@ func (n *Master) seedDemo(ctx context.Context) error {
 		return e
 	}
 
-	return n.Change(Change{Gateway: gateway, Action: "user", displayName: "Alice", Resource: domain.Resource{ID: user}, Batch: []Change{
+	return n.changeContext(ctx, Change{Gateway: gateway, Action: "user", displayName: "Alice", Resource: domain.Resource{ID: user}, Batch: []Change{
 		{Action: deviceAction, Owner: user, displayName: "Phone", Resource: domain.Resource{ID: phone}},
 		{Action: domain.ActionCreate, displayName: "vpn", Resource: domain.Resource{ID: vpn, Kind: domain.KindWireGuard, Address: "10.77.0.1/24", ListenerConfig: domain.ListenerConfig{Endpoint: "198.18.1.1", Port: 51820}}},
 		{Action: domain.ActionCreate, displayName: "default", Resource: domain.Resource{ID: policy, Kind: domain.KindPolicy, PolicyConfig: domain.PolicyConfig{Direct: true}}},
