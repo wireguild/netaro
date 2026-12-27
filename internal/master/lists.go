@@ -160,7 +160,7 @@ func readListEntries(input io.Reader) (string, error) {
 			return "", domain.ErrInvalid
 		}
 
-		if err != nil && !errors.Is(err, io.EOF) {
+		if err != nil && err != io.EOF {
 			return "", listDownloadError(err)
 		}
 
@@ -168,8 +168,12 @@ func readListEntries(input io.Reader) (string, error) {
 			break
 		}
 
-		if err = s.add(line); err != nil {
-			return "", err
+		if e := s.add(line); e != nil {
+			return "", e
+		}
+
+		if err == io.EOF {
+			break
 		}
 	}
 

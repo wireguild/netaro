@@ -69,6 +69,10 @@ func fields(b []byte, visit func(int, []byte, uint64, bool) error) error {
 	return nil
 }
 
+// A wrapped or joined EOF may carry a transport failure. Only the exact
+// sentinel between records indicates the end of a complete feed.
+func cleanEOF(err error) bool { return err == io.EOF } //nolint:errorlint // See the stream contract above.
+
 func readGeo(b io.Reader, selector string, ip bool, add func(string) error) error {
 	tag, attr, filtered := strings.Cut(strings.ToLower(selector), "@")
 	if tag == "" || filtered && (ip || attr == "") {
@@ -83,7 +87,7 @@ func readGeo(b io.Reader, selector string, ip bool, add func(string) error) erro
 	for {
 		key, err := binary.ReadUvarint(r)
 
-		if errors.Is(err, io.EOF) {
+		if cleanEOF(err) {
 			break
 		}
 
@@ -123,7 +127,7 @@ func readGroupFields(r *bufio.Reader, ip bool, want func() bool, visit func(int,
 
 	for {
 		key, err := binary.ReadUvarint(r)
-		if errors.Is(err, io.EOF) {
+		if cleanEOF(err) {
 			return invalid, nil
 		}
 
@@ -242,7 +246,7 @@ func replayGeo(f *os.File, consume func([]byte) error) error {
 	buf := bufio.NewReader(io.NewSectionReader(f, 0, end))
 	for {
 		n, e := binary.ReadUvarint(buf)
-		if errors.Is(e, io.EOF) {
+		if cleanEOF(e) {
 			return nil
 		}
 

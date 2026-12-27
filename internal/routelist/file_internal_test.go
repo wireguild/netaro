@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestIndexedCategory(t *testing.T) {
@@ -79,5 +81,13 @@ func TestGeoIndexMatchesStream(t *testing.T) {
 	got, err := DecodeReader(index.Category("US"), "geosite", "US")
 	if err != nil || got != want {
 		t.Fatalf("index %q, %v", got, err)
+	}
+}
+
+func TestGeoInterruptedAfterGroup(t *testing.T) {
+	const group = "\x0a\x15\x0a\x02US\x12\x0f\x08\x03\x12\x0bexample.org"
+	input := io.MultiReader(strings.NewReader(group), iotest.ErrReader(errors.Join(io.EOF, io.ErrUnexpectedEOF)))
+	if got, err := DecodeReader(input, "geosite", "US"); err == nil || got != "" {
+		t.Fatalf("interrupted feed yielded %q, err=%v", got, err)
 	}
 }

@@ -269,3 +269,11 @@ func TestASNDownloadFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestPlainFeedInterruptedAtLineBoundary(t *testing.T) {
+	body := io.MultiReader(strings.NewReader("example.org\n"), iotest.ErrReader(errors.Join(io.EOF, context.DeadlineExceeded)))
+	got, err := decodeFeed(body, "", "", "")
+	if got != "" || err == nil || err.Error() != "list.timeout" {
+		t.Fatalf("interrupted feed: got %q, err=%v, want list.timeout", got, err)
+	}
+}
