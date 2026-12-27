@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"os"
 	"runtime"
 	"strings"
@@ -311,6 +312,87 @@ func TestConflictIsolation(t *testing.T) {
 		t.Fatal("conflict confirmed")
 	}
 	check(t, recovery.Confirm(dir+"/out/"+a[1].Link.ID.String(), a[1].Link.ID.String()+"/2"))
+}
+
+func TestRecoveryMissingMasterSection(t *testing.T) {
+	m, agents := pair(t, 100)
+	id := agents[0].Link.ID
+	var b domain.IndexBuilder
+	b.Add("192.0.2.0/24")
+	raw := b.Encode()
+	hash := domain.RouteHash(raw)
+	set := "@" + domain.NewID().String()
+	p := domain.Resource{ID: fixtureAllowID, Kind: domain.KindPolicy, Generation: 1,
+		Rules:    []domain.Rule{{Destination: set, Exit: domain.Route(domain.RouteDirect)}},
+		RuleSets: map[string]domain.RuleSet{set: {Parts: []domain.RoutePart{{Hash: hash}}}},
+	}
+	tx, err := m.DB.BeginTx(t.Context(), nil)
+	check(t, err)
+	defer tx.Rollback()
+	check(t, nodestore.PutSection(tx, hash, raw))
+	check(t, nodestore.InsertResource(tx, id, p))
+	check(t, nodestore.AdvanceRevision(t.Context(), tx, id))
+	check(t, tx.Commit())
+	env, err := m.delivery(syncwire.Hello{ID: id, Epoch: 1, Features: syncwire.Features(syncwire.AgentFeatures)})
+	check(t, err)
+	check(t, agents[0].accept(env))
+
+	dir := t.TempDir()
+	key := dir + "/key"
+	archives := []string{dir + "/one", dir + "/two"}
+	check(t, nodestore.CreateBackupKey(key))
+	for i, a := range agents {
+		check(t, a.Backup(key, archives[i]))
+	}
+	check(t, m.Backup(key, dir+"/intact"))
+	report, err := recoverReport(dir+"/good", key, dir+"/intact", archives)
+	check(t, err)
+	if !report.Complete || report.Conflict {
+		t.Fatal(report.Text)
+	}
+	check(t, recovery.Confirm(dir+"/good/"+id.String(), id.String()+"/3"))
+	report, err = recoverReport(dir+"/partial", key, dir+"/intact", nil)
+	check(t, err)
+	if report.Complete || report.Conflict || report.AdminPassword == "" {
+		t.Fatal(report.Text)
+	}
+
+	// A valid index of the same size still belongs to a different manifest.
+	var other domain.IndexBuilder
+	other.Add("198.51.100.0/24")
+	wrong := other.Encode()
+	if len(wrong) != len(raw) || wrong == raw {
+		t.Fatal("expected a different index of equal size")
+	}
+	for _, tc := range []struct {
+		name string
+		body []byte
+	}{
+		{"missing", nil},
+		{"empty", []byte{}},
+		{"mismatch", []byte(wrong)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := m.DB.ExecContext(t.Context(), "DELETE FROM route_sections")
+			check(t, err)
+			if tc.body != nil {
+				_, err = m.DB.ExecContext(t.Context(), "INSERT INTO route_sections(hash,body) VALUES(unhex(?),?)", hash, tc.body)
+				check(t, err)
+			}
+			work := t.TempDir()
+			check(t, m.Backup(key, work+"/broken"))
+			for suffix, files := range map[string][]string{"all": archives, "master": nil} {
+				out := work + "/" + suffix
+				report, err := recoverReport(out, key, work+"/broken", files)
+				if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), id.String()) || report.Complete || report.Conflict || report.AdminPassword != "" {
+					t.Errorf("%s recovery: %v, %s", suffix, err, report.Text)
+				}
+				if _, err := os.Lstat(out); !os.IsNotExist(err) {
+					t.Errorf("%s published broken master: %v", suffix, err)
+				}
+			}
+		})
+	}
 }
 
 func TestDamagedBackup(t *testing.T) {

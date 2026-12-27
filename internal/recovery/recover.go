@@ -105,6 +105,12 @@ func (attach Attach) Recover(target, key, master string, agents []string) (repor
 	}
 
 	for id := range wanted {
+		// Even without a gateway archive, the master must be able to
+		// deliver its published snapshot after recovery.
+		if _, e = batch.publishedSnapshot(id); e != nil {
+			return Report{}, e
+		}
+
 		fmt.Fprintf(&batch.info, "%s missing\n", id)
 	}
 
@@ -142,6 +148,29 @@ type recoveryBatch struct {
 	info         strings.Builder
 	issues       error
 	conflict     bool
+}
+
+// Route sections are referenced by hash in resource configs. Neither the
+// SQLite integrity checks nor a comparison of snapshot bodies covers them.
+func (batch *recoveryBatch) publishedSnapshot(id uuid.UUID) (domain.Snapshot, error) {
+	s, err := nodestore.ReadPublishedResources(batch.tx, id)
+	if err != nil {
+		return domain.Snapshot{}, err
+	}
+
+	// Check the transfer budget before decoding the master's own sections.
+	// The agent's copy may be intact even when the master cannot serve it.
+	if err = nodestore.CheckSections(batch.tx, s); err == nil {
+		err = s.AttachIndexes(func(hash string) (string, error) {
+			return nodestore.ReadSection(batch.tx, hash)
+		})
+	}
+
+	if err != nil {
+		return domain.Snapshot{}, fmt.Errorf("master route sections for %s: %w", id, err)
+	}
+
+	return s, nil
 }
 
 // Close each agent database before unpacking the next archive, including
@@ -212,7 +241,7 @@ func (batch *recoveryBatch) recoverAgent(path, dir string) (err error) {
 
 	delete(batch.wanted, id)
 
-	expected, e := nodestore.ReadPublishedResources(batch.tx, id)
+	expected, e := batch.publishedSnapshot(id)
 	if e != nil {
 		return e
 	}
