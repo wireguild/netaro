@@ -2,6 +2,7 @@ package agent
 
 import (
 	"database/sql"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -290,4 +291,130 @@ func TestPublishedSectionRestart(t *testing.T) {
 	read("old.example", 1)
 	check(t, a.accept(publish("new.example")))
 	read("new.example", 2)
+}
+
+func TestRetryMissingSectionFromMaster(t *testing.T) {
+	m := freshMaster(t)
+	link, err := m.Invite()
+	check(t, err)
+	a := freshAgent(t, link)
+
+	var b domain.IndexBuilder
+	b.Add("192.0.2.0/24")
+	raw := b.Encode()
+	hash := domain.RouteHash(raw)
+	key := "@" + domain.NewID().String()
+	p := domain.Resource{ID: fixtureAllowID, Kind: domain.KindPolicy, Generation: 1,
+		Rules:    []domain.Rule{{Destination: key, Exit: domain.Route(domain.RouteDirect)}},
+		RuleSets: map[string]domain.RuleSet{key: {Parts: []domain.RoutePart{{Hash: hash}}}},
+	}
+	tx, err := m.DB.BeginTx(t.Context(), nil)
+	check(t, err)
+	defer tx.Rollback()
+	check(t, nodestore.PutSection(tx, hash, raw))
+	check(t, nodestore.InsertResource(tx, link.ID, p))
+	_, err = tx.ExecContext(t.Context(), "UPDATE gateways SET revision=1")
+	check(t, err)
+	check(t, tx.Commit())
+
+	deliver := func() *domain.Envelope {
+		t.Helper()
+		env, err := m.delivery(syncwire.Hello{ID: link.ID, Epoch: link.Epoch, RouteSections: a.targetCache.advertisedSections()})
+		check(t, err)
+		return env
+	}
+	check(t, a.accept(deliver()))
+	_, err = m.DB.ExecContext(t.Context(), "UPDATE gateways SET revision=2")
+	check(t, err)
+	_, err = a.DB.ExecContext(t.Context(), "CREATE TRIGGER reject_update BEFORE UPDATE ON target BEGIN SELECT RAISE(ABORT,'storage unavailable'); END")
+	check(t, err)
+	if err := a.accept(deliver()); err == nil || !strings.Contains(err.Error(), "storage unavailable") {
+		t.Fatalf("unrelated storage failure: %v", err)
+	}
+	_, err = a.DB.ExecContext(t.Context(), "DROP TRIGGER reject_update")
+	check(t, err)
+	_, err = a.DB.ExecContext(t.Context(), "DELETE FROM route_sections")
+	check(t, err)
+	incremental := deliver()
+	if len(incremental.Sections) != 0 {
+		t.Fatal("master resent cached section")
+	}
+	if err := a.accept(incremental); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("missing durable section: %v", err)
+	}
+	report, err := a.reconcile(recorded{})
+	check(t, err)
+	if report.Revision != 1 {
+		t.Fatal("lost prior revision")
+	}
+	full := deliver()
+	if full.Sections[hash] != raw {
+		t.Fatal("agent kept advertising the missing section")
+	}
+	check(t, a.accept(full))
+	if len(deliver().Sections) != 0 {
+		t.Fatal("agent kept requesting full delivery")
+	}
+	got, _, err := a.Target()
+	check(t, err)
+	if got.Revision != 2 || got.Validate() != nil {
+		t.Fatal("failed to restore durable section")
+	}
+}
+
+func TestRetryMissingSectionAfterRestart(t *testing.T) {
+	s := example()
+	a := freshAgent(t, nodestore.Invitation{ID: s.ID, Epoch: s.Epoch})
+	var b domain.IndexBuilder
+	b.Add("192.0.2.0/24")
+	raw := b.Encode()
+	hash := domain.RouteHash(raw)
+	key := "@" + domain.NewID().String()
+	s.Items[1].Rules = []domain.Rule{{Destination: key, Exit: domain.Route(domain.RouteDeny)}}
+	s.Items[1].RuleSets = map[string]domain.RuleSet{key: {Parts: []domain.RoutePart{{Hash: hash}}}}
+	full := func() *domain.Envelope {
+		env := domain.Pack(s)
+		env.Sections = map[string]string{hash: raw}
+		return env
+	}
+	initial := full()
+	check(t, a.accept(initial))
+	_, err := a.DB.ExecContext(t.Context(), "DELETE FROM route_sections")
+	check(t, err)
+	s.Revision++
+	if err := a.accept(domain.Pack(s)); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("incremental delivery: %v", err)
+	}
+
+	check(t, a.Close())
+	restarted, err := openAgent(a.Dir)
+	check(t, err)
+	defer restarted.Close()
+	if err := restarted.accept(initial); err == nil {
+		t.Fatal("same revision unexpectedly repaired the snapshot")
+	}
+	next := full()
+	wrong := full()
+	wrong.Sections[hash] = "damaged"
+	if err := restarted.accept(wrong); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("mismatched section: %v", err)
+	}
+	s.Items[0].Port++
+	if err := restarted.accept(full()); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("changed server with the same generation: %v", err)
+	}
+	_, err = restarted.DB.ExecContext(t.Context(), "INSERT INTO route_sections(hash,body) VALUES(unhex(?),x'00')", hash)
+	check(t, err)
+	if err := restarted.accept(next); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("corrupt stored section: %v", err)
+	}
+	check(t, restarted.CheckRevision(1))
+	_, err = restarted.DB.ExecContext(t.Context(), "DELETE FROM route_sections")
+	check(t, err)
+	check(t, restarted.accept(next))
+	got, _, err := restarted.Target()
+	check(t, err)
+	if got.Revision != 2 || got.Validate() != nil {
+		t.Fatal("full delivery did not restore the missing section")
+	}
 }

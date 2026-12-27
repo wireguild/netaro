@@ -19,10 +19,23 @@ type loopSnapshot struct {
 	domain.Snapshot
 	digest []byte
 
-	index map[uuid.UUID]domain.Resource
+	index              map[uuid.UUID]domain.Resource
+	requestAllSections bool
+}
+
+func (s *loopSnapshot) advertisedSections() map[string]bool {
+	if s.requestAllSections {
+		return nil
+	}
+
+	return s.RouteHashes()
 }
 
 func (n *Agent) loopTarget() (loopSnapshot, int, error) {
+	return n.loadLoopTarget(nil, nil)
+}
+
+func (n *Agent) loadLoopTarget(next *domain.Snapshot, sections map[string]string) (loopSnapshot, int, error) {
 	row, err := n.ReadTarget()
 	if row == nil && err == nil {
 		err = errAwaitingTarget
@@ -47,7 +60,13 @@ func (n *Agent) loopTarget() (loopSnapshot, int, error) {
 		return loopSnapshot{}, 0, err
 	}
 
-	if err = n.AttachSections(s, nil); err != nil {
+	// Only a newer full delivery can fill a missing section after a restart.
+	// Keep the previous snapshot intact for the generation checks in accept.
+	if next == nil || next.ID != s.ID || next.Epoch != s.Epoch || next.Revision <= s.Revision || len(sections) != len(next.RouteHashes()) {
+		sections = nil
+	}
+
+	if err = n.AttachStoredSections(s, sections); err != nil {
 		return loopSnapshot{}, 0, err
 	}
 
@@ -60,7 +79,7 @@ func (n *Agent) accept(env *domain.Envelope) error {
 		return err
 	}
 
-	previous, applied, e := n.loopTarget()
+	previous, applied, e := n.loadLoopTarget(&s.Snapshot, env.Sections)
 	found := !errors.Is(e, errAwaitingTarget)
 
 	if found && e != nil {
@@ -132,6 +151,13 @@ func (n *Agent) accept(env *domain.Envelope) error {
 	}
 
 	if e = n.SaveTarget(update); e != nil {
+		// An incremental delivery can reuse a validated in-memory index
+		// whose row has disappeared. Keep the running target until the
+		// master supplies the full manifest for an atomic replacement.
+		if errors.Is(e, domain.ErrInvalid) && len(env.Sections) < len(s.RouteHashes()) {
+			n.targetCache.requestAllSections = true
+		}
+
 		return e
 	}
 

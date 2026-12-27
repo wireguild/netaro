@@ -1,6 +1,7 @@
 package nodestore
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"testing"
@@ -41,6 +42,12 @@ func TestSectionBinaryRoundTrip(t *testing.T) {
 	got, err := ReadSection(tx, hash)
 	if err != nil || got != string(raw) {
 		t.Fatal("binary data changed", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := ReadSectionContext(ctx, tx, hash); !errors.Is(err, context.Canceled) {
+		t.Fatalf("read with canceled context: %v", err)
 	}
 
 	sections, err := ReadSections(tx, map[string]bool{hash: true})

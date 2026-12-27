@@ -248,7 +248,7 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 			request.Transfer = n.confirmedExport(ticket, received, last)
 			ticket = nil
 
-			request.RouteSections = n.targetCache.RouteHashes()
+			request.RouteSections = n.targetCache.advertisedSections()
 			request.Update = updates.report()
 			n.addHostState(&request, sent)
 

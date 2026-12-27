@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
@@ -16,9 +17,13 @@ const sectionBody = `CASE WHEN (SELECT encoding FROM pragma_encoding)='UTF-8'
  THEN CAST(body AS TEXT) ELSE body END`
 
 func ReadSection(db RowReader, hash string) (string, error) {
+	return ReadSectionContext(context.Background(), db, hash)
+}
+
+func ReadSectionContext(ctx context.Context, db RowReader, hash string) (string, error) {
 	var raw string
 
-	err := db.QueryRowContext(context.Background(), "SELECT "+sectionBody+" FROM route_sections WHERE hash=unhex(?)", hash).Scan(&raw)
+	err := db.QueryRowContext(ctx, "SELECT "+sectionBody+" FROM route_sections WHERE hash=unhex(?)", hash).Scan(&raw)
 
 	return raw, err
 }
@@ -71,13 +76,33 @@ func PutSection(tx *sql.Tx, hash, raw string) error {
 }
 
 func (n *Store) AttachSections(s domain.Snapshot, sections map[string]string, previous ...domain.Snapshot) error {
+	return n.AttachSectionsContext(context.Background(), s, sections, previous...)
+}
+
+func (n *Store) AttachSectionsContext(ctx context.Context, s domain.Snapshot, sections map[string]string, previous ...domain.Snapshot) error {
 	return s.AttachIndexes(func(hash string) (string, error) {
 		if raw, ok := sections[hash]; ok {
 			return raw, nil
 		}
 
-		return ReadSection(n.DB, hash)
+		return ReadSectionContext(ctx, n.DB, hash)
 	}, previous...)
+}
+
+// AttachStoredSections prefers durable rows when checking the previous target.
+// A matching section from a new delivery can fill a missing row, but must
+// never hide a damaged row or a storage error. AttachIndexes checks the hash.
+func (n *Store) AttachStoredSections(s domain.Snapshot, fallback map[string]string) error {
+	return s.AttachIndexes(func(hash string) (string, error) {
+		raw, err := ReadSection(n.DB, hash)
+		if errors.Is(err, sql.ErrNoRows) {
+			if body, ok := fallback[hash]; ok {
+				return body, nil
+			}
+		}
+
+		return raw, err
+	})
 }
 
 func saveSections(tx *sql.Tx, update TargetUpdate) error {
@@ -92,16 +117,18 @@ func saveSections(tx *sql.Tx, update TargetUpdate) error {
 		}
 	}
 
-	return pruneHashes(tx, hashes)
-}
-
-func pruneHashes(tx *sql.Tx, hashes map[string]bool) error {
-	raw, err := json.Marshal(hashes)
+	// A cached index can satisfy the running agent, but a restart must be
+	// able to load every section from this same transaction.
+	manifest, err := checkedManifest(tx, hashes)
 	if err != nil {
 		return err
 	}
 
-	_, err = tx.ExecContext(context.Background(), "DELETE FROM route_sections WHERE hash NOT IN (SELECT unhex(key) FROM json_each(?) WHERE key IS NOT NULL)", string(raw))
+	return pruneHashes(tx, manifest)
+}
+
+func pruneHashes(tx *sql.Tx, manifest string) error {
+	_, err := tx.ExecContext(context.Background(), "DELETE FROM route_sections WHERE hash NOT IN (SELECT unhex(key) FROM json_each(?) WHERE key IS NOT NULL)", manifest)
 
 	return err
 }
@@ -140,37 +167,49 @@ func PruneSections(tx *sql.Tx) error {
 		return err
 	}
 
-	return pruneHashes(tx, hashes)
+	manifest, err := json.Marshal(hashes)
+	if err != nil {
+		return err
+	}
+
+	return pruneHashes(tx, string(manifest))
 }
 
 // CheckSections validates the whole manifest, including sections already present on a live
 // gateway. A fresh gateway must be able to receive it in one sync response.
 func CheckSections(tx *sql.Tx, s domain.Snapshot) error {
-	hashes := s.RouteHashes()
+	_, err := checkedManifest(tx, s.RouteHashes())
+
+	return err
+}
+
+func checkedManifest(tx *sql.Tx, hashes map[string]bool) (string, error) {
 	if len(hashes) == 0 {
-		return nil
+		return "{}", nil
 	}
 
 	if len(hashes) > domain.MaxRouteSections {
-		return domain.ErrInvalid
+		return "", domain.ErrInvalid
 	}
 
 	raw, err := json.Marshal(hashes)
 	if err != nil {
-		return err
+		return "", err
 	}
+
+	manifest := string(raw)
 
 	var count, largest, total int
 
 	err = tx.QueryRowContext(context.Background(), `SELECT count(*),coalesce(max(length(body)),0),coalesce(sum(length(body)),0)
- FROM route_sections WHERE hash IN (SELECT unhex(key) FROM json_each(?))`, string(raw)).Scan(&count, &largest, &total)
+ FROM route_sections WHERE length(body)>0 AND hash IN (SELECT unhex(key) FROM json_each(?))`, manifest).Scan(&count, &largest, &total)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if count != len(hashes) || largest > domain.MaxRouteSectionBytes || total > domain.MaxRouteBytes {
-		return domain.ErrInvalid
+		return "", domain.ErrInvalid
 	}
 
-	return nil
+	return manifest, nil
 }

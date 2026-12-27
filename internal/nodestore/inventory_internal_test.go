@@ -126,14 +126,44 @@ func TestCurrentTargetMissingSection(t *testing.T) {
 	if err := n.SaveTarget(TargetUpdate{Envelope: env, Revision: 1, Items: s.Items, Changed: s.Items}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _, ok, err := n.CurrentTarget(); err != nil || !ok || got.Validate() != nil {
+	cached, _, ok, err := n.CurrentTarget()
+	if err != nil || !ok || cached.Validate() != nil {
 		t.Fatalf("valid target: found %t, %v", ok, err)
+	}
+	// Incremental delivery reuses an in-memory index even if its backing row is missing or empty.
+	s.Revision++
+	if err := n.AttachSections(s, nil, cached); err != nil {
+		t.Fatal(err)
+	}
+	update := TargetUpdate{Envelope: domain.Pack(s), Revision: s.Revision, Previous: &cached.Revision, Items: s.Items}
+	if _, err := n.DB.ExecContext(t.Context(), "UPDATE route_sections SET body=x''"); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.SaveTarget(update); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("committed revision with empty section: %v", err)
+	}
+	if err := n.CheckRevision(cached.Revision); err != nil {
+		t.Fatal("lost prior revision", err)
 	}
 	if _, err := n.DB.ExecContext(t.Context(), "DELETE FROM route_sections"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ok, err := n.CurrentTarget(); ok || !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("incomplete target: found %t, %v", ok, err)
+	}
+
+	if err := n.SaveTarget(update); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("committed revision with missing section: %v", err)
+	}
+	if err := n.CheckRevision(cached.Revision); err != nil {
+		t.Fatal("lost prior revision", err)
+	}
+	update.Envelope.Sections = env.Sections
+	if err := n.SaveTarget(update); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := n.Target(); err != nil || got.Revision != s.Revision {
+		t.Fatalf("retry revision %d: %v", got.Revision, err)
 	}
 }
 
