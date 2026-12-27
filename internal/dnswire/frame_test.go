@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/wireguild/netaro/internal/dnswire"
 )
@@ -129,5 +132,59 @@ func TestPost(t *testing.T) {
 		} else if err == nil || got != nil || age != "" {
 			t.Errorf("accepted %.16q (%d bytes)", tc.data, len(tc.data))
 		}
+	}
+}
+
+func TestValidReply(t *testing.T) {
+	q := dnsmessage.Message{Header: dnsmessage.Header{ID: 0x1234}, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("a."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+	// NXDOMAIN is still a valid reply to the matching question.
+	wire := []byte{0x12, 0x34, 0x81, 0x83, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 0, 0, 1, 0, 1}
+	var reply dnsmessage.Message
+	if !dnswire.ValidReply(wire, &q, &reply) || reply.RCode != dnsmessage.RCodeNameError {
+		t.Fatal("expected NXDOMAIN")
+	}
+	for _, tc := range []struct {
+		name   string
+		offset int
+		value  byte
+	}{
+		{"id", 1, 0}, {"query", 2, 1}, {"opcode", 2, 0x89}, {"no question", 5, 0}, {"name", 13, 'b'}, {"type", 16, 28}, {"class", 18, 3},
+	} {
+		bad := bytes.Clone(wire)
+		bad[tc.offset] = tc.value
+		if dnswire.ValidReply(bad, &q, &reply) {
+			t.Errorf("accepted mismatched %s", tc.name)
+		}
+	}
+	if dnswire.ValidReply(wire[:len(wire)-1], &q, &reply) {
+		t.Error("accepted truncated reply")
+	}
+}
+
+func TestCancelAfterFrameSent(t *testing.T) {
+	client, peer := net.Pipe()
+	defer client.Close()
+	defer peer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := dnswire.ExchangeFrame(ctx, client, []byte{1})
+		done <- err
+	}()
+	if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dnswire.ReadFrame(peer); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("exchange: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("exchange still waiting for a response after cancellation")
 	}
 }

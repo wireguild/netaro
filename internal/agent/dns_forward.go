@@ -149,7 +149,7 @@ func (l *dnsListener) serveUDP(ctx context.Context) {
 		l.workers.Go(func() {
 			defer func() { <-slots }()
 
-			if reply := l.forwardRoute(ctx, src, q, r); reply != nil {
+			if reply := l.forwardRoute(ctx, src, q, r, true); reply != nil {
 				_, _ = l.udp.WriteToUDPAddrPort(reply, src)
 			}
 		})
@@ -243,11 +243,11 @@ func (l *dnsListener) forward(parent context.Context, src netip.AddrPort, q []by
 		return nil
 	}
 
-	return l.forwardRoute(parent, src, q, (*routes)[src.Addr()])
+	return l.forwardRoute(parent, src, q, (*routes)[src.Addr()], false)
 }
 
 // Revalidate the route captured at receipt after waiting for a worker.
-func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q []byte, r dnsRoute) []byte {
+func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q []byte, r dnsRoute, udp bool) []byte {
 	for index, e := range r.servers {
 		if parent.Err() != nil || !l.current(src.Addr(), r) {
 			return nil
@@ -274,7 +274,12 @@ func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q
 		if l.inspect.recordSecureDNS(parent, &r, key, &msg) {
 			// Learning may have just installed a more specific domain route.
 			if current, ok := l.activeRoute(src.Addr(), r); ok {
-				return filterDNSReply(reply, &msg, current.hideIPv6)
+				reply = filterDNSReply(reply, &msg, current.hideIPv6)
+				if udp {
+					return udpDNSReply(q, reply, &msg)
+				}
+
+				return reply
 			}
 		}
 
@@ -282,6 +287,57 @@ func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q
 	}
 
 	return nil
+}
+
+// DoT and DoH can return more than the client's UDP buffer holds. Signal
+// a TCP retry after client-side filtering (RFC 1035 §4.2.1, RFC 6891 §6.2).
+func udpDNSReply(query, reply []byte, msg *dnsmessage.Message) []byte {
+	const defaultSize, maxPayload = 512, maxDNSMessage - 20 - 8 // IPv4 and UDP headers.
+
+	if len(reply) <= defaultSize {
+		return reply
+	}
+
+	var q dnsmessage.Message
+	if q.Unpack(query) != nil {
+		return nil
+	}
+
+	truncated := dnsmessage.Message{Header: msg.Header, Questions: msg.Questions}
+	truncated.Truncated = true
+	truncated.AuthenticData = false
+
+	for _, rr := range q.Additionals {
+		if rr.Header.Type != dnsmessage.TypeOPT {
+			continue
+		}
+
+		if len(reply) <= min(maxPayload, max(defaultSize, int(rr.Header.Class))) {
+			return reply
+		}
+
+		// Include a minimal OPT, retaining the upstream extended response code.
+		header := dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("."), Class: maxPayload}
+
+		for _, record := range msg.Additionals {
+			if record.Header.Type == dnsmessage.TypeOPT {
+				header.Class, header.TTL = record.Header.Class, record.Header.TTL
+
+				break
+			}
+		}
+
+		truncated.Additionals = []dnsmessage.Resource{{Header: header, Body: &dnsmessage.OPTResource{}}}
+
+		break
+	}
+
+	data, err := truncated.Pack()
+	if err != nil {
+		return nil
+	}
+
+	return data
 }
 
 // Record the client question even if the resolver never replies. A retry
