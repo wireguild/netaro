@@ -97,6 +97,44 @@ func TestInitRejectsSymlink(t *testing.T) {
 	}
 }
 
+func TestConcurrentInitDifferentRoles(t *testing.T) {
+	dir := t.TempDir()
+	start := make(chan struct{})
+	results := make(chan string, 2)
+	for _, role := range []string{RoleAgent, RoleMaster} {
+		go func() {
+			<-start
+			if Init(dir, role, Invitation{}) == nil {
+				results <- role
+			} else {
+				results <- ""
+			}
+		}()
+	}
+	close(start)
+	winner, other := <-results, <-results
+	if (winner == "") == (other == "") {
+		t.Fatalf("expected one winner, got %q and %q", winner, other)
+	}
+	if winner == "" {
+		winner = other
+	}
+	store, err := Open(dir, winner)
+	if err != nil {
+		t.Fatal("expected one complete installation", winner, err)
+	}
+	defer store.Close()
+	unexpected := []string{"identity.pending", "gateway.sqlite"}
+	if winner == RoleAgent {
+		unexpected = []string{"identity.pending", "master.sqlite", "master.pem"}
+	}
+	for _, name := range unexpected {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected %s after %s initialization: %v", name, winner, err)
+		}
+	}
+}
+
 func TestConcurrentInit(t *testing.T) {
 	dir := t.TempDir()
 	start := make(chan struct{})

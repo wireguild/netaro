@@ -1,5 +1,40 @@
 import type { Account, Gateway, Item } from "./master"
 import { tr } from "./locale"
+import { exactSeconds } from "./utc"
+
+export function profileExpiry(g: Gateway, a: Account, end: number) {
+  const limits = [
+    {
+      value: a.Expires,
+      raw: g.ExactExpiry?.[a.User],
+      source: tr("Срок пользователя"),
+    },
+    {
+      value: a.DeviceExpires,
+      raw: g.ExactDeviceExpiry?.[a.Device],
+      source: tr("Срок устройства"),
+    },
+    {
+      value: a.Until,
+      raw: g.ExactUntil?.[a.User],
+      source: tr("На шлюзе") + " · " + g.Name,
+    },
+  ].filter((limit) => limit.value === end)
+  if (Number.isSafeInteger(end))
+    return { exact: undefined, sources: limits.map((l) => l.source) }
+
+  // Distinct int64 deadlines can round to the same JSON number.
+  let exact: string | undefined
+  for (const limit of limits) {
+    const raw = exactSeconds(end, limit.raw)
+    if (!raw) return { exact: undefined, sources: [] }
+    if (!exact || BigInt(raw) < BigInt(exact)) exact = raw
+  }
+  return {
+    exact,
+    sources: limits.filter((l) => l.raw === exact).map((l) => l.source),
+  }
+}
 
 export function isDirectoryPage(page: string, id: string, gateways: number) {
   return (

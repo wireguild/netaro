@@ -89,6 +89,20 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       assert.equal(withRates([current], [old])[0].Rates, undefined);
       assert.deepEqual(withRates([{ ...old, Rates: undefined }], [old])[0].Rates, Rates);
     });
+    await t.test("repeated readings cannot carry over rates from a disabled profile", () => {
+      const sample = (Measured, disabled) => [{
+        ID: "gw",
+        Items: [{ ID: "a", Kind: "profile" }, { ID: "b", Kind: "profile", Disabled: disabled }],
+        States: {
+          a: { Measured, RX: Measured * 2, TX: Measured },
+          b: { Measured, RX: Measured * 3, TX: Measured * 4 },
+        },
+      }];
+      const old = withRates(sample(10, false), sample(5, false));
+      assert.deepEqual(old[0].Rates, { rxBps: 5, txBps: 5 });
+      assert.equal(withRates(sample(10, true), old)[0].Rates, undefined);
+      assert.deepEqual(withRates(sample(15, true), old)[0].Rates, { rxBps: 2, txBps: 1 });
+    });
     await t.test("compact gateway does not offer downloads for unknown formats", () => {
       assert.deepEqual(expandDirectory([]), []);
       const [gateway] = expandDirectory([{ DownloadKinds: { p: "unknown", q: "known" }, FormatsByKind: { known: [] } }]);

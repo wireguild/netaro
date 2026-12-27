@@ -992,6 +992,10 @@ export function incompatibleGateways(
   )
 }
 
+function activeProfile(item: Item) {
+  return item.Kind === "profile" && !item.Disabled
+}
+
 export function withRates(list: Gateway[], previous?: Gateway[]) {
   const previousById = new Map(
     previous?.map((gateway) => [gateway.ID, gateway])
@@ -1004,7 +1008,7 @@ export function withRates(list: Gateway[], previous?: Gateway[]) {
     let rxBps = 0,
       txBps = 0
     for (const item of g.Items) {
-      if (item.Kind !== "profile" || item.Disabled) continue
+      if (!activeProfile(item)) continue
       const a = old.States[item.ID],
         b = g.States[item.ID]
       if (
@@ -1034,7 +1038,16 @@ export function withRates(list: Gateway[], previous?: Gateway[]) {
       rxBps += (b.RX - a.RX) / elapsed
       txBps += (b.TX - a.TX) / elapsed
     }
-    if (repeated) return advanced || !old.Rates ? g : { ...g, Rates: old.Rates }
+    if (repeated) {
+      if (advanced || !old.Rates) return g
+      const previousIDs = new Set(
+        old.Items.filter(activeProfile).map((p) => p.ID)
+      )
+      for (const item of g.Items) {
+        if (activeProfile(item) && !previousIDs.delete(item.ID)) return g
+      }
+      return previousIDs.size ? g : { ...g, Rates: old.Rates }
+    }
     return { ...g, Rates: { rxBps, txBps } }
   })
 }

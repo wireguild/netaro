@@ -53,13 +53,23 @@ func (w *hostRuntime) resolveTrace(ctx context.Context, query syncwire.TraceQuer
 // Keep the completed result until the exchange succeeds.
 type traceDelivery struct {
 	pending <-chan *syncwire.TraceResult
+	cancel  context.CancelFunc
 	result  *syncwire.TraceResult
+}
+
+func (d *traceDelivery) stop() {
+	if d.cancel != nil {
+		d.cancel()
+		d.cancel = nil
+	}
+
+	d.pending = nil
 }
 
 func (d *traceDelivery) poll() *syncwire.TraceResult {
 	select {
 	case d.result = <-d.pending:
-		d.pending = nil
+		d.stop()
 	default:
 	}
 
@@ -68,7 +78,13 @@ func (d *traceDelivery) poll() *syncwire.TraceResult {
 
 func (d *traceDelivery) accept(ctx context.Context, n *Agent, q *syncwire.TraceQuery) {
 	d.result = nil
-	if q != nil && d.pending == nil {
-		d.pending = n.startTrace(ctx, *q)
+
+	if q == nil {
+		return
 	}
+
+	// The master sends each query once and has only one active trace per gateway.
+	d.stop()
+	ctx, d.cancel = context.WithCancel(ctx)
+	d.pending = n.startTrace(ctx, *q)
 }

@@ -58,6 +58,7 @@ import {
   type AuditRow,
 } from "./master-monitor"
 import { tr, fullTimestamp } from "./locale"
+import { accessDate } from "./utc"
 import { isStringList } from "./json-values"
 import { useListValue, useStoredListValue } from "./list-memory"
 import { Suspense, useState, type ReactNode } from "react"
@@ -141,6 +142,7 @@ import {
   hiddenSelectionCount,
   occupied,
   restrictionReason,
+  profileExpiry,
   profileReasons,
   profileView,
   isDirectoryPage,
@@ -279,17 +281,14 @@ export function ResourceDetails({
     facts.push([tr("Доступ к админке"), r.PanelAccess ? tr("Да") : tr("Нет")])
   if (account && g.Stale)
     facts.push([tr("Последний отчёт"), time(g.Seen) + (g.Seen ? " UTC" : "")])
-  if (account && r.Expires && !g.Released?.[r.ID])
+  if (account && r.Expires && !g.Released?.[r.ID]) {
+    const end = Number(r.Expires)
+    const { exact, sources } = profileExpiry(g, account, end)
     facts.push([
-      tr("Доступ до {0}", time(Number(r.Expires)) + " UTC"),
-      [
-        account.Expires === r.Expires ? tr("Срок пользователя") : "",
-        account.DeviceExpires === r.Expires ? tr("Срок устройства") : "",
-        account.Until === r.Expires ? tr("На шлюзе") + " · " + g.Name : "",
-      ]
-        .filter(Boolean)
-        .join(" · "),
+      tr("Доступ до {0}", accessDate(end, exact, time)),
+      sources.join(" · "),
     ])
+  }
   if (r.Owner && routingPolicies(g.Items).multiple)
     facts.push([tr("Политика"), g.Names?.[r.Policy] || r.Policy])
   const probe = g.Jobs.find(

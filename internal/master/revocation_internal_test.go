@@ -269,7 +269,15 @@ func TestProfilePauseAndArchive(t *testing.T) {
 	change("delete", fixtureOldID.String(), false)
 	change("delete", fixtureWgID.String(), false)
 	change("disable-profile", fixtureOldID.String(), true)
+	pending := view()
+	if got := pending.DisabledState(pending.index[fixtureOldID]); got != "ожидает подтверждения остановки" {
+		t.Errorf("pending pause: %q", got)
+	}
 	reportAddresses(t, n, stoppedReport())
+	paused := view()
+	if got := paused.DisabledState(paused.index[fixtureOldID]); got != "остановлен" {
+		t.Errorf("confirmed pause: %q", got)
+	}
 	if !view().index[fixtureOldID].Suspended || !view().Paused[fixtureOldID] || view().Released[fixtureOldID] {
 		t.Fatal("pause archived")
 	}

@@ -1052,10 +1052,40 @@ if [[ -n $engines ]]; then
   done
 fi
 
+# The AWG unit uses the master directory even for a gateway in $base/gateway.
+awg_backup=
+awg_files=()
+save_awg_file() {
+  local name=$1
+  [[ $mode == local-agent || $mode == engines ]] || return 0
+  [[ ! -L $base/$name && ( ! -e $base/$name || -f $base/$name ) ]] ||
+    fail "Unexpected installation path: $base/$name."
+  if [[ -z $awg_backup ]]; then awg_backup=$(mktemp -d "$base/.awg.XXXXXX"); fi
+  if [[ -f $base/$name ]]; then cp -p "$base/$name" "$awg_backup/$name"; fi
+  awg_files+=("$name")
+}
+
+finish_awg() {
+  local name
+  [[ -n $awg_backup ]] || return 0
+  if [[ $1 == restore ]]; then
+    for name in "${awg_files[@]}"; do
+      if [[ -f $awg_backup/$name ]]; then
+        mv -f "$awg_backup/$name" "$base/$name"
+      else
+        rm -f -- "$base/$name"
+      fi
+    done
+  fi
+  rm -f -- "$awg_backup/awg-install" "$awg_backup/awg-status"
+  rmdir "$awg_backup"
+}
+
 install_awg_helper() {
   local file=$root/scripts/awg-install.sh
   [[ -f $file && -s $file && ! -L $file && ! -L $root/scripts ]] || fail 'Missing AmneziaWG installer.'
   /bin/bash -np "$file"
+  save_awg_file awg-install
   install -m 0755 "$file" "$base/awg-install"
 }
 
@@ -1065,6 +1095,7 @@ ensure_awg() {
     # Older installed helpers do not implement --ensure.
     install_awg_helper
   fi
+  save_awg_file awg-status
   if ! "$base/awg-install" --ensure; then
     echo 'AmneziaWG kernel setup failed. Using AmneziaWG Go. See journalctl -u netaro-awg.' >&2
   fi
@@ -1094,6 +1125,7 @@ if [[ $mode == engines ]]; then
   done
   rollback_engines() {
     local file
+    finish_awg restore
     for file in environment engine-images; do
       if [[ -f $backup/$file ]]; then
         mv -f "$backup/$file" "$agent_home/$file"
@@ -1113,6 +1145,7 @@ if [[ $mode == engines ]]; then
     fail 'Gateway restart failed. Restoring previous settings.'
   fi
   trap - EXIT
+  finish_awg keep
   rm -f -- "$backup/environment" "$backup/engine-images"
   rmdir "$backup"
   printf '\n%s[OK] Gateway engines installed: %s%s\n' "$success" "$engines" "$reset"
@@ -1130,16 +1163,19 @@ rollback() {
     if ! systemctl disable --now "$name" >/dev/null 2>&1; then
       state=$(systemctl show -p ActiveState --value "$name" 2>/dev/null || true)
       if [[ $state != inactive && $state != failed ]]; then
+        finish_awg keep
         printf 'Could not stop %s. Installation files kept at %s.\n' "$name" "$install_root" >&2
         return "$status"
       fi
     fi
   done
   if [[ $mode != standalone && -f $agent_home/agent/identity ]]; then
+    finish_awg keep
     printf 'Gateway identity kept at %s/agent. See the failed-enrollment recovery instructions.\n' "$agent_home" >&2
     return "$status"
   fi
   for name in "${units[@]}"; do rm -f -- "$unit_dir/$name"; done
+  finish_awg restore
   systemctl daemon-reload || true
   remove_new_images
   rm -rf -- "$install_root"
@@ -1298,6 +1334,7 @@ if [[ ! -L $cli ]]; then
   ln -s "$base/netaro" "$cli"
 fi
 trap - EXIT INT TERM
+finish_awg keep
 
 if (( install_master_role )); then
   step 4/4 "Checking panel HTTPS"

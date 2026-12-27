@@ -209,6 +209,8 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 		trace      traceDelivery
 	)
 
+	defer trace.stop()
+
 	updates := newUpdater()
 
 	host := newGateway(hostRuntime{n: n})

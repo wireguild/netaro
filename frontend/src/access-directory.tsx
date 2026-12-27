@@ -1,4 +1,4 @@
-import { utcInput } from "./utc"
+import { accessDate as date } from "./utc"
 import { useListValue, useStoredListValue } from "./list-memory"
 import { useMemo, type ReactNode } from "react"
 import { ArrowLeft, Laptop, Plus } from "lucide-react"
@@ -23,6 +23,7 @@ import {
   type AccessUpdate,
   available,
   directory,
+  profileExpiry,
   profileReasons,
 } from "./access-model"
 import {
@@ -54,10 +55,6 @@ type Props = {
 }
 const line = "flex flex-wrap items-center justify-between gap-2"
 const muted = "text-xs text-muted-foreground"
-const date = (v: number) => {
-  const value = utcInput(v)
-  return value ? value.replace("T", " ") + " UTC" : "—"
-}
 const amount = (limit: number) => (limit ? bytes(limit) : "∞")
 
 export default function AccessDirectory({
@@ -368,7 +365,10 @@ export default function AccessDirectory({
                     user.PanelAccess ? tr("Да") : tr("Нет"),
                   ],
                   [tr("Общий лимит"), amount(user.Global)],
-                  [tr("Срок пользователя"), date(user.Expires)],
+                  [
+                    tr("Срок пользователя"),
+                    date(user.Expires, g.ExactExpiry?.[user.User]),
+                  ],
                 ].map(([label, v]) => (
                   <div key={label}>
                     <div className={muted}>{label}</div>
@@ -415,7 +415,10 @@ export default function AccessDirectory({
                       {node.Name} · {amount(a.Quota)}
                       {!!a.Until && (
                         <span className="block text-xs text-muted-foreground">
-                          {tr("Доступ до {0}", date(a.Until))}
+                          {tr(
+                            "Доступ до {0}",
+                            date(a.Until, node.ExactUntil?.[a.User])
+                          )}
                         </span>
                       )}
                     </span>
@@ -506,7 +509,8 @@ export default function AccessDirectory({
                   </div>
                   {!!a.DeviceExpires && (
                     <p className={muted}>
-                      {tr("Срок устройства")} · {date(a.DeviceExpires)}
+                      {tr("Срок устройства")} ·{" "}
+                      {date(a.DeviceExpires, g.ExactDeviceExpiry?.[a.Device])}
                     </p>
                   )}
                   {(a.Disabled || a.DeviceDisabled) && (
@@ -527,6 +531,10 @@ export default function AccessDirectory({
                   )}
                   {device.profiles.map((profile) => {
                     const { item: p, gateway: node, server } = profile
+                    const end = Number(p.Expires || 0)
+                    const exact = Number.isSafeInteger(end)
+                      ? undefined
+                      : profileExpiry(node, profile.account, end).exact
                     const reasons = profileReasons(profile)
                     const pause = node.Paused?.[p.ID]
                     const command = pause
@@ -578,9 +586,9 @@ export default function AccessDirectory({
                               .filter(Boolean)
                               .join(" · ")}
                           </div>
-                          {!!p.Expires && (
+                          {!!end && (
                             <div className={muted}>
-                              {tr("Доступ до {0}", date(Number(p.Expires)))}
+                              {tr("Доступ до {0}", date(end, exact))}
                             </div>
                           )}
                           {node.Stale && (

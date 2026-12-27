@@ -456,7 +456,7 @@ try {
  }
  for(const [label,language] of [["Язык интерфейса","en"],["Interface language","zh"],["界面语言","ru"]]){
  await fill('main [role="combobox"][aria-label="'+label+'"]',language)
- await wait(lang=>document.documentElement.lang===lang&&!!document.querySelector("main h1"),language)
+ await wait(lang=>document.documentElement?.lang===lang&&!!document.querySelector("main h1"),language)
  }
  console.log("Language, theme and clock preferences PASS")
  }

@@ -1,4 +1,4 @@
-import { utcInput, utcMillis, utcSeconds } from "../frontend/src/utc.ts";
+import { accessDate, utcInput, utcMillis, utcSeconds } from "../frontend/src/utc.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -17,6 +17,17 @@ test("expiry uses UTC even during a missing browser hour", (t) => {
   assert.equal(utcMillis("2026-03-08T08:15:17+05:45"), seconds * 1000);
   assert.equal(utcInput(0), "");
   assert.throws(() => utcSeconds("bad"), RangeError);
+});
+
+test("access dates distinguish unlimited access from timestamps beyond Date range", () => {
+  assert.equal(accessDate(0), "—");
+  assert.equal(accessDate(1), "1970-01-01 00:00:01 UTC");
+  assert.equal(accessDate(9000000000000), "Unix 9000000000000");
+  assert.equal(accessDate(1, undefined, () => "localized"), "localized UTC");
+  assert.equal(accessDate(9000000000000, undefined, () => "Invalid Date"), "Unix 9000000000000");
+  const raw = "9223372036854775807";
+  assert.equal(accessDate(Number(raw), raw), "Unix " + raw);
+  assert.equal(accessDate(Number(raw)), "Unix ≈" + Number(raw));
 });
 
 test("extended UTC years keep seconds in the access directory", () => {

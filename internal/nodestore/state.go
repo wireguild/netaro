@@ -139,17 +139,29 @@ func initRole(dir, role string, link Invitation, password string) error {
 
 	defer clear(raw)
 
-	f, err := root.OpenFile("identity", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	const pending = "identity.pending"
+
+	f, err := root.OpenFile(pending, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Remove(pending) }()
+
+	_, err = f.Write(raw)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+
+	// Another role may have finished between the first check and our exclusive create.
+	files, err = os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 
-	_, err = f.Write(raw)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return err
+	if len(files) != 1 || files[0].Name() != pending {
+		return errors.New("installation directory occupied")
 	}
 
-	// Only the process that exclusively created identity may initialize the database.
 	if role == RoleMaster {
 		cert := pem.EncodeToMemory(&pem.Block{Type: certificatePEMType, Bytes: id.Cert})
 		if err = root.WriteFile("master.pem", cert, 0o600); err != nil {
@@ -182,7 +194,12 @@ func initRole(dir, role string, link Invitation, password string) error {
 		}
 	}
 
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+
+	// The installer uses identity as the marker for a resumable registration.
+	return root.Link(pending, "identity")
 }
 
 func database(dir, role string, create bool) (*sql.DB, error) {

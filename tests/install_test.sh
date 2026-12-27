@@ -36,7 +36,10 @@ case ${0##*/} in
   awg) echo "amneziawg-tools v3.1.20260812" ;;
   id) [[ $1 == -u ]] && echo 0 ;;
   systemctl)
-    if [[ $* == "start netaro-awg.service" ]]; then touch "$FIXTURE/module"; fi
+    if [[ $* == "start netaro-awg.service" ]]; then
+      touch "$FIXTURE/module"
+      echo ready >"$FIXTURE/netaro/awg-status"
+    fi
     if [[ $1 == restart && -f $FIXTURE/fail-restart ]]; then
       rm "$FIXTURE/fail-restart"
       exit 1
@@ -220,6 +223,7 @@ case $1 in
   join)
     read -r secret && [[ "$secret" == invitation ]] || exit 1
     echo "join $3" >>"$FIXTURE/systemctl"
+    [[ ${FAIL_JOIN:-} != before ]] || exit 1
     mkdir -m 700 "$2"
     touch "$2/identity"
     [[ ${FAIL_JOIN:-} != 1 ]]
@@ -465,7 +469,26 @@ reject local-agent 127.0.0.1:8443
 test ! -e "$work/netaro/gateway"
 test ! -s "$work/systemctl"
 rm "$work/maintenance-busy"
+FAIL_JOIN=before reject local-agent 127.0.0.1:8443
+grep -Fxq 'join 127.0.0.1:8443' "$work/systemctl"
+test ! -e "$work/netaro/gateway"
+test ! -e "$work/netaro/awg-install"
+ln -s "$work/before-attach.path" "$work/netaro/awg-install"
+reject local-agent 127.0.0.1:8443
+test -L "$work/netaro/awg-install"
+cmp "$work/before-attach.path" "$work/netaro/master/panel.path"
+rm "$work/netaro/awg-install"
+echo old >"$work/netaro/awg-install"
+FAIL_JOIN=before reject local-agent 127.0.0.1:8443
+grep -Fxq old "$work/netaro/awg-install"
+FAIL_JOIN=1 reject local-agent 127.0.0.1:8443
+test -f "$work/netaro/gateway/agent/identity"
+cmp "$work/scripts/awg-install.sh" "$work/netaro/awg-install"
+mv "$work/netaro/gateway" "$work/interrupted-local"
+rm "$work/netaro-agent.service" "$work/netaro-awg.service"
+: >"$work/systemctl"
 run_menu '2\n8443\n2\ny\n'
+cmp "$work/scripts/awg-install.sh" "$work/netaro/awg-install"
 run_menu '3\n'
 grep -Fxq "Panel URL: https://netaro.internal:8443/$(cat "$work/netaro/master/panel.path")/login" "$work/menu-output"
 cmp "$work/before-attach.service" "$work/netaro.service"
@@ -520,7 +543,21 @@ grep -q 'install .*apparmor' "$work/apt-requests"
 grep -q '^NETARO_XRAY_IMAGE=' "$envfile"
 test ! -e "$work/pki-amd64"
 if grep -Fxq 'start netaro-awg.service' "$work/systemctl"; then exit 1; fi
+echo old >"$work/netaro/awg-install"
+mkdir "$work/netaro/awg-status"
+reject engines awg
+rmdir "$work/netaro/awg-status"
+grep -Fxq old "$work/netaro/awg-install"
+echo previous >"$work/netaro/awg-status"
+touch "$work/fail-restart"
+reject engines awg
+test ! -e "$work/fail-restart"
+grep -Fxq old "$work/netaro/awg-install"
+grep -Fxq previous "$work/netaro/awg-status"
+rm "$work/module"
 bash "$work/install" engines pki,awg
+cmp "$work/scripts/awg-install.sh" "$work/netaro/awg-install"
+grep -Fxq ready "$work/netaro/awg-status"
 grep -Fxq 'start netaro-awg.service' "$work/systemctl"
 # A gateway can already be running an independently upgraded Xray.
 updated=$(printf 'sha256:%064d' 1)

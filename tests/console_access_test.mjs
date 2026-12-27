@@ -4,11 +4,12 @@ import { registerHooks } from "node:module";
 
 const hooks = registerHooks({
   resolve(name, ctx, next) {
-    return next(name === "./locale" ? "./locale.ts" : name, ctx);
+    return next(name === "./locale" || name === "./utc" ? name + ".ts" : name, ctx);
   },
 });
 globalThis.document = { documentElement: { lang: "ru" } };
 const {
+  profileExpiry,
   profileView,
   searchResources,
   affectedGroups,
@@ -21,6 +22,24 @@ const {
   profileReasons,
 } = await import("../frontend/src/access-model.ts");
 hooks.deregister();
+
+test("profile expiry distinguishes limits rounded to the same number", () => {
+  const first = "9223372036854775806";
+  const last = "9223372036854775807";
+  const end = Number(first);
+  const g = gateway("gw", end);
+  const a = { ...g.Accounts[0], Expires: end, DeviceExpires: end };
+  g.ExactExpiry = { u: last };
+  g.ExactDeviceExpiry = { phone: first };
+  g.ExactUntil = { u: last };
+  assert.deepEqual(profileExpiry(g, a, end), { exact: first, sources: ["Срок устройства"] });
+  g.ExactUntil.u = first;
+  assert.deepEqual(profileExpiry(g, a, end), {
+    exact: first, sources: ["Срок устройства", "На шлюзе · gw"],
+  });
+  delete g.ExactExpiry;
+  assert.equal(profileExpiry(g, a, end).exact, undefined);
+});
 
 function gateway(id, until = 0) {
   return {

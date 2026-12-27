@@ -5,6 +5,28 @@ export function utcInput(seconds: number) {
     : ""
 }
 
+export function exactSeconds(v: number, raw?: string) {
+  return typeof raw === "string" &&
+    /^[1-9]\d{0,18}$/.test(raw) &&
+    Number(raw) === v
+    ? raw
+    : undefined
+}
+
+export function accessDate(
+  v: number,
+  exact?: string,
+  format?: (seconds: number) => string
+) {
+  if (!v) return "—"
+  const value = utcInput(v)
+  if (value) return (format ? format(v) : value.replace("T", " ")) + " UTC"
+  return (
+    "Unix " +
+    (Number.isSafeInteger(v) ? v : (exactSeconds(v, exact) ?? "≈" + v))
+  )
+}
+
 // datetime-local carries no offset. Its wall clock is always UTC in the panel.
 export function utcSeconds(value: string) {
   const ms = Date.parse(value + "Z")

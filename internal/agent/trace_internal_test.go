@@ -60,3 +60,40 @@ func TestTraceDeliveryRetry(t *testing.T) {
 		t.Fatal("replayed acknowledged trace")
 	}
 }
+
+func TestTraceDeliveryReplacesPendingQuery(t *testing.T) {
+	first := make(chan *syncwire.TraceResult, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	delivery := traceDelivery{pending: first, cancel: cancel}
+	defer delivery.stop()
+	n := &Agent{}
+	if delivery.poll() != nil {
+		t.Fatal("unexpected result")
+	}
+	delivery.accept(t.Context(), n, nil)
+	if delivery.pending != first || ctx.Err() != nil {
+		t.Fatal("empty reply discarded a pending trace")
+	}
+
+	next := &syncwire.TraceQuery{ID: domain.NewID(), Revision: 1}
+	delivery.accept(t.Context(), n, next)
+	if ctx.Err() != context.Canceled {
+		t.Fatal("superseded trace still running")
+	}
+	got := delivery.poll()
+	if got == nil || got.ID != next.ID || got.Error != "policy_changed" {
+		t.Fatalf("replacement result: %+v", got)
+	}
+	if delivery.cancel != nil {
+		t.Fatal("completed trace retained its context")
+	}
+	first <- &syncwire.TraceResult{ID: domain.NewID()}
+	if delivery.poll() != got {
+		t.Fatal("late trace displaced replacement")
+	}
+	delivery.accept(t.Context(), n, nil)
+	if delivery.poll() != nil {
+		t.Fatal("late trace replayed after acknowledgement")
+	}
+}

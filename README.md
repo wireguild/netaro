@@ -206,7 +206,9 @@ sudo systemctl status netaro.service
 
 The agent runs as root. The installer loads selected images from the release archive and configures the agent. On APT systems it installs missing dependencies, including Docker for container engines.
 
-If enrollment is interrupted after the identity is written, the installer keeps the identity and unit. If registration did not finish, rerun `netaro join` with that directory and the original invitation before enabling the unit. The local-agent installer retains its unused invitation in `/opt/netaro/gateway/invitation`. After a successful join remove that file and enable `netaro-agent.service` (or `netaro.service` on a dedicated agent).
+In `agent` and `local-agent` modes, the gateway initializes its local database before publishing `identity`. If enrollment stops after that, the installer keeps the gateway directory and unit. Only retry `netaro join` if local initialization succeeded and registration is still incomplete. Use the same directory and original invitation. The local-agent installer keeps the invitation in `/opt/netaro/gateway/invitation` until registration succeeds. After a successful join remove that file and enable `netaro-agent.service` (or `netaro.service` on a dedicated agent).
+
+Older versions could write `identity` before the database was ready. If the directory is incomplete or damaged, preserve it for recovery. Do not delete it or reinitialize the database.
 
 ### Issue the first profile
 

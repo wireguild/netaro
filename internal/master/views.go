@@ -55,7 +55,7 @@ func (g View) DisabledState(v domain.Resource) string {
 	st := g.status(v.ID)
 
 	confirmed := !g.Stale && st.Generation == v.Generation && st.Applied == v.Generation && st.State == domain.StateStopped && st.Problem == ""
-	if v.Kind == domain.KindProfile {
+	if v.Kind == domain.KindProfile && !v.Suspended {
 		// A stopped profile can still have outstanding cleanup. The store
 		// keeps it in Revoking until it accepts the cleanup report.
 		if g.Released[v.ID] || confirmed && !g.Revoking[v.ID] {
