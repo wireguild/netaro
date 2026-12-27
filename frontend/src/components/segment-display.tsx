@@ -25,7 +25,7 @@ export function SegmentDisplay({ value }: { value: string }) {
               <path
                 key={bit}
                 d={d}
-                opacity={digits[Number(digit)] & (1 << bit) ? 1 : 0.09}
+                opacity={(digits[Number(digit)] ?? 0) & (1 << bit) ? 1 : 0.09}
               />
             ))}
           </g>

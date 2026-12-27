@@ -8,7 +8,7 @@ const origins = [
   [0.9, 0.18],
   [0.68, 0.78],
   [0.22, 0.92],
-]
+] as const
 
 export function Emergency({
   theme,
@@ -19,8 +19,10 @@ export function Emergency({
   const ref = useRef<SVGSVGElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   useLayoutEffect(() => {
-    const svg = ref.current!
+    const svg = ref.current
+    if (!svg) return
     const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return
       const { width, height } = entry.contentRect
       setSize({ width, height })
     })

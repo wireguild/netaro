@@ -9,7 +9,7 @@ exec </dev/console >/dev/console 2>&1
 ln -s /proc/self/fd/0 /dev/stdin
 trap 'poweroff -f' EXIT
 ip link set lo up
-for m in xfrm_interface xfrm_user esp4 esp6 ipv6 veth nf_tables nft_nat nft_masq; do modprobe "$m" || true; done
+for m in xfrm_interface xfrm_user esp4 esp6 ipv6 veth nf_tables nft_nat nft_masq nft_limit; do modprobe "$m" || true; done
 if grep -q 'netaro-restart=' /proc/cmdline; then
     if [[ $(uname -m) == x86_64 ]]; then modprobe virtio_pci; else modprobe virtio_mmio || true; fi
     modprobe virtio_blk

@@ -60,13 +60,61 @@ func (w *router) readSources(s meterSources, current map[string]int64, gap bool)
 		values[id] = reading{rx: rx, tx: tx, gap: gap, missing: !a || !b || rx < 0 || tx < 0}
 	}
 
-	for instance, profiles := range s.proxies {
-		stats, err := w.readProxy(s.index[instance])
-		for id, email := range profiles {
+	record := func(instance uuid.UUID, stats map[string]reading, err error) {
+		if w.proxyMeasured != nil {
+			if err == nil {
+				w.proxyMeasured[instance] = true
+			} else {
+				delete(w.proxyMeasured, instance)
+			}
+		}
+
+		for id, email := range s.proxies[instance] {
 			r, present := stats[email]
 			r.missing = err != nil || !present
 			values[id] = r
 		}
+	}
+
+	// The shutdown reader shares a deadline and accumulates errors serially.
+	if len(s.proxies) < 2 || w.proxyMeasured == nil {
+		for instance := range s.proxies {
+			stats, err := w.readProxy(s.index[instance])
+			record(instance, stats, err)
+		}
+
+		return values
+	}
+
+	// Overlap independent container queries, but limit concurrent helpers on
+	// small gateways. Only the reconciliation goroutine publishes readings.
+	type result struct {
+		id    uuid.UUID
+		stats map[string]reading
+		err   error
+	}
+
+	jobs := make(chan uuid.UUID, len(s.proxies))
+	for id := range s.proxies {
+		jobs <- id
+	}
+
+	close(jobs)
+
+	results := make(chan result)
+
+	for range 2 {
+		go func() {
+			for id := range jobs {
+				stats, err := w.readProxy(s.index[id])
+				results <- result{id, stats, err}
+			}
+		}()
+	}
+
+	for range len(s.proxies) {
+		r := <-results
+		record(r.id, r.stats, r.err)
 	}
 
 	return values

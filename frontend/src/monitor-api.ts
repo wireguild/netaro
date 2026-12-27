@@ -1,3 +1,4 @@
+import { isRouteLists } from "./routing-default"
 import { featureError } from "./master"
 import { listError } from "./list-error"
 import { useState, useEffect } from "react"
@@ -44,12 +45,11 @@ export function useMonitor<T>(
             url,
             revision,
             error: failed(),
-            data:
-              keepOnError &&
-              previous?.url === url &&
-              previous.revision === revision
-                ? previous.data
-                : undefined,
+            ...(keepOnError &&
+            previous?.url === url &&
+            previous.revision === revision
+              ? { data: previous.data }
+              : {}),
           }))
       }
       if (!signal.aborted) timer = window.setTimeout(poll, 10000)
@@ -64,6 +64,15 @@ export function useMonitor<T>(
     ? state
     : { data: undefined, error: undefined, receivedAt: undefined }
 }
+export function useRouteLists(revision = 0, url = "/console/lists?summary") {
+  const { data, error } = useMonitor<unknown>(url, revision)
+  if (data === undefined || isRouteLists(data)) return { data, error }
+  return {
+    data: undefined,
+    error: tr("Сервер вернул ответ в неожиданном формате."),
+  }
+}
+
 export async function post(
   path: string,
   fields: Record<string, string>,
@@ -72,7 +81,7 @@ export async function post(
   const res = await panelRequest("/console/" + path, {
     method: "POST",
     body: new URLSearchParams(fields),
-    signal,
+    ...(signal && { signal }),
     redirect: "error",
   })
   if (path === "maintenance" && fields.action === "host-policy") {
@@ -100,7 +109,7 @@ export async function post(
   if (
     !res.ok &&
     path === "lists" &&
-    ["save", "restore", "remove"].includes(fields.action)
+    ["save", "restore", "remove"].includes(fields.action ?? "")
   )
     throw Error(await listError(res))
   if (!res.ok) throw Error(featureError(res) || failed())

@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/fxamacker/cbor/v2"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -195,4 +198,145 @@ func TestAutomaticVPNPortsFollowSnapshots(t *testing.T) {
 	update("51900")
 	s.Items = s.Items[:1]
 	update("")
+}
+
+func TestLegacyTrialWithoutJournal(t *testing.T) {
+	_, nodes := pair(t, 100)
+	n := nodes[0]
+	snapshot, _, err := n.Target()
+	check(t, err)
+	now := time.Now().Unix()
+	current := protection.Default()
+	current.Enabled, current.AutoBan = true, true
+	current.Trusted = []string{"192.0.2.2"}
+	trial := current
+	trial.Trusted = nil
+	// The old local CBOR map contained only the shared ban list.
+	legacy := struct {
+		Revision int
+		Current  protection.Policy
+		Trial    *protection.Policy
+		Deadline int64
+		Bans     []protection.Ban
+	}{
+		Revision: 3, Current: current, Trial: &trial, Deadline: now + 120,
+		Bans: []protection.Ban{
+			{IP: netip.MustParseAddr("192.0.2.1"), Until: now + 300},
+			{IP: netip.MustParseAddr("192.0.2.2"), Until: now + 300},
+			{IP: netip.MustParseAddr("192.0.2.3"), Until: now - 1},
+		},
+	}
+	var table string
+	unavailable := errors.New("journal unavailable")
+	run := func(input, name string, args ...string) (string, error) {
+		if name == "journalctl" {
+			return "", unavailable
+		}
+		if args[0] == "-f" {
+			table = input
+		}
+		return table, nil
+	}
+	restart := func() protection.State {
+		t.Helper()
+		body, err := cbor.Marshal(legacy)
+		check(t, err)
+		check(t, n.SaveHostState("local", body))
+		n.firewall = firewall{}
+		if err = n.configureFirewall(snapshot, nil, run); !errors.Is(err, unavailable) {
+			t.Fatalf("journal failure: %v", err)
+		}
+		state, err := n.policyState()
+		check(t, err)
+		return state
+	}
+	state := restart()
+	saved, candidate, ok := strings.Cut(table, "chain candidate {")
+	if !ok || !strings.Contains(saved, "192.0.2.1 tcp dport") || strings.Contains(saved, "192.0.2.2 tcp dport") ||
+		!strings.Contains(candidate, "192.0.2.2 tcp dport") || strings.Contains(table, "192.0.2.3 tcp dport") {
+		t.Fatalf("legacy trial after restart:\n%s", table)
+	}
+	if len(state.SavedBans) != 1 || state.SavedBans[0] != legacy.Bans[0] {
+		t.Fatalf("unexpected fallback bans: %v", state.SavedBans)
+	}
+	legacy.Deadline = now - 1
+	state = restart()
+	if state.Trial != nil || len(state.Bans) != 1 || state.Bans[0] != legacy.Bans[0] || !strings.Contains(table, "192.0.2.1 tcp dport") {
+		t.Fatalf("legacy rollback: %v\n%s", state.Bans, table)
+	}
+	trial.Threshold--
+	state = restart()
+	if len(state.Bans) != 0 || strings.Contains(table, "tcp dport 22 ") {
+		t.Fatalf("incompatible trial bans leaked into rollback:\n%s", table)
+	}
+}
+
+func TestTrialIsolatesSavedSSHBans(t *testing.T) {
+	_, nodes := pair(t, 100)
+	n := nodes[0]
+	snapshot, _, err := n.Target()
+	check(t, err)
+	p := protection.Default()
+	p.Enabled, p.AutoBan, p.Threshold = true, true, 2
+	p.Trusted = []string{"192.0.2.2"}
+	now := time.Now().Unix()
+	var table string
+	var logs strings.Builder
+	var journalErr error
+	for _, ip := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"} {
+		for range 2 {
+			fmt.Fprintf(&logs, "%d.00 node sshd[1]: Failed password for demo from %s port 22 ssh2\n", now-1, ip)
+		}
+	}
+	run := func(input, name string, args ...string) (string, error) {
+		if name == "journalctl" {
+			return logs.String(), journalErr
+		}
+		if args[0] == "-f" {
+			table = input
+		}
+		return table, nil
+	}
+	change := func(mode string, revision int) {
+		t.Helper()
+		raw, err := json.Marshal(protection.Change{Mode: mode, Revision: revision, Policy: &p, Address: "192.0.2.3"})
+		check(t, err)
+		check(t, n.configureFirewall(snapshot, raw, run))
+	}
+	change("trial", 0)
+	change("confirm", 1)
+	p.Trusted = []string{"192.0.2.1"}
+	change("trial", 2)
+	change("release", 3)
+	saved, candidate, ok := strings.Cut(table, "chain candidate {")
+	if !ok || !strings.Contains(saved, "192.0.2.1 tcp dport") || strings.Contains(saved, "192.0.2.2 tcp dport") ||
+		strings.Contains(candidate, "192.0.2.1 tcp dport") || !strings.Contains(candidate, "192.0.2.2 tcp dport") || strings.Contains(table, "192.0.2.3 tcp dport") {
+		t.Fatalf("incorrect SSH bans during trial:\n%s", table)
+	}
+	// The committed chain must survive a restart and an expired trial.
+	state, err := n.policyState()
+	check(t, err)
+	reverted, err := state.Compile(snapshot, state.Deadline)
+	check(t, err)
+	if !strings.Contains(reverted, "192.0.2.1 tcp dport") || strings.Contains(reverted, "192.0.2.2 tcp dport") || strings.Contains(reverted, "192.0.2.3 tcp dport") || strings.Contains(reverted, "candidate") {
+		t.Fatalf("incorrect rollback:\n%s", reverted)
+	}
+	expired, err := state.Compile(snapshot, now+int64(p.Duration))
+	check(t, err)
+	if strings.Contains(expired, "tcp dport 22 ") {
+		t.Fatalf("expired ban remains:\n%s", expired)
+	}
+	change("rollback", 4)
+	p.AutoBan = false
+	journalErr = errors.New("journal unavailable")
+	change("trial", 5)
+	saved, candidate, ok = strings.Cut(table, "chain candidate {")
+	if !ok || !strings.Contains(saved, "192.0.2.1 tcp dport") || strings.Contains(candidate, "tcp dport 22 ") {
+		t.Fatalf("disabled trial removed the fallback ban:\n%s", table)
+	}
+	wire, err := json.Marshal(n.firewall.state)
+	check(t, err)
+	if strings.Contains(string(wire), "SavedBans") {
+		t.Fatal("sent the fallback list in a sync message")
+	}
 }

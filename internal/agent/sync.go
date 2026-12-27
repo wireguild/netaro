@@ -202,7 +202,7 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 
 	var (
 		last       *domain.Report
-		file       *syncwire.Transfer
+		ticket     *syncwire.Ticket
 		receipt    *syncwire.Job
 		activation string
 		sender     syncSender
@@ -226,6 +226,8 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 	defer stopBackups()
 
 	for {
+		received := last
+
 		if cmd == nodestore.RoleAgent {
 			var e error
 
@@ -238,8 +240,12 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 		incoming := make(chan syncResult, 1)
 		sent := time.Now()
 
-		request := syncwire.Hello{Receipt: receipt, Transfer: file, Report: last, Version: syncwire.Contract, ID: n.Link.ID, Epoch: n.Link.Epoch, Token: token}
+		request := syncwire.Hello{Receipt: receipt, Report: last, Version: syncwire.Contract, ID: n.Link.ID, Epoch: n.Link.Epoch, Token: token}
+
 		if cmd == nodestore.RoleAgent {
+			request.Transfer = n.confirmedExport(ticket, received, last)
+			ticket = nil
+
 			request.RouteSections = n.targetCache.RouteHashes()
 			request.Update = updates.report()
 			n.addHostState(&request, sent)
@@ -261,8 +267,6 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 		}
 
 		answer, err := response.answer, response.err
-		file = nil
-
 		if err == nil {
 			if n.restartPending(receipt, activation) {
 				return rollout.ErrRestart
@@ -290,7 +294,7 @@ func (n *Agent) Run(ctx context.Context, cmd, addr, token string) error {
 					continue
 				}
 			} else if answer.Ticket != nil {
-				file = n.export(answer.Ticket, last)
+				ticket = answer.Ticket
 				continue
 			}
 		}
@@ -366,7 +370,12 @@ func (n *Agent) waitForSync(ctx context.Context, incoming <-chan syncResult, cmd
 		case response := <-incoming:
 			return response
 		case <-wake:
-			if _, err := n.reconcileHost(host, false); err != nil {
+			// A ticket can arrive before the next tick. Never export using
+			// the previous running status if this reconcile failed.
+			var err error
+
+			*last, err = n.reconcileHost(host, false)
+			if err != nil {
 				log.Print(err)
 			}
 		case <-tick.C:
@@ -465,7 +474,7 @@ func (n *Agent) restartPending(j *syncwire.Job, digest string) bool {
 	return !errors.Is(err, os.ErrNotExist)
 }
 
-func (n *Agent) shutdownOnCancel(ctx context.Context, cmd string, host engine) {
+func (n *Agent) shutdownOnCancel(ctx context.Context, cmd string, host shutdownEngine) {
 	if cmd == nodestore.RoleAgent && ctx.Err() != nil && n.restoreOnStop() {
 		if err := n.shutdown(host); err != nil {
 			log.Print(err)

@@ -138,7 +138,7 @@ function GatewayStrip({
     >
       {instruments ? (
         <Telemetry
-          router={single}
+          {...(single !== undefined && { router: single })}
           clients={totalClients}
           exits={totalExits}
           volume={volume}
@@ -410,6 +410,7 @@ export function Overview({
           (point) => point.id === choice.id
         )
       : undefined) ?? gateway
+  const latency = num(active?.data.latencyMs)
   return (
     <>
       <OverviewConnection
@@ -564,17 +565,22 @@ export function Overview({
                           ]
                         : [
                             [tr("Протокол"), active.detail],
-                            ...[
-                              [tr("Конечная точка"), str(active.data.address)],
+                            ...(
                               [
-                                tr("VPN-адрес") + " · IPv4",
-                                str(active.data.tunnelIPv4),
-                              ],
-                              [
-                                tr("VPN-адрес") + " · IPv6",
-                                str(active.data.tunnelIPv6),
-                              ],
-                            ]
+                                [
+                                  tr("Конечная точка"),
+                                  str(active.data.address),
+                                ],
+                                [
+                                  tr("VPN-адрес") + " · IPv4",
+                                  str(active.data.tunnelIPv4),
+                                ],
+                                [
+                                  tr("VPN-адрес") + " · IPv6",
+                                  str(active.data.tunnelIPv6),
+                                ],
+                              ] as const
+                            )
                               .filter(([, value]) => value)
                               .map(
                                 ([label, value]): [string, React.ReactNode] => [
@@ -586,12 +592,9 @@ export function Overview({
                               ),
                             [
                               tr("Задержка"),
-                              num(active.data.latencyMs) === undefined
+                              latency === undefined
                                 ? "—"
-                                : tr(
-                                    "{0} ms",
-                                    Math.round(num(active.data.latencyMs)!)
-                                  ),
+                                : tr("{0} ms", Math.round(latency)),
                             ],
                             [
                               tr("Входящий"),

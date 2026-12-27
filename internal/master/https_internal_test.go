@@ -237,3 +237,47 @@ func TestScheduledIdentity(t *testing.T) {
 		t.Fatal("stale renewal")
 	}
 }
+
+func TestWebIdentityStoresOnlyCertificates(t *testing.T) {
+	n := testPanel(t)
+	const host = "admin.example.org"
+	chain, key, leaf := browserPair(t, host)
+	extra, _, _ := browserPair(t, "other.example.org")
+	mixed := chain + key + extra
+	req := httptest.NewRequestWithContext(t.Context(), "POST", httpsPath, nil)
+	req.PostForm = url.Values{"action": {installAction}, "host": {host}, "chain": {mixed}, "key": {key}}
+	if err := n.storeWeb(req, 0); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := n.WebIdentity(t.Context())
+	if err != nil || string(stored.Chain) != chain+extra || bytes.Contains(stored.Encrypted, []byte(key)) {
+		t.Fatalf("expected only certificates in the original order and a sealed key: %v", err)
+	}
+
+	// Older installations may have preserved the original PEM bundle.
+	if _, err := n.DB.ExecContext(t.Context(), "UPDATE web_identity SET chain=? WHERE id=1", []byte(mixed)); err != nil {
+		t.Fatal(err)
+	}
+	n.web.identity.Store(nil)
+	if err := n.loadWebIdentity(); err != nil {
+		t.Fatal(err)
+	}
+	if v := n.web.identity.Load(); v == nil || !v.cert.Leaf.Equal(leaf) || len(v.cert.Certificate) != 2 {
+		t.Fatal("cannot load a legacy PEM bundle")
+	}
+	for _, path := range []string{httpsPath, "/console/certificate"} {
+		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
+		testsession.Authenticate(t, n.ServeAdmin, n.Admin, r)
+		w := httptest.NewRecorder()
+		n.ServeAdmin(w, r)
+		if w.Code != 200 || w.Body.Len() == 0 || bytes.Contains(w.Body.Bytes(), []byte("PRIVATE KEY")) {
+			t.Fatalf("unexpected public response from %s (status %d)", path, w.Code)
+		}
+	}
+
+	// X509KeyPair parses only the leaf. An invalid intermediate must not be stored.
+	req.PostForm.Set("chain", chain+strings.ReplaceAll(key, "PRIVATE KEY", "CERTIFICATE"))
+	if n.storeWeb(req, 0) == nil {
+		t.Fatal("invalid intermediate accepted")
+	}
+}

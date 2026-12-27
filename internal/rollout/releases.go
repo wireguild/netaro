@@ -96,7 +96,13 @@ func readPage(ctx context.Context, client *http.Client, page int) ([]Release, bo
 	}
 
 	// Construct the next request locally rather than following an arbitrary URL.
-	return releases, strings.Contains(resp.Header.Get("Link"), `rel="next"`), nil
+	for _, link := range resp.Header.Values("Link") {
+		if strings.Contains(link, `rel="next"`) {
+			return releases, true, nil
+		}
+	}
+
+	return releases, false, nil
 }
 
 // GitHubLatest is the repository's designated latest release. It may differ

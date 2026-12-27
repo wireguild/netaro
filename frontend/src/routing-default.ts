@@ -1,3 +1,10 @@
+import {
+  isRecord,
+  isDictionary,
+  isStringList,
+  isString,
+} from "./json-values.ts"
+
 export function routingPolicies<T extends { Kind: string }>(items: T[]) {
   const policies = items.filter((item) => item.Kind === "policy")
   return {
@@ -7,17 +14,92 @@ export function routingPolicies<T extends { Kind: string }>(items: T[]) {
   }
 }
 
-type Rule = { Destination: string; Exit: string }
-type Policy = Record<string, unknown>
+export type Rule = { Destination: string; Exit: string }
+export type RoutingFields = {
+  Rules?: Rule[] | null
+  Groups?: Record<string, string[]> | null
+  BalanceFallbacks?: Record<string, string> | null
+  RuleSets?: Record<string, RuleSet> | null
+}
+type Policy = Record<string, unknown> & RoutingFields
+
+export function isRoutingList(value: unknown): value is List {
+  return (
+    isRecord(value) &&
+    isString(value.ID) &&
+    isString(value.Name) &&
+    Number.isFinite(value.Count) &&
+    Number.isFinite(value.Updated) &&
+    (value.Filter === undefined || isString(value.Filter)) &&
+    (value.Static === undefined || typeof value.Static === "boolean") &&
+    (value.Names === undefined || isString(value.Names))
+  )
+}
+export type RouteList = List & {
+  Source: string
+  Entries: string
+  Failed: boolean
+  NetworksOnly: boolean
+}
+export function isRouteLists(data: unknown): data is RouteList[] {
+  return (
+    Array.isArray(data) &&
+    data.every(
+      (value: unknown) =>
+        isRecord(value) &&
+        isString(value.Source) &&
+        isString(value.Entries) &&
+        typeof value.Failed === "boolean" &&
+        typeof value.NetworksOnly === "boolean" &&
+        isRoutingList(value)
+    )
+  )
+}
+function isRuleSet(value: unknown): value is RuleSet {
+  return (
+    isRecord(value) &&
+    (value.Targets === null || isStringList(value.Targets)) &&
+    (value.Lists === undefined ||
+      (Array.isArray(value.Lists) && value.Lists.every(isRoutingList))) &&
+    (value.ManagedDomains === undefined ||
+      isStringList(value.ManagedDomains)) &&
+    ["Name", "Manual"].every(
+      (key) => value[key] === undefined || isString(value[key])
+    ) &&
+    ["Disabled", "Block"].every(
+      (key) => value[key] === undefined || typeof value[key] === "boolean"
+    ) &&
+    ["MonthlyBytes", "Upload", "Download"].every(
+      (key) => value[key] === undefined || Number.isFinite(value[key])
+    )
+  )
+}
+export function validRoutingFields(
+  value: Record<string, unknown>
+): value is Policy {
+  return (
+    (value.Rules == null ||
+      (Array.isArray(value.Rules) &&
+        value.Rules.every(
+          (r: unknown) =>
+            isRecord(r) && isString(r.Destination) && isString(r.Exit)
+        ))) &&
+    (value.Groups == null || isDictionary(value.Groups, isStringList)) &&
+    (value.BalanceFallbacks == null ||
+      isDictionary(value.BalanceFallbacks, isString)) &&
+    (value.RuleSets == null || isDictionary(value.RuleSets, isRuleSet))
+  )
+}
 const families = ["0.0.0.0/0", "::/0"]
 const pool = "netaro-default"
 
 export function routingDefault(policy: Policy | undefined) {
-  const rules: Rule[] = Array.isArray(policy?.Rules) ? policy.Rules : []
-  const groups = (policy?.Groups ?? {}) as Record<string, string[]>
+  const rules = policy?.Rules ?? []
+  const groups = policy?.Groups ?? {}
   const defaults = rules.filter((r) => families.includes(r.Destination))
-  const group = defaults[0]?.Exit
+  const group = defaults[0]?.Exit ?? ""
   const pair =
+    group !== "" &&
     defaults.length === 2 &&
     families.every(
       (d, i) =>
@@ -32,7 +114,7 @@ export function routingDefault(policy: Policy | undefined) {
     (policy?.DefaultBalance === group || legacy) &&
     Object.hasOwn(groups, group) &&
     !rules.slice(0, -2).some((r) => r.Exit === group)
-  const fallbacks = (policy?.BalanceFallbacks ?? {}) as Record<string, string>
+  const fallbacks = policy?.BalanceFallbacks ?? {}
   const ordinaryFallbacks = { ...fallbacks }
   if (managed) delete ordinaryFallbacks[group]
   const Groups = { ...groups }
@@ -65,8 +147,12 @@ export function routingDefault(policy: Policy | undefined) {
     ordinaryFallbacks,
     fallback: managed ? (fallbacks[group] ?? "deny") : "deny",
     ruleBalance(exit: string) {
-      return Object.hasOwn(ordinaryFallbacks, exit)
-        ? { members: groups[exit], fallback: ordinaryFallbacks[exit] }
+      const members = groups[exit]
+      const fallback = ordinaryFallbacks[exit]
+      return members &&
+        fallback !== undefined &&
+        Object.hasOwn(ordinaryFallbacks, exit)
+        ? { members, fallback }
         : undefined
     },
     updateRule(
@@ -105,7 +191,7 @@ export function routingDefault(policy: Policy | undefined) {
         BalanceFallbacks: nextFallbacks,
       }
     },
-    members: managed ? groups[group] : [],
+    members: managed ? (groups[group] ?? []) : [],
     change(
       next: string,
       exits: string[],
@@ -160,7 +246,7 @@ export type RuleSet = {
   Name?: string
   Lists?: List[]
   Manual?: string
-  Targets: string[]
+  Targets: string[] | null
   ManagedDomains?: string[]
   Disabled?: boolean
   MonthlyBytes?: number
@@ -169,11 +255,16 @@ export type RuleSet = {
   Download?: number
 }
 export function ruleSets(p?: Policy) {
-  return (p?.RuleSets ?? {}) as Record<string, RuleSet>
+  return p?.RuleSets ?? {}
 }
-export function ruleName(s: RuleSet) {
+export function ruleName(s: RuleSet | undefined, fallback = "") {
+  if (!s) return fallback
   return (
-    s.Name || s.Lists?.map((x) => x.Name).join(", ") || s.Manual || s.Targets[0]
+    s.Name ||
+    s.Lists?.map((x) => x.Name).join(", ") ||
+    s.Manual ||
+    s.Targets?.[0] ||
+    fallback
   )
 }
 
@@ -201,9 +292,9 @@ export function balanceMembers(
 }
 
 export function exitReferences(policy: Policy, from: string) {
-  const rules: Rule[] = Array.isArray(policy.Rules) ? policy.Rules : []
-  const groups = (policy.Groups ?? {}) as Record<string, string[]>
-  const reserves = (policy.BalanceFallbacks ?? {}) as Record<string, string>
+  const rules = policy.Rules ?? []
+  const groups = policy.Groups ?? {}
+  const reserves = policy.BalanceFallbacks ?? {}
   const excluded = new Set<string>()
   let used = rules.some((r) => r.Exit === from)
   for (const [key, ids] of Object.entries(groups)) {

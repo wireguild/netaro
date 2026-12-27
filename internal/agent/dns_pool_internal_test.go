@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/wireguild/netaro/internal/dnswire"
 	"github.com/wireguild/netaro/internal/domain"
 )
 
@@ -117,5 +118,48 @@ func TestDoHHandshakeReleasesSlot(t *testing.T) {
 	_ = next.Close()
 	if <-done == nil {
 		t.Fatal("unexpected success without a TLS server")
+	}
+}
+
+func TestDoTPoolDiscardsMismatchedStream(t *testing.T) {
+	e := endpoint("127.0.0.1", domain.PolicyConfig{DNSTLS: true}, &net.Dialer{})
+	e.pool = e.newPool()
+	defer e.pool.close()
+	client, server := net.Pipe()
+	defer server.Close()
+	e.pool.put(client)
+	q := dnsmessage.Message{ID: 1, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("example.org."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+	data, err := q.Pack()
+	check(t, err)
+	q.Response = true
+	valid, err := q.Pack()
+	check(t, err)
+	q.ID++
+	wrong, err := q.Pack()
+	check(t, err)
+	done := make(chan error, 1)
+	go func() {
+		for _, raw := range [][]byte{valid, wrong} {
+			if _, err := dnswire.ReadFrame(server); err != nil {
+				done <- err
+				return
+			}
+			if err := dnswire.WriteFrame(server, raw); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_, err = e.exchange(ctx, data, &dnsmessage.Message{})
+	check(t, err)
+	if _, err := e.exchange(ctx, data, &dnsmessage.Message{}); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("mismatched reply: %v", err)
+	}
+	check(t, <-done)
+	if e.pool.take() != nil || len(e.pool.slots) != 0 {
+		t.Fatal("retained mismatched stream or occupied slot")
 	}
 }

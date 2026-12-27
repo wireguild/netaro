@@ -1,4 +1,5 @@
-import { useListValue } from "./list-memory"
+import { isRecord } from "./json-values"
+import { useStoredListValue } from "./list-memory"
 import { useIsMobile } from "./hooks/use-mobile"
 import { ValidatedForm } from "./validated-form"
 import { Hint } from "@/components/ui/hint"
@@ -6,7 +7,7 @@ import { Emergency } from "./emergency"
 import { useTheme } from "next-themes"
 import { alternativeThemes } from "./themes"
 import { tr } from "./locale"
-import { tablePage, type RowCursor } from "./table-page"
+import { tablePage, isRowCursor, type RowCursor } from "./table-page"
 import {
   useCallback,
   useEffect,
@@ -272,9 +273,14 @@ export type RowAction = {
   danger?: boolean
   disabled?: boolean
 }
-export type Column = {
+function isAlternativeTheme(
+  value?: string
+): value is keyof typeof alternativeThemes {
+  return !!value && Object.hasOwn(alternativeThemes, value)
+}
+export type Column<T extends RecordData = RecordData> = {
   label: string
-  render: (row: RecordData) => ReactNode
+  render: (row: T) => ReactNode
   className?: string
 }
 export function Actions({
@@ -285,16 +291,17 @@ export function Actions({
   label?: string
 }) {
   if (!items.length) return null
-  if (items.length === 1 && !items[0].danger)
+  const [first] = items
+  if (items.length === 1 && first && !first.danger)
     return (
       <Button
         type="button"
         size="sm"
         variant="outline"
-        disabled={items[0].disabled}
-        onClick={items[0].act}
+        disabled={first.disabled}
+        onClick={first.act}
       >
-        {items[0].label}
+        {first.label}
       </Button>
     )
   return (
@@ -347,16 +354,16 @@ export function activateRow(event: React.MouseEvent<HTMLElement>) {
   row.querySelector<HTMLButtonElement>("[data-row-primary]")?.click()
 }
 
-type TableProps = {
+type TableProps<T extends RecordData> = {
   hideSinglePage?: boolean
   inspect?: boolean
-  columns: Column[]
-  entries: RecordData[]
-  endRow?: RecordData
-  actionName?: (row: RecordData) => string | undefined
-  rowKey?: (row: RecordData) => string
-  rowClassName?: (row: RecordData) => string | undefined
-  actions?: (row: RecordData) => RowAction[]
+  columns: Column<T>[]
+  entries: T[]
+  endRow?: T
+  actionName?: (row: T) => string | undefined
+  rowKey?: (row: T) => string
+  rowClassName?: (row: T) => string | undefined
+  actions?: (row: T) => RowAction[]
   empty?: string
   emptyHint?: string
   toolbar?: ReactNode
@@ -370,7 +377,7 @@ type TableProps = {
   onReorder?: (source: string, target: string) => Promise<void>
   reorderDisabled?: boolean
 }
-export function DataTable({
+export function DataTable<T extends RecordData = RecordData>({
   actionName,
   inspect,
   hideSinglePage,
@@ -392,7 +399,7 @@ export function DataTable({
   memoryKey,
   onReorder,
   reorderDisabled,
-}: TableProps) {
+}: TableProps<T>) {
   const [dragging, setDragging] = useState<string>()
   const [dropTarget, setDropTarget] = useState<string>()
   const [reordering, setReordering] = useState(false)
@@ -413,9 +420,16 @@ export function DataTable({
       setReordering(false)
     }
   }
-  const [page, setPage] = useListValue<
+  const [page, setPage] = useStoredListValue<
     { key: string; cursor: RowCursor } | undefined
-  >(memoryKey && memoryKey + "/cursor", undefined)
+  >(
+    memoryKey && memoryKey + "/cursor",
+    undefined,
+    (value): value is { key: string; cursor: RowCursor } =>
+      isRecord(value) &&
+      typeof value.key === "string" &&
+      isRowCursor(value.cursor)
+  )
   const [detailKey, setDetailKey] = useState<string>()
   const detail =
     inspect && detailKey !== undefined
@@ -429,16 +443,16 @@ export function DataTable({
         page?.key === pageKey ? page.cursor : undefined
       )
   const visible = local?.visible ?? entries
-  const displayed = [...visible]
-  const draftRow: RecordData = {}
+  const displayed: (T | null)[] = [...visible]
+  const draftRow = null
   if (inlineEditor) {
     const index = visible.findIndex((row) => rowKey(row) === inlineEditor.id)
     if (index >= 0) displayed.splice(index, 1, draftRow)
     else displayed.push(draftRow)
   }
   if (endRow && !local?.next) displayed.push(endRow)
-  const navigate = (cursor?: RowCursor) =>
-    cursor ? () => setPage({ key: pageKey, cursor }) : undefined
+  const navigate = (cursor: RowCursor) => () =>
+    setPage({ key: pageKey, cursor })
   const navigation =
     footer ||
     (local &&
@@ -449,16 +463,16 @@ export function DataTable({
         results?.filtered) && (
         <Pager
           count={entries.length}
-          unfilteredCount={results?.filtered ? results.total : undefined}
-          previous={navigate(local.previous)}
-          next={navigate(local.next)}
+          {...(results?.filtered ? { unfilteredCount: results.total } : {})}
+          {...(local.previous && { previous: navigate(local.previous) })}
+          {...(local.next && { next: navigate(local.next) })}
         />
       ))
   const mobile = useIsMobile()
   const dragIndex = entries.findIndex((row) => rowKey(row) === dragging)
   const targetIndex = entries.findIndex((row) => rowKey(row) === dropTarget)
   const dropEdge = dragIndex < targetIndex ? "after" : "before"
-  function renderCell(row: RecordData, column: Column, i: number) {
+  function renderCell(row: T, column: Column<T>, i: number) {
     return inspect && i === 0 ? (
       <Button
         type="button"
@@ -473,7 +487,7 @@ export function DataTable({
       column.render(row)
     )
   }
-  function renderActions(row: RecordData) {
+  function renderActions(row: T) {
     return (
       actions &&
       row !== endRow && (
@@ -491,7 +505,7 @@ export function DataTable({
       )
     )
   }
-  function renderCard(row: RecordData) {
+  function renderCard(row: T) {
     return (
       <Card
         key={rowKey(row)}
@@ -767,10 +781,16 @@ export function DataTable({
       ) : loading ? (
         <Loading />
       ) : !feedback ? (
-        <Blank title={empty} description={emptyHint} />
+        <Blank
+          {...(empty !== undefined && { title: empty })}
+          {...(emptyHint !== undefined && { description: emptyHint })}
+        />
       ) : null}
       {endRow && !visible.length && !inlineEditor && !loading && !feedback && (
-        <Blank title={empty} description={emptyHint} />
+        <Blank
+          {...(empty !== undefined && { title: empty })}
+          {...(emptyHint !== undefined && { description: emptyHint })}
+        />
       )}
       {detail && (
         <EditorDialog
@@ -951,7 +971,9 @@ function changed(form: HTMLFormElement, initial: FormData) {
   return (
     before.length !== after.length ||
     after.some(([key, value], index) => {
-      const [oldKey, oldValue] = before[index]
+      const previous = before[index]
+      if (!previous) return true
+      const [oldKey, oldValue] = previous
       if (key !== oldKey) return true
       // Empty file inputs produce a new, unnamed File for each read.
       if (value instanceof File) return value.name !== ""
@@ -1118,7 +1140,10 @@ export function EditorDialog({
     const input = spec.fields?.find(
       (item) => item.key === field || field.endsWith("." + item.key)
     )
-    setError({ text: message(reason), field: input?.key })
+    setError({
+      text: message(reason),
+      ...(input?.key !== undefined && { field: input?.key }),
+    })
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -1152,9 +1177,7 @@ export function EditorDialog({
     else sections.set(section, [field])
   }
   const emergency =
-    spec.danger &&
-    !submitted &&
-    Object.hasOwn(alternativeThemes, resolvedTheme ?? "")
+    spec.danger && !submitted && isAlternativeTheme(resolvedTheme)
   const grouped = [...sections.keys()].some(Boolean)
   const columns = !grouped && (spec.fields?.length ?? 0) >= 8
   const fieldLayout = spec.stackedFields
@@ -1194,7 +1217,7 @@ export function EditorDialog({
         <EditorDescription
           className={cn("wrap-anywhere", !spec.description && "sr-only")}
         >
-          {spec.description ?? spec.title}
+          {spec.description || spec.title}
         </EditorDescription>
       </EditorHeader>
       <div
@@ -1312,7 +1335,12 @@ export function EditorDialog({
                         hidden={hidden}
                         disabled={attrs.disabled}
                         className="min-w-0 gap-1"
-                        aria-describedby={help ? id + "-help" : undefined}
+                        aria-invalid={attrs["aria-invalid"]}
+                        aria-describedby={
+                          [help && id + "-help", fieldError && id + "-error"]
+                            .filter(Boolean)
+                            .join(" ") || undefined
+                        }
                       >
                         <FieldLegend variant="label">{field.label}</FieldLegend>
                         <div className="flex gap-1">
@@ -1547,7 +1575,9 @@ export function EditorDialog({
                           className="w-full"
                           id={id}
                           name={field.key}
-                          required={field.required}
+                          {...(field.required !== undefined && {
+                            required: field.required,
+                          })}
                           disabled={attrs.disabled}
                           aria-describedby={attrs["aria-describedby"]}
                           aria-invalid={attrs["aria-invalid"]}
@@ -1821,11 +1851,7 @@ export function EditorDialog({
         data-split-editor={spec.splitSections ? "" : undefined}
         data-emergency={emergency || undefined}
         overlayContent={
-          emergency ? (
-            <Emergency
-              theme={resolvedTheme as keyof typeof alternativeThemes}
-            />
-          ) : undefined
+          emergency ? <Emergency theme={resolvedTheme} /> : undefined
         }
         className={cn(
           "flex max-h-[min(94dvh,56rem)] flex-col gap-0 overflow-y-auto p-0 max-md:top-[calc(var(--visible-top,0px)+var(--edge-top))] max-md:left-(--edge-left) max-md:h-[calc(var(--window-height)-var(--edge-top))] max-md:max-h-none max-md:w-[calc(100%-var(--edge-left)-var(--edge-right))] max-md:max-w-none max-md:translate-none max-md:rounded-none max-md:bg-background max-md:pb-(--edge-bottom) max-md:text-sm",
@@ -1833,7 +1859,7 @@ export function EditorDialog({
             ? "md:max-w-[min(46rem,94vw)]"
             : "md:max-w-sm"
         )}
-        showCloseButton={!busy || spec.cancelWhileSubmitting}
+        showCloseButton={!busy || (spec.cancelWhileSubmitting ?? true)}
         onOpenAutoFocus={
           mobile ? (event) => event.preventDefault() : focusEditor
         }

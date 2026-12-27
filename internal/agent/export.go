@@ -16,6 +16,20 @@ import (
 	"github.com/wireguild/netaro/internal/syncwire"
 )
 
+// A profile must be ready both when the ticket arrives and when we reply.
+// Render from the outgoing report so a restored listener uses its actual port.
+func (n *Agent) confirmedExport(t *syncwire.Ticket, received, current *domain.Report) *syncwire.Transfer {
+	if t == nil {
+		return nil
+	}
+
+	if current != nil && t.Ready(received) && received.Revision == current.Revision {
+		return n.export(t, current)
+	}
+
+	return &syncwire.Transfer{Nonce: t.Nonce}
+}
+
 func (n *Agent) export(t *syncwire.Ticket, r *domain.Report) *syncwire.Transfer {
 	out := &syncwire.Transfer{Nonce: t.Nonce}
 

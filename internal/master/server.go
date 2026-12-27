@@ -154,6 +154,10 @@ func (n *Master) syncHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if ans.Snapshot == nil {
 		ans.Trace = n.syncTrace(h, r.Header.Get(syncwire.TraceHeader) == "1")
+	} else {
+		// Delivery requested a new snapshot instead of accepting this report.
+		// A matching nonce alone cannot authorize an in-flight download.
+		h.Report = nil
 	}
 
 	n.attachInput(h.ID, ans.Job)

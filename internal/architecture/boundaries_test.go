@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -15,25 +16,30 @@ import (
 func TestPackageBoundaries(t *testing.T) {
 	sqlText := regexp.MustCompile(`(?i)^\s*(SELECT\s+.+\s+FROM\s+|INSERT\s+(OR\s+\w+\s+)?INTO\s+|UPDATE\s+\w+\s+SET\s+|DELETE\s+FROM\s+|CREATE\s+TABLE\s+)`)
 
-	for _, pkg := range []string{"agent", "app", "domain", "settings", "master", "recovery", "nodestore", "syncwire", "protection"} {
-		files, err := filepath.Glob(filepath.Join("..", pkg, "*.go"))
-		if err != nil || len(files) == 0 {
-			t.Fatalf("%s sources: %v", pkg, err)
+	err := filepath.WalkDir("..", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		for _, name := range files {
-			if strings.HasSuffix(name, "_test.go") {
-				continue
-			}
-			fs := token.NewFileSet()
-			file, err := parser.ParseFile(fs, name, nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkImports(t, pkg, name, file)
-			if pkg != "nodestore" {
-				checkQueries(t, fs, file, sqlText)
-			}
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
 		}
+		pkg, err := filepath.Rel("..", filepath.Dir(name))
+		if err != nil {
+			return err
+		}
+		fs := token.NewFileSet()
+		file, err := parser.ParseFile(fs, name, nil, 0)
+		if err != nil {
+			return err
+		}
+		checkImports(t, pkg, name, file)
+		if pkg != "nodestore" {
+			checkQueries(t, fs, file, sqlText)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -92,7 +98,12 @@ func checkQueries(t *testing.T, fs *token.FileSet, file *ast.File, sqlText *rege
 			if len(call.Args) > 1 {
 				t.Errorf("%s map SQL columns to named fields in nodestore", fs.Position(call.Pos()))
 			}
-		case "QueryRowContext", "QueryContext", "ExecContext", "PrepareContext", "QueryRow", "Prepare":
+		case "Prepare":
+			// database/sql.Prepare takes only the query. Browser.Prepare takes two arguments.
+			if len(call.Args) == 1 {
+				t.Errorf("%s move Prepare to nodestore", fs.Position(call.Pos()))
+			}
+		case "QueryRowContext", "QueryContext", "ExecContext", "PrepareContext", "QueryRow":
 			t.Errorf("%s move %s to nodestore", fs.Position(call.Pos()), selector.Sel.Name)
 		}
 		return true

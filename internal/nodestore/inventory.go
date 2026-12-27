@@ -35,7 +35,16 @@ func (n *Store) Target() (domain.Snapshot, int, error) {
 		return domain.Snapshot{}, 0, err
 	}
 
-	return s, row.Applied, n.AttachSections(s, nil)
+	if err := n.AttachSections(s, nil); err != nil {
+		// ErrNoRows is reserved for an agent awaiting its first target.
+		if errors.Is(err, sql.ErrNoRows) {
+			err = domain.ErrInvalid
+		}
+
+		return domain.Snapshot{}, 0, err
+	}
+
+	return s, row.Applied, nil
 }
 
 // TargetRow contains one integrity-checked read of the durable target.
@@ -225,7 +234,7 @@ func replaceMembers(tx *sql.Tx, items []domain.Resource) error {
 
 func (n *Store) SaveTarget(update TargetUpdate) error {
 	env := update.Envelope
-	if env == nil || update.Revision < 0 || update.Previous != nil && update.Revision <= *update.Previous {
+	if env == nil || update.Applied < 0 || update.Applied > update.Revision || update.Previous != nil && update.Revision <= *update.Previous {
 		return domain.ErrInvalid
 	}
 
@@ -310,6 +319,10 @@ func (n *Store) RestoreInventory() error {
 }
 
 func (n *Store) SaveApplication(applied, revision int, info string) error {
+	if applied < 0 || applied > revision {
+		return domain.ErrInvalid
+	}
+
 	result, e := n.DB.ExecContext(context.Background(), "UPDATE target SET applied=?, diagnostics=? WHERE id=1 AND revision=? AND (applied<>? OR diagnostics<>?)", applied, info, revision, applied, info)
 	if e != nil {
 		return e

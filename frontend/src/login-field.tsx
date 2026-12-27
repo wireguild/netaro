@@ -4,7 +4,7 @@ import { NetaroLogo } from "@/components/netaro"
 import "./styles/login-field.css"
 
 const grid = ["#2f3ac2", "#1f6192", "#1e8e62", "#2ac448"]
-const cells = ["#601c12", "#ba3a1e", "#f4662a"]
+const cells = ["#601c12", "#ba3a1e", "#f4662a"] as const
 
 export function LoginField() {
   const { resolvedTheme } = useTheme()
@@ -65,7 +65,8 @@ const radius = (rowHeight * 2) / 3
 function FieldLights() {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    const canvas = ref.current!
+    const canvas = ref.current
+    if (!canvas) return
     const ctx = canvas.getContext("2d")
     if (!ctx) return
 
@@ -92,22 +93,22 @@ function FieldLights() {
       const lights = [
         {
           x: width * (0.19 + 0.12 * Math.sin(t * 0.62)),
-          y: height * (0.38 + 0.24 * Math.sin(t * 0.84)),
+          y: narrow
+            ? height * 0.16
+            : height * (0.38 + 0.24 * Math.sin(t * 0.84)),
         },
         {
           x: width * (0.81 + 0.12 * Math.cos(t * 0.54)),
-          y: height * (0.62 + 0.25 * Math.sin(t * 0.73)),
+          y: narrow
+            ? height * 0.84
+            : height * (0.62 + 0.25 * Math.sin(t * 0.73)),
         },
         {
           x: width * (0.5 + 0.37 * Math.sin(t * 0.47)),
           y: height * (0.14 + 0.07 * Math.cos(t)),
         },
       ]
-      if (narrow) {
-        lights[0].y = height * 0.16
-        lights[1].y = height * 0.84
-      }
-      while (waves.length && now - waves[0].start > 1300) waves.shift()
+      while (waves[0] && now - waves[0].start > 1300) waves.shift()
       ctx.clearRect(0, 0, width, height)
       for (let row = 0; row * rowHeight < height + radius; row++) {
         const y = row * rowHeight + radius / 2
@@ -149,7 +150,7 @@ function FieldLights() {
       }
       frame = requestAnimationFrame(tick)
     }
-    function sync() {
+    const sync = () => {
       cancelAnimationFrame(frame)
       pointer = undefined
       waves.length = 0

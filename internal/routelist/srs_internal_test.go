@@ -5,18 +5,24 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
+	"strings"
 	"testing"
 )
 
 func TestSRSSelectorSemantics(t *testing.T) {
 	// One default rule with a keyword followed by a regular expression.
 	const selectors = "\x01\x00\x03\x01\x03abc\x04\x01\x03^xy"
+	// A seven-edge chain for the exact name 8.8.8.8, with only node 7 marked.
+	const numeric = "\x01\x00\x02\x00\x01\x00\x00\x00\x00\x00\x00\x00\x80" +
+		"\x01\x00\x00\x00\x00\x00\x00\x6a\xaa\x078.8.8.8\xff\x00"
 	for _, tc := range []struct {
 		name string
 		body string
 		want string
 	}{
 		{"selectors", selectors + "\xff\x00", "keyword:abc\nregexp:^xy\n"},
+		{"numeric name", numeric, "exact:8.8.8.8\n"},
+		{"single label", strings.Replace(numeric, "8.8.8.8", "retnirp", 1), "exact:printer\n"},
 		{"inverted", selectors + "\xff\x01", ""},
 		{"extra predicate", selectors + "\x05\xff\x00", ""},
 		{"missing inversion flag", selectors + "\xff", ""},
@@ -91,5 +97,23 @@ func TestSRSBitmapLengthOverflow(t *testing.T) {
 	r := srsReader{in: bufio.NewReader(bytes.NewReader(raw))}
 	if r.bitmap() != nil || !r.bad {
 		t.Fatal("accepted overflowing bitmap length")
+	}
+}
+
+func TestTrieSelectors(t *testing.T) {
+	// Breadth-first chain: root -> 'b' -> 'a'. The last node is the only leaf.
+	for _, tc := range []struct {
+		edges byte
+		want  string
+	}{{0b11010, "exact:ab"}, {0b11110, ""}, {0, ""}} {
+		raw := binary.BigEndian.AppendUint64([]byte{0, 1}, 4)
+		raw = binary.BigEndian.AppendUint64(append(raw, 1), uint64(tc.edges))
+		raw = append(raw, 2, 'b', 'a')
+		r := srsReader{in: bufio.NewReader(bytes.NewReader(raw))}
+		var got string
+		err := r.trie(func(v string) error { got += v; return nil })
+		if (err == nil) != (tc.want != "") || err == nil && got != tc.want {
+			t.Errorf("edges %b: got %q, err=%v", tc.edges, got, err)
+		}
 	}
 }

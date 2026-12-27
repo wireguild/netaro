@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/syncwire"
@@ -155,19 +157,100 @@ func (n *Agent) restoreOnStop() bool {
 	return err == nil && string(mode) == syncwire.ActionRestore
 }
 
-// Keep credentials and the desired snapshot for the next start. Do not
-// change any interface whose ownership cannot be established.
-func (n *Agent) shutdown(host engine) error {
-	return errors.Join(n.suspend(host), n.removeInstances(host))
+type shutdownEngine interface {
+	engine
+	readClosingProxy(context.Context, domain.Resource) (map[string]reading, error)
 }
 
-func (n *Agent) removeInstances(host engine) error {
-	var err error
-
-	items, e := n.localResources(false)
-	if e != nil {
-		return errors.Join(err, e)
+// Use a separate command budget for the final reads. A cancelled service
+// context cannot be used here, and cleanup must outlive the read deadline.
+func (w *gateway) readClosingProxy(ctx context.Context, v domain.Resource) (map[string]reading, error) {
+	stats, err := w.xray.proxyStats(ctx, v.XraySettings())
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
+
+	return stats, err
+}
+
+// Kernel counters survive a normal stop. Xray counters die with the
+// container, so read the installed identities even if a newer target exists.
+func (n *Agent) settleClosingProxies(host shutdownEngine, items []domain.Resource) error {
+	index := map[uuid.UUID]domain.Resource{}
+
+	for _, v := range items {
+		if v.IsInstance() && v.IsProxy() && !v.Disabled {
+			index[v.ID] = v
+		}
+	}
+
+	if len(index) == 0 {
+		return nil
+	}
+
+	for _, p := range items {
+		if p.Kind == domain.KindProfile && !p.Disabled && index[p.Instance].IsProxy() {
+			index[p.ID] = p
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+
+	var failure error
+
+	reader := router{readProxy: func(v domain.Resource) (map[string]reading, error) {
+		if ctx.Err() != nil {
+			failure = ctx.Err()
+			return nil, failure
+		}
+
+		stats, err := host.readClosingProxy(ctx, v)
+		if err != nil && failure == nil {
+			failure = err
+		}
+
+		return stats, err
+	}}
+
+	samples := reader.readSources(newMeterSources(index), nil, false)
+
+	if len(samples) == 0 {
+		return nil
+	}
+
+	statuses, err := n.charge(index, samples, time.Now())
+	for _, st := range statuses {
+		if failure == nil && st.Missing && st.LastObserved > 0 {
+			failure = errors.New("incomplete final Xray counters")
+			break
+		}
+	}
+
+	return errors.Join(failure, err)
+}
+
+// Keep credentials and the desired snapshot for the next start. Do not
+// change any interface whose ownership cannot be established.
+func (n *Agent) shutdown(host shutdownEngine) error {
+	failure := host.suspend()
+	items, err := n.localResources(false)
+
+	if err != nil || len(items) == 0 {
+		return errors.Join(failure, err)
+	}
+
+	// Even if flushing the global sets failed, a successful per-profile
+	// fence has blocked traffic. A failed fence may already have removed Xray.
+	if err = host.fence(nil, items); err == nil {
+		err = n.settleClosingProxies(host, items)
+	}
+
+	return errors.Join(failure, err, removeInstances(host, items))
+}
+
+func removeInstances(host engine, items []domain.Resource) error {
+	var err error
 
 	for _, exit := range []bool{false, true} {
 		for _, v := range items {

@@ -9,7 +9,9 @@ export function LanguagePicker({ iconOnly = false }: { iconOnly?: boolean }) {
     <Picker
       aria-label={label}
       title={iconOnly ? label : undefined}
-      className={iconOnly ? "size-7 justify-center px-0 [&>svg]:hidden" : undefined}
+      className={
+        iconOnly ? "size-7 justify-center px-0 [&>svg]:hidden" : undefined
+      }
       triggerValue={
         iconOnly ? (
           <>

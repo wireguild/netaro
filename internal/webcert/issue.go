@@ -16,11 +16,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"golang.org/x/crypto/acme"
 
+	"github.com/wireguild/netaro/internal/ascii"
 	"github.com/wireguild/netaro/internal/privatefile"
 )
 
@@ -109,10 +109,6 @@ func (c Config) deploy(ctx context.Context, op, token, value string) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	if filepath.Base(token) != token || strings.ContainsAny(token, ".\r\n ") || token == "" {
-		return errors.New("invalid challenge")
-	}
-
 	if c.Challenge != nil {
 		return c.Challenge(ctx, op, token, value)
 	}
@@ -148,6 +144,11 @@ func (c Config) authorize(ctx context.Context, client *acme.Client, uri string) 
 	for _, ch := range auth.Challenges {
 		if ch.Type != c.Method {
 			continue
+		}
+
+		// All challenge types use the unpadded base64url alphabet.
+		if ch.Token == "" || !ascii.All(ch.Token, func(b byte) bool { return ascii.Word(b) || b == '-' }) {
+			return errors.New("invalid challenge token")
 		}
 
 		if ch.Type == ALPN {
@@ -208,12 +209,17 @@ func (c Config) Issue(ctx context.Context) (chain, secret []byte, err error) {
 		return nil, nil, err
 	}
 
-	if c.Method == ALPN {
+	switch c.Method {
+	case ALPN:
 		if c.ChallengeCert == nil {
 			return nil, nil, errors.New("missing ALPN challenge callback")
 		}
-	} else if c.Challenge == nil && !filepath.IsAbs(c.Helper) {
-		return nil, nil, errors.New("invalid helper")
+	case HTTP, DNS:
+		if c.Challenge == nil && !filepath.IsAbs(c.Helper) {
+			return nil, nil, errors.New("invalid helper")
+		}
+	default:
+		return nil, nil, errors.New("invalid authorization method")
 	}
 
 	account, err := c.account()

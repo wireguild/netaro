@@ -29,7 +29,7 @@ import type { Policy, TemplatePolicyEditor } from "./protection"
 import { Picker, PickerOption } from "@/components/ui/picker"
 import { Plus, RefreshCw, Trash2, ArrowUpRight } from "lucide-react"
 import { ProtectionRollout, QueueStatus } from "./protection-rollout"
-import { shared, differences } from "./protection-plan"
+import { readPolicy, shared, differences, forGateway } from "./protection-plan"
 import { Notice } from "./ui"
 
 const path = "system/security/templates"
@@ -56,12 +56,14 @@ function GatewayComparison({
 }) {
   const report = useResource("server/protection", base, revision, 30000)
   const data = report.data
-  const policy = object(data?.trial ?? data?.policy) as Policy
+  const policy = readPolicy(data?.trial ?? data?.policy)
+  const target = readPolicy(template?.Policy)
   const assigned =
     Array.isArray(template?.Gateways) && template.Gateways.includes(base)
   const matches =
-    assigned && data && !differences(policy, template.Policy as Policy).length
-  const unavailable = report.error || data?.nodeStale === true
+    assigned && policy && target && !differences(policy, target).length
+  const unavailable =
+    report.error || data?.nodeStale === true || (data && !policy)
   function open() {
     tools.chooseNode(id)
     tools.go("server", "protection")
@@ -76,7 +78,7 @@ function GatewayComparison({
             : data?.trial != null
               ? tr("Пробный режим · подтвердите в новом сеансе")
               : data
-                ? policy.Enabled
+                ? policy?.Enabled
                   ? tr("Защита включена")
                   : tr("Защита выключена")
                 : tr("Проверяется…")}
@@ -114,7 +116,7 @@ export function Templates({
   Editor | { policy?: never; policyEditor: typeof TemplatePolicyEditor }
 )) {
   const manage = !editor.policy
-  const [review, setReview] = useState<RecordData>()
+  const [review, setReview] = useState<RecordData & { Policy: Policy }>()
   const [section, goSection] = useState("rules")
   const [draft, setDraft] = useState<{
     original?: string
@@ -148,6 +150,9 @@ export function Templates({
   const selected =
     items.find((t) => t.Name === selectedName) ??
     (manage ? items[0] : undefined)
+  const selectedPolicy = readPolicy(selected?.Policy)
+  if (selected && !selectedPolicy)
+    return <Notice error={tr("Сервер вернул ответ в неожиданном формате.")} />
   const step = running
     ? String(queue.data?.index) + "-" + str(queue.data?.phase)
     : "idle"
@@ -198,10 +203,12 @@ export function Templates({
     goSection("rules")
     const revision = source.data?.Revision
     if (existing) {
+      const policy = readPolicy(existing.Policy)
+      if (!policy) return
       setDraft({
         original: str(existing.Name),
         name: str(existing.Name),
-        policy: existing.Policy as Policy,
+        policy,
         targets: Array.isArray(existing.Gateways)
           ? existing.Gateways.map(String)
           : [],
@@ -228,11 +235,12 @@ export function Templates({
       ],
       submit: async (values) => {
         const state = await request("server/protection", str(values.source))
-        if (state.nodeStale || state.trial || !state.policy)
+        const policy = readPolicy(state.policy)
+        if (state.nodeStale || state.trial || !policy)
           throw new Error(tr("Проверьте состояние шлюза"))
         setDraft({
           name: "",
-          policy: state.policy as Policy,
+          policy,
           targets: [],
           revision,
         })
@@ -309,12 +317,14 @@ export function Templates({
           />
         </Field>
         <div className="flex flex-wrap gap-1 rounded-lg bg-muted/50 p-1">
-          {[
-            ["rules", tr("Входящие подключения")],
-            ["settings", tr("Параметры защиты")],
-            ["notify", tr("Уведомления")],
-            ["gateways", tr("Шлюзы") + " · " + draft.targets.length],
-          ].map(([key, title]) => (
+          {(
+            [
+              ["rules", tr("Входящие подключения")],
+              ["settings", tr("Параметры защиты")],
+              ["notify", tr("Уведомления")],
+              ["gateways", tr("Шлюзы") + " · " + draft.targets.length],
+            ] as const
+          ).map(([key, title]) => (
             <Button
               key={key}
               className="flex-auto"
@@ -521,7 +531,10 @@ export function Templates({
                       selected.Gateways.includes(r.base)
                   )
                 }
-                onClick={() => setReview(selected)}
+                onClick={() =>
+                  selectedPolicy &&
+                  setReview({ ...selected, Policy: selectedPolicy })
+                }
               >
                 {tr("Применить изменения")}
               </Button>
@@ -533,7 +546,7 @@ export function Templates({
               id={str(r.id)}
               base={nodeBasePath(r.id)}
               name={str(r.name)}
-              template={selected}
+              {...(selected !== undefined && { template: selected })}
               revision={rev + tools.revision}
               tools={tools}
             />
@@ -601,14 +614,9 @@ export function Templates({
                     const bases = Array.isArray(selected.Gateways)
                       ? selected.Gateways
                       : []
+                    if (!selectedPolicy) return
                     editor.load(
-                      {
-                        ...(selected.Policy as Policy),
-                        DenyPanel: editor.policy.DenyPanel,
-                        DenyVPN: editor.policy.DenyVPN,
-                        Profiles: editor.policy.Profiles,
-                        Access: editor.policy.Access,
-                      },
+                      forGateway(selectedPolicy, editor.policy),
                       routers
                         .filter(
                           (r) => bases.includes(r.base) && r.base !== tools.base

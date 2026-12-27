@@ -43,7 +43,10 @@ func WriteFrame(w io.Writer, data []byte) error {
 	binary.BigEndian.PutUint16(frame, uint16(len(data))) // #nosec G115 -- length checked before framing.
 	copy(frame[2:], data)
 
-	_, err := w.Write(frame)
+	n, err := w.Write(frame)
+	if err == nil && n != len(frame) {
+		return io.ErrShortWrite
+	}
 
 	return err
 }
@@ -53,6 +56,10 @@ func ValidReply(reply []byte, q, r *dnsmessage.Message) bool {
 }
 
 func ExchangeFrame(ctx context.Context, c net.Conn, data []byte) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	var err error
 
 	deadline, ok := ctx.Deadline()
@@ -80,6 +87,10 @@ func ExchangeFrame(ctx context.Context, c net.Conn, data []byte) ([]byte, error)
 }
 
 func Post(ctx context.Context, t *http.Transport, name string, data []byte) ([]byte, string, error) {
+	if len(data) > maxDNSMessage {
+		return nil, "", domain.ErrInvalid
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+net.JoinHostPort(name, "443")+"/dns-query", bytes.NewReader(data))
 	if err != nil {
 		return nil, "", err
@@ -95,11 +106,18 @@ func Post(ctx context.Context, t *http.Transport, name string, data []byte) ([]b
 	defer resp.Body.Close()
 
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || media != Media || resp.StatusCode != http.StatusOK {
+	if err != nil || media != Media || resp.StatusCode/100 != 2 || resp.StatusCode == http.StatusPartialContent {
 		return nil, "", domain.ErrInvalid
 	}
 
 	reply, err := io.ReadAll(io.LimitReader(resp.Body, maxDNSMessage+1))
+	if err != nil {
+		return nil, "", err
+	}
 
-	return reply, resp.Header.Get("Age"), err
+	if len(reply) > maxDNSMessage {
+		return nil, "", domain.ErrInvalid
+	}
+
+	return reply, resp.Header.Get("Age"), nil
 }

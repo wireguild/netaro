@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEngineDiagnostics(t *testing.T) {
@@ -24,5 +26,23 @@ func TestEngineBoundsInheritedPipes(t *testing.T) {
 	out, err := runTool("", "sh", "-c", "sleep 6 & printf partial")
 	if !errors.Is(err, exec.ErrWaitDelay) || out != "" {
 		t.Fatalf("got %q, %v; want discarded output and ErrWaitDelay", out, err)
+	}
+}
+
+func TestEngineIgnoresInheritedStderr(t *testing.T) {
+	// Only stdout carries a result. An inherited diagnostics descriptor
+	// must not keep the caller waiting after the result is complete.
+	out, err := runTool("", "sh", "-c", "sleep 3 >/dev/null & printf complete")
+	if err != nil || out != "complete" {
+		t.Fatalf("complete response lost: %v", err)
+	}
+}
+
+func TestEngineDeadlineCause(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	out, err := runToolContext(ctx, "", "sh", "-c", "printf partial; exec sleep 6")
+	if !errors.Is(err, context.DeadlineExceeded) || out != "" {
+		t.Fatalf("expected deadline and discarded output, got %v", err)
 	}
 }

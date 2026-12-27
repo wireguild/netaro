@@ -102,11 +102,13 @@ function Settings({
           </Field>
         ))}
       </div>
-      {[
-        ["VPNOnly", tr("Принимать вход только из указанных сетей VPN")],
+      {(
+        [
+          ["VPNOnly", tr("Принимать вход только из указанных сетей VPN")],
 
-        ["RequireTOTP", tr("Требовать TOTP при входе с паролем")],
-      ].map(([k, label]) => (
+          ["RequireTOTP", tr("Требовать TOTP при входе с паролем")],
+        ] as const
+      ).map(([k, label]) => (
         <Switch
           key={k}
           label={label}

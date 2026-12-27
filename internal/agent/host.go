@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -11,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/netip"
 	"os/exec"
 	"runtime/debug"
@@ -46,31 +46,53 @@ func (w *hostRuntime) local(input, tool string, args ...string) (string, error) 
 }
 
 func runTool(input, tool string, args ...string) (string, error) {
+	return runToolContext(context.Background(), input, tool, args...)
+}
+
+const toolTimeout = 4 * time.Second
+
+func runToolContext(parent context.Context, input, tool string, args ...string) (string, error) {
+	isNFT := tool == "nft"
+
 	// nft builds an interval tree in a separate process. Return unused
 	// heap pages before a large atomic import on a small gateway. Never
 	// force a collection for incremental DNS transactions.
-	if tool == "nft" && len(input) >= 512<<10 && strings.Contains(input, "flags interval") {
+	if isNFT && len(input) >= 512<<10 && strings.Contains(input, "flags interval") {
 		if total := membudget.Current().Total; total > 0 && total <= 512<<20 {
 			debug.FreeOSMemory()
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(parent, toolTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, tool, args...) // #nosec G702 -- Adapters select the program and pass separate arguments, never a user command line.
-	// Bound pipe draining when a helper leaves a descendant running.
-	cmd.WaitDelay = time.Second
-	cmd.Stdin = strings.NewReader(input)
-	// Output otherwise retains engine diagnostics (possibly credentials) in ExitError.
-	cmd.Stderr = io.Discard
-
-	out, e := cmd.Output()
-	if e != nil {
-		return "", fmt.Errorf("%s failed: %w", tool, e)
+	if isNFT && len(args) == 2 && args[0] == "-f" && args[1] == "-" {
+		cmd.Cancel = func() error { return cancelNFT(cmd.Process) }
 	}
 
-	return strings.TrimSpace(string(out)), nil
+	// Bound pipe draining when a helper leaves a descendant running.
+	cmd.WaitDelay = time.Second
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
+
+	// Run with nil stderr so diagnostics go directly to the null device.
+	// Output would capture them in ExitError, and io.Discard would create
+	// a pipe that a descendant could keep open beyond WaitDelay.
+	var out bytes.Buffer
+
+	cmd.Stdout = &out
+
+	if err := cmd.Run(); err != nil {
+		if cause := ctx.Err(); cause != nil && !errors.Is(err, cause) {
+			return "", fmt.Errorf("%s failed: %w (%w)", tool, err, cause)
+		}
+
+		return "", fmt.Errorf("%s failed: %w", tool, err)
+	}
+
+	return strings.TrimSpace(out.String()), nil
 }
 
 func (w *hostRuntime) key(id storageKey, generation int, create bool) (*ecdh.PrivateKey, error) {

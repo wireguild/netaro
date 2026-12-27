@@ -65,6 +65,11 @@ func TestLoginRules(t *testing.T) {
 	call(loginPath, "192.0.2.8:1", nil, 401)
 	call(loginPath, "192.0.2.8:2", nil, 401)
 	call(loginPath, "192.0.2.8:3", credentials, 429)
+	// Expiring the global budget must not reset the independent IP budget.
+	call(loginPath, "192.0.2.9:1", nil, 401)
+	m.auth.reset = time.Now().Unix() - 1
+	call(loginPath, "192.0.2.9:2", nil, 401)
+	call(loginPath, "192.0.2.9:3", credentials, 429)
 	call(loginPath, peer, credentials, 204)
 }
 

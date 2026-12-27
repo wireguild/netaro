@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"cmp"
+	"math"
+	"math/bits"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
@@ -37,8 +40,8 @@ func measureInterfaces(gatewayID uuid.UUID, index map[uuid.UUID]domain.Resource,
 					}
 
 					sum := proxies[profile.Instance]
-					sum.rx += p.RX
-					sum.tx += p.TX
+					sum.rx = addTraffic(sum.rx, p.RX)
+					sum.tx = addTraffic(sum.tx, p.TX)
 					sum.valid = true
 					proxies[profile.Instance] = sum
 				}
@@ -56,4 +59,17 @@ func measureInterfaces(gatewayID uuid.UUID, index map[uuid.UUID]domain.Resource,
 			st.RX, st.TX, st.Measured = counters.rx, counters.tx, now
 		}
 	}
+}
+
+// A diagnostic aggregate may exceed the width of one wire counter.
+func addTraffic(total, value uint64) uint64 {
+	return total + min(value, math.MaxUint64-total)
+}
+
+// Keep the carry when ranking full-width counters for the bounded report.
+func compareTraffic(upA, downA, upB, downB uint64) int {
+	a, highA := bits.Add64(upA, downA, 0)
+	b, highB := bits.Add64(upB, downB, 0)
+
+	return cmp.Or(cmp.Compare(highA, highB), cmp.Compare(a, b))
 }

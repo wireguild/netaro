@@ -60,6 +60,7 @@ async function loadKey() {
     }
     if (!key) throw new Error("Missing browser key")
     const { kty, crv, x } = await crypto.subtle.exportKey("jwk", key.publicKey)
+    if (!kty || !crv || !x) throw new Error("Incomplete browser public key")
     return { privateKey: key.privateKey, jwk: { kty, crv, x } }
   } catch (error) {
     keyPromise = undefined
@@ -129,8 +130,11 @@ export async function panelRequest(path: string, init: RequestInit = {}) {
   }
 }
 
-async function currentSession(): Promise<string> {
-  const res = await panelRequest("/console/security")
+async function currentSession(signal?: AbortSignal): Promise<string> {
+  const timeout = AbortSignal.timeout(15_000)
+  const res = await panelRequest("/console/security", {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  })
   if (!res.ok) return ""
   const data: { Sessions: { Current: boolean; ID: string }[] } =
     await res.json()

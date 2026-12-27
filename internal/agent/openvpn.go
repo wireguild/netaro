@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -40,6 +41,10 @@ func (w *vpnEngine) mountFile(id uuid.UUID, path, content string) error {
 }
 
 func (w *vpnEngine) manage(id uuid.UUID, command string) (string, error) {
+	if command == "status 3" {
+		return dockerRead(context.Background(), w.container(id), "bash", "-ec", `{ echo 'status 3'; sleep .25; } | socat - UNIX-CONNECT:/tmp/control`)
+	}
+
 	return runTool(command+"\n", "docker", "exec", "-i", w.container(id), "bash", "-ec", `{ cat; sleep .25; } | socat - UNIX-CONNECT:/tmp/control`)
 }
 

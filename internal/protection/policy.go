@@ -66,6 +66,9 @@ type Plan struct {
 	Trial    *Policy
 	Deadline int64
 	Bans     []Ban
+	// SavedBans belongs to the kernel fallback during a trial. Keep it
+	// locally across restarts without changing the synchronization format.
+	SavedBans []Ban `json:"-" cbor:",omitempty"`
 }
 
 type writer struct {
@@ -321,7 +324,13 @@ func (a Plan) Compile(s domain.Snapshot, now int64) (string, error) {
 
 	w := writer{now: now}
 	w.line("add table inet %s\ndelete table inet %s\ntable inet %s {", HostTable, HostTable, HostTable)
-	w.host(a.Current, s, a.Bans, "saved")
+
+	saved := a.Bans
+	if a.Trial != nil {
+		saved = a.SavedBans
+	}
+
+	w.host(a.Current, s, saved, "saved")
 	trial := a.Trial != nil && a.Deadline > now
 	lease := ""
 

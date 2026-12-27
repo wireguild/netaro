@@ -30,7 +30,8 @@ import { usagePercent } from "./resource-usage"
 import { validArchivePassword } from "./archive-password"
 import { useHistoryHour } from "./hooks"
 import {
-  type Sample,
+  isSamples,
+  isGatewayRates,
   sampleRates,
   trafficTimeline,
   withHistoryGaps,
@@ -362,13 +363,21 @@ function recoveryDialog(): DialogSpec {
       const data = new FormData()
       if (v.archive_password)
         data.append("archive_password", String(v.archive_password))
-      const master = v.master as File
+      const master = v.master
+      if (!(master instanceof File))
+        throw Error(tr("Не удалось выполнить операцию"))
       data.append(
         master.name.toLowerCase().endsWith(".zip") ? "bundle" : "master",
         master
       )
-      for (const file of (v.agent as File[]) ?? [])
+      const agents = v.agent ?? []
+      if (!Array.isArray(agents))
+        throw Error(tr("Не удалось выполнить операцию"))
+      for (const file of agents) {
+        if (!(file instanceof File))
+          throw Error(tr("Не удалось выполнить операцию"))
         if (file.name) data.append("agent", file)
+      }
       const response = await panelRequest(
         v.preview ? "/console/recover?preview=1" : "/console/recover",
         {
@@ -486,6 +495,10 @@ export function Enrollment({
     </Card>
   )
 }
+function isPeriod(value: string): value is Period {
+  return Object.hasOwn(hostWindows, value)
+}
+const periods = Object.keys(hostWindows).filter(isPeriod)
 const periodLabels: Record<Period, string> = {
   "15m": tr("15 минут"),
   "1h": tr("1 час"),
@@ -509,7 +522,7 @@ function Periods({
       aria-label={tr("Период")}
       className="flex min-h-7 flex-wrap items-center gap-1"
     >
-      {(Object.keys(hostWindows) as Period[]).map((v) => (
+      {periods.map((v) => (
         <Button
           size="sm"
           key={v}
@@ -539,8 +552,14 @@ export function TrafficHistory({
   const [showResources, setShowResources] = useState(false)
   const { hour, setHour, anchor, end } = useHistoryHour()
   const [attempt, retry] = useState(0)
+  const gatewayGroup = {
+    key: "gateway",
+    label: tr("Шлюз"),
+    icon: Network,
+    items: [],
+  }
   const groups = [
-    { key: "gateway", label: tr("Шлюз"), icon: Network, items: [] },
+    gatewayGroup,
     {
       key: "server",
       label: tr("Серверы"),
@@ -565,7 +584,7 @@ export function TrafficHistory({
   const [source, setSource] = useState("gateway")
   const [selected, select] = useState<Record<string, string>>({})
   const group =
-    groups.find((v) => v.key === source && v.items.length) ?? groups[0]
+    groups.find((v) => v.key === source && v.items.length) ?? gatewayGroup
   const item =
     group.items.find((i) => i.ID === selected[group.key]) ?? group.items[0]
   const name = (i: Item) => g.Names?.[i.ID] || i.ID
@@ -576,13 +595,7 @@ export function TrafficHistory({
     Preferences: { ExitHistory: boolean }
   }>(group.key === "exit" ? "/console/lists?providers" : null)
   const disabledHistory = settings?.Preferences?.ExitHistory === false
-  type Total = {
-    Bucket: number
-    SyncMicros: number
-    RXRate: number | null
-    TXRate: number | null
-  }
-  const { data, error } = useMonitor<Sample[] | Total[]>(
+  const { data: raw, error: loadError } = useMonitor<unknown>(
     "/console/traffic?" + new URLSearchParams({ gateway: g.ID, id, range }),
     attempt
   )
@@ -597,18 +610,23 @@ export function TrafficHistory({
     </div>
   )
   const resources = showResources && <HostHistory g={g} period={period} />
-  const rates = item
-    ? sampleRates(
-        (data ?? []) as Sample[],
-        hour ? "1h" : period,
-        item.Kind === "profile"
-      )
-    : ((data ?? []) as Total[]).map((s) => ({
-        time: s.Bucket * 60000,
-        rx: s.RXRate ?? undefined,
-        tx: s.TXRate ?? undefined,
-        latency: s.SyncMicros ? s.SyncMicros / 1000 : undefined,
-      }))
+  const samples = item && isSamples(raw) ? raw : undefined
+  const totals = !item && isGatewayRates(raw) ? raw : undefined
+  const data = samples ?? totals
+  const error =
+    loadError ??
+    (raw !== undefined && !data
+      ? tr("Сервер вернул ответ в неожиданном формате.")
+      : undefined)
+  const rates =
+    samples && item
+      ? sampleRates(samples, hour ? "1h" : period, item.Kind === "profile")
+      : (totals ?? []).map((s) => ({
+          time: s.Bucket * 60000,
+          rx: s.RXRate ?? undefined,
+          tx: s.TXRate ?? undefined,
+          latency: s.SyncMicros ? s.SyncMicros / 1000 : undefined,
+        }))
   const timeline = trafficTimeline(
     hour ? "1h" : period,
     end ?? Math.max(anchor, rates.at(-1)?.time ?? 0)
@@ -716,22 +734,24 @@ export function TrafficHistory({
         }
         history={{
           pending: !data && !error,
-          error,
-          data: data
+          ...(error !== undefined && { error }),
+          ...(data
             ? {
-                points,
-                from_ms: timeline.domain[0],
-                to_ms: timeline.domain[1],
-                step_ms: (hour ? 1 : hostWindows[period].step) * 60000,
+                data: {
+                  points,
+                  from_ms: timeline.domain[0],
+                  to_ms: timeline.domain[1],
+                  step_ms: (hour ? 1 : hostWindows[period].step) * 60000,
+                },
               }
-            : undefined,
+            : {}),
         }}
         range={period}
         hour={hour}
         setHour={setHour}
         selectRange={(v) => {
-          if (v && Object.hasOwn(hostWindows, v)) {
-            change(v as Period)
+          if (v && isPeriod(v)) {
+            change(v)
             setHour("")
           }
         }}
@@ -924,12 +944,14 @@ function Graph({
   period: Period
 }) {
   const { anchor } = useHistoryHour()
-  const { data, error } = useMonitor<Sample[]>(
+  const { data, error } = useMonitor<unknown>(
     "/console/traffic?" + new URLSearchParams({ gateway, id, range: period })
   )
   if (error) return <Notice error={error} />
-  if (!data) return <Loading />
+  if (data === undefined) return <Loading />
 
+  if (!isSamples(data))
+    return <Notice error={tr("Сервер вернул ответ в неожиданном формате.")} />
   const points = sampleRates(data, period, true)
   const last = points.at(-1)
   return points.some((p) => p.rx !== undefined) ? (
@@ -1066,9 +1088,11 @@ export function HostHistory({ g, period }: { g: Gateway; period?: Period }) {
             <Picker
               aria-label={tr("Период")}
               value={local}
-              onValueChange={(v) => change(v as Period)}
+              onValueChange={(v) => {
+                if (isPeriod(v)) change(v)
+              }}
             >
-              {(Object.keys(hostWindows) as Period[]).map((v) => (
+              {periods.map((v) => (
                 <PickerOption key={v} value={v}>
                   {periodLabels[v]}
                 </PickerOption>
@@ -1389,7 +1413,7 @@ export function BrowserSettings({
                 label: tr("Принимаю условия Let’s Encrypt"),
                 visibleWhen: (v: RecordData) => v.method === "cloudflare",
               },
-            ] as FormField[])
+            ] satisfies FormField[])
           : []),
       ],
       values: {
@@ -1858,16 +1882,21 @@ export function UpdatePlan({
         branch={data.Branch}
         latest={data.GitHubLatest}
         prerelease={data.Prerelease}
-        plan={data.Plan}
+        {...(data.Plan !== undefined && { plan: data.Plan })}
         master={data.Release}
-        masterCandidate={data.Candidate}
-        activate={(g) => (
-          <Activate
-            show={show}
-            g={g}
-            digest={g ? g.Summary?.Host?.Candidate : data.Candidate}
-          />
-        )}
+        {...(data.Candidate !== undefined && {
+          masterCandidate: data.Candidate,
+        })}
+        activate={(g) => {
+          const digest = g ? g.Summary?.Host?.Candidate : data.Candidate
+          return (
+            <Activate
+              show={show}
+              {...(g && { g })}
+              {...(digest !== undefined && { digest })}
+            />
+          )
+        }}
         refresh={(mode) => {
           refresh(mode)
           set((x) => x + 1)
@@ -1986,7 +2015,7 @@ export function HistorySettings({
   const p = data.Preferences
   const dnsSection = tr("DNS-серверы")
   const dnsFields = dnsServerFields(dnsSection, "master")
-  const [title, keys]: [string, string[]] = {
+  const sections: Record<typeof scope, [string, string[]]> = {
     updates: [
       tr("Обновления Netaro"),
       ["channel", "sourceBuild", "branch", "update_hours"],
@@ -1994,7 +2023,8 @@ export function HistorySettings({
     network: [tr("DNS мастера"), dnsFields.map((f) => f.key)],
     lists: [tr("Обновление подписок"), ["hours", "versions"]],
     history: [tr("Хранение истории"), ["limit", "raw", "exits"]],
-  }[scope] as [string, string[]]
+  }
+  const [title, keys] = sections[scope]
   const values = {
     hours: p.ListHours,
     versions: p.ListVersions || 5,
@@ -2012,6 +2042,7 @@ export function HistorySettings({
     raw: p.RawHours,
     exits: p.ExitHistory,
   }
+  const displayValues = new Map(Object.entries(values))
   const fields: FormField[] = [
     ...dnsFields,
     {
@@ -2089,14 +2120,15 @@ export function HistorySettings({
       title,
       values,
       fields: selected,
-      sectionAction: scope === "network" ? dnsPresets(dnsSection) : undefined,
+      ...(scope === "network" ? { sectionAction: dnsPresets(dnsSection) } : {}),
       action: tr("Сохранить"),
-      description:
-        scope === "lists"
-          ? tr(
+      ...(scope === "lists"
+        ? {
+            description: tr(
               "Настройки действуют на весь кластер. Ноль отключает обновление подписок."
-            )
-          : undefined,
+            ),
+          }
+        : {}),
       submit: async (draft, signal) => {
         const v: RecordData = { ...values, ...draft }
         const resolver = String(v.dns ?? "").trim()
@@ -2161,7 +2193,7 @@ export function HistorySettings({
             return null
           if (key === "sourceBuild" && net.Channel !== "unstable") return null
           if (key === "branch" && !net.Branch) return null
-          const raw = values[key as keyof typeof values]
+          const raw = displayValues.get(key)
           const value =
             key === "dns" && !raw
               ? tr("Системный DNS")

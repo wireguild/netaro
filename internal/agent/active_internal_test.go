@@ -211,3 +211,15 @@ func TestActiveSharedQuota(t *testing.T) {
 		t.Fatal("charged twice")
 	}
 }
+
+func TestRemovedInstanceCaches(t *testing.T) {
+	w := fakeTools(t)
+	w.execute = func(string, string, ...string) (string, error) { return "[]", nil }
+	w.wg.peers[fixtureWgID] = map[string]string{"peer": "10.77.0.2/32"}
+	w.xray.measured[fixtureSsID] = true
+	check(t, w.remove(domain.Resource{ID: fixtureWgID, Kind: domain.KindWireGuard}))
+	check(t, w.remove(domain.Resource{ID: fixtureSsID, Kind: "shadowsocks"}))
+	if len(w.wg.peers) != 0 || len(w.xray.measured) != 0 {
+		t.Fatal("retained state for removed listeners")
+	}
+}

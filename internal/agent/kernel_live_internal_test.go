@@ -19,6 +19,7 @@ func TestGuestAWGSwitch(t *testing.T) {
 	if os.Getenv("NETARO_AWG_GUEST") != "yes" {
 		t.Skip("requires tests/awg-kernel.sh")
 	}
+	pinAWGFixture(t)
 	if !kernelAWGAvailable() {
 		t.Fatal("missing amneziawg module or tools")
 	}
@@ -85,7 +86,7 @@ func guestSwitch(t *testing.T, kind string) {
 		for range 2 {
 			hello.Report, e = a.reconcile(w)
 			check(t, e)
-			if hello.Report.Applied != revision {
+			if hello.Report.Revision != revision || !hello.Report.FullyApplied() {
 				t.Fatalf("revision %d not applied: %+v", revision, hello.Report.Status)
 			}
 		}
@@ -128,7 +129,7 @@ func guestSwitch(t *testing.T, kind string) {
 			check(t, a.accept(reply.Snapshot))
 			hello.Report, e = a.reconcile(w)
 			check(t, e)
-			if hello.Report.Applied != revision {
+			if hello.Report.Revision != revision || !hello.Report.FullyApplied() {
 				t.Fatal("rollback not applied", hello.Report.Status)
 			}
 			syncState()
@@ -176,7 +177,7 @@ func guestSwitch(t *testing.T, kind string) {
 		guestPing(t, profile, kernel, func() {
 			hello.Report, e = a.reconcile(w)
 			check(t, e)
-			if hello.Report.Applied != revision {
+			if hello.Report.Revision != revision || !hello.Report.FullyApplied() {
 				t.Fatal("lost revision under load")
 			}
 			syncState()

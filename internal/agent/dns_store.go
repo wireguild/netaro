@@ -452,6 +452,15 @@ func (w *router) collectChanges(index map[uuid.UUID]domain.Resource, now time.Ti
 		}
 	}
 
+	// Snapshot the earliest expiry under the same lock as the staged
+	// changes. The diagnostic sample may omit the first binding to expire.
+	w.learnedUntil = 0
+	for bucket := range i.deadlines {
+		if w.learnedUntil == 0 || bucket.until < w.learnedUntil {
+			w.learnedUntil = bucket.until
+		}
+	}
+
 	w.learnedCounts = maps.Clone(i.cacheCounts)
 
 	for id := range next {

@@ -23,3 +23,15 @@ test("extended UTC years keep seconds in the access directory", () => {
   assert.equal(utcInput(253402300799), "9999-12-31T23:59:59");
   assert.equal(utcInput(253402300817), "+010000-01-01T00:00:17");
 });
+
+test("offset-free engine timestamps use the same UTC clock as the gateway", (t) => {
+  const previous = process.env.TZ;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  });
+  process.env.TZ = "Asia/Tokyo";
+  const seen = Date.parse("2026-07-01T10:00:30Z");
+  for (const at of ["2026-07-01T10:00:00", "2026-07-01T12:00:00+02:00"])
+    assert.equal(seen - utcMillis(at), 30_000);
+});

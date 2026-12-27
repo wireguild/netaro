@@ -103,7 +103,7 @@ func runTwoGateways(t *testing.T, second int) {
 		load(j)
 		sync(j)
 		w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
-			return runTool(input, "docker", append([]string{"exec", "-i", gateways[j], tool}, args...)...)
+			return dockerFixtureTool(gateways[j], input, tool, args...)
 		}})
 		hosts = append(hosts, w)
 		report, e := a.reconcile(w)

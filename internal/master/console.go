@@ -188,8 +188,8 @@ func consoleRows(views []View) []consoleView {
 		}
 
 		if v.compact {
-			// Reconstructed from Report.Status after the permission checks above.
-			v.States = nil
+			// The client reconstructs states from Report.Status.
+			v.compactStates = nil
 		}
 
 		row := consoleView{

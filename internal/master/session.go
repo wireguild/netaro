@@ -218,9 +218,10 @@ func (n *Master) authorize(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 
-	before := a.failures
+	before, reset := a.failures, a.reset
 	defer func() {
-		if a.failures > before {
+		// limited may have started a new global window during this request.
+		if a.failures > before || a.reset != reset && a.failures > 0 {
 			if a.recordFailure(source, policy.LoginFailures, policy, now) {
 				n.accountEvent(r, "login-block")
 			}

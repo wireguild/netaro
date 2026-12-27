@@ -75,7 +75,7 @@ function resolveSources(source: string, addresses: RecordData) {
 }
 const listsPath = "routing/lists"
 const policyPath = "routing/policy/configuration"
-const categories = [
+const categories: [string, [string, ...string[]][]][] = [
   [
     tr("Россия"),
     [
@@ -144,11 +144,26 @@ const categories = [
       ["Iran · IR", "geoip:ir @iranIP"],
     ],
   ],
-] as [string, string[][]][]
+]
 export const items = categories.flatMap(([group, entries]) =>
   entries.map(([name, ...lines]) => ({ name, source: lines.join("\n"), group }))
 )
 type CatalogItem = (typeof items)[number] & { sourceFingerprint?: string }
+export function scenarioItems(mode: number, catalog: CatalogItem[] = items) {
+  if (mode < 2) {
+    const item = catalog[mode]
+    return item && [item]
+  }
+  if (mode !== 2) return []
+  const plan: CatalogItem[] = []
+  for (const name of ["YouTube", "Telegram", "OpenAI"]) {
+    const item = catalog.find((entry) => entry.name === name)
+    if (!item) return
+    plan.push(item)
+  }
+  return plan
+}
+
 const config = (id: unknown) => listsPath + "/" + segment(id) + "/configuration"
 const nodeBase = (node: RecordData) => nodeBasePath(node.id)
 const matches = (
@@ -186,12 +201,13 @@ export function subscriptionEditor(
     const lines = configured.split("\n")
     tools.show({
       title: item?.name || tr("Подписка"),
-      description:
-        !item && !row
-          ? tr(
+      ...(!item && !row
+        ? {
+            description: tr(
               "Подписка появится в разделе «Маршрутизация → Списки». Её новые адреса появятся в группе «Пользовательские списки» среди источников."
-            )
-          : undefined,
+            ),
+          }
+        : {}),
       wide: true,
       values: {
         name: current.name ?? item?.name,
@@ -260,7 +276,7 @@ export function subscriptionEditor(
             ]
           : []),
       ],
-      onCancel: flow?.onCancel,
+      ...(flow?.onCancel !== undefined && { onCancel: flow?.onCancel }),
       submit: async (v) => {
         const source = [
           str(v.source).trim(),
@@ -316,7 +332,7 @@ export function subscriptionEditor(
           if (
             nodes.length &&
             existing.length === 1 &&
-            existing[0].kind === "subscription"
+            existing[0]?.kind === "subscription"
           ) {
             const path = config(existing[0].id)
             const other = await request(path, base)
@@ -425,7 +441,9 @@ export function RoutingCatalog({
   const hashes = identities?.key === identityKey ? identities.hashes : {}
   const catalog: CatalogItem[] = items.map((item) => ({
     ...item,
-    sourceFingerprint: hashes[item.source],
+    ...(hashes[item.source] !== undefined && {
+      sourceFingerprint: hashes[item.source],
+    }),
   }))
   const identityReady = Boolean(
     sources.data && catalog.every((item) => item.sourceFingerprint)
@@ -605,12 +623,9 @@ function Scenarios({
     tr("Через выход, кроме России"),
     tr("По сервисам"),
   ]
-  const plan =
-    mode < 2
-      ? [catalog[mode]]
-      : ["YouTube", "Telegram", "OpenAI"].map((name) =>
-          catalog.find((x) => x.name === name)!
-        )
+  const title = plans[mode]
+  const plan = scenarioItems(mode, catalog)
+  if (!title || !plan) return null
   const missing = plan.filter(
     (x) => !lists.some((l) => matches(l, x, addresses))
   )
@@ -709,7 +724,7 @@ function Scenarios({
           (c) =>
             c.label === label && c.value !== "block" && c.value !== "direct"
         )
-        if (found.length !== 1)
+        if (found.length !== 1 || !found[0])
           throw Error(
             name + " · " + tr("Не удалось сопоставить выход") + " · " + label
           )
@@ -730,7 +745,7 @@ function Scenarios({
         mode === 0
           ? "direct"
           : mode === 1
-            ? mapExit(pick(destinations[0]))
+            ? mapExit(pick(tr("Остальной трафик")))
             : str(policy.default, "direct")
       const label = (v: unknown) =>
         options.find((c) => c.value === v)?.label || str(v)
@@ -773,7 +788,7 @@ function Scenarios({
       return
     }
     tools.show({
-      title: plans[mode],
+      title,
       description: tr(
         "Новые правила займут первые позиции. Совпадения по доменам имеют приоритет над IP."
       ),
@@ -783,26 +798,26 @@ function Scenarios({
         </div>
       ),
       action: tr("Применить"),
-      submit: drafts.some((d) => d.conflicts.length)
-        ? undefined
-        : async () => {
-            for (const draft of drafts) {
-              for (const list of draft.selected) {
-                if (
-                  (await request(config(list.id), draft.base)).revision !==
-                  list.revision
-                )
-                  throw Error(tr("Проверьте состояние источников"))
-              }
-              await write(
-                { ...tools, base: draft.base },
-                policyPath,
-                "PATCH",
-                draft.data,
-                draft.revision
+      ...(!drafts.some((d) => d.conflicts.length) && {
+        submit: async () => {
+          for (const draft of drafts) {
+            for (const list of draft.selected) {
+              if (
+                (await request(config(list.id), draft.base)).revision !==
+                list.revision
               )
+                throw Error(tr("Проверьте состояние источников"))
             }
-          },
+            await write(
+              { ...tools, base: draft.base },
+              policyPath,
+              "PATCH",
+              draft.data,
+              draft.revision
+            )
+          }
+        },
+      }),
     })
   })
   return (
@@ -1063,8 +1078,9 @@ export function Sources({
                 <ListStatus row={row} />
               </div>
               <ItemDescription className="line-clamp-none">
-                {str(row.provider)} · {row.interval as number} {tr("ч")} ·{" "}
-                {dateTime(row.checked)}
+                {str(row.provider)} ·{" "}
+                {typeof row.interval === "number" ? row.interval : "—"}{" "}
+                {tr("ч")} · {dateTime(row.checked)}
               </ItemDescription>
             </ItemContent>
             {rows(row.history).length > 0 && (
@@ -1082,6 +1098,7 @@ export function Sources({
                       " · " +
                       str(h.version).slice(0, 8),
                   }))
+                  if (!options[0]) return
                   tools.show({
                     title: tr("История версий"),
                     description: str(row.name),

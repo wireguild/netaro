@@ -29,3 +29,27 @@ func TestChangeRequiresKnownFields(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTrialConfirmationDeadline(t *testing.T) {
+	p := protection.Default()
+	p.Enabled = true
+	raw, err := json.Marshal(protection.Change{Mode: "trial", Policy: &p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trial protection.State
+	if err := trial.Change(raw, 100); err != nil || trial.Deadline != 220 || trial.Revision != 1 || trial.Current.Enabled {
+		t.Fatalf("trial: %+v, %v", trial, err)
+	}
+	confirm := []byte(`{"Revision":1,"Mode":"confirm"}`)
+	expired := trial
+	if err := expired.Change(confirm, 220); err == nil || expired.Current.Enabled || expired.Revision != 1 {
+		t.Fatalf("expired trial: %+v, %v", expired, err)
+	}
+	if err := trial.Change(confirm, 219); err != nil || !trial.Current.Enabled || trial.Trial != nil || trial.Deadline != 0 || trial.Revision != 2 {
+		t.Fatalf("confirmation: %+v, %v", trial, err)
+	}
+	if err := trial.Change(confirm, 219); err == nil || trial.Revision != 2 {
+		t.Fatal("confirmed twice")
+	}
+}

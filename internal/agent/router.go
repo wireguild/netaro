@@ -252,6 +252,7 @@ func (w *router) applyRouting(prepared map[uuid.UUID]domain.Resource, down, fail
 	var rules strings.Builder
 	fmt.Fprintf(&rules, "add table inet %s\ndelete table inet %s\ntable inet %s {\n", table, table, table)
 	fmt.Fprintln(&rules, "set gateways { type ifname; }")
+	fmt.Fprintln(&rules, "set policy_commit { type ipv6_addr; }")
 	fmt.Fprintln(&rules, "set direct6 { type ifname . ipv6_addr; flags timeout; }")
 	fmt.Fprintln(&rules, "set direct { type ifname . ipv4_addr; flags timeout; }")
 
@@ -339,6 +340,8 @@ chain egress {
 		return err
 	}
 
+	w.ruleQuotasCleared = len(w.ruleUsage) == 0
+
 	sort.Strings(ports)
 
 	if err := w.syncForward(table, ports, now); err != nil {
@@ -408,6 +411,10 @@ func (w *router) commitRules(index map[uuid.UUID]domain.Resource, failed map[uui
 	}
 
 	schema := inspectionSchema(base)
+	if w.execute == nil {
+		base += w.seedPolicyCommit(table)
+	}
+
 	if !w.canRefreshProfile(inspecting, sameSlots, schema, structure, timers) || !w.refreshProfile(table, create, base, leases, sets) {
 		updates := sets.String()
 
@@ -480,7 +487,7 @@ func (w *router) installRules(table, base, leases string, inspecting, repair, tr
 	w.installedGeneration = 0
 
 	var before uint32
-	if track {
+	if track || (w.execute == nil && len(w.sources.tunnels) != 0) {
 		before = nftGeneration()
 	}
 
@@ -506,8 +513,13 @@ func (w *router) installRules(table, base, leases string, inspecting, repair, tr
 
 	// Only trust a single atomic installation with no concurrent writer.
 	if before != 0 && nftGeneration() == before+1 {
-		w.installedGeneration = before + 1
-		w.installedAt = now
+		// This transaction also rebuilt the measure chain. Trust its layout
+		// only for this generation and always fetch fresh counter values.
+		w.sources.generation = before + 1
+		if track {
+			w.installedGeneration = before + 1
+			w.installedAt = now
+		}
 	}
 
 	return nil
@@ -566,6 +578,11 @@ func (w *router) replacePolicyChains(table, chains, leases string, groups, proxi
 	b.WriteString(flushPermissions(table))
 
 	fmt.Fprintf(&b, "table inet %s {\n%s}\n%s", table, chains, leases)
+
+	if w.execute == nil && w.policyToken != "" {
+		return w.applyPolicyChains(table, b.String())
+	}
+
 	_, err := w.local(b.String(), "nft", "-f", "-")
 
 	return err

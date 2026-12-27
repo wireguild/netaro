@@ -1,27 +1,33 @@
-import { routingPolicies, type routingDefault } from "./routing-default"
+import {
+  validRoutingFields,
+  type RoutingFields,
+  routingPolicies,
+  type routingDefault,
+} from "./routing-default"
 import { utcInput, utcSeconds } from "./utc"
 import { panelPath } from "./panel-path"
-import { uuidV7 } from "./api"
+import { object, uuidV7, type RecordData } from "./api"
 import { policyError } from "./list-error"
 import { panelRequest } from "./browser-session"
 import { tr } from "./locale"
-import type { RecordData } from "./api"
 import type { FormField, DialogSpec } from "./ui"
 
-export type Item = RecordData & {
-  PanelAccess?: boolean
-  ID: string
-  Kind: string
-  Disabled: boolean
-  Address: string
-  Endpoint: string
-  Port: number
-  Instance: string
-  Device: string
-  Owner: string
-  Policy: string
-  Generation: number
-}
+export type Item = RecordData &
+  RoutingFields & {
+    PanelAccess?: boolean
+    ID: string
+    Kind: string
+    Disabled: boolean
+    Address: string
+    Endpoint: string
+    Port: number
+    Instance: string
+    Device: string
+    Owner: string
+    Policy: string
+    Domains?: Record<string, string[] | null> | null
+    Generation: number
+  }
 export function serverEndpoint({ Endpoint, Port }: Item) {
   const host = Endpoint?.includes(":") ? "[" + Endpoint + "]" : Endpoint
   return [host, Port].filter(Boolean).join(":") || "—"
@@ -158,58 +164,175 @@ export async function readGateways(signal: AbortSignal): Promise<Gateway[]> {
     throw new Error(
       tr("Не удалось получить данные мастера. HTTP") + " " + response.status
     )
-  return expandDirectory(await response.json())
+  const snapshot: unknown = await response.json()
+  validateDirectory(snapshot)
+  return expandDirectory(snapshot)
 }
 
-export function expandDirectory(
-  data: (Gateway & {
-    DownloadKinds?: Record<string, string>
-    FormatsByKind?: Gateway["Downloads"]
-    SharedDirectory?: boolean
-    Quotas?: Record<string, { Quota: number; Until: number }>
-  })[]
-) {
+type DirectoryRow = Gateway & {
+  DownloadKinds?: Record<string, string>
+  FormatsByKind?: Gateway["Downloads"]
+  SharedDirectory?: boolean
+  Quotas?: Record<string, { Quota: number; Until: number }>
+}
+
+// Go encodes nil slices as null. Reject broken identities and collections
+// before committing any part of a snapshot to the workspace.
+function validateDirectory(value: unknown): asserts value is DirectoryRow[] {
+  const ids = new Set<string>()
+  const string = (field: unknown) => typeof field === "string"
+  const optionalText = (field: unknown) => field == null || string(field)
+  const strings = (items: unknown) =>
+    items == null || (Array.isArray(items) && items.every(string))
+  const records = (items: unknown, valid?: (row: RecordData) => boolean) =>
+    items == null ||
+    (Array.isArray(items) &&
+      items.every((item) => {
+        const row = object(item)
+        return row === item && (!valid || valid(row))
+      }))
+  const identified = (row: RecordData) => typeof row.ID === "string" && !!row.ID
+  const dictionary = (items: unknown, valid: (entry: unknown) => boolean) =>
+    items == null ||
+    (object(items) === items && Object.values(items).every(valid))
+  const traffic = (row: RecordData) =>
+    string(row.Profile) && Number.isFinite(row.Up) && Number.isFinite(row.Down)
+  const formats = (items: unknown) =>
+    records(items, (format) => identified(format) && string(format.Label))
+  const invalid = () =>
+    new Error(tr("Сервер вернул ответ в неожиданном формате."))
+  if (!Array.isArray(value)) throw invalid()
+  for (const raw of value) {
+    const row = object(raw)
+    const report = object(row.Report)
+    if (
+      typeof row.ID !== "string" ||
+      !row.ID ||
+      ids.has(row.ID) ||
+      !Number.isSafeInteger(row.Revision) ||
+      !optionalText(row.Name) ||
+      !optionalText(row.AgentFeatures) ||
+      !strings(row.FeatureCatalog) ||
+      !strings(row.RequiredFeatures) ||
+      !strings(row.UsedFeatures) ||
+      !dictionary(row.Names, string) ||
+      !dictionary(row.Downloads, formats) ||
+      !dictionary(row.DownloadKinds, string) ||
+      !dictionary(row.FormatsByKind, formats) ||
+      (row.SharedDirectory != null &&
+        (typeof row.SharedDirectory !== "boolean" ||
+          (row.SharedDirectory && !ids.size))) ||
+      report !== row.Report ||
+      !records(report.Status, identified) ||
+      !dictionary(row.States, (entry) => identified(object(entry))) ||
+      !records(
+        report.DNSHistory,
+        (entry) =>
+          string(entry.Policy) &&
+          string(entry.Name) &&
+          string(entry.Resolver) &&
+          optionalText(entry.Client) &&
+          optionalText(entry.Profile) &&
+          strings(entry.Addresses) &&
+          Number.isFinite(entry.At)
+      ) ||
+      !records(
+        report.RuleTraffic,
+        (entry) => traffic(entry) && Number.isInteger(entry.Rule)
+      ) ||
+      !records(
+        report.Destinations,
+        (entry) => traffic(entry) && string(entry.Address)
+      ) ||
+      !dictionary(report.RuleUsage, Number.isFinite) ||
+      !records(
+        row.Accounts,
+        (account) =>
+          typeof account.User === "string" &&
+          !!account.User &&
+          optionalText(account.Name) &&
+          optionalText(account.Device)
+      ) ||
+      !records(
+        row.Items,
+        (item) =>
+          identified(item) &&
+          typeof item.Kind === "string" &&
+          !!item.Kind &&
+          dictionary(item.Domains, strings) &&
+          validRoutingFields(item)
+      ) ||
+      !records(row.Jobs) ||
+      !records(
+        row.Capabilities,
+        (cap) =>
+          typeof cap.Engine === "string" &&
+          !!cap.Engine &&
+          optionalText(cap.Build) &&
+          strings(cap.Features)
+      )
+    )
+      throw invalid()
+    ids.add(row.ID)
+  }
+}
+
+export function expandDirectory(data: DirectoryRow[]) {
   const first = data[0]
+  if (!first) return []
   const devices: Record<string, string> = {}
   if (data.length > 1)
     for (const a of first.Accounts ?? []) {
-      if (a.Device && first.Names?.[a.Device])
-        devices[a.Device] = first.Names[a.Device]
+      const name = first.Names?.[a.Device]
+      if (a.Device && name) devices[a.Device] = name
     }
-  return data.map((g, index) => ({
-    ...g,
-    ExactDeviceExpiry: g.SharedDirectory
-      ? first.ExactDeviceExpiry
-      : g.ExactDeviceExpiry,
-    ExactExpiry: g.SharedDirectory ? first.ExactExpiry : g.ExactExpiry,
-    ExactGlobal: g.SharedDirectory ? first.ExactGlobal : g.ExactGlobal,
-    CustomName: g.Name || "",
-    Name:
-      g.Name ||
-      (data.length === 1 ? tr("Шлюз") : tr("Шлюз") + " " + String(index + 1)),
-    Names: g.SharedDirectory ? { ...devices, ...g.Names } : g.Names,
-    Accounts: g.SharedDirectory
-      ? (first.Accounts ?? []).map((a) => {
-          const limits = g.Quotas?.[a.User]
-          if (!limits && !a.Quota && !a.Until) return a
-          return { ...a, Quota: limits?.Quota ?? 0, Until: limits?.Until ?? 0 }
-        })
-      : (g.Accounts ?? []),
-    Items: g.Items ?? [],
-    Jobs: g.Jobs ?? [],
-    Capabilities: g.Capabilities ?? [],
-    States:
-      g.States ??
-      Object.fromEntries((g.Report?.Status ?? []).map((s) => [s.ID, s])),
-    Downloads:
-      g.Downloads ??
-      Object.fromEntries(
-        Object.entries(g.DownloadKinds ?? {}).map(([id, kind]) => [
-          id,
-          g.FormatsByKind?.[kind],
-        ])
-      ),
-  }))
+  return data.map((g, index) => {
+    const expanded: Gateway = {
+      ...g,
+      CustomName: g.Name || "",
+      Name:
+        g.Name ||
+        (data.length === 1 ? tr("Шлюз") : tr("Шлюз") + " " + String(index + 1)),
+      ...(g.SharedDirectory && { Names: { ...devices, ...g.Names } }),
+      Accounts: g.SharedDirectory
+        ? (first.Accounts ?? []).map((a) => {
+            const limits = g.Quotas?.[a.User]
+            if (!limits && !a.Quota && !a.Until) return a
+            return {
+              ...a,
+              Quota: limits?.Quota ?? 0,
+              Until: limits?.Until ?? 0,
+            }
+          })
+        : (g.Accounts ?? []),
+      Items: g.Items ?? [],
+      Jobs: g.Jobs ?? [],
+      Capabilities: g.Capabilities ?? [],
+      States:
+        g.States ??
+        Object.fromEntries((g.Report?.Status ?? []).map((s) => [s.ID, s])),
+      Downloads:
+        g.Downloads ??
+        Object.fromEntries(
+          Object.entries(g.DownloadKinds ?? {}).flatMap(([id, kind]) => {
+            const formats = g.FormatsByKind?.[kind]
+            return formats ? [[id, formats] as const] : []
+          })
+        ),
+    }
+    if (g.SharedDirectory) {
+      for (const field of [
+        "ExactDeviceExpiry",
+        "ExactExpiry",
+        "ExactGlobal",
+      ] as const) {
+        const value = first[field]
+        if (value === undefined) delete expanded[field]
+        else expanded[field] = value
+      }
+    }
+    return expanded
+  })
 }
 
 export const protocolNames: Record<string, string> = {
@@ -575,7 +698,9 @@ const expiry = (label: string) =>
     help: tr("Время UTC. Оставьте поле пустым, чтобы снять ограничение."),
   })
 const factors = { B: 1n, MiB: 1n << 20n, GiB: 1n << 30n }
-const quotaNames = Object.keys(factors) as (keyof typeof factors)[]
+const quotaNames = Object.keys(factors).filter(
+  (key): key is keyof typeof factors => Object.hasOwn(factors, key)
+)
 export function quotaBytes(input: unknown, unit: unknown) {
   const text = String(input).trim().replace(",", ".")
   const scale = factors[quotaNames.find((key) => key === unit) ?? "B"]
@@ -672,21 +797,26 @@ export function changeDialog(
     : ""
   return {
     title,
-    description: values.id
-      ? values.id === g.ID
-        ? g.Name
-        : g.Names?.[String(values.id)] ||
-          g.Accounts.find((a) => a.User === values.id)?.Name ||
-          String(values.id)
-      : undefined,
+    ...(values.id
+      ? {
+          description:
+            values.id === g.ID
+              ? g.Name
+              : g.Names?.[String(values.id)] ||
+                g.Accounts.find((a) => a.User === values.id)?.Name ||
+                String(values.id),
+        }
+      : {}),
     fields: fields.map((f) =>
       f.type === "json" ? { ...f, section: advanced } : f
     ),
-    collapsibleSections: fields.some(
-      (f) => f.type === "json" || f.section === advanced
-    )
-      ? { [advanced]: Boolean(values.rules || values.fallbacks) }
-      : undefined,
+    ...(fields.some((f) => f.type === "json" || f.section === advanced)
+      ? {
+          collapsibleSections: {
+            [advanced]: Boolean(values.rules || values.fallbacks),
+          },
+        }
+      : {}),
     values: fields.some((f) => f.type === "datetime-local")
       ? { ...values, expires: utcInput(Number(values.expires)) }
       : values,
@@ -863,9 +993,14 @@ export function incompatibleGateways(
 }
 
 export function withRates(list: Gateway[], previous?: Gateway[]) {
+  const previousById = new Map(
+    previous?.map((gateway) => [gateway.ID, gateway])
+  )
   return list.map((g) => {
-    const old = previous?.find((o) => o.ID === g.ID)
+    const old = previousById.get(g.ID)
     if (!old || g.Stale || old.Stale) return g
+    let repeated = false
+    let advanced = false
     let rxBps = 0,
       txBps = 0
     for (const item of g.Items) {
@@ -883,7 +1018,12 @@ export function withRates(list: Gateway[], previous?: Gateway[]) {
       )
         return g
       const elapsed = Number(b.Measured) - Number(a.Measured)
-      if (elapsed === 0) return { ...g, Rates: old.Rates }
+      if (elapsed === 0) {
+        if (a.RX !== b.RX || a.TX !== b.TX) return g
+        repeated = true
+        continue
+      }
+      advanced = true
       if (!(elapsed > 0 && elapsed <= 90)) return g
       // Profile counters restart each UTC month, even if both already grew past the old totals.
       if (
@@ -894,6 +1034,7 @@ export function withRates(list: Gateway[], previous?: Gateway[]) {
       rxBps += (b.RX - a.RX) / elapsed
       txBps += (b.TX - a.TX) / elapsed
     }
+    if (repeated) return advanced || !old.Rates ? g : { ...g, Rates: old.Rates }
     return { ...g, Rates: { rxBps, txBps } }
   })
 }

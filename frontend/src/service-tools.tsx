@@ -56,12 +56,11 @@ export function webChallenge(tools: PageTools) {
             )
           : tr("Настройте обработку HTTP-проверки сертификата."),
       action: state.auto ? tr("Применить") : tr("Проверить"),
-      submit:
-        state.kind === "none"
-          ? undefined
-          : async () => {
-              await write(tools, path, "PUT", { mode })
-            },
+      ...(state.kind !== "none" && {
+        submit: async () => {
+          await write(tools, path, "PUT", { mode })
+        },
+      }),
     })
   })
 }

@@ -3,17 +3,19 @@ import { RuleDNSError } from "./list-error"
 import { tr } from "./locale"
 import { uuidV7, type RecordData } from "./api"
 import type { Item } from "./master"
-import { ruleSets, type List } from "./routing-default"
-export function reference({
-  ID,
-  Name,
-  Updated,
-  Count,
-  Filter,
-  Static,
-  Names,
-}: List) {
-  return { ID, Name: Name || ID, Updated, Count, Filter, Static, Names }
+import { isRoutingList, ruleSets, type List } from "./routing-default"
+export function reference(source: List, settings: List = source): List {
+  const { ID, Name, Updated, Count } = source
+  const { Filter, Static, Names } = settings
+  return {
+    ID,
+    Name: Name || ID,
+    Updated,
+    Count,
+    ...(Filter !== undefined && { Filter }),
+    ...(Static !== undefined && { Static }),
+    ...(Names !== undefined && { Names }),
+  }
 }
 export function readRule(form: FormData): RecordData {
   return {
@@ -32,12 +34,12 @@ export async function saveTargets(
   signal: AbortSignal
 ) {
   if (v.refreshing) throw Error(tr("Дождитесь обновления списка."))
-  const rules = (policy?.Rules ?? []) as { Destination: string }[]
+  const rules = policy?.Rules ?? []
   const previous = index === undefined ? undefined : rules[index]?.Destination
   const sets = { ...ruleSets(policy) }
   const old = previous ? sets[previous] : undefined
   if (previous) delete sets[previous]
-  const domains = { ...(policy?.Domains as Record<string, string[]>) }
+  const domains = { ...policy?.Domains }
   const managed = new Set(
     Object.values(ruleSets(policy)).flatMap((s) => s.ManagedDomains ?? [])
   )
@@ -55,7 +57,7 @@ export async function saveTargets(
     for (const s of Object.values(sets)) {
       if (s.Disabled) continue
       for (const name of s.ManagedDomains ?? []) domains[name] ??= []
-      if (previous && managed.has(previous) && s.Targets.includes(previous))
+      if (previous && managed.has(previous) && s.Targets?.includes(previous))
         domains[previous] ??= []
     }
     for (const [i, r] of rules.entries())
@@ -81,7 +83,9 @@ export async function saveTargets(
   }
   const ManagedDomains: string[] = []
   const Manual = normalizeDestination(String(v.destination ?? ""))
-  const Lists = v.lists as List[]
+  const Lists: unknown = v.lists
+  if (!Array.isArray(Lists) || !Lists.every(isRoutingList))
+    throw Error(tr("Сервер вернул ответ в неожиданном формате."))
   const Name = String(v.ruleName ?? "").trim()
   const targets = new Set<string>()
   if (Manual) targets.add(Manual)

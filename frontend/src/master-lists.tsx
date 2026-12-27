@@ -1,3 +1,4 @@
+import { isRecord } from "./json-values"
 import { uuidV7 } from "./api"
 import { ruleSets, type RuleSet } from "./routing-default"
 import { listError } from "./list-error"
@@ -17,7 +18,7 @@ import {
   CardAction,
 } from "@/components/ui/card"
 import { tr, fullTimestamp, locale, hourCycle } from "./locale"
-import { post, useMonitor } from "./monitor-api"
+import { post, useMonitor, useRouteLists } from "./monitor-api"
 import { HistorySettings } from "./master-monitor"
 import { featureError, section, resourceName, type Gateway } from "./master"
 import {
@@ -37,7 +38,7 @@ import {
   AccordionContent,
 } from "@/components/ui/accordion"
 import { Workflow, History } from "lucide-react"
-import { CatalogGrid, items } from "./routing-catalog"
+import { CatalogGrid, scenarioItems } from "./routing-catalog"
 
 function policyBody(g: Gateway, Resource: object) {
   const body = JSON.stringify({
@@ -52,26 +53,36 @@ function policyBody(g: Gateway, Resource: object) {
     )
   return body
 }
+async function readEntries(row: Entry, signal?: AbortSignal) {
+  const query = new URLSearchParams({
+    entries: row.ID,
+    updated: String(row.Updated),
+  })
+  const timeout = AbortSignal.timeout(20_000)
+  const response = await panelRequest("/console/lists?" + query, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  })
+  if (!response.ok) throw Error()
+  const entries: unknown = await response.json()
+  if (typeof entries !== "string" || !entries) throw Error()
+  return entries
+}
+
 function Entries({ row, apply }: { row: Entry; apply?: (r: Entry) => void }) {
-  const [entries, set] = useState(row.Entries)
+  const [entries, setEntries] = useState(row.Entries)
   const [error, fail] = useState(false)
   const [query, search] = useState("")
   useEffect(() => {
     if (row.Entries) return
-    const c = new AbortController()
-    panelRequest(
-      "/console/lists?" +
-        new URLSearchParams({ entries: row.ID, updated: String(row.Updated) }),
-      { signal: c.signal }
-    )
-      .then(async (r) => {
-        if (!r.ok) throw Error()
-        set(await r.json())
+    const controller = new AbortController()
+    readEntries(row, controller.signal)
+      .then((text) => {
+        if (!controller.signal.aborted) setEntries(text)
       })
       .catch(() => {
-        if (!c.signal.aborted) fail(true)
+        if (!controller.signal.aborted) fail(true)
       })
-    return () => c.abort()
+    return () => controller.abort()
   }, [row])
   if (error)
     return (
@@ -118,7 +129,8 @@ function Versions({
   row: Entry
   restore: (old: Entry) => void
 }) {
-  const { data, error } = useMonitor<Entry[]>(
+  const { data, error } = useRouteLists(
+    0,
     "/console/lists?history=" + encodeURIComponent(row.ID)
   )
   if (!data) return error ? <Notice error={error} /> : <Loading />
@@ -192,17 +204,14 @@ function Scenarios({
             : gateways.find((g) => g.Names?.[value])?.Names?.[value] || value,
     }))
   function configure(mode: number) {
-    const plan =
-      mode < 2
-        ? [items[mode]]
-        : items.filter((i) =>
-            ["YouTube", "Telegram", "OpenAI"].includes(i.name)
-          )
+    const title = plans[mode]
+    const plan = scenarioItems(mode)
+    if (!title || !plan) return
     const selected = data.filter((row) =>
       plan.some((item) => catalogSource(item.source, feeds) === row.Source)
     )
     show({
-      title: plans[mode],
+      title,
       description: tr(
         "Динамические шаблоны применяются к ответам DNS для клиентов VPN. Для разовой проверки по списку имён выключите этот режим."
       ),
@@ -325,16 +334,12 @@ function Scenarios({
         ]
           .filter(Boolean)
           .join("\n")
-        const preset =
-          mode === 3
-            ? (
-                {
-                  ru: ["77.88.8.8", "77.88.8.1"],
-                  cn: ["223.5.5.5", "223.6.6.6"],
-                  ir: ["178.22.122.100", "185.51.200.2"],
-                } as Record<string, string[]>
-              )[String(v.country)]
-            : undefined
+        const countries = new Map([
+          ["ru", ["77.88.8.8", "77.88.8.1"]],
+          ["cn", ["223.5.5.5", "223.6.6.6"]],
+          ["ir", ["178.22.122.100", "185.51.200.2"]],
+        ])
+        const preset = mode === 3 ? countries.get(String(v.country)) : undefined
         if (preset) {
           const result = await post(
             "lists",
@@ -346,9 +351,10 @@ function Scenarios({
             },
             signal
           )
-          for (const line of ((await result.json()) as string)
-            .trim()
-            .split("\n"))
+          const entries: unknown = await result.json()
+          if (typeof entries !== "string")
+            throw Error(tr("Сервер вернул ответ в неожиданном формате."))
+          for (const line of entries.trim().split("\n"))
             mapped.set(line, "direct")
         }
         const source =
@@ -368,11 +374,8 @@ function Scenarios({
         }))
         const drafts = chosen.map(({ g, p, key, label }) => {
           const template = source?.p ?? p
-          const domains = { ...(template.Domains as Record<string, string[]>) }
-          const old = (template.Rules ?? []) as {
-            Destination: string
-            Exit: string
-          }[]
+          const domains = { ...template.Domains }
+          const old = template.Rules ?? []
           const rules = old.filter(
             (r) => mode >= 2 || !["0.0.0.0/0", "::/0"].includes(r.Destination)
           )
@@ -458,11 +461,20 @@ function Scenarios({
               },
               signal
             )
-            const rows = (await res.json()) as {
-              Profile: string
-              Before: string
-              After: string
-            }[]
+            const rows: unknown = await res.json()
+            if (
+              !Array.isArray(rows) ||
+              !rows.every(
+                (
+                  r: unknown
+                ): r is { Profile: string; Before: string; After: string } =>
+                  isRecord(r) &&
+                  typeof r.Profile === "string" &&
+                  typeof r.Before === "string" &&
+                  typeof r.After === "string"
+              )
+            )
+              throw Error(tr("Сервер вернул ответ в неожиданном формате."))
             impact.set(
               d.key,
               String(v.address) +
@@ -572,7 +584,7 @@ function catalogSource(spec: string, feeds: Record<string, string>) {
   return spec
     .split("\n")
     .map((line) => {
-      const [kind, key] = line.split(" @")
+      const [kind = "", key] = line.split(" @")
       if (!key)
         return kind.startsWith("full:")
           ? kind
@@ -595,9 +607,8 @@ function listSet(
         Name: row.Name || row.ID,
         Updated: row.Updated,
         Count: row.Count || row.Entries.split("\n").length,
-        Filter: filter || undefined,
-        Static: staticMode || undefined,
-        Names: staticMode ? names : undefined,
+        ...(filter && { Filter: filter }),
+        ...(staticMode && { Static: true, Names: names }),
       },
     ],
   }
@@ -652,10 +663,7 @@ export function Lists({ gateways = [], go, g, show, refresh, tab }: Props) {
       })
     }
   }
-  const { data, error } = useMonitor<Entry[]>(
-    "/console/lists?summary",
-    revision
-  )
+  const { data, error } = useRouteLists(revision)
   const providers = useMonitor<{
     Revision: number
     Defaults: Record<string, string>
@@ -676,15 +684,7 @@ export function Lists({ gateways = [], go, g, show, refresh, tab }: Props) {
   ) => {
     if (row && !quick && !row.Source && !row.Entries) {
       try {
-        const res = await panelRequest(
-          "/console/lists?" +
-            new URLSearchParams({
-              entries: row.ID,
-              updated: String(row.Updated),
-            })
-        )
-        if (!res.ok) throw Error()
-        row = { ...row, Entries: await res.json() }
+        row = { ...row, Entries: await readEntries(row) }
       } catch {
         toast.error(tr("Список изменён или удалён. Обновите страницу."))
         return
@@ -758,7 +758,7 @@ export function Lists({ gateways = [], go, g, show, refresh, tab }: Props) {
           ? tr(
               "Шаблоны domain:, subdomain:, regexp:, keyword: и suffix: могут действовать динамически."
             )
-          : row?.Name || row?.ID,
+          : row?.Name || row?.ID || "",
       fields: fields,
       values: {
         name: preset !== undefined ? title : undefined,
@@ -810,7 +810,11 @@ export function Lists({ gateways = [], go, g, show, refresh, tab }: Props) {
     show({
       title: row.Name || row.ID,
       content: (
-        <Entries row={row} apply={g && policies.length ? apply : undefined} />
+        <Entries
+          key={row.ID + ":" + row.Updated}
+          row={row}
+          {...(g && policies.length ? { apply: apply } : {})}
+        />
       ),
     })
   }
@@ -946,7 +950,7 @@ export function Lists({ gateways = [], go, g, show, refresh, tab }: Props) {
       submit: async (v, signal) => {
         const p = only ?? policies.find((i) => i.ID === v.policy)
         if (!p) throw Error(tr("Проверьте адрес и состояние шлюза."))
-        const rules = (p.Rules ?? []) as { Destination: string; Exit: string }[]
+        const rules = p.Rules ?? []
         if (
           !p.DNS &&
           row.Entries.split("\n").some(
@@ -1120,7 +1124,7 @@ export function Lists({ gateways = [], go, g, show, refresh, tab }: Props) {
           {
             label: tr("Списки"),
             className: "whitespace-normal",
-            render: (r) => render(r as Entry),
+            render,
           },
         ]}
         empty={search ? tr("Списки не найдены") : tr("Списки ещё не созданы")}
@@ -1230,7 +1234,7 @@ export function Lists({ gateways = [], go, g, show, refresh, tab }: Props) {
               " · " +
               row.label,
             description: reset
-              ? Defaults[key]
+              ? (Defaults[key] ?? "")
               : tr("Укажите прямую HTTPS-ссылку на файл в том же формате."),
             content: (
               <p className="wrap-anywhere">
@@ -1342,7 +1346,7 @@ export function Protection({
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
-  const { data, error } = useMonitor<Entry[]>("/console/lists?summary")
+  const { data, error } = useRouteLists()
   if (!data) return error ? <Notice error={error} /> : <Loading />
   const templates = data.filter(
     (row) =>
@@ -1364,7 +1368,7 @@ export function Protection({
         : tr(
             "Заменяет список заблокированных сетей выбранных VPN-серверов. Каждый шлюз применяет изменения отдельно."
           ),
-      content: row && <Entries row={row} />,
+      content: row && <Entries key={row.ID + ":" + row.Updated} row={row} />,
       fields: [
         {
           key: "targets",

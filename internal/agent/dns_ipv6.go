@@ -17,8 +17,9 @@ func filterDNSReply(raw []byte, m *dnsmessage.Message, hide func(netip.Addr) boo
 	}
 
 	type rrset struct {
-		name dnsmessage.Name
-		typ  dnsmessage.Type
+		name  string
+		class dnsmessage.Class
+		typ   dnsmessage.Type
 	}
 
 	modified := map[rrset]bool{}
@@ -28,7 +29,7 @@ func filterDNSReply(raw []byte, m *dnsmessage.Message, hide func(netip.Addr) boo
 		for _, rr := range *section {
 			changed, drop := filterAddress(rr.Body, hide)
 			if changed {
-				modified[rrset{rr.Header.Name, rr.Header.Type}] = true
+				modified[rrset{dnsName(rr.Header.Name), rr.Header.Class, rr.Header.Type}] = true
 			}
 
 			if !drop {
@@ -57,7 +58,7 @@ func filterDNSReply(raw []byte, m *dnsmessage.Message, hide func(netip.Addr) boo
 
 		covered := dnsmessage.Type(binary.BigEndian.Uint16(sig.Data))
 
-		return modified[rrset{rr.Header.Name, covered}]
+		return modified[rrset{dnsName(rr.Header.Name), rr.Header.Class, covered}]
 	}
 	m.Answers = slices.DeleteFunc(m.Answers, invalidSignature)
 	m.Additionals = slices.DeleteFunc(m.Additionals, invalidSignature)

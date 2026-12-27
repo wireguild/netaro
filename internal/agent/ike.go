@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -217,7 +218,7 @@ func (w *vpnEngine) ikeRemove(p domain.PeerSpec) error {
 
 	_, _ = runTool("", "docker", "exec", name, "swanctl", "--terminate", "--ike", iface(p.ID), "--force")
 
-	state, e := runTool("", "docker", "exec", name, "swanctl", "--list-sas", "--ike", iface(p.ID))
+	state, e := dockerRead(context.Background(), name, "swanctl", "--list-sas", "--ike", iface(p.ID))
 	if e != nil || strings.Contains(state, iface(p.ID)) {
 		return w.stopContainer(p.Instance)
 	}

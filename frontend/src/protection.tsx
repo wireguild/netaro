@@ -19,7 +19,7 @@ import {
   TableRow,
   TableCell,
 } from "@/components/ui/table"
-import { SettingHint } from "./ui"
+import { Notice, SettingHint } from "./ui"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   Field,
@@ -30,7 +30,12 @@ import {
 } from "@/components/ui/field"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
-import { policyFromDraft, protectionChanged } from "./protection-plan"
+import {
+  readPolicy,
+  forGateway,
+  policyFromDraft,
+  protectionChanged,
+} from "./protection-plan"
 import { Templates } from "./protection-templates"
 
 import { labels, notificationGroups } from "./security-kinds"
@@ -215,14 +220,22 @@ export function Protection({ tools }: { tools: PageTools }) {
   const resource = useResource(path, tools.base, reload, 5000)
   return (
     <Resource source={resource} retry={() => setReload((x) => x + 1)}>
-      {(data) => (
-        <Editor
-          key={str(data.revision) + str(data.token) + reload}
-          tools={tools}
-          data={data}
-          reload={() => setReload((x) => x + 1)}
-        />
-      )}
+      {(data) => {
+        const policy = readPolicy(data.trial ?? data.policy)
+        if (!policy)
+          return (
+            <Notice error={tr("Сервер вернул ответ в неожиданном формате.")} />
+          )
+        return (
+          <Editor
+            initialPolicy={policy}
+            key={str(data.revision) + str(data.token) + reload}
+            tools={tools}
+            data={data}
+            reload={() => setReload((x) => x + 1)}
+          />
+        )
+      }}
     </Resource>
   )
 }
@@ -275,15 +288,24 @@ export function TemplatePolicyEditor({
   actions: TemplateActions
 }) {
   const [now] = useState(() => Math.floor(Date.now() / 1000))
-  return <Editor tools={tools} data={{ policy, now }} template={actions} />
+  return (
+    <Editor
+      {...(tools !== undefined && { tools })}
+      initialPolicy={policy}
+      data={{ policy, now }}
+      template={actions}
+    />
+  )
 }
 
 function Editor({
+  initialPolicy,
   tools,
   data,
   reload,
   template,
 }: {
+  initialPolicy: Policy
   tools?: PageTools
   data: RecordData
 } & (
@@ -292,9 +314,7 @@ function Editor({
 )) {
   const mobile = useIsMobile()
   const trial = !!data.trial
-  const [initial] = useState(() =>
-    draftPolicy((data.trial ?? data.policy) as Policy)
-  )
+  const [initial] = useState(() => draftPolicy(initialPolicy))
   const [p, set] = useState(initial)
   const [busy, working] = useState(false)
 
@@ -349,12 +369,16 @@ function Editor({
     )
     if (!order) return
     const byID = new Map(rules.map((r) => [r.draftID, r]))
+    const reordered = order
+      .map((id) => byID.get(id))
+      .filter((rule) => rule !== undefined)
+    if (reordered.length !== rules.length) return
     ruleFocus.current = `protection-move-${source}`
-    change({ Rules: order.map((id) => byID.get(id)!) })
+    change({ Rules: reordered })
     setMovedPosition(order.indexOf(source) + 1)
   }
   function addRule(port?: string) {
-    const [number, protocol] = port?.split("/") ?? ["0", "tcp"]
+    const [number = "0", protocol = "tcp"] = port?.split("/") ?? ["0", "tcp"]
     const next = draftRule({ ...rule(Number(number)), Protocol: protocol })
     ruleFocus.current = `protection-${port ? "source" : "port"}-${next.draftID}`
     change({ Rules: [...rules, next] })
@@ -406,7 +430,9 @@ function Editor({
       [...new Set(covering.map((j) => j + 1))].join(", ")
     )
   })
-  const ports = Array.isArray(data.ports) ? (data.ports as string[]) : []
+  const ports = Array.isArray(data.ports)
+    ? data.ports.filter((port): port is string => typeof port === "string")
+    : []
   const peers = rows(data.peers)
   const hasAdmin = peers.some((peer) => {
     const id = str(peer.id)
@@ -459,17 +485,13 @@ function Editor({
           const state = base === tools.base ? data : await request(path, base)
           if (state.nodeStale || (base !== tools.base && state.trial))
             throw new Error(tr("Проверьте состояние шлюза"))
-          const currentPolicy = object(state.policy)
+          const currentPolicy = readPolicy(state.policy)
+          if (!currentPolicy && base !== tools.base)
+            throw Error(tr("Проверьте состояние шлюза"))
           const policy =
-            base === tools.base
+            base === tools.base || !currentPolicy
               ? draft
-              : {
-                  ...draft,
-                  DenyVPN: currentPolicy.DenyVPN,
-                  DenyPanel: currentPolicy.DenyPanel,
-                  Access: currentPolicy.Access,
-                  Profiles: currentPolicy.Profiles,
-                }
+              : forGateway(draft, currentPolicy)
           await request(path, base, {
             method: "POST",
             data: {
@@ -481,7 +503,7 @@ function Editor({
               Notify:
                 Action === "notify"
                   ? {
-                      ...object(currentPolicy.Notify),
+                      ...object(currentPolicy?.Notify),
                       ...Object.fromEntries(
                         notificationKeys.map((key) => [key, !!p.Notify?.[key]])
                       ),
@@ -1667,14 +1689,14 @@ function Editor({
                 </TableFooter>
               </Table>
             </div>
-            {ruleErrors.map(
-              (error, i) =>
-                error && (
+            {rules.map(
+              (rule, i) =>
+                ruleErrors[i] && (
                   <FieldError
-                    key={rules[i].draftID}
-                    id={"rule-error-" + rules[i].draftID}
+                    key={rule.draftID}
+                    id={"rule-error-" + rule.draftID}
                   >
-                    {error}
+                    {ruleErrors[i]}
                   </FieldError>
                 )
             )}
@@ -1697,7 +1719,7 @@ function Editor({
                 {ports.length > 0 && (
                   <ul className="grid min-w-0 gap-2 sm:grid-cols-2 2xl:grid-cols-3">
                     {ports.map((port) => {
-                      const [number, protocol] = port.split("/")
+                      const [number = "0", protocol = "tcp"] = port.split("/")
                       const automatic = port === `${vpnPort}/udp`
                       return (
                         <li

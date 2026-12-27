@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"unicode"
 )
 
 // GeoFile indexes the outer group boundaries once. Category returns a stream
@@ -17,6 +18,21 @@ type GeoFile struct {
 }
 
 type geoRange struct{ start, size int64 }
+
+// Match scanGeoGroup's strings.EqualFold even when a case-fold class
+// contains more than two runes. SimpleFold cycles in increasing order.
+func categoryKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		for {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				return next
+			}
+
+			r = next
+		}
+	}, name)
+}
 
 func OpenGeo(f *os.File, size int64) (*GeoFile, error) {
 	g := &GeoFile{f, map[string][]geoRange{}}
@@ -53,7 +69,7 @@ func OpenGeo(f *os.File, size int64) (*GeoFile, error) {
 				return errFormat
 			}
 
-			code = strings.ToLower(string(value))
+			code = categoryKey(string(value))
 
 			return nil
 		})
@@ -69,7 +85,7 @@ func OpenGeo(f *os.File, size int64) (*GeoFile, error) {
 }
 
 func (g *GeoFile) Category(tag string) io.Reader {
-	ranges := g.groups[strings.ToLower(tag)]
+	ranges := g.groups[categoryKey(strings.ToLower(tag))]
 
 	readers := make([]io.Reader, 0, len(ranges))
 	for _, p := range ranges {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -75,7 +76,11 @@ func (w *hostRuntime) containerFailure(id uuid.UUID, cause error) error {
 }
 
 func (w *hostRuntime) process(v domain.LinkSpec) (string, error) {
-	info, e := runTool("", "docker", "inspect", "-f", `{{.Image}} {{index .Config.Labels "netaro.owner"}} {{.State.Running}} {{.State.StartedAt}}`, w.container(v.ID))
+	return w.processContext(context.Background(), v)
+}
+
+func (w *hostRuntime) processContext(ctx context.Context, v domain.LinkSpec) (string, error) {
+	info, e := runToolContext(ctx, "", "docker", "inspect", "-f", `{{.Image}} {{index .Config.Labels "netaro.owner"}} {{.State.Running}} {{.State.StartedAt}}`, w.container(v.ID))
 	if e != nil {
 		return "", e
 	}

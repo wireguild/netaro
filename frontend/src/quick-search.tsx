@@ -14,7 +14,7 @@ import { type DialogSpec } from "./ui"
 import { type Gateway, section, protocolNames } from "./master"
 import { ResourceDetails, subpages } from "./master-pages"
 import { tr } from "./locale"
-import { clusterMode, str } from "./api"
+import { clusterMode } from "./api"
 export default function QuickSearch({
   menu,
   nodePages,
@@ -25,10 +25,8 @@ export default function QuickSearch({
   onOpenChange,
   navigate,
   actions,
-  routers,
-  selectNode,
+  switchGateway,
   selectResource,
-  activeNode,
 }: {
   menu: { id: string; name: string; icon: LucideIcon; description: string }[]
   nodePages: string[]
@@ -36,18 +34,17 @@ export default function QuickSearch({
   show: (spec: DialogSpec) => void
   gateways: Gateway[]
   gateway?: Gateway
-  routers: { id: string; name: string }[]
-  activeNode: string
-  selectNode: (id: string) => void
+  switchGateway: (id: string) => void
   selectResource: (gatewayID: string, id: string) => void
   open: boolean
   onOpenChange: (open: boolean) => void
   navigate: (page: string, id?: string) => void
 }) {
   const { only } = routingPolicies(gateway?.Items ?? [])
+  const sections = new Map(Object.entries(subpages))
   const choices = menu.flatMap((item) => [
     { ...item, section: "" },
-    ...(subpages[item.id as keyof typeof subpages] ?? []).map((t) => ({
+    ...(sections.get(item.id) ?? []).map((t) => ({
       ...item,
       section: t.id,
       name: item.name + " · " + t.name,
@@ -82,26 +79,26 @@ export default function QuickSearch({
               >
                 <Plus />
                 {action.label}
-                {routers.length > 1 && nodePages.includes(action.page) && (
+                {gateways.length > 1 && nodePages.includes(action.page) && (
                   <span className="ms-auto max-w-[42%] truncate text-xs text-muted-foreground">
-                    {str(routers.find((row) => row.id === activeNode)?.name)}
+                    {gateway?.Name}
                   </span>
                 )}
               </CommandItem>
             ))}
           </CommandGroup>
-          {clusterMode && routers.length > 1 && (
+          {clusterMode && gateways.length > 1 && (
             <CommandGroup heading={tr("Открыть шлюз")}>
-              {routers.map((router) => (
+              {gateways.map((node) => (
                 <CommandItem
                   showCheck={false}
-                  key={str(router.id)}
-                  value={str(router.name) + " " + str(router.id)}
-                  onSelect={() => selectNode(str(router.id))}
+                  key={node.ID}
+                  value={node.Name + " " + node.ID}
+                  onSelect={() => switchGateway(node.ID)}
                 >
                   <Server />
-                  {str(router.name)}
-                  {activeNode === router.id && (
+                  {node.Name}
+                  {gateway?.ID === node.ID && (
                     <span className="ms-auto text-xs text-muted-foreground">
                       {tr("Выбран")}
                     </span>
@@ -160,7 +157,7 @@ export default function QuickSearch({
                 <CommandItem
                   showCheck={false}
                   key={node.ID + "/" + r.ID}
-                  value={"resource " + r.ID}
+                  value={"resource " + node.ID + "/" + r.ID}
                   keywords={[...keywords, protocolNames[r.Kind] ?? r.Kind]}
                   onSelect={() => {
                     if (node.ID !== gateway?.ID)

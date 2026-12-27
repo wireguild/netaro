@@ -50,7 +50,7 @@ kill "$pid"
 - `NETARO_LIVE_RELEASE=yes bash tests/console.sh netaro:ci` требует доступа мастера к публичному API выпусков GitHub. Проверяет ответ и отображаемую ссылку.
 - `go test -tags nofrontend,live_dns -count=1 -run '^TestPublicResolvers$' ./internal/agent` отправляет запросы A для example.org в Cloudflare и Google по DoH и DoT с проверкой сертификатов агентом.
 - `NETARO_TEST_LOCAL_BUILDS=yes bash tests/dual-stack.sh` выбирает локальные тестовые образы Docker. По умолчанию только тесты Xray, PKI и egress заменяют разрешённые ID после сверки с локальными тегами. Без `NETARO_TEST_AWG_TAG` для AWG нужен образ с разрешённым ID под тегом `netaro-local:awg`. Рабочий список не меняется.
-- `bash tests/awg-kernel.sh` проверяет переключение движка в гостевой системе. `bash tests/awg-dkms.sh` проверяет установку в отдельной системе. `bash tests/acme-nginx.sh` локально проверяет публикацию и очистку HTTP-01.
+- `bash tests/awg-kernel.sh` проверяет переключение движка в гостевой системе. Для доверенной локальной сборки AWG выполните `NETARO_TEST_LOCAL_BUILDS=yes NETARO_TEST_AWG_TAG=netaro-local:awg bash tests/awg-kernel.sh`. `bash tests/awg-dkms.sh` проверяет установку в отдельной системе. `bash tests/acme-nginx.sh` локально проверяет публикацию и очистку HTTP-01.
 - Сначала выполните `make frontend`. Команда `go test -tags live_telegram -v -count=1 -run '^TestTelegramLiveBundle$' ./internal/agent` запускает временный мастер и ждёт отправки до восьми минут. Настройте в панели тестового бота и чат. Тест создаёт временный ключ для копий. Отправьте один зашифрованный комплект в разрешённый чат. Тест проверит ответ о доставке. Отдельно убедитесь, что документ пришёл в чат.
 
 ## Списки маршрутизации и WireGuard

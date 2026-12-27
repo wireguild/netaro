@@ -25,6 +25,7 @@ type View struct {
 	Released         map[uuid.UUID]bool   `json:",omitempty"`
 	Names            map[uuid.UUID]string `json:",omitempty"`
 	compact          bool
+	compactStates    map[uuid.UUID]*domain.Status
 	summary          consoleSummary
 	quotas           map[uuid.UUID]nodestore.AccountQuota
 	name             string
@@ -51,11 +52,13 @@ func (g View) Formats(v domain.Resource) []domain.ProfileFormat {
 }
 
 func (g View) DisabledState(v domain.Resource) string {
-	st := g.States[v.ID]
+	st := g.status(v.ID)
 
 	confirmed := !g.Stale && st.Generation == v.Generation && st.Applied == v.Generation && st.State == domain.StateStopped && st.Problem == ""
 	if v.Kind == domain.KindProfile {
-		if confirmed || g.Released[v.ID] {
+		// A stopped profile can still have outstanding cleanup. The store
+		// keeps it in Revoking until it accepts the cleanup report.
+		if g.Released[v.ID] || confirmed && !g.Revoking[v.ID] {
 			return "отозван"
 		}
 
@@ -106,13 +109,22 @@ func (n *Master) loadViews(ctx context.Context, opts viewOptions) ([]View, error
 			return nil, domain.ErrInvalid
 		}
 
-		v.States = make(map[uuid.UUID]domain.Status, len(v.Report.Status))
-
-		for _, st := range v.Report.Status {
-			v.States[st.ID] = st
+		v.compact = opts.compact
+		if opts.compact {
+			// Compact responses use the report for the wire format. Index its
+			// statuses in place for permission checks instead of copying each one.
+			v.compactStates = make(map[uuid.UUID]*domain.Status, len(v.Report.Status))
+			for i := range v.Report.Status {
+				st := &v.Report.Status[i]
+				v.compactStates[st.ID] = st
+			}
+		} else {
+			v.States = make(map[uuid.UUID]domain.Status, len(v.Report.Status))
+			for _, st := range v.Report.Status {
+				v.States[st.ID] = st
+			}
 		}
 
-		v.compact = opts.compact
 		// The console needs only servers and policies for export checks.
 		// History also checks profile ownership, so retain its complete index.
 		if opts.accounts && len(v.Report.DNSHistory) == 0 {
@@ -228,9 +240,16 @@ func (n *Master) readViews(ctx context.Context, opts viewOptions) ([]View, []nod
 	return result, gateways, nil
 }
 
+func (g View) status(id uuid.UUID) domain.Status {
+	if st := g.compactStates[id]; st != nil {
+		return *st
+	}
+
+	return g.States[id]
+}
+
 func (g View) CanDownload(p domain.Resource) bool {
-	st, ok := g.States[p.ID]
-	return !g.Stale && ok && st.ProfileReady(p)
+	return !g.Stale && g.status(p.ID).ProfileReady(p)
 }
 
 type accountRow = nodestore.AccountRecord

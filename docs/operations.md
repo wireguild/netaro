@@ -285,6 +285,12 @@ The [Bot API](https://core.telegram.org/bots/api) uses `POST /telegram` with a w
 
 Enable notifications for bound users. The master checks owner profiles and quotas at startup and then every 15 minutes. The first profile list establishes a baseline. Administrator incidents are polled roughly once a second. Tests use a local handler. Administrators can select categories and language, pause the bot without losing settings and enable a private-chat sign-in button. It opens the normal sign-in page. Keep the administration interface private. The bot truncates long notifications at a line boundary and directs readers to the console.
 
+## nft timeouts under load
+
+Keep the agent in its own systemd service. In Docker, run unrelated CPU-intensive jobs in a separate container with its own cgroup. Check `/proc/<pid>/cgroup` for each process. This can reduce scheduling delays for the agent and its children even with equal priorities and the same CPU set. It does not guarantee completion within four seconds.
+
+If timeouts recur, sample the first two fields of `/proc/<pid>/schedstat` while `nft` is running. They give CPU time and run queue delay in nanoseconds. Compare them with the process state, `wchan` and `/proc/<pid>/io`. A zero `nr_throttled` in `cpu.stat` does not rule out CPU contention. Check the installed rules before retrying manually because the kernel may have already committed the transaction.
+
 ## Memory management
 
 On Linux the master and agent sample host memory and visible cgroup limits, including parent groups, once a second. Each process sets a soft Go memory limit of up to 70% of the budget and reduces it as external usage grows. A stricter `GOMEMLIMIT` takes precedence. The SQLite page cache target is 512–2048 KiB per connection. Kernel memory, VPN engines and `nft` share the machine. Sudden spikes can still trigger OOM. On cgroup v2 check `memory.current`, `memory.peak`, `memory.events` and `memory.pressure`.

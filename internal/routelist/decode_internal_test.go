@@ -51,6 +51,19 @@ func TestGeoSitePreservePatterns(t *testing.T) {
 	}
 }
 
+func TestNumericGeoSiteExactName(t *testing.T) {
+	for _, name := range []string{"8.8.8.8", "8.8.8.8.", "123.456", "123", "1-2.345", "printer", "printer."} {
+		field := func(tag byte, s string) string {
+			return string(binary.AppendUvarint([]byte{tag}, uint64(len(s)))) + s
+		}
+		feed := field(10, field(10, "US")+field(18, "\x08\x03"+field(18, name)))
+		got, err := Decode(feed, "geosite", "US")
+		if err != nil || got != "exact:"+strings.TrimSuffix(name, ".")+"\n" {
+			t.Errorf("exact name %q decoded as %q, err=%v", name, got, err)
+		}
+	}
+}
+
 func TestGeoSiteDomainLength(t *testing.T) {
 	// 253 bytes of labels and dots. The "domain:" selector is not part of the name.
 	name := strings.Repeat(strings.Repeat("x", 63)+".", 3) + strings.Repeat("a", 61)

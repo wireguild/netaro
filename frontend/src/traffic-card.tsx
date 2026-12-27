@@ -63,11 +63,15 @@ const series = [
 function readHistory(data?: RecordData) {
   const points = rows(data?.points).map((point) => {
     const total = object(point.total_rate)
+    const time = num(point.at_ms ?? point.t)
+    const rx = num(total.in_bytes_per_second ?? point.rxBps)
+    const tx = num(total.out_bytes_per_second ?? point.txBps)
+    const latency = num(point.latency_ms)
     return {
-      time: num(point.at_ms ?? point.t),
-      rx: num(total.in_bytes_per_second ?? point.rxBps),
-      tx: num(total.out_bytes_per_second ?? point.txBps),
-      latency: num(point.latency_ms),
+      ...(time !== undefined && { time }),
+      ...(rx !== undefined && { rx }),
+      ...(tx !== undefined && { tx }),
+      ...(latency !== undefined && { latency }),
     }
   })
   // Calculate over observed buckets only. Missing measurements are not zeroes.
@@ -360,10 +364,10 @@ export function TrafficView({
                 </div>
                 <Suspense fallback={<Loading />}>
                   <TrafficChart
-                    timeline={timeline}
+                    {...(timeline !== undefined && { timeline })}
                     points={points}
                     keys={keys}
-                    latencyLabel={latencyLabel}
+                    {...(latencyLabel !== undefined && { latencyLabel })}
                   />
                 </Suspense>
               </>

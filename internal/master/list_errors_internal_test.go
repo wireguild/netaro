@@ -120,16 +120,20 @@ func TestListLargeGeoDownload(t *testing.T) {
 }
 
 func TestListRedirectChain(t *testing.T) {
-	via := make([]*http.Request, 0, 7)
-	for i := range 7 {
+	via := make([]*http.Request, 0, 10)
+	for i := range 10 {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://github.com/download/"+strconv.Itoa(i), nil)
 		if i != 0 && feedRedirect(req, via) != nil {
 			t.Fatalf("redirect %d rejected", i)
 		}
 		via = append(via, req)
 	}
-	if feedRedirect(via[1], via) == nil {
+	if feedRedirect(via[1], via[:7]) == nil {
 		t.Fatal("redirect loop accepted")
+	}
+	next := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://github.com/download/10", nil)
+	if !errors.Is(feedRedirect(next, via), http.ErrUseLastResponse) {
+		t.Fatal("unbounded chain of distinct redirects")
 	}
 }
 

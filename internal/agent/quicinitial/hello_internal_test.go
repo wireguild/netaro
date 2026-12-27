@@ -3,6 +3,7 @@ package quicinitial
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"testing"
 )
 
@@ -102,5 +103,23 @@ func TestAppendCryptoPiecesRollback(t *testing.T) {
 	got := appendCryptoPieces(prior, []byte{6, 2, 1, 3, 6})
 	if len(got) != 1 || got[0].offset != 0 || !bytes.Equal(got[0].bytes, []byte{1, 2}) {
 		t.Fatalf("previous packet changed: %v", got)
+	}
+}
+
+func TestCryptoPiecesAcrossACK(t *testing.T) {
+	crypto := []byte{6, 2, 1, 42}
+	for _, ack := range [][]byte{
+		{2, 5, 0, 1, 0, 0, 1},
+		{3, 5, 0, 1, 0, 0, 1, 2, 1, 0},
+	} {
+		got := appendCryptoPieces(nil, slices.Concat(ack, crypto))
+		if len(got) != 1 || got[0].offset != 2 || !bytes.Equal(got[0].bytes, []byte{42}) {
+			t.Errorf("lost CRYPTO after %x: %v", ack, got)
+		}
+		for cut := 1; cut < len(ack); cut++ {
+			if got := appendCryptoPieces(nil, slices.Concat(crypto, ack[:cut])); len(got) != 0 {
+				t.Errorf("accepted truncated ACK %x: %v", ack[:cut], got)
+			}
+		}
 	}
 }

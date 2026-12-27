@@ -251,7 +251,7 @@ func (w *router) meterPass(index map[uuid.UUID]domain.Resource, now time.Time, w
 		e       error
 	)
 
-	if len(w.live) > 0 && generation != 0 && generation == w.sources.generation && w.measureRules > 0 {
+	if generation != 0 && generation == w.sources.generation && w.measureRules > 0 {
 		current = namedCounters(table, generation)
 	}
 
@@ -379,10 +379,17 @@ func (n *Agent) SettleContext(ctx context.Context, source string, rx, tx int64) 
 func retiring(next map[uuid.UUID]domain.Resource, pending []domain.Resource) map[uuid.UUID]domain.Resource {
 	last := map[uuid.UUID]domain.Resource{}
 	instances := map[uuid.UUID]domain.Resource{}
+	stopping := map[uuid.UUID]bool{}
 
 	for _, v := range pending {
 		if v.IsInstance() {
 			instances[v.ID] = v
+
+			// A gateway can miss the stopped revision during a listener edit.
+			// Retire reads Xray counters before removing the old container,
+			// even when the new listener is active and its users are unchanged.
+			target := next[v.ID]
+			stopping[v.ID] = target.Disabled || v.IsProxy() && !v.Disabled && !sameListener(target, v)
 		}
 	}
 
@@ -411,12 +418,12 @@ func retiring(next map[uuid.UUID]domain.Resource, pending []domain.Resource) map
 			continue
 		}
 
-		if server, ok := instances[p.Instance]; ok && next[p.Instance].Disabled {
+		if stopping[p.Instance] {
 			if _, exists := last[p.ID]; !exists {
 				last[p.ID] = p
 			}
 
-			last[server.ID] = server
+			last[p.Instance] = instances[p.Instance]
 		}
 	}
 

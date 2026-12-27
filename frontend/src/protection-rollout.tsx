@@ -6,7 +6,7 @@ import { RollbackCountdown } from "./rollback-countdown"
 import { tr, fullTimestamp } from "./locale"
 import { message, request, sessionBase, str, type RecordData } from "./api"
 import { labels } from "./security-kinds"
-import { differences, type Target } from "./protection-plan"
+import { readPolicy, differences, type Target } from "./protection-plan"
 import { toast } from "sonner"
 import type { Policy } from "./protection"
 
@@ -59,7 +59,7 @@ function format(p: Policy, key: keyof Policy) {
   if (typeof value === "boolean") return value ? tr("Да") : tr("Нет")
   return Array.isArray(value) ? value.join(", ") || "—" : String(value ?? "—")
 }
-type Row = Target & { error?: string; selected: boolean }
+type Row = Target & { policy?: Policy; error?: string; selected: boolean }
 const resource = "server/protection"
 export function ProtectionRollout({
   template,
@@ -67,14 +67,14 @@ export function ProtectionRollout({
   routers,
   close,
 }: {
-  template: RecordData
+  template: RecordData & { Policy: Policy }
   revision: unknown
   routers: { base: string; name: string }[]
   close: () => void
 }) {
   const [plan] = useState(() => ({
     revision,
-    policy: template.Policy as Policy,
+    policy: template.Policy,
     name: str(template.Name),
     routers: routers.filter(
       (r) =>
@@ -92,18 +92,14 @@ export function ProtectionRollout({
           const state = await request(resource, r.base, {
             signal: AbortSignal.any([load.signal, AbortSignal.timeout(15000)]),
           })
-          if (
-            state.nodeStale ||
-            state.trial ||
-            !state.policy ||
-            !state.revision
-          )
+          const policy = readPolicy(state.policy)
+          if (state.nodeStale || state.trial || !policy || !state.revision)
             throw new Error(tr("Проверьте состояние шлюза"))
           return {
             ...r,
             state,
-            selected:
-              differences(state.policy as Policy, plan.policy).length > 0,
+            policy,
+            selected: differences(policy, plan.policy).length > 0,
           }
         } catch (e) {
           return { ...r, state: {}, selected: false, error: message(e) }
@@ -151,8 +147,8 @@ export function ProtectionRollout({
         </p>
       )}
       {rows?.map((row) => {
-        const before = row.state.policy as Policy
-        const diff = row.error ? [] : differences(before, plan.policy)
+        const before = row.policy
+        const diff = before ? differences(before, plan.policy) : []
         return (
           <div
             key={row.base}
@@ -181,20 +177,21 @@ export function ProtectionRollout({
                 </StatusBadge>
               ) : null}
             </div>
-            {diff.map((key) => (
-              <div
-                key={key}
-                className="grid gap-2 border-t p-3 wrap-anywhere sm:grid-cols-2"
-              >
-                <strong className="sm:col-span-2">{names[key] ?? key}</strong>
-                <div className="whitespace-pre-line text-muted-foreground">
-                  {tr("Было")} · {format(before, key)}
+            {before &&
+              diff.map((key) => (
+                <div
+                  key={key}
+                  className="grid gap-2 border-t p-3 wrap-anywhere sm:grid-cols-2"
+                >
+                  <strong className="sm:col-span-2">{names[key] ?? key}</strong>
+                  <div className="whitespace-pre-line text-muted-foreground">
+                    {tr("Было")} · {format(before, key)}
+                  </div>
+                  <div className="whitespace-pre-line">
+                    {tr("По шаблону")} · {format(plan.policy, key)}
+                  </div>
                 </div>
-                <div className="whitespace-pre-line">
-                  {tr("По шаблону")} · {format(plan.policy, key)}
-                </div>
-              </div>
-            ))}
+              ))}
           </div>
         )
       })}

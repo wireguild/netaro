@@ -151,15 +151,21 @@ func ipv6Settings(v *domain.Resource) any {
 }
 
 func trafficSettings(v *domain.Resource) any {
-	var limits map[string][3]int64
+	type ruleLimits struct {
+		monthly, upload, download int64
+		block                     bool
+	}
+
+	var limits map[string]ruleLimits
 
 	for id, set := range v.RuleSets {
-		if set.MonthlyBytes != 0 || set.Upload != 0 || set.Download != 0 {
+		if hasRuleLimits(set) {
 			if limits == nil {
-				limits = make(map[string][3]int64)
+				limits = make(map[string]ruleLimits)
 			}
 
-			limits[id] = [3]int64{set.MonthlyBytes, set.Upload, set.Download}
+			// Block only changes enforcement when a monthly quota is set.
+			limits[id] = ruleLimits{set.MonthlyBytes, set.Upload, set.Download, set.MonthlyBytes > 0 && set.Block}
 		}
 	}
 
@@ -168,6 +174,42 @@ func trafficSettings(v *domain.Resource) any {
 	}
 
 	return []any{v.RateKB, v.DownloadKB, limits}
+}
+
+func hasRuleLimits(set domain.RuleSet) bool {
+	return set.MonthlyBytes != 0 || set.Upload != 0 || set.Download != 0
+}
+
+// A legacy rule can carry dormant limits. Enabling it starts enforcement
+// even if the numeric settings did not change. Disabling it stays possible.
+func activatesRuleLimits(before, after *domain.Resource) bool {
+	for id, set := range after.RuleSets {
+		if !set.Disabled && hasRuleLimits(set) && before.RuleSets[id].Disabled {
+			return true
+		}
+	}
+
+	// Deny rules declare the buckets but do not apply them to traffic.
+	// Match by set ID because an edit may also reorder the rules.
+	denied := map[string]bool{}
+
+	for _, rule := range before.Rules {
+		if rule.Exit.Name == domain.RouteDeny && hasRuleLimits(before.RuleSets[rule.Destination]) {
+			denied[rule.Destination] = true
+		}
+	}
+
+	if len(denied) == 0 {
+		return false
+	}
+
+	for _, rule := range after.Rules {
+		if denied[rule.Destination] && rule.Exit.Name != domain.RouteDeny && !after.RuleSets[rule.Destination].Disabled {
+			return true
+		}
+	}
+
+	return false
 }
 
 // An exit trial also sends the previous settings. Keep their requirements
@@ -193,7 +235,7 @@ func FeatureChanges(before, after *domain.Resource) (required, removed []string)
 		switch {
 		case current == nil && old != nil:
 			removed = append(removed, f.id)
-		case current != nil && !reflect.DeepEqual(old, current):
+		case current != nil && (!reflect.DeepEqual(old, current) || f.id == TrafficLimits && activatesRuleLimits(before, after)):
 			required = append(required, f.id)
 		}
 	}

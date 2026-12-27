@@ -60,6 +60,70 @@ func TestFeatureRegistry(t *testing.T) {
 	}
 }
 
+func TestQuotaModeRequiresTrafficLimits(t *testing.T) {
+	policy := func(monthly, upload int64, block bool) domain.Resource {
+		return domain.Resource{RuleSets: map[string]domain.RuleSet{
+			"set": {MonthlyBytes: monthly, Upload: upload, Block: block},
+		}}
+	}
+	for _, block := range []bool{false, true} {
+		for _, tc := range []struct{ monthly, upload int64 }{{100, 0}, {100, 1}, {0, 1}, {0, 0}} {
+			before := policy(tc.monthly, tc.upload, !block)
+			after := policy(tc.monthly, tc.upload, block)
+			required, removed := syncwire.FeatureChanges(&before, &after)
+			if slices.Contains(required, syncwire.TrafficLimits) != (tc.monthly > 0) || len(removed) != 0 {
+				t.Errorf("monthly=%d upload=%d block=%t required=%v removed=%v", tc.monthly, tc.upload, block, required, removed)
+			}
+		}
+	}
+}
+
+func TestRuleLimitActivation(t *testing.T) {
+	for _, set := range []domain.RuleSet{
+		{MonthlyBytes: 100}, {MonthlyBytes: 100, Block: true}, {Upload: 1}, {Download: 1}, {}, {Block: true},
+	} {
+		policy := func(disabled bool) domain.Resource {
+			rule := set
+			rule.Disabled = disabled
+			return domain.Resource{RuleSets: map[string]domain.RuleSet{"a": rule, "other": {Upload: 2}}}
+		}
+		on, off := policy(false), policy(true)
+		want := set.MonthlyBytes > 0 || set.Upload > 0 || set.Download > 0
+		required, removed := syncwire.FeatureChanges(&off, &on)
+		if slices.Contains(required, syncwire.TrafficLimits) != want || len(removed) != 0 {
+			t.Errorf("enabling %+v: required=%v removed=%v", set, required, removed)
+		}
+		required, removed = syncwire.FeatureChanges(&on, &off)
+		if slices.Contains(required, syncwire.TrafficLimits) || len(removed) != 0 {
+			t.Errorf("disabling %+v: required=%v removed=%v", set, required, removed)
+		}
+	}
+}
+
+func TestRuleRouteActivation(t *testing.T) {
+	policy := func(exit string, disabled bool) domain.Resource {
+		return domain.Resource{
+			Rules:    []domain.Rule{{Destination: "a", Exit: domain.Route(exit)}},
+			RuleSets: map[string]domain.RuleSet{"a": {Upload: 1, Disabled: disabled}},
+		}
+	}
+	for _, tc := range []struct {
+		from, to       string
+		disabled, want bool
+	}{
+		{"deny", "direct", false, true},
+		{"direct", "deny", false, false},
+		{"deny", "direct", true, false},
+		{"direct", "direct", false, false},
+	} {
+		before, after := policy(tc.from, tc.disabled), policy(tc.to, tc.disabled)
+		required, _ := syncwire.FeatureChanges(&before, &after)
+		if slices.Contains(required, syncwire.TrafficLimits) != tc.want {
+			t.Errorf("%+v: required=%v", tc, required)
+		}
+	}
+}
+
 func TestExitTrialPreservesNestedRequirements(t *testing.T) {
 	before := domain.Resource{Kind: domain.ExitWG, Address6: "fd77::1/64"}
 	trial := domain.Resource{Kind: domain.ExitWG, PreviousExit: &domain.ExitSettings{Address6: before.Address6}}

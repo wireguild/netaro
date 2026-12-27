@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -98,11 +99,19 @@ func (w *xrayEngine) proxyConfig(v domain.ProxySpec, profiles []domain.PeerSpec)
 }
 
 func (w *xrayEngine) proxyAPI(v domain.ProxySpec, input string, cmd string, args ...string) (string, error) {
+	return w.proxyAPIContext(context.Background(), v, input, cmd, args...)
+}
+
+func (w *xrayEngine) proxyAPIContext(ctx context.Context, v domain.ProxySpec, input string, cmd string, args ...string) (string, error) {
 	if w.localXray {
-		return runTool(input, domain.FamilyXray, append([]string{apiTag, cmd, "--server=" + v.API()}, args...)...)
+		return runToolContext(ctx, input, domain.FamilyXray, append([]string{apiTag, cmd, "--server=" + v.API()}, args...)...)
 	}
 
-	return runTool(input, "docker", append([]string{"exec", "-i", w.container(v.ID), domain.FamilyXray, apiTag, cmd, "--server=" + v.API()}, args...)...)
+	if cmd == "statsquery" && input == "" {
+		return dockerRead(ctx, w.container(v.ID), domain.FamilyXray, append([]string{apiTag, cmd, "--server=" + v.API()}, args...)...)
+	}
+
+	return runToolContext(ctx, input, "docker", append([]string{dockerExec, "-i", w.container(v.ID), domain.FamilyXray, apiTag, cmd, "--server=" + v.API()}, args...)...)
 }
 
 func (w *xrayEngine) proxyEnsure(v domain.ProxySpec, profiles []domain.PeerSpec) error {
@@ -176,7 +185,11 @@ func (w *xrayEngine) syncRoster(v domain.ProxySpec, profiles []domain.PeerSpec, 
 
 		var roster []string
 
-		raw, e := runTool("", "docker", "exec", name, "cat", "/tmp/roster")
+		raw, e := dockerRead(context.Background(), name, "cat", "/tmp/roster")
+		if errors.Is(e, errDockerOutput) {
+			return e
+		}
+
 		if e == nil && json.Unmarshal([]byte(raw), &roster) == nil {
 			return w.updateRoster(v, profiles, roster, measured)
 		}
@@ -232,27 +245,34 @@ func (w *xrayEngine) writeRoster(name string, profiles []domain.PeerSpec) error 
 	return e
 }
 
-func (w *xrayEngine) proxyStats(v domain.ProxySpec) (map[string]reading, error) {
-	delete(w.measured, v.ID)
-
+func (w *xrayEngine) proxyStats(ctx context.Context, v domain.ProxySpec) (map[string]reading, error) {
 	var started string
 
 	if !w.localXray {
 		var err error
 
-		started, err = w.process(v.LinkSpec)
-		if err != nil || started == "" {
+		started, err = w.processContext(ctx, v.LinkSpec)
+		if err != nil {
+			return nil, err
+		}
+
+		if started == "" {
 			return nil, domain.ErrInvalid
 		}
 	}
 
-	raw, e := w.proxyAPI(v, "", "statsquery", "-pattern", "user>>>")
+	raw, e := w.proxyAPIContext(ctx, v, "", "statsquery", "-pattern", "user>>>")
 	if e != nil {
 		return nil, e
 	}
 
 	if !w.localXray {
-		if after, err := w.process(v.LinkSpec); err != nil || after != started {
+		after, err := w.processContext(ctx, v.LinkSpec)
+		if err != nil {
+			return nil, err
+		}
+
+		if after != started {
 			return nil, domain.ErrInvalid
 		}
 	}
@@ -305,8 +325,6 @@ func (w *xrayEngine) proxyStats(v domain.ProxySpec) (map[string]reading, error) 
 			delete(values, id)
 		}
 	}
-
-	w.measured[v.ID] = true
 
 	return values, nil
 }

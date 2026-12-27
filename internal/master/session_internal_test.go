@@ -473,3 +473,24 @@ func TestTrafficPartialMinute(t *testing.T) {
 		t.Fatalf("got %d correct records out of %d, want 40: %v", correct, count, err)
 	}
 }
+
+func TestProtectionFormBoundaries(t *testing.T) {
+	n := addressMaster(t)
+	send := func(body string, want int) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, protectionPath, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		testsession.Authenticate(t, n.ServeAdmin, n.Admin, r)
+		w := httptest.NewRecorder()
+		n.ServeAdmin(w, r)
+		if w.Code != want {
+			t.Errorf("got %d for %d bytes, want %d", w.Code, len(body), want)
+		}
+	}
+	body := "action=remove&revision=1&gateway=" + fixtureGwID.String() + "&targets=" + fixtureWgID.String()
+	send(body+"+bad", 400)
+	body += "&pad="
+	body += strings.Repeat("x", (10<<20)-len(body))
+	send(body+"x", 400)
+	send(body, 204)
+}

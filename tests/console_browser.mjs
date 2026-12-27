@@ -250,7 +250,16 @@ try {
  await openTab("cluster/templates")
  await size(390)
  await wait(()=>!document.querySelector('[data-sidebar="sidebar"]'))
+ const expanded = () => document.querySelector('[data-sidebar="trigger"]').getAttribute("aria-expanded")
+ assert.equal(await evaluate(expanded), "false")
+ const toggleSidebar = () => document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"b",ctrlKey:true,bubbles:true,cancelable:true}))
+ await evaluate(toggleSidebar)
+ await shown('[data-mobile="true"][role="dialog"]')
+ await evaluate(toggleSidebar)
+ await wait(()=>!document.querySelector('[data-mobile="true"][role="dialog"]'))
+ assert.equal(await evaluate(expanded), "false")
  await click('[data-sidebar="trigger"]')
+ await wait(() => document.querySelector('[data-sidebar="trigger"]').getAttribute("aria-expanded") === "true")
  await click('[data-mobile="true"] [data-sidebar="header"] a[href="#/overview"]')
  await wait(()=>location.hash==="#/overview")
  await wait(()=>!document.querySelector('[data-mobile="true"][role="dialog"]'))
@@ -261,6 +270,9 @@ try {
  await button("Основное","main")
  await button("Изменить адрес","main")
  await fill('[role="dialog"] input[name="address"]',"https://vpn.example.org")
+ await evaluate(()=>document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true})))
+ await evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))
+ assert.equal(await evaluate(()=>!!document.querySelector("[cmdk-input]")),false)
  await button("Подтвердить",'[role="dialog"]')
  await textIn("main","https://vpn.example.org")
  await button("Обслуживание","main")
@@ -1189,6 +1201,15 @@ try {
        const [g]=await (await window.netaroSession.request("/console/state")).json()
        return g.Jobs.some(j=>j.Kind==="restart"&&j.Result==="done")
      })
+   } else {
+     // Retry creates a new revision. The old "running" label can still be
+     // visible while the console refreshes and the agent applies it.
+     const generation=await wait(async()=>{
+       const [g]=await (await window.netaroSession.request("/console/state")).json()
+       return !g.Stale && g.Report.Applied===g.Revision &&
+         g.Items.find(i=>i.Kind==="wireguard"&&i.Port===51112)?.Generation
+     })
+     await textIn(serverPanel,generation+" / "+generation)
    }
    await textIn(serverPanel,"Работает")
  }

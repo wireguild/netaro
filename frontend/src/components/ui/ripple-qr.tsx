@@ -31,10 +31,13 @@ function readExport(image: HTMLImageElement): Matrix {
   if (!ctx) throw Error()
   ctx.drawImage(image, 0, 0)
   const { data } = ctx.getImageData(0, 0, size, size)
+  const pixels = new DataView(data.buffer, data.byteOffset, data.byteLength)
   return {
     getModuleCount: () => count,
     isDark: (row, col) =>
-      data[4 * ((row * cell + center) * size + col * cell + center)] < 128,
+      pixels.getUint8(
+        4 * ((row * cell + center) * size + col * cell + center)
+      ) < 128,
   }
 }
 
@@ -106,7 +109,7 @@ function ripple(canvas: HTMLCanvasElement, matrix: Matrix, margin: number) {
           [3.44, 1],
           [2.44, 0.65],
           [1.44, 0.3],
-        ]) {
+        ] as const) {
           ctx.roundRect(
             x - half * k,
             y - half * k,

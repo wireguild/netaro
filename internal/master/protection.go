@@ -28,8 +28,8 @@ func (n *Master) protect(w http.ResponseWriter, r *http.Request) {
 	f := r.PostForm.Get
 	rev, err := strconv.Atoi(f("revision"))
 
-	ids := strings.Fields(f("targets"))
-	if err != nil || len(ids) == 0 {
+	targets := strings.TrimSpace(f("targets"))
+	if err != nil || targets == "" {
 		http.Error(w, "invalid", http.StatusBadRequest)
 		return
 	}
@@ -57,8 +57,14 @@ func (n *Master) protect(w http.ResponseWriter, r *http.Request) {
 		sources = strings.Split(entries, "\n")
 	}
 
-	for _, id := range ids {
-		v := domain.Resource{ID: domain.LookupID(id), DenySources: sources}
+	for target := range strings.FieldsSeq(targets) {
+		id, ok := domain.ParseID(target)
+		if !ok {
+			http.Error(w, "invalid", http.StatusBadRequest)
+			return
+		}
+
+		v := domain.Resource{ID: id, DenySources: sources}
 
 		ops = append(ops, Change{Action: protectAction, Resource: v, protected: true, protectionMode: f("action")})
 	}

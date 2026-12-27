@@ -641,11 +641,10 @@ export const adminMessages = {
   "Через общую панель": ["Via shared panel", "通过共享面板"],
   "Общая панель": ["Shared panel", "共享面板"],
   "Журнал безопасности": ["Security log", "安全日志"],
-  "До {0} последних событий защиты шлюза.":
-    [
-      "Up to {0} recent gateway security events.",
-      "最多显示最近 {0} 条网关安全事件。",
-    ],
+  "До {0} последних событий защиты шлюза.": [
+    "Up to {0} recent gateway security events.",
+    "最多显示最近 {0} 条网关安全事件。",
+  ],
   "Поиск по IP или событию": ["Search by IP or event", "按 IP 或事件搜索"],
   "Подходящих событий нет": ["No matching events", "没有匹配的事件"],
   "Показать ещё": ["Show more", "显示更多"],

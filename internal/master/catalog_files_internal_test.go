@@ -7,6 +7,44 @@ import (
 	"testing"
 )
 
+func TestFeedCacheLifetime(t *testing.T) {
+	const source = "https://example.org/geosite.dat"
+	// Two GeoSite groups, with an attribute on the first domain.
+	const data = "\x0a\x1b\x0a\x02US\x12\x15\x08\x03\x12\x0bexample.org\x1a\x04\x0a\x02us" +
+		"\x0a\x15\x0a\x02DE\x12\x0f\x08\x03\x12\x0bexample.net"
+	ctx, cleanup := cacheFeeds(t.Context())
+	cache, ok := ctx.Value(feedCacheKey{}).(*feedCache)
+	if !ok {
+		t.Fatal("missing cache")
+	}
+	var releaseFile *os.File
+	func() {
+		defer cleanup()
+		if err := cache.store(source, strings.NewReader(data[:len(data)-1])); err == nil || cache.files[source] != nil || cache.bytes != 0 {
+			t.Fatal("truncated release entered the cache")
+		}
+		if err := cache.store(source, strings.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+		releaseFile = cache.files[source].File
+		nested, release := cacheFeeds(ctx)
+		if nested.Value(feedCacheKey{}) != cache {
+			t.Fatal("nested refresh lost shared cache")
+		}
+		got, err := cache.decode(source, "geosite", "US@us")
+		release()
+		if err != nil || got != "example.org" {
+			t.Fatalf("nested fragment = %q, error = %v", got, err)
+		}
+		if got, err = cache.decode(source, "geosite", "de"); err != nil || got != "example.net" {
+			t.Fatalf("second fragment = %q, error = %v", got, err)
+		}
+	}()
+	if _, err := releaseFile.Stat(); err == nil {
+		t.Fatal("release file still open after refresh")
+	}
+}
+
 // Use the same downloaded release across all categories, including composite presets.
 func TestCatalogFiles(t *testing.T) {
 	dir := os.Getenv("NETARO_CATALOG_FILES")

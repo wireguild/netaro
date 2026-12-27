@@ -129,6 +129,10 @@ export async function protocolEditors({
           await shown('[role="dialog"] input[name="name"]');
           if (width === 1440 && kind === "awg3.1" && capture)
             await capture("server");
+          assert.ok(await evaluate(() => {
+            const dialog = document.querySelector('[role="dialog"]');
+            return !!document.getElementById(dialog.getAttribute("aria-describedby"))?.textContent.trim();
+          }), name + " requires a dialog description");
           const fields = await evaluate(() => {
             const d = document.querySelector('[role="dialog"]');
             return [

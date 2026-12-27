@@ -73,7 +73,7 @@ func TestEgress(t *testing.T) {
 			}
 			a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 			w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
-				return runTool(input, "docker", append([]string{"exec", "-i", name, tool}, args...)...)
+				return dockerFixtureTool(name, input, tool, args...)
 			}})
 			v := domain.Resource{Kind: kind, ID: fixtureOutID, Generation: 1, Address: "10.89.0.2/24", Address6: "fd89::2/64", Port: 51000, Endpoint: "198.18.11.3:51001"}
 			if os.Getenv("NETARO_DUAL_STACK") == "yes" {

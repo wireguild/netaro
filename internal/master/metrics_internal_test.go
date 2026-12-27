@@ -76,6 +76,32 @@ func TestStoredFirewallStable(t *testing.T) {
 	}
 }
 
+func TestEmptyReportCompactsTraffic(t *testing.T) {
+	n := testPanel(t)
+	ctx := t.Context()
+	tx, err := n.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+
+	// With the default 24h window, keep the half-hour checkpoint and
+	// the reading at the cutoff even after the last resource is removed.
+	for _, minute := range []int64{30, 31, 32} {
+		at := minute * 60
+		if err = recordTraffic(tx, fixtureGID, []domain.Status{{ID: fixturePID, Measured: at, RX: 1}}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = recordTraffic(tx, fixtureGID, []domain.Status{}, (32+minutesPerDay)*60); err != nil {
+		t.Fatal(err)
+	}
+	var buckets string
+	if err = tx.QueryRowContext(ctx, "SELECT group_concat(bucket ORDER BY bucket) FROM traffic WHERE gateway=?", nodestore.IDKey(fixtureGID)).Scan(&buckets); err != nil || buckets != "30,32" {
+		t.Fatalf("traffic buckets = %q, want 30,32, error = %v", buckets, err)
+	}
+}
+
 func TestGatewayChart(t *testing.T) {
 	n, h := performanceGateway(t, 2)
 	ctx := t.Context()

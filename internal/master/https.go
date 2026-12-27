@@ -262,6 +262,7 @@ func (n *Master) storeWeb(r *http.Request, started int64) error {
 
 	var (
 		identity  *webIdentity
+		chain     []byte
 		encrypted []byte
 	)
 
@@ -280,6 +281,11 @@ func (n *Master) storeWeb(r *http.Request, started int64) error {
 		}
 
 		identity = v
+
+		chain, err = nodestore.PublicCertificateChain(v.cert.Certificate)
+		if err != nil {
+			return err
+		}
 
 		encrypted, err = n.sealWebKey(host, key)
 		if err != nil {
@@ -312,7 +318,7 @@ func (n *Master) storeWeb(r *http.Request, started int64) error {
 	case domain.AddressField:
 		_, err = nodestore.WriteWebAddress(ctx, tx, address)
 	case installAction:
-		_, err = nodestore.WriteWebIdentity(ctx, tx, host, []byte(f("chain")), encrypted)
+		_, err = nodestore.WriteWebIdentity(ctx, tx, host, chain, encrypted)
 	case removeAction:
 		_, err = nodestore.DeleteWebIdentity(ctx, tx)
 	}

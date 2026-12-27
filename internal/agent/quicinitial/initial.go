@@ -20,7 +20,7 @@ const (
 	quicV2 = 0x6b3343cf
 )
 
-// MaxConnectionIDBytes is the largest destination connection ID accepted
+// MaxConnectionIDBytes is the largest source or destination connection ID accepted
 // in the long header of the supported QUIC versions.
 const MaxConnectionIDBytes = 20
 
@@ -239,6 +239,10 @@ func longHeader(b []byte) (version uint32, dcid []byte, pos, end int) {
 
 	dcid = b[6 : 6+n]
 	pos = 6 + n
+
+	if b[pos] > MaxConnectionIDBytes {
+		return version, dcid, pos, end
+	}
 
 	pos += 1 + int(b[pos])
 	if IsInitial(b) {

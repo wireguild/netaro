@@ -2,6 +2,7 @@ package nodestore
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"uuid"
 
@@ -203,5 +204,26 @@ func TestScopedKeys(t *testing.T) {
 	var count int
 	if err = n.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM secrets WHERE id=? AND typeof(id)='blob' AND length(id)=16 AND length(issuer)=16", id[:]).Scan(&count); err != nil || count != 2 {
 		t.Fatal(count, err)
+	}
+}
+
+func TestAccountKeysRequireUUIDv7(t *testing.T) {
+	good, bad := domain.NewID(), uuid.NewV4()
+	for _, keys := range [][]byte{bad[:], append(good[:], bad[:]...)} {
+		var row AccountRecord
+		if err := row.decodeKeys(keys); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("non-v7 account key: %v", err)
+		}
+	}
+}
+
+func TestIdentityDiagnostics(t *testing.T) {
+	id := Identity{Key: []byte("synthetic-key"), Storage: []byte("synthetic-storage")}
+	for _, value := range []any{id, &Store{Identity: id, Admin: "synthetic-password"}} {
+		for _, format := range []string{"%v", "%+v", "%#v"} {
+			if got := fmt.Sprintf(format, value); got != "Identity[redacted]" {
+				t.Errorf("unredacted %T for %s", value, format)
+			}
+		}
 	}
 }

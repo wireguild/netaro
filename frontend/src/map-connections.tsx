@@ -391,7 +391,7 @@ const PointLane = memo(function PointLane({
         columns={columns}
         pitch={pitch}
         offset={offset}
-        selected={selected}
+        {...(selected !== undefined && { selected })}
       />
       <div
         ref={viewport}
@@ -410,7 +410,7 @@ const PointLane = memo(function PointLane({
           points={points}
           side={side}
           pick={pick}
-          selected={selected}
+          {...(selected !== undefined && { selected })}
           level={level}
           tabStop={tabStop}
           markerStart={markerStart}
@@ -452,6 +452,7 @@ export function ConnectionMap({
       height: Math.floor(initial.height),
     })
     const resize = new ResizeObserver(([entry]) => {
+      if (!entry) return
       const { width, height } = entry.contentRect
       const w = Math.floor(width)
       const h = Math.floor(height)
@@ -511,7 +512,7 @@ export function ConnectionMap({
             points={clients}
             side="client"
             height={height}
-            selected={selected.group === "client" ? selected.id : undefined}
+            {...(selected.group === "client" ? { selected: selected.id } : {})}
             pick={pick}
             layoutWidth={width}
             width={sceneWidth / 3}
@@ -551,7 +552,7 @@ export function ConnectionMap({
             points={exits}
             side="exit"
             height={height}
-            selected={selected.group === "exit" ? selected.id : undefined}
+            {...(selected.group === "exit" ? { selected: selected.id } : {})}
             pick={pick}
             layoutWidth={width}
             width={sceneWidth / 3}

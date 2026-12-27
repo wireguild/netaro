@@ -22,10 +22,14 @@ docker run --network none --rm -v "$work/check:/lab/check:ro" -v "$work/awg.tar:
 cpu=max
 accel=tcg
 if [[ $(uname -sm) == "Darwin arm64" ]]; then cpu=host; accel=hvf; fi
+local_awg=no
+if [[ ${NETARO_TEST_LOCAL_BUILDS:-} == yes && ${NETARO_TEST_AWG_TAG:-} == netaro-local:awg ]]; then
+    local_awg=yes
+fi
 soak=no
 if [[ ${1:-} == soak ]]; then soak=yes; fi
 qemu-system-aarch64 -machine virt -cpu "$cpu" -accel "$accel" -smp 3 -m 2560 -nographic -nic none -no-reboot \
- -kernel "$work/kernel" -initrd "$work/root.gz" -append "console=ttyAMA0 rdinit=/init quiet panic=1 netaro-soak=$soak" </dev/null | tee "$work/log"
+ -kernel "$work/kernel" -initrd "$work/root.gz" -append "console=ttyAMA0 rdinit=/init quiet panic=1 netaro-soak=$soak netaro-local-awg=$local_awg" </dev/null | tee "$work/log"
 grep -q -- '--- PASS: TestGuestAWGSwitch' "$work/log"
 grep -q 'AWG KERNEL PASS' "$work/log"
 if [[ $soak == yes ]]; then

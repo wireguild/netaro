@@ -1,3 +1,4 @@
+import { isRecord } from "./json-values.ts"
 import { utcMillis } from "./utc.ts"
 import type { RecordData } from "./api"
 
@@ -68,7 +69,7 @@ export function installationStatus(
         : [],
     reboot: matches
       ? job.reboot === true
-      : (receipt?.result as RecordData | undefined)?.reboot === true,
+      : isRecord(receipt?.result) && receipt.result.reboot === true,
     operationId: receipt?.operationId,
     operation: receipt,
   } as const
@@ -78,7 +79,7 @@ export function installationStatus(
 export function lastModuleEvent(log?: string) {
   const line = log?.trim().split("\n").at(-1)
   const match = line?.match(/^(\S+) (\S+)$/)
-  if (!match || !Number.isFinite(utcMillis(match[1]))) return
+  if (!match?.[1] || !match[2] || !Number.isFinite(utcMillis(match[1]))) return
   return { at: match[1], stage: match[2] }
 }
 
@@ -127,8 +128,10 @@ export function containerEvent(status?: string) {
   const match = status?.match(
     /^(\S+) (check|update|rollback|list) (all|awg|xray|pki|egress) (.+)$/
   )
-  if (!match || !Number.isFinite(utcMillis(match[1]))) return
+  if (!match) return
   const [, at, action, group, result] = match
+  if (!at || !action || !group || !result || !Number.isFinite(utcMillis(at)))
+    return
   return { at, action, group, result }
 }
 

@@ -3,6 +3,7 @@ package master
 import (
 	"bytes"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -81,6 +82,70 @@ func TestLegacyConfigurationAndDowngrade(t *testing.T) {
 	deliver("", false)
 }
 
+func TestLegacyGatewayQuotaMode(t *testing.T) {
+	n := addressMaster(t)
+	key := "@" + domain.NewID().String()
+	change := func(revision int, block bool) error {
+		p := domain.Resource{
+			ID: fixturePolicyID, Kind: domain.KindPolicy, Direct: true,
+			Rules: []domain.Rule{{Destination: key, Exit: domain.Route("deny")}},
+			RuleSets: map[string]domain.RuleSet{key: {
+				Targets: []string{"8.8.8.0/24"}, MonthlyBytes: 100, Block: block,
+			}},
+		}
+		return n.Change(Change{Gateway: fixtureGwID, Revision: revision, Action: domain.KindPolicy, Resource: p})
+	}
+	if err := change(1, false); err != nil {
+		t.Fatal(err)
+	}
+	// The quota predates negotiation. This gateway advertises only named rules.
+	if _, err := n.DB.ExecContext(t.Context(), "DELETE FROM resource_features; UPDATE gateway_features SET features=?", syncwire.RoutingSets); err != nil {
+		t.Fatal(err)
+	}
+	if err := change(2, true); !errors.Is(err, unsupportedFeature(syncwire.TrafficLimits)) {
+		t.Fatalf("expected missing quota support, got %v", err)
+	}
+	if _, err := n.DB.ExecContext(t.Context(), "UPDATE gateway_features SET features=?", syncwire.AgentFeatures); err != nil {
+		t.Fatal(err)
+	}
+	if err := change(2, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyGatewayRuleActivation(t *testing.T) {
+	n := addressMaster(t)
+	key := "@" + domain.NewID().String()
+	change := func(revision int, disabled bool) error {
+		p := domain.Resource{
+			ID: fixturePolicyID, Kind: domain.KindPolicy, Direct: true,
+			Rules: []domain.Rule{{Destination: key, Exit: domain.Route("deny")}},
+			RuleSets: map[string]domain.RuleSet{key: {
+				Targets: []string{"8.8.8.0/24"}, MonthlyBytes: 100, Block: true, Disabled: disabled,
+			}},
+		}
+		return n.Change(Change{Gateway: fixtureGwID, Revision: revision, Action: domain.KindPolicy, Resource: p})
+	}
+	if err := change(1, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.DB.ExecContext(t.Context(), "DELETE FROM resource_features; UPDATE gateway_features SET features=?", syncwire.RoutingSets); err != nil {
+		t.Fatal(err)
+	}
+	if err := change(2, true); err != nil {
+		t.Fatalf("disabling legacy rule: %v", err)
+	}
+	if err := change(3, false); !errors.Is(err, unsupportedFeature(syncwire.TrafficLimits)) {
+		t.Fatalf("expected missing quota support, got %v", err)
+	}
+	if _, err := n.DB.ExecContext(t.Context(), "UPDATE gateway_features SET features=?", syncwire.AgentFeatures); err != nil {
+		t.Fatal(err)
+	}
+	if err := change(3, false); err != nil {
+		t.Fatalf("retry at unchanged revision: %v", err)
+	}
+}
+
 func TestReportedUpdateSupport(t *testing.T) {
 	staged := &syncwire.HostMetrics{Candidate: strings.Repeat("a", 64)}
 	for _, tc := range []struct {
@@ -150,6 +215,17 @@ func checkUpdateJob(t *testing.T, withdraw bool) {
 			return nil
 		}); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestWarpCommandCanonicalInput(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	for _, gap := range []string{"", "\n", strings.Repeat("\r\n", 42)} {
+		c := maintenanceCommand{action: syncwire.ActionWarp, gateway: fixtureGwID.String(), target: domain.NewID().String(), key: key[:22] + gap + key[22:]}
+		raw, err := c.input()
+		if err != nil || string(raw) != key {
+			t.Errorf("%d extra bytes: encoded length %d, err=%v", len(gap), len(raw), err)
 		}
 	}
 }

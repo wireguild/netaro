@@ -160,7 +160,9 @@ export function HostProtection({
             log,
             bans: state.Bans?.filter((b) => b.Until > now).length ?? 0,
             ssh: (active ? Trial : Current).SSHPort,
-            access: access.data?.policy,
+            ...(access.data?.policy !== undefined && {
+              access: access.data?.policy,
+            }),
             toggleVPN: (enabled) => {
               const info = access.data
               if (!info) return
@@ -281,10 +283,12 @@ export function HostTemplates({
       <>
         {error && <Notice error={error} />}
         <div className="flex flex-wrap gap-2">
-          {[
-            ["rules", tr("Правила")],
-            ["settings", tr("Параметры защиты")],
-          ].map(([key, title]) => (
+          {(
+            [
+              ["rules", tr("Правила")],
+              ["settings", tr("Параметры защиты")],
+            ] as const
+          ).map(([key, title]) => (
             <Button
               variant={section === key ? "secondary" : "outline"}
               key={key}
@@ -316,10 +320,14 @@ export function HostTemplates({
     selection.revision === current.Revision
       ? selection.ids
       : []
-  const selected = available.filter(
-    (g) => targets.includes(g.ID) && !(g.Summary!.Firewall!.Deadline > now)
-  )
+  const selected = available.flatMap((g) => {
+    const state = g.Summary?.Firewall
+    return state && targets.includes(g.ID) && !(state.Deadline > now)
+      ? [{ g, state }]
+      : []
+  })
   function apply() {
+    if (!current) return
     show({
       title: tr("Применить с автооткатом"),
       description: tr(
@@ -327,12 +335,10 @@ export function HostTemplates({
       ),
       content: (
         <div>
-          {selected.map((g) => (
+          {selected.map(({ g, state }) => (
             <p key={g.ID}>
               {g.Name || g.ID} ·{" "}
-              {differences(g.Summary!.Firewall!.Current, current.Policy).join(
-                ", "
-              ) || "—"}
+              {differences(state.Current, current.Policy).join(", ") || "—"}
             </p>
           ))}
         </div>
@@ -342,8 +348,7 @@ export function HostTemplates({
       action: tr("Подтвердить"),
       submit: async (_v, signal) => {
         const results = await Promise.allSettled(
-          selected.map((g) => {
-            const state = g.Summary!.Firewall!
+          selected.map(({ g, state }) => {
             return post(
               "maintenance",
               {
@@ -366,16 +371,20 @@ export function HostTemplates({
         return {
           content: (
             <div>
-              {results.map((r, i) => (
-                <p key={selected[i].ID}>
-                  {selected[i].Name || selected[i].ID} ·{" "}
-                  {r.status === "fulfilled"
-                    ? tr("Мастер принял изменение")
-                    : r.reason instanceof Error
-                      ? r.reason.message
-                      : tr("Не удалось выполнить операцию")}
-                </p>
-              ))}
+              {results.map((r, i) => {
+                const gateway = selected[i]?.g
+                if (!gateway) return null
+                return (
+                  <p key={gateway.ID}>
+                    {gateway.Name || gateway.ID} ·{" "}
+                    {r.status === "fulfilled"
+                      ? tr("Мастер принял изменение")
+                      : r.reason instanceof Error
+                        ? r.reason.message
+                        : tr("Не удалось выполнить операцию")}
+                  </p>
+                )
+              })}
             </div>
           ),
         }
@@ -422,12 +431,14 @@ export function HostTemplates({
         <Button
           disabled={!available.length || data.length >= 32}
           onClick={() => {
+            const policy = available[0]?.Summary?.Firewall?.Current
+            if (!policy) return
             goSection("rules")
             edit({
               ID: uuidV7(),
               Name: "",
               Revision: 0,
-              Policy: available[0].Summary!.Firewall!.Current,
+              Policy: policy,
             })
           }}
         >

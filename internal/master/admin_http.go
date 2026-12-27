@@ -45,10 +45,13 @@ func (n *Master) ServeAdmin(w http.ResponseWriter, r *http.Request) {
 		limit = restoreBodyBytes
 	}
 
-	// ParseForm otherwise imposes its own 10 MiB cap. List bodies are parsed
-	// only after authentication in lists and protect.
-	if r.URL.Path == listPath || r.URL.Path == protectionPath {
+	// MaxBytesReader replaces ParseForm's 10 MiB cap. Only list uploads
+	// need a dynamic budget, applied in lists after authentication.
+	switch r.URL.Path {
+	case listPath:
 		limit = math.MaxInt64
+	case protectionPath:
+		limit = 10 << 20
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, limit)

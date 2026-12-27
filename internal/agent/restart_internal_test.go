@@ -81,7 +81,7 @@ func TestNested(t *testing.T) {
 	check(t, e)
 	defer a.DB.Close()
 	w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
-		return runTool(input, "docker", append([]string{"exec", "-i", "gw", tool}, args...)...)
+		return dockerFixtureTool("gw", input, tool, args...)
 	}})
 	switch phase {
 	case "before":

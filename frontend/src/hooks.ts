@@ -44,13 +44,10 @@ export function useResource(
     async function read(resource: string) {
       try {
         const data = await request(resource, base, {
-          operationRequest: requestKey
-            ? { key: requestKey, scope: scope ?? "" }
-            : undefined,
-          signal: AbortSignal.any([
-            controller.signal,
-            AbortSignal.timeout(15_000),
-          ]),
+          ...(requestKey
+            ? { operationRequest: { key: requestKey, scope: scope ?? "" } }
+            : {}),
+          signal: controller.signal,
         })
         if (!controller.signal.aborted) setState({ key, resourceKey, data })
       } catch (error) {
@@ -58,10 +55,11 @@ export function useResource(
           setState((previous) => ({
             key,
             resourceKey,
-            data:
-              previous.resourceKey === resourceKey ? previous.data : undefined,
+            ...(previous.resourceKey === resourceKey && previous.data
+              ? { data: previous.data }
+              : {}),
             error: message(error),
-            errorCode: error instanceof ApiError ? error.code : undefined,
+            ...(error instanceof ApiError ? { errorCode: error.code } : {}),
           }))
       }
       if (!controller.signal.aborted && interval) schedule(resource)
@@ -98,9 +96,8 @@ export function useResource(
     ? { ...state, pending: false }
     : {
         key,
-        data: state.resourceKey === resourceKey ? state.data : undefined,
-        error: undefined,
-        errorCode: undefined,
+        ...(state.resourceKey === resourceKey &&
+          state.data && { data: state.data }),
         pending: path !== null,
       }
 }

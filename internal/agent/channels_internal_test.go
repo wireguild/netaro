@@ -57,6 +57,12 @@ func setTelegramOwner(t *testing.T, m *testMaster, owner string) {
 	check(t, err)
 }
 
+func readyTransferReport(req *syncwire.Ticket) *domain.Report {
+	return &domain.Report{Status: []domain.Status{{
+		ID: req.ID, Generation: req.Generation, Applied: req.Generation, State: domain.StateRunning,
+	}}}
+}
+
 func TestChannels(t *testing.T) {
 	m, a := pair(t, 100)
 	token := "123456:abcdefghijklmnopqrstu"
@@ -127,7 +133,7 @@ func TestChannels(t *testing.T) {
 			case <-time.After(time.Millisecond):
 				gw := a[0].Link.ID
 				if req := m.Pending(syncwire.Hello{ID: gw}); req != nil {
-					m.Pending(syncwire.Hello{ID: gw, Transfer: &syncwire.Transfer{Nonce: req.Nonce, File: "prepared"}})
+					m.Pending(syncwire.Hello{ID: gw, Report: readyTransferReport(req), Transfer: &syncwire.Transfer{Nonce: req.Nonce, File: "prepared"}})
 					return
 				}
 			}
@@ -191,7 +197,7 @@ func TestOnce(t *testing.T) {
 			check(t, m.Change(master.Change{Gateway: gw, Revision: 2, Action: "revoke", Resource: domain.Resource{ID: fixtureP0ID}}))
 			want = 403
 		}
-		m.Pending(syncwire.Hello{ID: gw, Transfer: &syncwire.Transfer{Nonce: req.Nonce, File: "dummy"}})
+		m.Pending(syncwire.Hello{ID: gw, Report: readyTransferReport(req), Transfer: &syncwire.Transfer{Nonce: req.Nonce, File: "dummy"}})
 		if code := <-result; code != want {
 			t.Fatal(code)
 		}
@@ -215,6 +221,11 @@ func TestMenuDistinguishesDownloadFromRevocation(t *testing.T) {
 	m, agents := pair(t, 100)
 	gw := agents[0].Link.ID
 	check(t, m.Change(master.Change{Gateway: gw, Revision: 2, Action: master.ActionStop, Resource: domain.Resource{ID: fixtureWg0ID}}))
+	// The second gateway must confirm the profile before offering a download.
+	report, err := agents[1].reconcile(recorded{})
+	check(t, err)
+	_, err = m.delivery(syncwire.Hello{ID: agents[1].Link.ID, Epoch: 1, Report: report})
+	check(t, err)
 	w := httptest.NewRecorder()
 	m.Menu(w, "42", fixtureAliceID)
 	body := w.Body.String()

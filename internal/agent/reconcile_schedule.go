@@ -33,15 +33,29 @@ func (n *Agent) periodicReconcile(host engine, now time.Time) (*domain.Report, e
 		window := n.auditWindow(r, now)
 
 		if g, ok := host.(*gateway); ok {
-			for _, probe := range g.checks {
-				window.advanceDeadline(probe.next)
-			}
+			window.includeGateway(g)
 		}
 
 		n.targetCache.window = window
 	}
 
 	return r, err
+}
+
+func (c *reconcileWindow) includeGateway(g *gateway) {
+	if g.learnedUntil != 0 {
+		c.advanceDeadline(time.Unix(g.learnedUntil, 0))
+	}
+
+	// A static answer can expire after policy compilation but before
+	// routeAnswers builds the report.
+	for _, a := range g.answers {
+		c.advanceDeadline(a.until)
+	}
+
+	for _, probe := range g.checks {
+		c.advanceDeadline(probe.next)
+	}
 }
 
 func (c *reconcileWindow) advanceDeadline(deadline time.Time) {

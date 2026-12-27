@@ -1,17 +1,20 @@
 const labels = {
   ru: {
+    loading: "Загрузка",
     close: "Закрыть",
     navigation: "Навигация",
     sections: "Разделы панели.",
     toggle: "Переключить боковую панель",
   },
   en: {
+    loading: "Loading",
     close: "Close",
     navigation: "Navigation",
     sections: "Console sections.",
     toggle: "Toggle sidebar",
   },
   zh: {
+    loading: "加载中",
     close: "关闭",
     navigation: "导航",
     sections: "控制台页面。",

@@ -48,6 +48,11 @@ func countDestination(b *strings.Builder, match string, id uuid.UUID, proxy, ipv
 	}
 }
 
+var (
+	destinationSets     = regexp.MustCompile(`(?s)\bset dst(up|down)([46])(nt[0-9a-f]{12})\s*\{[^{}]*elements\s*=\s*\{([^}]*)`)
+	destinationElements = regexp.MustCompile(`^\s*([0-9a-fA-F.:]+)\s+[^,]*?counter packets [0-9]+ bytes ([0-9]+)\b`)
+)
+
 func parseDestinations(raw string, index map[uuid.UUID]domain.Resource) []domain.DestinationTraffic {
 	profiles := map[string]uuid.UUID{}
 
@@ -63,17 +68,15 @@ func parseDestinations(raw string, index map[uuid.UUID]domain.Resource) []domain
 	}
 
 	totals := map[key]domain.DestinationTraffic{}
-	sets := regexp.MustCompile(`(?s)\bset dst(up|down)([46])(nt[0-9a-f]{12})\s*\{[^{}]*elements\s*=\s*\{([^}]*)`)
-	elements := regexp.MustCompile(`^\s*([0-9a-fA-F.:]+)\s+[^,]*?counter packets [0-9]+ bytes ([0-9]+)\b`)
 
-	for _, set := range sets.FindAllStringSubmatch(raw, -1) {
+	for _, set := range destinationSets.FindAllStringSubmatch(raw, -1) {
 		id := profiles[set[3]]
 		if id == uuid.Nil() {
 			continue
 		}
 
 		for entry := range strings.SplitSeq(set[4], ",") {
-			m := elements.FindStringSubmatch(entry)
+			m := destinationElements.FindStringSubmatch(entry)
 			if m == nil {
 				continue
 			}
@@ -109,8 +112,8 @@ func parseDestinations(raw string, index map[uuid.UUID]domain.Resource) []domain
 
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
-		if a.Up+a.Down != b.Up+b.Down {
-			return a.Up+a.Down > b.Up+b.Down
+		if order := compareTraffic(a.Up, a.Down, b.Up, b.Down); order != 0 {
+			return order > 0
 		}
 
 		if a.Profile != b.Profile {

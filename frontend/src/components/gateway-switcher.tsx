@@ -14,25 +14,25 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
-import { clusterMode, str, type RecordData } from "../api"
+import { clusterMode } from "../api"
 import { tr } from "../locale"
 
-export type GatewayProps = {
-  routers: RecordData[]
+export type GatewaySwitcherProps = {
+  gateways: { id: string; name: string }[]
   gatewayId: string
   switchGateway: (id: string) => void
 }
 
-export function TeamSwitcher({
-  routers,
+export function GatewaySwitcher({
+  gateways,
   gatewayId,
   switchGateway,
-}: GatewayProps) {
+}: GatewaySwitcherProps) {
   const { isMobile, setOpenMobile, state } = useSidebar()
   const iconsOnly = !isMobile && state === "collapsed"
-  const canSwitch = clusterMode && routers.length > 1
-  const gateway = routers.find((row) => row.id === gatewayId)
-  const name = str(gateway?.name) || gatewayId || tr("Сеть")
+  const canSwitch = clusterMode && gateways.length > 1
+  const gateway = gateways.find((row) => row.id === gatewayId)
+  const name = gateway?.name || gatewayId || tr("Сеть")
   const content = iconsOnly ? (
     <NetaroIcon className="size-8! rounded-lg" />
   ) : (
@@ -76,11 +76,11 @@ export function TeamSwitcher({
                   setOpenMobile(false)
                 }}
               >
-                {routers.map((row) => (
-                  <DropdownMenuRadioItem key={str(row.id)} value={str(row.id)}>
+                {gateways.map((row) => (
+                  <DropdownMenuRadioItem key={row.id} value={row.id}>
                     <Server />
                     <span className="max-w-56 truncate">
-                      {str(row.name) || str(row.id)}
+                      {row.name || row.id}
                     </span>
                   </DropdownMenuRadioItem>
                 ))}
@@ -96,7 +96,7 @@ export function TeamSwitcher({
             <a
               href="#/overview"
               onClick={() => setOpenMobile(false)}
-              aria-label={iconsOnly ? tr("Netaro, обзор") : undefined}
+              aria-label={tr("Netaro, обзор")}
             >
               {content}
             </a>

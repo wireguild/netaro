@@ -84,11 +84,13 @@ func parseRuleTraffic(raw string, index map[uuid.UUID]domain.Resource) []domain.
 			totals[k] = &domain.RuleTraffic{Profile: p.ID, Rule: num}
 		}
 
+		// Several counters can contribute to one direction of a rule.
+		direction := &totals[k].Up
 		if parts[2] == "true" {
-			totals[k].Down += count
-		} else {
-			totals[k].Up += count
+			direction = &totals[k].Down
 		}
+
+		*direction = addTraffic(*direction, count)
 	}
 
 	rows := make([]domain.RuleTraffic, 0, len(totals))
@@ -98,8 +100,8 @@ func parseRuleTraffic(raw string, index map[uuid.UUID]domain.Resource) []domain.
 
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
-		if a.Up+a.Down != b.Up+b.Down {
-			return a.Up+a.Down > b.Up+b.Down
+		if order := compareTraffic(a.Up, a.Down, b.Up, b.Down); order != 0 {
+			return order > 0
 		}
 
 		if a.Profile != b.Profile {

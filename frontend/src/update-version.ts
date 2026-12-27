@@ -1,3 +1,4 @@
+import { isRecord } from "./json-values.ts"
 import type { SemVer } from "semver"
 import parse from "semver/functions/parse.js"
 
@@ -86,4 +87,46 @@ export function stagedOrder(ids: string[], first: string, planned?: string[]) {
   )
     return null
   return order
+}
+
+export type UpdatePlan = {
+  release: string
+  version: string
+  nodes: string[]
+  steps: (
+    | (import("./api").OperationRequest & { node: string; id?: string })
+    | { node: string; installed: true }
+  )[]
+  created: number
+}
+
+export function isUpdatePlan(value: unknown): value is UpdatePlan {
+  if (!isRecord(value)) return false
+  const { release, version, nodes, steps, created } = value
+  const text = (field: unknown) =>
+    typeof field === "string" && field.trim() !== ""
+  return (
+    text(release) &&
+    text(version) &&
+    typeof created === "number" &&
+    Number.isSafeInteger(created) &&
+    created > 0 &&
+    Array.isArray(nodes) &&
+    nodes.length >= 2 &&
+    nodes.every((node) => text(node) && node !== "." && node !== "..") &&
+    new Set(nodes).size === nodes.length &&
+    Array.isArray(steps) &&
+    steps.length > 0 &&
+    steps.length <= nodes.length &&
+    steps.every(
+      (step: unknown, index) =>
+        isRecord(step) &&
+        step.node === nodes[index] &&
+        ("installed" in step
+          ? step.installed === true
+          : text(step.key) &&
+            text(step.scope) &&
+            (step.id === undefined || typeof step.id === "string"))
+    )
+  )
 }

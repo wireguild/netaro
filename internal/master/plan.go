@@ -92,6 +92,17 @@ func rolloutTag(network settings.Network) string {
 	return network.Latest
 }
 
+func rolloutManifest(ctx context.Context, transport *http.Transport, tag string) (map[string]string, error) {
+	// This request owns a fresh panel transport. net/http may continue a
+	// dial or TLS handshake after the caller has canceled the request.
+	defer transport.CloseIdleConnections()
+
+	client := rollout.ReleaseClient(transport)
+	client.Timeout = 15 * time.Second
+
+	return rollout.Manifest(ctx, client, tag)
+}
+
 func (n *Master) managePlan(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	f := r.PostForm.Get
@@ -109,10 +120,7 @@ func (n *Master) managePlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		client := rollout.ReleaseClient(n.panelTransport())
-		client.Timeout = 15 * time.Second
-
-		p.Hashes, err = rollout.Manifest(ctx, client, p.Tag)
+		p.Hashes, err = rolloutManifest(ctx, n.panelTransport(), p.Tag)
 		if err != nil {
 			http.Error(w, "manifest unavailable", http.StatusBadGateway)
 			return

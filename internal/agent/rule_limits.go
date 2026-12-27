@@ -20,7 +20,7 @@ type monthlyUsage struct {
 	Used  map[string]int64
 }
 
-func (w *router) readRuleUsage(table, month string) (map[string]int64, error) {
+func (w *router) readRuleUsage(table, month string, active bool) (map[string]int64, error) {
 	var saved monthlyUsage
 
 	raw, found, err := w.n.HostState("routing-month")
@@ -32,6 +32,12 @@ func (w *router) readRuleUsage(table, month string) (map[string]int64, error) {
 		if err = cbor.Unmarshal(raw, &saved); err != nil {
 			return nil, err
 		}
+	}
+
+	// Active quotas always persist the month before installation. Without
+	// that marker a gateway need not even support listing nft quotas.
+	if !active && saved.Month != month {
+		return nil, nil
 	}
 
 	changed := saved.Month != month || saved.Used == nil
@@ -118,7 +124,9 @@ func (w *router) ruleLimits(b *strings.Builder, index map[uuid.UUID]domain.Resou
 			if used == nil {
 				var err error
 
-				used, err = w.readRuleUsage(table, month)
+				w.ruleQuotasCleared = false
+
+				used, err = w.readRuleUsage(table, month, true)
 				if err != nil {
 					return nil, err
 				}
@@ -144,10 +152,10 @@ func (w *router) ruleLimits(b *strings.Builder, index map[uuid.UUID]domain.Resou
 		index[id] = p
 	}
 
-	// Removing the last active quota will replace the live table too.
-	// Save its final reading before it disappears, even on a temporary disable.
-	if used == nil && len(w.ruleUsage) > 0 {
-		if _, err := w.readRuleUsage(table, month); err != nil {
+	// A restart or failed table replacement can leave live quotas even
+	// when the requested configuration no longer contains any.
+	if used == nil && !w.ruleQuotasCleared {
+		if _, err := w.readRuleUsage(table, month, false); err != nil {
 			return nil, err
 		}
 	}

@@ -24,15 +24,15 @@ import (
 
 func TestLocalOrder(t *testing.T) {
 	for _, method := range []string{HTTP, DNS, ALPN} {
-		t.Run(method, func(t *testing.T) { testOrder(t, method, "dns", false) })
+		t.Run(method, func(t *testing.T) { testOrder(t, method, "dns", false, "proof") })
 	}
 }
 
-func TestOrderCleanupFailure(t *testing.T) { testOrder(t, DNS, "dns", true) }
+func TestOrderCleanupFailure(t *testing.T) { testOrder(t, DNS, "dns", true, "proof") }
 
-func TestIPOrder(t *testing.T) { testOrder(t, ALPN, "ip", false) }
+func TestIPOrder(t *testing.T) { testOrder(t, ALPN, "ip", false, "proof") }
 
-func testOrder(t *testing.T, method, identifier string, failCleanup bool) {
+func testOrder(t *testing.T, method, identifier string, failCleanup bool, token string) {
 	host, profile := "panel.example.org", ""
 	if identifier == "ip" {
 		host, profile = "192.0.2.12", "shortlived"
@@ -92,7 +92,7 @@ func testOrder(t *testing.T, method, identifier string, failCleanup bool) {
 			if ready.Load() {
 				status = "valid"
 			}
-			fmt.Fprintf(w, `{"identifier":{"type":"%s","value":"%s"},"status":"%s","challenges":[{"type":"%s","token":"proof","url":"%s/accept"}]}`, identifier, host, status, method, base)
+			fmt.Fprintf(w, `{"identifier":{"type":"%s","value":"%s"},"status":"%s","challenges":[{"type":"%s","token":"%s","url":"%s/accept"}]}`, identifier, host, status, method, token, base)
 		case "/accept":
 			b, e := os.ReadFile(os.Getenv("CHALLENGE_FILE"))
 			if method == ALPN {
@@ -178,6 +178,12 @@ func testOrder(t *testing.T, method, identifier string, failCleanup bool) {
 		}
 	}
 	chain, key, err := c.Issue(ctx)
+	if token != "proof" {
+		if err == nil || err.Error() != "invalid challenge token" || ready.Load() || len(chain)+len(key) != 0 {
+			t.Fatalf("invalid token: %v", err)
+		}
+		return
+	}
 	if failCleanup {
 		if !ready.Load() || !errors.Is(err, cleanupErr) || len(chain) != 0 || len(key) != 0 {
 			t.Fatalf("cleanup failure lost: %v", err)
@@ -247,5 +253,21 @@ func TestPublishAccountDoesNotReplaceWinner(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("staging files left behind: %v %v", entries, err)
+	}
+}
+
+func TestInvalidChallengeToken(t *testing.T) {
+	for _, method := range []string{DNS, HTTP, ALPN} {
+		t.Run(method, func(t *testing.T) { testOrder(t, method, "dns", false, "bad=") })
+	}
+}
+
+func TestUnknownMethodBeforeRegistration(t *testing.T) {
+	c := Config{State: t.TempDir(), Method: "unknown", Helper: "/unused"}
+	if _, _, err := c.Issue(t.Context()); err == nil {
+		t.Fatal("accepted unknown method")
+	}
+	if _, err := os.Stat(filepath.Join(c.State, "acme-account.der")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected account: %v", err)
 	}
 }

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"uuid"
@@ -34,5 +35,30 @@ func TestIPv6DestinationReply(t *testing.T) {
 	want := fmt.Sprintf("oifname %q ip6 daddr %s update @dstdown6%s { ip6 saddr counter }", iface(p.Instance), p.Address6, iface(p.ID))
 	if !strings.Contains(replies.String(), want) {
 		t.Fatalf("missing IPv6 reply counter %q in %s", want, replies.String())
+	}
+}
+
+func BenchmarkParseDestinations(b *testing.B) {
+	index := example().ByID()
+	for _, n := range []int{1, 256} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			var dump strings.Builder
+			fmt.Fprintf(&dump, "set dstup4%s { elements = { ", iface(fixtureClientID))
+			for i := range n {
+				if i > 0 {
+					dump.WriteString(", ")
+				}
+				fmt.Fprintf(&dump, "198.18.2.%d timeout 2m expires 33s counter packets 1 bytes %d", i, i+1)
+			}
+			dump.WriteString(" } }")
+			raw := dump.String()
+			b.ReportAllocs()
+			for b.Loop() {
+				rows := parseDestinations(raw, index)
+				if len(rows) != n || rows[0].Up != uint64(n) {
+					b.Fatal("unexpected destination counters")
+				}
+			}
+		})
 	}
 }

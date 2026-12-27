@@ -6,52 +6,25 @@ import { useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { tr } from "./locale"
-import {
-  message,
-  object,
-  nodeBasePath,
-  request,
-  segment,
-  str,
-  type OperationRequest,
-} from "./api"
+import { message, object, nodeBasePath, request, segment, str } from "./api"
 import { type PageTools } from "./page-tools"
 import { ReleaseVersion } from "./release-version"
-import { sameVersion, releaseStep, stagedOrder } from "./update-version"
+import {
+  sameVersion,
+  releaseStep,
+  stagedOrder,
+  isUpdatePlan,
+  type UpdatePlan as Plan,
+} from "./update-version"
 import { Details } from "./ui"
 
-type Step =
-  | (OperationRequest & { node: string; id?: string })
-  | { node: string; installed: true }
-type Plan = {
-  release: string
-  version: string
-  nodes: string[]
-  steps: Step[]
-  created: number
-}
 const storage = "netaro.console.staged-update"
 const updates = "system/updates"
 
-function load(): Plan | undefined {
+function loadPlan(): Plan | undefined {
   try {
-    const p = JSON.parse(
-      sessionStorage.getItem(storage) ?? "null"
-    ) as Plan | null
-    if (
-      p &&
-      Array.isArray(p.steps) &&
-      Array.isArray(p.nodes) &&
-      p.nodes.length &&
-      p.steps.length > 0 &&
-      p.steps.length <= p.nodes.length &&
-      p.steps.every(
-        (s, i) =>
-          s.node === p.nodes[i] &&
-          ("installed" in s ? s.installed === true : s.key && s.scope)
-      )
-    )
-      return p
+    const saved: unknown = JSON.parse(sessionStorage.getItem(storage) ?? "null")
+    return isUpdatePlan(saved) ? saved : undefined
   } catch {
     return
   }
@@ -88,7 +61,7 @@ async function verify(plan: Plan) {
     const op = await request(
       step.id ? "operations/" + segment(step.id) : updates,
       nodeBasePath(step.node),
-      { operationRequest: step.id ? undefined : step }
+      step.id ? {} : { operationRequest: step }
     )
     if (op.state === "queued" || op.state === "running")
       throw new Error(
@@ -124,13 +97,13 @@ function UpdateRow({
   node: string
   label: string
   index: number
-  plan?: Plan
+  plan: Plan | undefined
   revision: number
-  choose?: () => void
+  choose: (() => void) | undefined
 }) {
   const step = plan?.steps[index]
   const active =
-    step && index === plan!.steps.length - 1 && !("installed" in step)
+    plan && step && index === plan.steps.length - 1 && !("installed" in step)
   const status = useResource(
     updates + "/status",
     nodeBasePath(node),
@@ -193,11 +166,11 @@ function UpdateRow({
   )
 }
 export function StagedUpdate({ tools }: { tools: PageTools }) {
-  const [plan, setPlan] = useState(load)
+  const [plan, setPlan] = useState(loadPlan)
   const [preferred, choose] = useState("")
   const [busy, setBusy] = useState(false)
   const ids = tools.routers.map((r) => str(r.id))
-  const first = ids.includes(preferred) ? preferred : ids[0]
+  const first = ids.includes(preferred) ? preferred : (ids[0] ?? "")
   const order = plan?.nodes ?? stagedOrder(ids, first) ?? ids
   const name = (node: string) =>
     str(tools.routers.find((r) => r.id === node)?.name, node)
@@ -228,6 +201,8 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
         return
       }
       const node = nodes[index]
+      if (!node)
+        throw new Error(tr("План устарел. Завершите его и начните заново."))
       const { job, demo, channel } = await checkNode(
         node,
         plan ? plan.release === "demo" : undefined
@@ -308,14 +283,14 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
           ? tr("Запустить тест на шлюзе")
           : tr("Установить обновление"),
         submit: async () => {
-          if (JSON.stringify(load()) !== JSON.stringify(plan))
+          if (JSON.stringify(loadPlan()) !== JSON.stringify(plan))
             throw new Error(tr("План устарел. Завершите его и начните заново."))
           await verify(current)
           await checkNode(node, demo)
           const scope = await window.netaroSession?.operationScope()
           if (!scope)
             throw new Error(tr("Не удалось подтвердить подключение к панели."))
-          const step: Step = { node, key: uuidV7(), scope }
+          const step = { node, key: uuidV7(), scope }
           const next = { ...current, steps: [...current.steps, step] }
           save(next)
           const receipt = await request(updates, nodeBasePath(node), {
@@ -386,7 +361,7 @@ export function StagedUpdate({ tools }: { tools: PageTools }) {
                 "Шаг {0} из {1} · {2}",
                 plan.steps.length,
                 order.length,
-                name(order[plan.steps.length - 1])
+                name(order[plan.steps.length - 1] ?? "")
               )
             : tr("Первый шлюз · {0}", name(first))}
         </p>

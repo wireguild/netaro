@@ -1,11 +1,23 @@
-export type TrafficPoint = {
-  time?: number
-  rx?: number
-  tx?: number
-  latency?: number
-  cpu?: number
-  memory?: number
+import { isRecord } from "./json-values.ts"
+type HostPoint = {
+  time: number
+  cpu: number | undefined
+  memory: number | undefined
+  latency: number | undefined
+  rx?: never
+  tx?: never
 }
+
+export type TrafficPoint =
+  | HostPoint
+  | {
+      time?: number
+      rx?: number
+      tx?: number
+      latency?: number
+      cpu?: number
+      memory?: number
+    }
 
 export type TrafficKey = Exclude<keyof TrafficPoint, "time">
 
@@ -103,7 +115,7 @@ export function hostHistory(
     })
     previous = bucket
   }
-  return { points, ticks, domain: [start, end] as [number, number] }
+  return { points, ticks, domain: [start, end] satisfies [number, number] }
 }
 
 export type Sample = {
@@ -115,6 +127,37 @@ export type Sample = {
   SyncMicros?: number
 }
 
+type GatewayRate = {
+  Bucket: number
+  SyncMicros: number
+  RXRate: number | null
+  TXRate: number | null
+}
+export function isSamples(data: unknown): data is Sample[] {
+  return (
+    Array.isArray(data) &&
+    data.every(
+      (s: unknown) =>
+        isRecord(s) &&
+        [s.Measured, s.Generation, s.RX, s.TX].every(Number.isFinite) &&
+        (s.Bucket === undefined || Number.isFinite(s.Bucket)) &&
+        (s.SyncMicros === undefined || Number.isFinite(s.SyncMicros))
+    )
+  )
+}
+export function isGatewayRates(data: unknown): data is GatewayRate[] {
+  return (
+    Array.isArray(data) &&
+    data.every(
+      (s: unknown) =>
+        isRecord(s) &&
+        Number.isFinite(s.Bucket) &&
+        Number.isFinite(s.SyncMicros) &&
+        (s.RXRate === null || Number.isFinite(s.RXRate)) &&
+        (s.TXRate === null || Number.isFinite(s.TXRate))
+    )
+  )
+}
 export function sampleRates(
   data: Sample[],
   period: HostPeriod,
@@ -123,7 +166,10 @@ export function sampleRates(
   return data.map((s, i) => {
     // The master groups reports by receipt minute. Agent clocks can straddle that boundary.
     const time = s.Bucket === undefined ? s.Measured * 1000 : s.Bucket * 60000
-    const latency = s.SyncMicros ? s.SyncMicros / 1000 : undefined
+    const point: TrafficPoint & { time: number } = {
+      time,
+      ...(s.SyncMicros && { latency: s.SyncMicros / 1000 }),
+    }
     const p = data[i - 1]
     const dt = p ? s.Measured - p.Measured : 0
     if (
@@ -137,13 +183,11 @@ export function sampleRates(
         new Date(p.Measured * 1000).getUTCMonth() !==
           new Date(s.Measured * 1000).getUTCMonth())
     )
-      return { time, latency }
+      return point
     // Gateway RX is client upload for both tunnels and proxy profiles.
     const rx = (s.RX - p.RX) / dt
     const tx = (s.TX - p.TX) / dt
-    return profile
-      ? { time, latency, rx: tx, tx: rx }
-      : { time, latency, rx, tx }
+    return profile ? { ...point, rx: tx, tx: rx } : { ...point, rx, tx }
   })
 }
 
@@ -151,7 +195,7 @@ export function trafficTimeline(period: HostPeriod, end: number) {
   const { minutes, divisions } = hostWindows[period]
   const start = end - minutes * 60000
   return {
-    domain: [start, end] as [number, number],
+    domain: [start, end] satisfies [number, number],
     ticks: Array.from(
       { length: divisions + 1 },
       (_, i) => start + (i * minutes * 60000) / divisions

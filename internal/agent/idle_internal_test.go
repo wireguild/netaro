@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"math"
+	"net/netip"
 	"testing"
 	"time"
 	"uuid"
@@ -268,4 +269,37 @@ func TestDNSChargeBoundaries(t *testing.T) {
 	if w.deferDNSCharge(next, values, now) {
 		t.Fatal("blocked profile skipped")
 	}
+}
+
+func TestIdleUnreportedDNSDeadline(t *testing.T) {
+	p := domain.Resource{Kind: domain.KindPolicy, ID: fixtureAllowID, DNS: "1.1.1.1", Domains: map[string][]string{"subdomain:example": {}}, Rules: []domain.Rule{{Destination: "subdomain:example", Exit: domain.Route(domain.RouteDirect)}}}
+	index := map[uuid.UUID]domain.Resource{p.ID: p}
+	g := newGateway(hostRuntime{n: &Agent{}})
+	now := time.Unix(100, 0)
+	g.collectChanges(index, now)
+	l := g.live[p.ID]
+	k := l.scope.Question(1, "a.example")
+	g.inspection.storeAnswer(k, learnedAnswer{[]netip.Addr{netip.MustParseAddr("8.8.8.8")}, 102})
+	g.collectChanges(index, now)
+	g.publishLive()
+	// Simulate an entry outside the bounded diagnostic sample.
+	clear(l.sample)
+	if len(g.routeAnswers(index)) != 0 || l.answer(k).until != 102 {
+		t.Fatal("expected an unreported active binding")
+	}
+	assertWindow := func(until int64) {
+		t.Helper()
+		window := reconcileWindow{until: time.Unix(108, 0)}
+		window.includeGateway(g)
+		if window.until.Unix() != until {
+			t.Errorf("audit due at %v, want %d", window.until, until)
+		}
+	}
+	assertWindow(102)
+	g.collectChanges(index, time.Unix(102, 0))
+	g.publishLive()
+	assertWindow(108)
+	// Static entries may expire between policy compilation and reporting.
+	g.answers = map[string]answer{"a.example": {ips: []string{"8.8.8.8"}, until: time.Unix(103, 0)}}
+	assertWindow(103)
 }

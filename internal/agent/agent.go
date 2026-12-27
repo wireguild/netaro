@@ -157,7 +157,7 @@ func Uninstall(ctx context.Context, dir string) error {
 		return err
 	}
 
-	if err = n.removeInstances(host); err != nil {
+	if err = removeInstances(host, items); err != nil {
 		return err
 	}
 

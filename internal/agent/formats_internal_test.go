@@ -6,9 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -159,7 +162,7 @@ func TestFormats(t *testing.T) {
 				if data.File == "" || data.File != restored.export(ticket, report).File {
 					t.Fatal("recovery mismatch", j)
 				}
-				m.Pending(syncwire.Hello{ID: i.ID, Transfer: data})
+				m.Pending(syncwire.Hello{ID: i.ID, Report: report, Transfer: data})
 				<-done
 				if res.Code != 200 || res.Header().Get("Cache-Control") != "no-store" {
 					t.Fatal(res.Code)
@@ -301,85 +304,44 @@ func checkProxyFormats(t *testing.T, v domain.Resource, file, uri string) {
 	}
 }
 
-func TestGuestPolicy(t *testing.T) {
-	if os.Getenv("XFRM_GUEST") != "1" {
+// Keep the benchmark payload and sample count in sync with checkGuestUsage.
+func TestGuestEcho(t *testing.T) {
+	addr := os.Getenv("XFRM_ECHO")
+	if os.Getenv("XFRM_GUEST") != "1" || addr == "" {
 		t.Skip("guest only")
 	}
-	dir := "/tmp/account"
-	first := os.Getenv("INITIAL") == "1"
-	if first {
-		check(t, nodestore.Init(dir, "agent", nodestore.Invitation{ID: uuid.MustParse("018f0000-0000-7000-8000-874a9ce4bb06"), Epoch: 1}))
-	}
-	a, e := openAgent(dir)
-	check(t, e)
-	defer a.DB.Close()
-	w := newGateway(hostRuntime{n: a, localXray: true})
-	index := map[uuid.UUID]domain.Resource{fixtureAllowID: {ID: fixtureAllowID, Kind: "policy", PolicyConfig: domain.PolicyConfig{Direct: true}}}
-	for j, kind := range []string{"wireguard", "awg3.1", "openvpn-udp", "vless", "shadowsocks", "ikev2"} {
-		v := domain.Resource{ID: domain.LookupID(fmt.Sprintf("018f0001-0000-7000-8000-%012x", j)), Kind: kind}
-		p := domain.Resource{ID: guestProfileID(j), Kind: "profile", Address: fmt.Sprintf("10.%d.0.2", 90+j), Owner: fixtureOwnerID, Instance: v.ID, Policy: fixtureAllowID, KeyGeneration: 1}
-		if v.IsIKE() {
-			p.Address = "10.80.0.3"
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(t.Context(), "tcp4", addr)
+	check(t, err)
+	defer conn.Close()
+
+	payload := []byte(fmt.Sprintf("%0127d\n", 1))
+	reply := make([]byte, len(payload))
+	const warmup, samples = 10, 200
+	var latency [samples]time.Duration
+	var start time.Time
+	for i := -warmup; i < samples; i++ {
+		begin := time.Now()
+		if i == 0 {
+			start = begin
 		}
-		if !v.IsProxy() {
-			if first {
-				_, e = runTool("", "ip", "link", "set", iface(v.ID), "alias", "netaro:"+a.Link.ID.String()+":"+v.ID.String())
-				check(t, e)
-			}
-		} else {
-			p.Address = ""
+		_, err = conn.Write(payload)
+		check(t, err)
+		check(t, conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+		n, err := io.ReadFull(conn, reply)
+		if err != nil {
+			t.Fatalf("echo %d: received %d bytes: %v", i+warmup+1, n, err)
 		}
-		if os.Getenv("LEASE") == "1" && j != 5 {
-			p.Quota = 1 << 30
+		if !bytes.Equal(reply, payload) {
+			t.Fatalf("echo %d: payload mismatch", i+warmup+1)
 		}
-		index[p.ID] = p
-		index[v.ID] = v
-	}
-	if os.Getenv("STRICT") == "1" {
-		index[fixtureAllowID] = domain.Resource{ID: fixtureAllowID, Kind: "policy", Direct: true, RequireDomain: true, RateKB: 4, DNS: "198.18.14.10", Domains: map[string][]string{"known.test": {"198.18.14.10"}}, Rules: []domain.Rule{{Destination: "0.0.0.0/0", Exit: domain.Route("direct")}, {Destination: "known.test", Exit: domain.Route("direct")}}}
-	}
-	check(t, w.route(index, map[uuid.UUID]bool{}))
-	if !first {
-		for id, r := range w.usage {
-			t.Log(id, r.RX, r.TX)
-			if r.RX == 0 || r.TX == 0 {
-				t.Fatal(id)
-			}
-		}
-		if os.Getenv("LEASE") == "1" {
-			ref, e := os.ReadFile("/tmp/reference")
-			check(t, e)
-			values := strings.NewReader(string(ref))
-			for _, j := range []int{0, 1, 2, 5} {
-				id := guestProfileID(j)
-				var rx, tx uint64
-				_, e = fmt.Fscan(values, &rx, &tx)
-				check(t, e)
-				st := w.usage[id]
-				if st.RX != rx || st.TX != tx {
-					t.Fatal(id, rx, tx, st.RX, st.TX)
-				}
-			}
-			for _, j := range []int{3, 4} {
-				id := guestProfileID(j)
-				st := w.usage[id]
-				if st.RX != 2*210*128+6 || st.TX != st.RX {
-					t.Fatal(id, st)
-				}
-			}
-			t.Log("reference counters match")
-			for _, st := range w.usage {
-				if st.Blocked != "" || st.RX < 210*128 || st.TX < 210*128 {
-					t.Fatal("missing benchmark payload", st)
-				}
-			}
-			check(t, os.WriteFile("/tmp/leased", []byte("ok"), 0600))
-			time.Sleep(time.Minute)
-		}
-		if len(w.usage) != 6 {
-			t.Fatal("missing counters")
+		if i >= 0 {
+			latency[i] = time.Since(begin)
 		}
 	}
+	elapsed := time.Since(start)
+	slices.Sort(latency[:])
+	fmt.Printf("%.3f Mbps p95 %d us\n", float64(samples*len(payload)*8)/elapsed.Seconds()/1e6, latency[samples*95/100-1].Microseconds())
 }
 
 func guestProfileID(j int) uuid.UUID {

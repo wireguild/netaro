@@ -3,6 +3,7 @@ package protection
 import (
 	"encoding/json"
 	"net/netip"
+	"slices"
 )
 
 type Event struct {
@@ -76,7 +77,7 @@ func (s *State) Record(previous State, raw []byte, now int64) bool {
 	}
 
 	if len(events) == 0 {
-		return shortened
+		return shortened || !slices.Equal(s.SavedBans, previous.SavedBans)
 	}
 
 	events = append(events, previous.Events...)

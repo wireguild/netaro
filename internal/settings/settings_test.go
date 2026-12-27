@@ -1,7 +1,10 @@
 package settings_test
 
 import (
+	"errors"
 	"testing"
+
+	"github.com/wireguild/netaro/internal/domain"
 
 	"github.com/wireguild/netaro/internal/settings"
 )
@@ -32,6 +35,27 @@ func TestSplitSourceKey(t *testing.T) {
 		channel, branch := settings.SplitSourceKey(source)
 		if channel != want[0] || branch != want[1] {
 			t.Errorf("%q resolved to %q and %q", source, channel, branch)
+		}
+	}
+}
+
+func TestPreferencesLimits(t *testing.T) {
+	valid := settings.Preferences{DNSLimit: domain.MaxDNSHistory, RawHours: 90 * 24}
+	if err := valid.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*settings.Preferences){
+		func(p *settings.Preferences) { p.DNSLimit++ },
+		func(p *settings.Preferences) { p.DNSLimit = 0 },
+		func(p *settings.Preferences) { p.RawHours++ },
+		func(p *settings.Preferences) { p.RawHours = 0 },
+		func(p *settings.Preferences) { p.ListVersions = -1 },
+		func(p *settings.Preferences) { p.ListHours = -1 },
+	} {
+		p := valid
+		change(&p)
+		if !errors.Is(p.Validate(), domain.ErrInvalid) {
+			t.Errorf("accepted %+v", p)
 		}
 	}
 }

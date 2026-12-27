@@ -1,8 +1,11 @@
 package master
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"io"
+	"net"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -16,6 +19,43 @@ import (
 	"github.com/wireguild/netaro/internal/settings"
 	"github.com/wireguild/netaro/internal/syncwire"
 )
+
+func TestRolloutManifestCancelsHandshake(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client, peer := net.Pipe()
+	defer client.Close()
+	defer peer.Close()
+	transport := testPanel(t).panelTransport()
+	transport.DialContext = func(context.Context, string, string) (net.Conn, error) { return client, nil }
+	defer transport.CloseIdleConnections()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := rolloutManifest(ctx, transport, "v1.2.3")
+		done <- err
+	}()
+	// Wait for the ClientHello, then leave the TLS peer silent.
+	if err := peer.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var hello [16<<10 + 5]byte
+	if _, err := peer.Read(hello[:]); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("manifest request did not stop")
+	}
+	if _, err := io.Copy(io.Discard, peer); err != nil {
+		t.Fatalf("TLS handshake outlived canceled manifest request: %v", err)
+	}
+}
 
 func TestPullPlan(t *testing.T) {
 	t.Run("stable", func(t *testing.T) { testPullPlan(t, "v1.1", "v1.2") })

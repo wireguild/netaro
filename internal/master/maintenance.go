@@ -273,7 +273,8 @@ func (c maintenanceCommand) input() ([]byte, error) {
 		defer clear(val)
 
 		if err == nil && len(val) == 32 && domain.ValidID(c.target) {
-			return []byte(raw), nil
+			// The decoder accepts embedded newlines. Keep the job within the agent's input limit.
+			return base64.StdEncoding.AppendEncode(nil, val), nil
 		}
 	case syncwire.ActionSettle:
 		if c.rx >= 0 && c.tx >= 0 && len(c.target) <= 160 && c.target != "" && !strings.ContainsAny(c.target, "\n\r\x00") {

@@ -11,6 +11,67 @@ import (
 	"github.com/wireguild/netaro/internal/nodestore"
 )
 
+type proxyRetirementHost struct {
+	orderHost
+	last map[uuid.UUID]domain.Resource
+}
+
+func (h *proxyRetirementHost) finalize(last map[uuid.UUID]domain.Resource) error {
+	h.last = last
+	return h.orderHost.finalize(last)
+}
+
+func (h *proxyRetirementHost) remove(v domain.Resource) error {
+	if v.IsProxy() {
+		h.steps = append(h.steps, "stop")
+	}
+
+	return h.recorded.remove(v)
+}
+
+func TestProxyReplacementFinalReading(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
+	s := example()
+	s.Items[0].Kind, s.Items[0].Address = "shadowsocks", ""
+	s.Items[2].Address = ""
+	h := &proxyRetirementHost{recorded: recorded{}}
+	check(t, a.accept(domain.Pack(s)))
+	_, err := a.reconcile(h)
+	check(t, err)
+
+	// The gateway missed the intermediate stop and edit snapshots.
+	h.steps = nil
+	s.Revision += 3
+	s.Items[0].Generation += 3
+	s.Items[0].Listen = "198.18.0.1"
+	second := s.Items[2]
+	second.ID, second.Device = fixtureTabletID, fixtureTabletID
+	s.Items = append(s.Items, second)
+	check(t, a.accept(domain.Pack(s)))
+	_, err = a.reconcile(h)
+	check(t, err)
+	if strings.Join(h.steps, ",") != "block,"+s.Items[2].Email()+",stop" {
+		t.Fatal(h.steps)
+	}
+
+	// A user added in the same revision has no counters on the old process.
+	w := router{readProxy: func(v domain.Resource) (map[string]reading, error) {
+		if v.Generation != 1 || v.Listen != "" {
+			t.Fatal("read replacement instead of original listener")
+		}
+		return map[string]reading{s.Items[2].Email(): {rx: 42, tx: 7, started: "first"}}, nil
+	}}
+	values := w.readSources(newMeterSources(h.last), nil, false)
+	usage, err := a.charge(h.last, values, time.Now())
+	check(t, err)
+	if st := usage[fixtureClientID]; st.RX != 42 || st.TX != 7 || st.Missing || st.Blocked != "" {
+		t.Fatal(st)
+	}
+	if st := usage[second.ID]; st.RX != 0 || st.TX != 0 || st.Measured != 0 {
+		t.Fatal(st)
+	}
+}
+
 func TestQuota(t *testing.T) {
 	dir := t.TempDir()
 	check(t, nodestore.Init(dir, "agent", nodestore.Invitation{}))

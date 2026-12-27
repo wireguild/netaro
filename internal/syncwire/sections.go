@@ -16,13 +16,22 @@ const WriteChunkBytes = 64 << 10
 // WriteSections sends frames before JSON so the JSON decoder never buffers or
 // base64-encodes the catalog. A zero length terminates the stream.
 func WriteSections(w io.Writer, sections map[string]string) error {
-	var size [8]byte
+	// Enforce the reader's limits before emitting any part of the manifest.
+	if len(sections) > domain.MaxRouteSections {
+		return domain.ErrInvalid
+	}
 
+	remaining := domain.MaxRouteBytes
 	for _, body := range sections {
-		if len(body) == 0 || len(body) > domain.MaxRouteSectionBytes {
+		if len(body) == 0 || len(body) > domain.MaxRouteSectionBytes || len(body) > remaining {
 			return domain.ErrInvalid
 		}
 
+		remaining -= len(body)
+	}
+
+	var size [8]byte
+	for _, body := range sections {
 		binary.BigEndian.PutUint64(size[:], uint64(len(body)))
 
 		if err := writeChunks(w, size[:]); err != nil {

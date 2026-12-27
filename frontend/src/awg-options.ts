@@ -98,7 +98,11 @@ export function generateAWG(kind: string, current?: Record<string, string>) {
   const random = (low: number, high: number) =>
     low +
     Math.floor(
-      (crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32) * (high - low)
+      (new DataView(
+        crypto.getRandomValues(new Uint32Array(1)).buffer
+      ).getUint32(0, true) /
+        2 ** 32) *
+        (high - low)
     )
   Object.assign(patch, { jc: String(random(4, 7)), jmin: "10", jmax: "50" })
   if (kind === "awg3.1" || kind === "awg-exit") {
@@ -116,19 +120,21 @@ export function generateAWG(kind: string, current?: Record<string, string>) {
   // Legacy AWG requires distinct padding and distinct handshake packet sizes.
   const sizes = [148, 92, 64]
   const pads: number[] = []
+  const packetSizes = new Set<number>()
   const limits = kind === "awg1.5" ? [150, 150] : [150, 150, 64, 20]
   limits.forEach((limit, i) => {
     const start = i < 2 ? 15 : 0
+    const size = sizes[i]
     const choices = Array.from(
       { length: limit - start },
       (_, j) => start + j
     ).filter(
       (n) =>
-        !pads.includes(n) &&
-        (i >= sizes.length ||
-          !pads.some((p, j) => p + sizes[j] === n + sizes[i]))
+        !pads.includes(n) && (size === undefined || !packetSizes.has(n + size))
     )
     const value = choices[random(0, choices.length)]
+    if (value === undefined) throw new RangeError("No valid AWG padding")
+    if (size !== undefined) packetSizes.add(value + size)
     pads.push(value)
     patch["s" + (i + 1)] = String(value)
   })

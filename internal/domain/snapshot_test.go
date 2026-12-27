@@ -43,3 +43,23 @@ func TestFullyApplied(t *testing.T) {
 		t.Fatal("ignored revision mismatch")
 	}
 }
+
+func TestPeerAddressExcludesSubnetBroadcast(t *testing.T) {
+	server := domain.Resource{ID: domain.NewID(), Kind: domain.KindWireGuard, Generation: 1, Port: 51820}
+	policy := domain.Resource{ID: domain.NewID(), Kind: domain.KindPolicy, Generation: 1, Direct: true}
+	peer := domain.Resource{ID: domain.NewID(), Kind: domain.KindProfile, Generation: 1, Instance: server.ID, Policy: policy.ID, Device: domain.NewID(), Owner: domain.NewID(), KeyGeneration: 1}
+	for _, tc := range []struct{ network, host, broadcast string }{
+		{"10.0.0.1/30", "10.0.0.2", "10.0.0.3"},
+		{"10.0.0.1/23", "10.0.0.255", "10.0.1.255"},
+	} {
+		server.Address, peer.Address = tc.network, tc.host
+		s := domain.Snapshot{Items: []domain.Resource{server, policy, peer}}
+		if err := s.Validate(); err != nil {
+			t.Fatalf("rejected host %s in %s: %v", tc.host, tc.network, err)
+		}
+		s.Items[2].Address = tc.broadcast
+		if err := s.Validate(); err == nil {
+			t.Errorf("accepted broadcast %s in %s", tc.broadcast, tc.network)
+		}
+	}
+}

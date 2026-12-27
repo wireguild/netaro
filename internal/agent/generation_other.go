@@ -11,3 +11,10 @@ func applyElements(string, []elementChange) bool { return false }
 func linkAlias(string) (string, bool, bool) { return "", false, false }
 
 func readLink(string, *linkCounters) (string, bool, bool) { return "", false, false }
+
+func (*router) seedPolicyCommit(string) string { return "" }
+
+func (*router) applyPolicyChains(_, script string) error {
+	_, err := runTool(script, "nft", "-f", "-")
+	return err
+}

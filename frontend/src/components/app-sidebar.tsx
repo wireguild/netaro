@@ -7,20 +7,20 @@ import {
 } from "@/components/ui/sidebar"
 import { NavMain, type NavigationProps } from "./nav-main"
 import { NavUser } from "./nav-user"
-import { TeamSwitcher, type GatewayProps } from "./team-switcher"
+import { GatewaySwitcher, type GatewaySwitcherProps } from "./gateway-switcher"
 
 export function AppSidebar({
-  routers,
+  gateways,
   gatewayId,
   switchGateway,
   signOut,
   ...navigation
-}: NavigationProps & GatewayProps & { signOut: () => void }) {
+}: NavigationProps & GatewaySwitcherProps & { signOut: () => void }) {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
-        <TeamSwitcher
-          routers={routers}
+        <GatewaySwitcher
+          gateways={gateways}
           gatewayId={gatewayId}
           switchGateway={switchGateway}
         />

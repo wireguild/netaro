@@ -85,6 +85,12 @@ func PrepareRecovery(tx *sql.Tx, digest []byte, pending, unknown string) (map[uu
 		return nil, e
 	}
 
+	// Rollouts are dispatched separately from jobs. A plan approved by the
+	// previous administrator must not resume under the new management epoch.
+	if _, e = tx.ExecContext(context.Background(), "DELETE FROM agent_rollout"); e != nil {
+		return nil, e
+	}
+
 	if _, e = tx.ExecContext(context.Background(), "UPDATE jobs SET result=? WHERE result=?", unknown, pending); e != nil {
 		return nil, e
 	}

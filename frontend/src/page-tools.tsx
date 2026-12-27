@@ -48,7 +48,8 @@ export function PageSections({
   children: (section: string) => ReactNode
 }) {
   const mobile = useIsMobile()
-  const first = sections[0][0]
+  const first = sections[0]?.[0]
+  if (first === undefined) return null
   const section = sections.find(([id]) => id === tools.id)?.[0] ?? first
   return (
     <Tabs
@@ -128,7 +129,11 @@ export async function write(
   revision?: string,
   success = tr("Изменения сохранены")
 ) {
-  const result = await request(path, tools.base, { method, data, revision })
+  const result = await request(path, tools.base, {
+    method,
+    data,
+    ...(revision !== undefined && { revision }),
+  })
   tools.refresh()
   toast.success(success)
   return result
@@ -301,17 +306,19 @@ export function Resource({
 }) {
   if (!source.data)
     return source.error ? (
-      <Notice error={source.error} retry={retry} />
+      <Notice error={source.error} {...(retry !== undefined && { retry })} />
     ) : (
       <Loading />
     )
   return (
     <>
-      {source.error && <Notice error={source.error} retry={retry} />}
+      {source.error && (
+        <Notice error={source.error} {...(retry !== undefined && { retry })} />
+      )}
       {source.data.nodeStale === true && (
         <Notice
           error={tr("Шлюз не ответил. Показаны последние сохранённые данные.")}
-          retry={retry}
+          {...(retry !== undefined && { retry })}
         />
       )}
       {children(source.data)}

@@ -38,6 +38,9 @@ type Entry = {
   search: string
   device?: string
 }
+const nameOrder = new Intl.Collator(undefined, { numeric: true })
+export const compareAccessNames = nameOrder.compare
+
 export function directory(g: Gateway, list: Gateway[]) {
   const people = new Map<string, Entry>()
   const devices = new Map<string, Entry>()
@@ -46,7 +49,9 @@ export function directory(g: Gateway, list: Gateway[]) {
   const quotas = new Map<string, Map<string, Account>>()
   for (const a of g.Accounts) {
     const name = a.Name || a.User
-    if (!people.has(a.User)) {
+    let owned = children.get(a.User)
+    if (!owned) {
+      owned = []
       people.set(a.User, {
         id: a.User,
         name,
@@ -54,7 +59,7 @@ export function directory(g: Gateway, list: Gateway[]) {
         profiles: [],
         search: [name, a.User].join(" "),
       })
-      children.set(a.User, [])
+      children.set(a.User, owned)
     }
     if (!a.Device) continue
     const device = g.Names?.[a.Device] || a.Device
@@ -67,7 +72,7 @@ export function directory(g: Gateway, list: Gateway[]) {
       search: [name, a.User, device, a.Device].join(" "),
     }
     devices.set(a.Device, entry)
-    children.get(a.User)!.push(entry)
+    owned.push(entry)
   }
   for (const gateway of list) {
     const accounts = new Map(gateway.Accounts.map((a) => [a.Device, a]))
@@ -79,7 +84,7 @@ export function directory(g: Gateway, list: Gateway[]) {
       const device = devices.get(item.Device)
       if (!account || !device) continue
       const server = items.get(item.Instance)
-      const profile = { gateway, item, account, server }
+      const profile = { gateway, item, account, ...(server && { server }) }
       const name = gateway.Names?.[item.ID] || item.ID
       const terms = [
         name,
@@ -111,15 +116,9 @@ export function directory(g: Gateway, list: Gateway[]) {
   }
   for (const [id, person] of people)
     person.search +=
-      " " +
-      children
-        .get(id)!
-        .map((d) => d.search)
-        .join(" ")
+      " " + (children.get(id) ?? []).map((d) => d.search).join(" ")
   const sort = (rows: Entry[]) =>
-    rows.sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { numeric: true })
-    )
+    rows.sort((a, b) => compareAccessNames(a.name, b.name))
   return {
     users: sort([...people.values()]),
     devices: sort([...devices.values()]),

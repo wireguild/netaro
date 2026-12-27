@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +112,71 @@ func TestAWGTransientImageInspection(t *testing.T) {
 	l.recordFailure(&timer, now, err)
 	if l.Locked || !l.waiting(&timer, now) || l.waiting(&timer, now.Add(5*time.Second)) {
 		t.Fatal("transient error did not schedule retry")
+	}
+}
+
+func TestAWGWaitsForControlBeforeConfiguring(t *testing.T) {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	check(t, err)
+	for _, tc := range []struct {
+		mode, want string
+	}{
+		{"late", "show show alias setconf"},
+		{"failed-write", "show show alias setconf remove"},
+		{"alias-error", "show show alias remove"},
+		{"foreign", "show remove"},
+		{"lost-output", "show show remove"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			g := fakeTools(t)
+			t.Setenv(domain.AwgImage, domain.ReleaseImages[runtime.GOARCH][domain.AwgImage].Config)
+			t.Setenv("MODE", tc.mode)
+			log := filepath.Join(t.TempDir(), "calls")
+			t.Setenv("CALLS", log)
+			// The first probe runs before the interface is ready. Both
+			// writes must follow a successful probe and run only once.
+			g.execute = func(_, tool string, args ...string) (string, error) {
+				if tool != "ip" || len(args) != 5 || args[0] != "link" || args[1] != "set" || args[3] != "alias" {
+					t.Fatalf("unexpected local command: %s %v", tool, args)
+				}
+				f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+				check(t, err)
+				_, err = f.WriteString("alias\n")
+				check(t, err)
+				check(t, f.Close())
+				if tc.mode == "alias-error" {
+					return "", domain.ErrInvalid
+				}
+				return "", nil
+			}
+			check(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), "docker"), []byte(`#!/bin/bash
+case "$1" in
+  ps) if [[ -e "$CALLS" ]]; then echo owned; fi ;;
+  run|inspect) ;;
+  rm) echo remove >> "$CALLS" ;;
+  exec)
+    if [[ $8 == show && ${10} == public-key ]]; then
+      echo show >> "$CALLS"
+      if [[ $MODE == lost-output ]]; then exit 0; fi
+      if [[ $MODE == foreign ]]; then echo 7:foreign:; exit 0; fi
+      if [[ ! -e "$CALLS.wait" ]]; then : > "$CALLS.wait"; exit 1; fi
+      echo '6:(none):'
+    elif [[ $5 == setconf ]]; then
+      echo setconf >> "$CALLS"
+      [[ -e "$CALLS.wait" && $MODE != failed-write ]] || exit 1
+      while read -r line; do :; done
+    else exit 2; fi ;;
+  *) exit 2 ;;
+esac
+`), 0o700))
+			v := domain.LinkSpec{ID: fixtureAwgID, Kind: domain.KindAWG20, Port: 51111}
+			err := g.wg.startAWG(v, key, false)
+			calls, readErr := os.ReadFile(log)
+			check(t, readErr)
+			if (err == nil) != (tc.mode == "late") || strings.Join(strings.Fields(string(calls)), " ") != tc.want {
+				t.Fatalf("calls=%q err=%v, want %s", calls, err, tc.want)
+			}
+		})
 	}
 }
 
@@ -287,5 +353,58 @@ func TestRemotePanelRules(t *testing.T) {
 	}
 	if !r.setPanelEndpoints("", "[::]:443,127.0.0.1:443,10.1.1.2:0,10.1.1.2:443 accept") || r.remotePanel != (panelForward{}) {
 		t.Fatal("failed to withdraw remote rule")
+	}
+}
+
+func TestInspectionWakeInvalidatesExport(t *testing.T) {
+	s := example()
+	s.Items[0].Endpoint = "198.18.6.2"
+	a := freshAgent(t, nodestore.Invitation{ID: s.ID, Epoch: s.Epoch})
+	check(t, a.accept(domain.Pack(s)))
+	last, err := a.reconcile(recorded{})
+	check(t, err)
+
+	ticket := &syncwire.Ticket{ID: fixtureClientID, Generation: 1, Nonce: "request"}
+	incoming := make(chan syncResult, 1)
+	g := newGateway(hostRuntime{n: a, execute: func(_, _ string, _ ...string) (string, error) {
+		// The outstanding request returns while the new route fails.
+		select {
+		case incoming <- syncResult{answer: syncwire.Reply{Ticket: ticket}}:
+		default:
+		}
+		return "", domain.ErrInvalid
+	}})
+	for _, id := range []uuid.UUID{fixtureWgID, fixtureClientID} {
+		_, err := g.key(entityKey(id), 1, true)
+		check(t, err)
+	}
+	ready := last
+	if a.confirmedExport(ticket, ready, ready).File == "" {
+		t.Fatal("profile was not ready before the routing failure")
+	}
+	blocked := &domain.Report{Revision: ready.Revision, Status: []domain.Status{{
+		ID: ticket.ID, Generation: 1, Applied: 1, State: domain.StateStopped, Blocked: "monthly limit",
+	}}}
+	for _, current := range []*domain.Report{blocked, nil} {
+		if got := a.confirmedExport(ticket, ready, current); got.File != "" || got.Nonce != ticket.Nonce {
+			t.Fatal("transfer ignored a failed or blocked follow-up report")
+		}
+	}
+
+	g.inspection.wake <- struct{}{}
+	timer := time.AfterFunc(750*time.Millisecond, func() {
+		select {
+		case incoming <- syncResult{err: context.DeadlineExceeded}:
+		default:
+		}
+	})
+	defer timer.Stop()
+	sent := time.Now()
+	response := a.waitForSync(t.Context(), incoming, nodestore.RoleAgent, g, &last)
+	check(t, response.err)
+	last, err = a.applyReply(g, nodestore.RoleAgent, response.answer, false, sent, last)
+	check(t, err)
+	if a.confirmedExport(response.answer.Ticket, last, ready).File != "" {
+		t.Fatal("export used the previous running status after routing failed")
 	}
 }

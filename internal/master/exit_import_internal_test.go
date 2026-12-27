@@ -291,3 +291,23 @@ func TestBotRouteAfterExclusion(t *testing.T) {
 	form.Set("via", fixtureGwID.String()+"/"+direct.ID.String())
 	submitBot(t, n, form, 200)
 }
+
+func TestReplaceRoutes(t *testing.T) {
+	old, next, other := fixtureOldID, fixtureNewID, fixtureOtherID
+	p := domain.PolicyConfig{
+		Rules:            []domain.Rule{{Exit: domain.RouteTarget{ID: old}}, {Exit: domain.RouteTarget{Name: domain.RouteDirect}}},
+		BalanceFallbacks: map[string]domain.RouteTarget{"pool": {ID: old}, "other": {ID: other}},
+		Groups:           map[string][]uuid.UUID{"pool": {old, other, next}, "other": {next, other, old}},
+	}
+	if !replaceRoutes(&p, old, next) || replaceRoutes(&p, old, next) {
+		t.Fatal("expected exactly one change")
+	}
+	if p.Rules[0].Exit.ID != next || p.Rules[1].Exit.Name != domain.RouteDirect || p.BalanceFallbacks["pool"].ID != next || p.BalanceFallbacks["other"].ID != other {
+		t.Fatal("unexpected rule or fallback")
+	}
+	for _, name := range []string{"pool", "other"} {
+		if ids := p.Groups[name]; len(ids) != 2 || ids[0] != next || ids[1] != other {
+			t.Fatalf("group %s lost order or contains duplicates: %v", name, ids)
+		}
+	}
+}

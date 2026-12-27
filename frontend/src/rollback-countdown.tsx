@@ -18,7 +18,7 @@ export function RollbackCountdown({
     <Countdown
       key={receivedAt ?? seconds}
       seconds={seconds}
-      receivedAt={receivedAt}
+      {...(receivedAt !== undefined && { receivedAt })}
     />
   )
 }

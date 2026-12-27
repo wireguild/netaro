@@ -159,13 +159,15 @@ func (n *Master) systemAlerts(ctx context.Context, b botSettings, w *botWatch, n
 		var until int64
 		if v := n.web.identity.Load(); v != nil {
 			until = v.cert.Leaf.NotAfter.Unix()
+		} else if pair := n.web.publicIP.Load(); pair != nil {
+			until = pair.Leaf.NotAfter.Unix()
 		}
 
 		var status string
 
 		err := n.CertificateStatus(ctx).Scan(&status)
 		if err == nil || errors.Is(err, sql.ErrNoRows) {
-			w.certificateAlert(b, now, until, status)
+			w.certificateAlert(b, now, until, publicRenewalStatus(status))
 		}
 	}
 

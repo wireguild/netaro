@@ -269,3 +269,32 @@ func TestDoTCancelAfterQuery(t *testing.T) {
 		t.Fatal("canceled DNS request still waiting for a reply")
 	}
 }
+
+func TestDNSHighBitTTL(t *testing.T) {
+	q := dnsmessage.Question{Name: dnsmessage.MustNewName("example.net."), Class: dnsmessage.ClassINET, Type: dnsmessage.TypeA}
+	alias := dnsmessage.MustNewName("cdn.example.net.")
+	for _, pos := range []int{0, 1} {
+		m := dnsmessage.Message{Response: true, Questions: []dnsmessage.Question{q}, Answers: []dnsmessage.Resource{
+			{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 0x7fffffff}, Body: &dnsmessage.CNAMEResource{CNAME: alias}},
+			{Header: dnsmessage.ResourceHeader{Name: alias, Class: q.Class, TTL: 0x7fffffff}, Body: &dnsmessage.AResource{A: [4]byte{1, 1, 1, 1}}},
+		}}
+		m.Answers[pos].Header.TTL = 0x80000000
+		raw, err := m.Pack()
+		check(t, err)
+		var parsed dnsmessage.Message
+		check(t, parsed.Unpack(raw))
+		if ips, ttl := dnsAddresses(parsed, "example.net", 60); len(ips) != 1 || ttl != 0 {
+			t.Errorf("record %d: addresses %v, TTL %d", pos, ips, ttl)
+		}
+		if !ageDNSReply(raw, parsed, 1) {
+			t.Fatal("age failed")
+		}
+		var wire dnsmessage.Message
+		check(t, wire.Unpack(raw))
+		for _, reply := range []dnsmessage.Message{parsed, wire} {
+			if reply.Answers[pos].Header.TTL != 0 || reply.Answers[1-pos].Header.TTL != 0x7ffffffe {
+				t.Errorf("wrong aged TTLs: %v", reply.Answers)
+			}
+		}
+	}
+}

@@ -772,7 +772,7 @@ func parseQuestion(data []byte) parsedQuestion {
 		return parsedQuestion{}
 	}
 
-	name := strings.ToLower(strings.TrimSuffix(q.Name.String(), "."))
+	name := dnsName(q.Name)
 	if name == "" || len(name) > ascii.MaxDomainNameBytes || strings.IndexFunc(name, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
 		return parsedQuestion{}
 	}

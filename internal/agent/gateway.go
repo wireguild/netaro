@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"time"
 	"uuid"
@@ -36,6 +37,7 @@ type router struct {
 	installedLive       map[int]*dnsSet
 	hookSchema          string
 	learnedCounts       map[uuid.UUID]int
+	learnedUntil        int64
 	spareConfirmed      map[domain.DNSAnswerKey]domain.DNSAnswer
 	dockerRetry         time.Time
 	dynamicLists        map[uuid.UUID]dynamicList
@@ -47,6 +49,7 @@ type router struct {
 	accountingDigest    []byte
 	sources             meterSources
 	ruleUsage           map[domain.RuleUsageKey]int64
+	ruleQuotasCleared   bool
 	dns                 dnsListeners
 	destinations        []domain.DestinationTraffic
 	traffic             []domain.RuleTraffic
@@ -61,10 +64,12 @@ type router struct {
 	lastLeases       string
 	structureHash    string
 	policyTemplate   string
+	policyToken      string
 	installedTargets []string
 	hookLayout       string
 	refresh          time.Time
 	mapped           map[uuid.UUID]checkedMapping
+	proxyMeasured    map[uuid.UUID]bool
 	readProxy        func(domain.Resource) (map[string]reading, error)
 	linkCommand      func(uuid.UUID, ...string) (string, error)
 }
@@ -84,7 +89,9 @@ const (
 
 func newGateway(env hostRuntime) *gateway {
 	g := &gateway{wg: wgEngine{hostRuntime: &env, peers: map[uuid.UUID]map[string]string{}, publicKeys: map[uuid.UUID]peerPublicKey{}}, vpn: vpnEngine{&env, map[uuid.UUID]daemonState{}}, xray: xrayEngine{&env, map[uuid.UUID]daemonState{}, map[uuid.UUID]bool{}}}
-	g.router = router{inspection: inspection{wake: make(chan struct{}, 1)}, hostRuntime: &env, readProxy: func(v domain.Resource) (map[string]reading, error) { return g.xray.proxyStats(v.XraySettings()) }, linkCommand: g.wg.control}
+	g.router = router{inspection: inspection{wake: make(chan struct{}, 1)}, hostRuntime: &env, proxyMeasured: g.xray.measured, readProxy: func(v domain.Resource) (map[string]reading, error) {
+		return g.xray.proxyStats(context.Background(), v.XraySettings())
+	}, linkCommand: g.wg.control}
 
 	// Keep explicit settings from older installations. With neither set,
 	// discover the budget lazily only on gateways that need inspection.
@@ -108,6 +115,8 @@ func (w *gateway) remove(v domain.Resource) error {
 	delete(w.checks, v.ID)
 	delete(w.vpn.configs, v.ID)
 	delete(w.xray.configs, v.ID)
+	delete(w.xray.measured, v.ID)
+	delete(w.wg.peers, v.ID)
 
 	if v.IsOpenVPN() || v.IsProxy() {
 		return w.stopContainer(v.ID)

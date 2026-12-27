@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/wireguild/netaro/internal/domain"
@@ -39,9 +41,35 @@ func pinAWGFixture(t *testing.T) {
 	}
 }
 
-// Docker reports a missing optional tool as exit 127 instead of ErrNotFound.
+// Only allow reads. An argument such as an alias named "show" must not
+// cause an ip link set command to be repeated.
+func fixtureIPRead(args []string) bool {
+	for len(args) > 0 {
+		switch args[0] {
+		case "-j", "-4", "-6", "-N", "-d":
+			args = args[1:]
+		case "addr", "link", "route", "rule":
+			return len(args) > 1 && args[1] == "show"
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 func dockerFixtureTool(container, input, tool string, args ...string) (string, error) {
-	out, err := runTool(input, "docker", append([]string{"exec", "-i", container, tool}, args...)...)
+	if input == "" && tool == "ip" && fixtureIPRead(args) {
+		return dockerRead(context.Background(), container, tool, args...)
+	}
+
+	cmd := []string{"exec"}
+	if input != "" {
+		cmd = append(cmd, "-i")
+	}
+	cmd = append(cmd, container, tool)
+	cmd = append(cmd, args...)
+	out, err := runTool(input, "docker", cmd...)
+	// Docker reports a missing optional tool as exit 127 instead of ErrNotFound.
 	var exit *exec.ExitError
 	if (tool == "iptables" || tool == "ip6tables") && errors.As(err, &exit) && exit.ExitCode() == 127 {
 		return "", exec.ErrNotFound
@@ -64,5 +92,61 @@ func dockerProbe(t *testing.T, container, denied string, args ...string) bool {
 	default:
 		t.Fatalf("%s: unexpected %s status %q", container, args[0], status)
 		return false
+	}
+}
+
+func TestDockerFixtureLinkRead(t *testing.T) {
+	for _, tc := range []struct {
+		mode      string
+		wantCalls string
+		wantError bool
+	}{
+		{"empty-once", "xx", false},
+		{"empty-always", "xx", true},
+		{"truncated", "x", true},
+		{"failed", "x", true},
+		{"valid", "x", false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			t.Setenv("MODE", tc.mode)
+			t.Setenv("CALLS", dir+"/calls")
+			check(t, os.WriteFile(dir+"/docker", []byte(`#!/bin/bash
+[[ $1 == exec && $2 == gw && $7 == ip && $8 == -j && $9 == link && ${10} == show ]] || exit 2
+if [[ -f $CALLS ]]; then again=yes; fi
+printf x >> "$CALLS"
+case "$MODE" in
+  empty-once) [[ $again == yes ]] || exit 0 ;;
+  empty-always) exit 0 ;;
+  truncated) echo '1:[:'; exit 0 ;;
+  failed) exit 1 ;;
+esac
+echo '2:[]:'
+`), 0o700))
+			w := hostRuntime{execute: func(input, tool string, args ...string) (string, error) {
+				return dockerFixtureTool("gw", input, tool, args...)
+			}}
+			owned, err := w.owned(fixtureAwgID)
+			calls, readErr := os.ReadFile(dir + "/calls")
+			check(t, readErr)
+			if owned || (err != nil) != tc.wantError || string(calls) != tc.wantCalls {
+				t.Fatalf("owned=%t err=%v calls=%q", owned, err, calls)
+			}
+		})
+	}
+}
+
+func TestFixtureIPRead(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		read bool
+	}{
+		{"-j link show", true}, {"-j -6 route show table all", true}, {"-4 -N -d rule show", true}, {"-j addr show dev x", true},
+		{"link set x alias show", false}, {"-6 route add default dev show", false}, {"-4 rule del", false},
+	} {
+		if fixtureIPRead(strings.Fields(tc.cmd)) != tc.read {
+			t.Error(tc.cmd)
+		}
 	}
 }

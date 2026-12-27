@@ -19,17 +19,17 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Picker, PickerOption } from "@/components/ui/picker"
 import { tr, fullTimestamp, locale } from "./locale"
 import { panelRequest } from "./browser-session"
-import { post, useMonitor } from "./monitor-api"
+import { post, useRouteLists } from "./monitor-api"
 
-import { type List, type RuleSet } from "./routing-default"
+import {
+  isRouteLists,
+  type RouteList,
+  type List,
+  type RuleSet,
+} from "./routing-default"
 import { Switch } from "@/components/ui/switch"
 import type { RecordData } from "./api"
 import { readRule, reference } from "./routing-rule"
-type Source = List & {
-  Source?: string
-  Failed?: boolean
-  NetworksOnly?: boolean
-}
 type Option = { value: string; label: string }
 function useSelection({
   clearError,
@@ -42,15 +42,12 @@ function useSelection({
 }) {
   const [selected, set] = useState(initial)
   const [revision, reload] = useState(0)
-  const { data, error } = useMonitor<Source[]>(
-    "/console/lists?summary",
-    revision
-  )
+  const { data, error } = useRouteLists(revision)
   const [busy, mark] = useState("")
   const available = (data ?? []).filter(
     (l) => !selected.some((s) => s.ID === l.ID)
   )
-  async function refresh(row: Source) {
+  async function refresh(row: RouteList) {
     mark(row.ID)
     try {
       if (row.Source)
@@ -62,22 +59,13 @@ function useSelection({
         })
       const response = await panelRequest("/console/lists?summary")
       if (!response.ok) throw Error()
-      const latest = ((await response.json()) as Source[]).find(
-        (l) => l.ID === row.ID
-      )
+      const result: unknown = await response.json()
+      if (!isRouteLists(result)) throw Error()
+      const latest = result.find((l) => l.ID === row.ID)
       if (!latest) throw Error()
       clearError()
       set((prev) =>
-        prev.map((l) =>
-          l.ID === row.ID
-            ? reference({
-                ...latest,
-                Filter: l.Filter,
-                Static: l.Static,
-                Names: l.Names,
-              })
-            : l
-        )
+        prev.map((l) => (l.ID === row.ID ? reference(latest, l) : l))
       )
       reload((x) => x + 1)
       toast.success(tr("Список обновлён"))
@@ -97,7 +85,7 @@ function useSelection({
       <input
         type="hidden"
         name="lists"
-        value={JSON.stringify(selected.map(reference))}
+        value={JSON.stringify(selected.map((item) => reference(item)))}
       />
       {busy && <input type="hidden" name="refreshing" value="yes" />}
       {selected.map((l) => {
@@ -123,15 +111,12 @@ function useSelection({
                   clearError()
                   const dynamic = event.currentTarget.checked
                   set(
-                    selected.map((item) =>
-                      item.ID === l.ID
-                        ? {
-                            ...item,
-                            Static: !dynamic,
-                            Names: dynamic ? undefined : item.Names,
-                          }
-                        : item
-                    )
+                    selected.map((item) => {
+                      if (item.ID !== l.ID) return item
+                      const next = { ...item, Static: !dynamic }
+                      if (dynamic) delete next.Names
+                      return next
+                    })
                   )
                 }}
               />
@@ -211,7 +196,7 @@ type Props = {
   manual: string
   current: boolean
   policyDNS: string
-  domains?: Record<string, string[]>
+  domains?: Record<string, string[] | null>
   cancel: () => void
   submit: (v: RecordData) => Promise<string | undefined>
   busy: boolean
@@ -274,7 +259,7 @@ export function RoutingRuleForm({
   const selection = useSelection({
     clearError: resetDNS,
     initial: initial?.Lists ?? [],
-    manual: manualVisible ? undefined : () => showManual(true),
+    ...(!manualVisible && { manual: () => showManual(true) }),
   })
   const [address, setAddress] = useState(manual)
   const dns = useRef<HTMLInputElement>(null)

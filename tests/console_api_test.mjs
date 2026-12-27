@@ -109,3 +109,83 @@ test("request IDs use UUIDv7 with a millisecond timestamp", () => {
   assert.ok(ms >= before && ms <= Date.now())
   assert.notEqual(uuidV7(), id)
 })
+
+test("cancellation during body consumption keeps the abort reason", async () => {
+  operationResponses([]);
+  const controller = new AbortController();
+  window.netaroSession.request = async () => ({
+    ok: true, status: 200,
+    async json() {
+      controller.abort();
+      throw controller.signal.reason;
+    },
+  });
+  await assert.rejects(request("status", "", { signal: controller.signal }), { name: "AbortError" });
+});
+
+test("a caller signal does not disable the request deadline", async (t) => {
+  operationResponses([]);
+  const caller = new AbortController();
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", ms => {
+    assert.equal(ms, 15_000);
+    return deadline.signal;
+  });
+  window.netaroSession.request = async (_, { signal }) => {
+    deadline.abort(new DOMException("expired", "TimeoutError"));
+    signal.throwIfAborted();
+    return Response.json({});
+  };
+  await assert.rejects(request("status", "", { signal: caller.signal }),
+    error => error.cause === deadline.signal.reason);
+  assert.equal(caller.signal.aborted, false);
+});
+
+test("malformed success bodies fail but an empty 204 succeeds", async () => {
+  operationResponses([]);
+  for (const body of ["null", "[]", "{"]) {
+    window.netaroSession.request = async () => new Response(body);
+    await assert.rejects(request("status"), /формате/);
+  }
+  window.netaroSession.request = async () => new Response(null, { status: 204 });
+  assert.deepEqual(await request("status"), { revision: "" });
+});
+
+test("cancellation during session lookup prevents submitting the operation", async () => {
+  const reads = operationResponses([]);
+  const caller = new AbortController();
+  window.netaroSession.operationScope = async signal => {
+    assert.equal(signal, caller.signal);
+    caller.abort();
+    return "scope";
+  };
+  await assert.rejects(request("system/updates", "", {
+    method: "POST", signal: caller.signal,
+  }), { name: "AbortError" });
+  assert.deepEqual(reads, []);
+});
+
+test("passkey options preserve browser extensions and reject malformed fields before parsing", async (t) => {
+  const { creationOptions, requestOptions } = await import(process.env.NETARO_TEST_ROOT
+    ? pathToFileURL(resolve(process.env.NETARO_TEST_ROOT, "frontend/src/passkey-options.ts"))
+    : new URL("../frontend/src/passkey-options.ts", import.meta.url));
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "PublicKeyCredential");
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "PublicKeyCredential", previous);
+    else delete globalThis.PublicKeyCredential;
+  });
+  const calls = [];
+  globalThis.PublicKeyCredential = {
+    parseRequestOptionsFromJSON(value) { calls.push(value); return value; },
+    parseCreationOptionsFromJSON(value) { calls.push(value); return value; },
+  };
+  const request = { challenge: "AQ", extensions: { credProps: true }, allowCredentials: [{ type: "public-key", id: "AQ" }] };
+  const create = { challenge: "Ag", rp: { name: "test" }, user: { name: "a", displayName: "A", id: "Aw" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }] };
+  assert.deepEqual(requestOptions(request), request);
+  assert.deepEqual(creationOptions(create), create);
+  assert.throws(() => requestOptions({ challenge: 0 }));
+  assert.throws(() => requestOptions({ ...request, allowCredentials: [null] }));
+  assert.throws(() => creationOptions({ ...create, user: {} }));
+  assert.throws(() => creationOptions({ ...create, pubKeyCredParams: [{ type: "public-key", alg: "x" }] }));
+  assert.equal(calls.length, 2);
+});

@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"context"
 	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
@@ -41,7 +43,11 @@ func (w *wgEngine) control(id uuid.UUID, args ...string) (string, error) {
 			return w.local("", domain.FamilyAWG, args...)
 		}
 
-		return runTool("", "docker", append([]string{"exec", w.container(id), domain.FamilyAWG}, args...)...)
+		if len(args) > 0 && args[0] == "show" {
+			return dockerRead(context.Background(), w.container(id), domain.FamilyAWG, args...)
+		}
+
+		return runTool("", "docker", append([]string{dockerExec, w.container(id), domain.FamilyAWG}, args...)...)
 	case "wg":
 		return w.local("", "wg", args...)
 	default:
@@ -153,6 +159,36 @@ func (w *hostRuntime) removeContainer(id uuid.UUID, replacing bool) error {
 	return errors.Join(previous, e)
 }
 
+// The TUN link can appear before amneziawg-go opens its control socket.
+// Probe the fresh container with a read-only command. Retrying setconf could
+// repeat a partially applied write or mask an invalid configuration.
+func waitAWGControl(name, dev string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+
+	for {
+		pk, err := dockerRead(ctx, name, domain.FamilyAWG, "show", dev, "public-key")
+		if err == nil {
+			if pk != unsetAWGKey && pk != "" {
+				return domain.ErrInvalid
+			}
+
+			return nil
+		}
+
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return err
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 func (w *wgEngine) startAWG(v domain.LinkSpec, key *ecdh.PrivateKey, exists bool) (err error) {
 	if v.KernelAWG {
 		return w.startKernelAWG(v, key, exists)
@@ -173,7 +209,7 @@ func (w *wgEngine) startAWG(v domain.LinkSpec, key *ecdh.PrivateKey, exists bool
 		}
 
 		// A crash can leave an owned TUN and running process before setconf.
-		pk, e := runTool("", "docker", "exec", name, domain.FamilyAWG, "show", dev, "public-key")
+		pk, e := dockerRead(context.Background(), name, domain.FamilyAWG, "show", dev, "public-key")
 		if e != nil {
 			return e
 		}
@@ -205,19 +241,21 @@ func (w *wgEngine) startAWG(v domain.LinkSpec, key *ecdh.PrivateKey, exists bool
 		}
 	}()
 
-	for range 40 {
-		if _, e = w.local("", "ip", "link", "set", dev, "alias", "netaro:"+label); e == nil {
-			break
-		}
-
-		time.Sleep(50 * time.Millisecond)
+	// A successful control read requires the TUN to exist. Use the same
+	// readiness deadline for both instead of polling with alias writes.
+	if e = waitAWGControl(name, dev); e != nil {
+		return fmt.Errorf("wait for AWG control: %w", e)
 	}
 
-	if e != nil {
-		return e
+	if _, e = w.local("", "ip", "link", "set", dev, "alias", "netaro:"+label); e != nil {
+		return fmt.Errorf("set AWG interface alias: %w", e)
 	}
 
-	return w.configureAWG(v, key)
+	if e = w.configureAWG(v, key); e != nil {
+		return fmt.Errorf("configure AWG interface: %w", e)
+	}
+
+	return nil
 }
 
 func (w *wgEngine) configureAWG(v domain.LinkSpec, key *ecdh.PrivateKey) error {

@@ -48,7 +48,7 @@ func TestIntegrityArchiveSchema(t *testing.T) {
 }
 
 func TestIntegrityInFlightExport(t *testing.T) {
-	for _, action := range []string{"stop", "port", "policy"} {
+	for _, action := range []string{"stop", "port", "policy", "blocked", "missing report", "stale report", "current report"} {
 		t.Run(action, func(t *testing.T) {
 			m, a := pair(t, 100)
 			gw := a[0].Link.ID
@@ -67,15 +67,52 @@ func TestIntegrityInFlightExport(t *testing.T) {
 			if req == nil {
 				t.Fatal("no request")
 			}
-			v := domain.Resource{ID: fixtureWg0ID, Port: 51007}
-			if action == "policy" {
-				v = domain.Resource{ID: fixtureAllow0ID, Kind: domain.KindPolicy}
+			h := syncwire.Hello{ID: gw, Transfer: &syncwire.Transfer{Nonce: req.Nonce, File: "test profile"}}
+			want := 403
+			if action == "stale report" || action == "current report" {
+				var err error
+				h.Report, err = a[0].reconcile(recorded{})
+				check(t, err)
+				if action == "stale report" {
+					h.Report.Revision--
+					h.Report.Applied--
+				} else {
+					want = 200
+				}
+				h.Epoch, h.Version, h.Capabilities = 1, syncwire.Contract, []syncwire.Capability{}
+				srv := m.Server("")
+				ts := httptest.NewUnstartedServer(srv.Handler)
+				ts.TLS = srv.TLSConfig.Clone()
+				ts.StartTLS()
+				defer ts.Close()
+				client, err := a[0].client()
+				check(t, err)
+				defer client.CloseIdleConnections()
+				reply, err := exchange(t.Context(), client, strings.TrimPrefix(ts.URL, "https://"), h)
+				check(t, err)
+				if (reply.Snapshot != nil) != (action == "stale report") {
+					t.Fatal("unexpected snapshot decision")
+				}
+			} else {
+				h.Report = readyTransferReport(req)
+				switch action {
+				case "blocked":
+					h.Report.Status[0].State = domain.StateStopped
+					h.Report.Status[0].Blocked = "monthly limit"
+				case "missing report":
+					h.Report = nil
+				default:
+					v := domain.Resource{ID: fixtureWg0ID, Port: 51007}
+					if action == "policy" {
+						v = domain.Resource{ID: fixtureAllow0ID, Kind: domain.KindPolicy}
+					}
+					check(t, m.Change(master.Change{Gateway: gw, Revision: 2, Action: action, Resource: v}))
+				}
+				m.Pending(h)
 			}
-			check(t, m.Change(master.Change{Gateway: gw, Revision: 2, Action: action, Resource: v}))
-			m.Pending(syncwire.Hello{ID: gw, Transfer: &syncwire.Transfer{Nonce: req.Nonce, File: "obsolete"}})
 			<-done
-			if w.Code != 403 {
-				t.Fatal("obsolete export returned", w.Code)
+			if w.Code != want {
+				t.Fatalf("download status %d, want %d", w.Code, want)
 			}
 		})
 	}
@@ -298,7 +335,8 @@ func TestIntegrityAWGPort(t *testing.T) {
 case $1 in
 inspect) echo "$NETARO_AWG_IMAGE 018f0000-0000-7000-8000-677700000000:018f0000-0000-7000-8000-776700000000 true running";;
 exec) case "$4" in
- show) if [[ $6 == public-key ]]; then echo "$EXPECTED_KEY"; else echo "$(<"$PORT_FILE")"; fi;;
+ -c) if [[ ${10} == public-key ]]; then reply=$EXPECTED_KEY; else reply=$(<"$PORT_FILE"); fi
+     printf '%s:%s:' "${#reply}" "$reply";;
  set) if [[ -z "$IGNORE" ]]; then echo "$7" >"$PORT_FILE"; fi;;
  esac;;
 esac

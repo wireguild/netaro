@@ -2,6 +2,8 @@ package master
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net/url"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
 )
 
 func testAlertBot(t *testing.T, events string) (*Master, botSettings) {
@@ -439,4 +442,38 @@ func TestBotDeletedProfileAfterRestart(t *testing.T) {
 	if msg := restarted.message(b, now.Add(digestInterval), true); msg != "" {
 		t.Fatalf("deleted profile in digest: %s", msg)
 	}
+}
+
+func TestBotPublicIPCertificate(t *testing.T) {
+	n, b := testAlertBot(t, `["tls"]`)
+	w := botWatch{Incidents: map[noticeKey]incident{}, Urgent: notices{}, Summary: notices{}}
+	now := time.Unix(1000, 0)
+	expiring := &tls.Certificate{Leaf: &x509.Certificate{NotAfter: now.Add(72 * time.Hour)}}
+	renewed := &tls.Certificate{Leaf: &x509.Certificate{NotAfter: now.Add(144 * time.Hour)}}
+	check := func(want string) {
+		t.Helper()
+		clear(w.Urgent)
+		n.systemAlerts(t.Context(), b, &w, now)
+		got := w.Urgent[notice("certificate")].Text
+		if want == "" && got != "" || want != "" && !strings.Contains(got, want) {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	n.web.publicIP.Store(expiring)
+	n.web.identity.Store(&webIdentity{host: "admin.example.org", cert: renewed})
+	check("")
+	n.web.identity.Store(nil)
+	check("истекает")
+	check("")
+	n.web.publicIP.Store(renewed)
+	// An IP certificate cannot confirm a pending domain order.
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO web_auto VALUES(1,'example.org','tls-alpn-01',?,1)", nodestore.PendingSkipDNS); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+	if _, err := n.DB.ExecContext(t.Context(), "DELETE FROM web_auto"); err != nil {
+		t.Fatal(err)
+	}
+	check("🟢 Сертификат")
+	check("")
 }

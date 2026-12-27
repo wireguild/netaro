@@ -501,7 +501,7 @@ func (s Snapshot) validateProfiles(index map[uuid.UUID]Resource, profiles int) e
 		p, _ := netip.ParsePrefix(server.Address)
 
 		addr, e := netip.ParseAddr(v.Address)
-		if !server.IsTunnel() || e != nil || !p.Contains(addr) || addr == p.Addr() || addr == p.Masked().Addr() || used[v.Address] {
+		if !server.IsTunnel() || e != nil || !p.Contains(addr) || !p.Contains(addr.Next()) || addr == p.Addr() || addr == p.Masked().Addr() || used[v.Address] {
 			return ErrInvalid
 		}
 

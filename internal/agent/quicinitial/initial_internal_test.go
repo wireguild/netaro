@@ -158,6 +158,28 @@ func TestGreasedLongHeadersKeepQUICClassification(t *testing.T) {
 	}
 }
 
+func TestLongHeaderSourceIDLength(t *testing.T) {
+	for _, v := range []struct {
+		version uint32
+		first   byte
+	}{{quicV1, 0xc0}, {quicV2, 0xd0}} {
+		for _, size := range []byte{0, 20, 21} {
+			packet := binary.BigEndian.AppendUint32([]byte{v.first}, v.version)
+			packet = append(packet, 1, 42, size)
+			packet = append(packet, make([]byte, size)...)
+			packet = append(packet, 0, 1, 0) // empty token, one byte of payload
+			_, _, pos, end := longHeader(packet)
+			if size > 20 {
+				if end != 0 {
+					t.Errorf("version %x accepted a %d-byte source ID", v.version, size)
+				}
+			} else if end != len(packet) || pos != end-1 {
+				t.Errorf("version %x, source ID length %d: unexpected payload bounds %d:%d", v.version, size, pos, end)
+			}
+		}
+	}
+}
+
 func sealInitialTestACK(version uint32, initialByte byte, headerID, keyID string) []byte {
 	var keys initialKeys
 	keys.prepare(version, []byte(keyID))

@@ -227,9 +227,12 @@ func isProfileImport(kind string) bool {
 func (n *Agent) runMaintenance(j syncwire.Job, s domain.Snapshot) string {
 	defer clear(j.Input)
 
+	var profile domain.Resource
+
 	generation := s.Revision
 	if isProfileImport(j.Kind) {
-		generation = s.ByID()[j.Target].ProfileVersion()
+		profile = s.ByID()[j.Target]
+		generation = profile.ProfileVersion()
 	}
 
 	if len(j.Input) == 0 || generation < 1 && isProfileImport(j.Kind) || generation != j.Generation {
@@ -238,7 +241,7 @@ func (n *Agent) runMaintenance(j syncwire.Job, s domain.Snapshot) string {
 
 	switch j.Kind {
 	case syncwire.ActionAWG, syncwire.ActionImportExit:
-		if n.importProfile(s.ByID()[j.Target], j.Input) == nil {
+		if n.importProfile(profile, j.Input) == nil {
 			return syncwire.JobDone
 		}
 	case syncwire.ActionWarp:

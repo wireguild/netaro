@@ -724,7 +724,17 @@ func (i *inspection) learnAnswer(c clientPolicy, key connection, msg dnsmessage.
 	return dnsBinding{cacheKey, answer}, true
 }
 
-func dnsName(n dnsmessage.Name) string { return strings.ToLower(strings.TrimSuffix(n.String(), ".")) }
+// RFC 4343 section 3: only ASCII letters compare case-insensitively.
+// Unicode case folding can alias a different owner to an ASCII policy name.
+func dnsName(n dnsmessage.Name) string {
+	for j, b := range n.Data[:n.Length] {
+		if b >= 'A' && b <= 'Z' {
+			n.Data[j] += 'a' - 'A'
+		}
+	}
+
+	return strings.TrimSuffix(n.String(), ".")
+}
 
 func dnsAddresses(msg dnsmessage.Message, name string, ttl int) ([]string, int) {
 	return collectDNSAddresses(msg, name, ttl, false)
@@ -761,7 +771,7 @@ func collectDNSAddresses(msg dnsmessage.Message, name string, ttl int, diagnosti
 		}
 
 		if domain.ValidIP(addr) && (diagnostic || addr.IsGlobalUnicast() && !addr.IsPrivate()) {
-			ttl = min(ttl, int(a.Header.TTL))
+			ttl = min(ttl, int(dnsTTL(a.Header.TTL)))
 
 			// Do not reserve a large index for a response full of
 			// unrelated records or repeated addresses.
@@ -792,20 +802,40 @@ func collectDNSAddresses(msg dnsmessage.Message, name string, ttl int, diagnosti
 	return ips, ttl
 }
 
+// Follow reachable aliases once per owner, regardless of record order.
+// A repeated target still contributes its TTL but cannot create a loop.
 func includeDNSAliases(answers []dnsmessage.Resource, names map[string]bool, ttl int) int {
-	for range 8 {
-		count := len(names)
+	type alias struct {
+		target string
+		ttl    uint32
+	}
 
-		for j := range answers {
-			a := &answers[j]
-			if alias, ok := a.Body.(*dnsmessage.CNAMEResource); ok && a.Header.Class == dnsmessage.ClassINET && names[dnsName(a.Header.Name)] {
-				ttl = min(ttl, int(a.Header.TTL))
-				names[dnsName(alias.CNAME)] = true
-			}
+	aliases := map[string][]alias{}
+
+	for j := range answers {
+		a := &answers[j]
+		if cname, ok := a.Body.(*dnsmessage.CNAMEResource); ok && a.Header.Class == dnsmessage.ClassINET {
+			owner := dnsName(a.Header.Name)
+			aliases[owner] = append(aliases[owner], alias{dnsName(cname.CNAME), dnsTTL(a.Header.TTL)})
 		}
+	}
 
-		if len(names) == count {
-			break
+	if len(aliases) == 0 {
+		return ttl
+	}
+
+	var pending []string
+	for name := range names {
+		pending = append(pending, name)
+	}
+
+	for j := 0; j < len(pending); j++ {
+		for _, next := range aliases[pending[j]] {
+			ttl = min(ttl, int(next.ttl))
+			if !names[next.target] {
+				names[next.target] = true
+				pending = append(pending, next.target)
+			}
 		}
 	}
 

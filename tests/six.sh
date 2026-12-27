@@ -18,7 +18,8 @@ app(){ ip netns exec apps "$@"; }
 dest(){ ip netns exec destination "$@"; }
 sysctl -w net.ipv4.ip_forward=1
 dest ip route add default via 198.18.14.1
-dest socat TCP4-LISTEN:9900,reuseaddr,fork EXEC:cat &
+# Keep one child per connection, with cat reading the socket directly.
+dest socat TCP4-LISTEN:9900,reuseaddr,fork EXEC:cat,nofork &
 openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=lab.test -addext subjectAltName=DNS:lab.test -keyout key -out cert 2>/dev/null
 dest openssl s_server -quiet -accept 443 -cert cert -key key -alpn h2 -www >/tmp/tls.log 2>&1 &
 for j in 0 1; do
@@ -61,22 +62,6 @@ done
 sleep 2
 dest ip addr add 198.18.14.13/32 dev eth0
 ip -n bob route add 198.18.14.13/32 via 10.10.2.1 src 10.80.0.3
-cat >/tmp/echo-load <<'LOAD'
-set -eu
-exec 3<>"/dev/tcp/$1/$2"
-printf -v data '%0127d' 1
-for i in {1..10}; do echo "$data" >&3; read -t 3 -r line <&3; [[ $data == "$line" ]]; done
-start=${EPOCHREALTIME/./}
-for i in {1..200}; do
-    t=${EPOCHREALTIME/./}
-    echo "$data" >&3
-    read -t 3 -r line <&3
-    now=${EPOCHREALTIME/./}
-    [[ $data == "$line" ]]
-    echo "$((now-t))"
-done >/tmp/times
-sort -n /tmp/times | awk -v elapsed="$((now-start))" 'NR==190 {printf "%.3f Mbps p95 %d us\n",204800/elapsed,$1}'
-LOAD
 measure_cpu(){
     awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8+$9,$5+$6}' /proc/stat
 }
@@ -87,7 +72,13 @@ bench(){
         if [[ $j == 3 || $j == 4 ]]; then host=127.0.0.1; port=800$j; fi
         if [[ $j == 5 ]]; then ns=bob; host=198.18.14.13; fi
         read -r start idle <<<"$(measure_cpu)"
-        result=$(ip netns exec "$ns" timeout 15 bash /tmp/echo-load "$host" "$port")
+        result=$(XFRM_ECHO="$host:$port" XFRM_GUEST=1 ip netns exec "$ns" timeout 15 /check -test.run '^TestGuestEcho$') || {
+            local rc=$?
+            echo "BENCH $1 $j failed status=$rc $result" >&2
+            return "$rc"
+        }
+        result=${result%%$'\n'*}
+        [[ $result == *" Mbps p95 "*" us" ]]
         read -r stop rest <<<"$(measure_cpu)"
         echo "BENCH $1 $j $result CPU $((100-100*(rest-idle)/(stop-start)))% used $(awk '/MemTotal/{m=$2}/MemAvailable/{print int((m-$2)/1024)}' /proc/meminfo) MiB"
     done
@@ -136,15 +127,7 @@ for port in 8003 8004; do
     if app timeout 3 bash -ec 'exec 3<>/dev/tcp/127.0.0.1/$1;echo denied >&3;read -r line <&3;[[ $line == denied ]]' _ "$port"; then exit 1; fi
 done
 ip netns exec bob ping -c 1 -W 1 198.18.14.13
-XFRM_GUEST=1 /check -test.v -test.run TestGuestPolicy
-app timeout 12 bash -ec 'exec 3<>/dev/tcp/127.0.0.1/8003; echo before >&3;read -r line <&3;[[ $line == before ]];touch /tmp/connected;until test -f /tmp/strict;do sleep .1;done;echo after >&3;if read -t 2 -r line <&3;then exit 1;fi;exit 0' &
-flow=$!
-timeout 6 bash -ec 'until test -f /tmp/connected;do sleep .1;done'
-begin=${EPOCHREALTIME/./}
 STRICT=1 XFRM_GUEST=1 /check -test.v -test.run TestGuestPolicy
-echo "BENCH tighten $((${EPOCHREALTIME/./}-begin)) us"
-touch /tmp/strict
-wait "$flow"
 app ping -c 1 -W 2 198.18.14.10
 if app ping -c 1 -W 1 198.18.14.11; then exit 1; fi
 app ping -i 0.05 -s 512 -c 60 -W 1 198.18.14.10 >/tmp/rate

@@ -28,6 +28,10 @@ type ExitProfile struct {
 	MTU              int
 }
 
+// String keeps imported credentials out of text diagnostics.
+func (ExitProfile) String() string     { return "ExitProfile[redacted]" }
+func (p ExitProfile) GoString() string { return p.String() }
+
 func profileKey(value string) ([]byte, bool) {
 	b, err := base64.StdEncoding.Strict().DecodeString(value)
 	return b, err == nil && len(b) == 32 && [32]byte(b) != [32]byte{}

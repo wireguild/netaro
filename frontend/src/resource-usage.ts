@@ -1,3 +1,4 @@
+import { isRecord } from "./json-values.ts"
 import type { RecordData } from "./api"
 
 export function usagePercent(value: unknown) {
@@ -8,8 +9,8 @@ export function usagePercent(value: unknown) {
 
 export function gatewayUsage(router?: RecordData) {
   const stats =
-    router?.online === true && !router.stale
-      ? (router.runtime as RecordData | undefined)
+    router?.online === true && !router.stale && isRecord(router.runtime)
+      ? router.runtime
       : undefined
   return { cpu: usagePercent(stats?.cpu), memory: usagePercent(stats?.memory) }
 }

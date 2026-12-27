@@ -1,5 +1,5 @@
 import { utcInput } from "./utc"
-import { useListValue } from "./list-memory"
+import { useListValue, useStoredListValue } from "./list-memory"
 import { useMemo, type ReactNode } from "react"
 import { ArrowLeft, Laptop, Plus } from "lucide-react"
 import { Card, CardContent, CardTitle } from "@/components/ui/card"
@@ -25,7 +25,12 @@ import {
   directory,
   profileReasons,
 } from "./access-model"
-import { tablePage, tablePageSize, type RowCursor } from "./table-page"
+import {
+  tablePage,
+  tablePageSize,
+  isRowCursor,
+  type RowCursor,
+} from "./table-page"
 
 type Props = {
   progress?: AccessUpdate
@@ -71,9 +76,10 @@ export default function AccessDirectory({
   const path = page === "profiles" ? "profiles/all" : page
   const model = useMemo(() => directory(g, list), [g, list])
   const [searchText, search] = useListValue(page + "/search", "")
-  const [cursor, setCursor] = useListValue<RowCursor | undefined>(
+  const [cursor, setCursor] = useStoredListValue<RowCursor | undefined>(
     page + "/cursor",
-    undefined
+    undefined,
+    isRowCursor
   )
   const rows =
     page === "devices"
@@ -95,12 +101,13 @@ export default function AccessDirectory({
     : rows
   const index = hits.findIndex((r) => r.id === id)
   const start = index - (index % tablePageSize)
+  const boundary = hits[start]
   const slice = tablePage(
     hits,
     (r) => r.id,
-    index >= 0
+    index >= 0 && boundary
       ? {
-          key: hits[start].id,
+          key: boundary.id,
           hint: start,
           before: false,
         }
@@ -124,7 +131,7 @@ export default function AccessDirectory({
     )
   const selected = hits[index] ?? slice.visible[0]
   const user = selected?.owner
-  const children = model.children.get(user?.User) ?? []
+  const children = user ? (model.children.get(user.User) ?? []) : []
   const focused =
     selected?.device ||
     (term
@@ -140,9 +147,9 @@ export default function AccessDirectory({
     setCursor(next)
     if (id) go(path)
   }
-  const issue = (device?: string) =>
+  const issue = (owner: string, device?: string) =>
     create("profile", tr("Выдать профиль"), {
-      owner: user.User,
+      owner,
       device: device || "+",
     })
   const open = (gateway: Gateway, p: Item) => {
@@ -151,8 +158,9 @@ export default function AccessDirectory({
   }
   const deviceTarget =
     focused || ordered.find((d) => !d.owner.DeviceDisabled)?.id
-  const local = model.quotas.get(g.ID)?.get(user?.User)
+  const local = user && model.quotas.get(g.ID)?.get(user.User)
   const toggle = (device?: typeof selected) => {
+    if (!user) return null
     const off = device ? device.owner.DeviceDisabled : user.Disabled
     const command = device
       ? off
@@ -229,7 +237,7 @@ export default function AccessDirectory({
                       )
                     : [
                         r.owner.Name || r.owner.User,
-                        page === "profiles" ? profiles[0].gateway.Name : "",
+                        page === "profiles" ? profiles[0]?.gateway.Name : "",
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -273,11 +281,11 @@ export default function AccessDirectory({
           <div className={line + " border-t px-4 py-3 text-muted-foreground"}>
             <Pager
               count={hits.length}
-              unfilteredCount={term ? rows.length : undefined}
-              previous={
-                slice.previous ? () => changePage(slice.previous) : undefined
-              }
-              next={slice.next ? () => changePage(slice.next) : undefined}
+              {...(term ? { unfilteredCount: rows.length } : {})}
+              {...(slice.previous
+                ? { previous: () => changePage(slice.previous) }
+                : {})}
+              {...(slice.next ? { next: () => changePage(slice.next) } : {})}
             />
           </div>
         )}
@@ -440,7 +448,7 @@ export default function AccessDirectory({
               {!user.Disabled &&
                 !model.devices.find((d) => d.id === deviceTarget)?.owner
                   .DeviceDisabled && (
-                  <Button onClick={() => issue(deviceTarget)}>
+                  <Button onClick={() => issue(user.User, deviceTarget)}>
                     <Plus />
                     {tr("Выдать профиль")}
                   </Button>
@@ -490,7 +498,7 @@ export default function AccessDirectory({
                           {
                             label: tr("Выдать профиль"),
                             disabled: a.Disabled || a.DeviceDisabled,
-                            act: () => issue(device.id),
+                            act: () => issue(user.User, device.id),
                           },
                         ]}
                       />

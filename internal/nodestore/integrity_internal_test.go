@@ -72,3 +72,41 @@ func TestUnpackRejectsBrokenReferences(t *testing.T) {
 		t.Fatal("accepted device with missing owner")
 	}
 }
+
+func TestRecoveryInvalidatesPriorRollout(t *testing.T) {
+	dir := t.TempDir()
+	if err := Init(dir, RoleMaster, Invitation{}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir, RoleMaster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := t.Context()
+	if _, err := s.DB.ExecContext(ctx, "INSERT INTO agent_rollout VALUES(1,x'CAFE')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, commit := range []bool{false, true} {
+		tx, err := s.DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = PrepareRecovery(tx, make([]byte, 32), "pending", "unknown"); err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
+		if commit {
+			err = tx.Commit()
+		} else {
+			err = tx.Rollback()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err = s.DB.QueryRowContext(ctx, "SELECT count(*) FROM agent_rollout").Scan(&count); err != nil || (count == 0) != commit {
+			t.Fatalf("commit=%t: %d rollout plans left, err=%v", commit, count, err)
+		}
+	}
+}

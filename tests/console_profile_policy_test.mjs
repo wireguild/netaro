@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 test("profile creation creates direct routing when absent, assigns the sole policy and respects explicit selection", async (t) => {
   const mock =
-    "data:text/javascript,export let sent;export async function panelRequest(path,opts){sent=opts.body;return {status:204}}";
+    "data:text/javascript,export let sent;export let state;export function respond(value){state=value}export async function panelRequest(path,opts){if(path==='/console/state')return Response.json(state);sent=opts.body;return {status:204}}";
   const hooks = registerHooks({
     resolve(specifier, ctx, next) {
       if (specifier === "./browser-session")
@@ -22,7 +22,7 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       querySelector: () => null,
       documentElement: { lang: "ru" },
     };
-    const { editFields,quotaBytes,expandDirectory, creationFields, changeDialog, incompatibleGateways, compatibilityState, featureError, withRates } =
+    const { editFields,quotaBytes,readGateways,expandDirectory, creationFields, changeDialog, incompatibleGateways, compatibilityState, featureError, withRates } =
       await import("../frontend/src/master.ts");
     await t.test("overview rates resume after two readings in the same UTC month", () => {
       const midnight = Date.UTC(2026, 11, 1) / 1000;
@@ -36,6 +36,63 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       assert.equal(withRates(first, before)[0].Rates, undefined);
       assert.deepEqual(withRates(sample(5, 2500, 1800), first)[0].Rates,
         { rxBps: 100, txBps: 200 });
+    });
+    await t.test("accept Go nil maps and address slices in routing snapshots", async () => {
+      const { respond } = await import(mock);
+      const Items = [{ ID: "p", Kind: "policy", Domains: { host: null } }, { ID: "q", Kind: "policy", Domains: null }];
+      const DNSHistory = [{ Policy: "p", Name: "host", Resolver: "dns", Addresses: null, At: 0 }];
+      respond([{ ID: "gw", Revision: 0, Items, States: null, Report: { DNSHistory } }]);
+      const [gateway] = await readGateways(new AbortController().signal);
+      assert.deepEqual(gateway.Items, Items);
+      assert.deepEqual(gateway.Report.DNSHistory, DNSHistory);
+    });
+    await t.test("reject invalid snapshots before replacing usable gateway data", async () => {
+      const { respond } = await import(mock);
+      const gateway = { ID: "gw", Revision: 0, Report: {}, Accounts: null, Items: null };
+      const read = () => readGateways(new AbortController().signal);
+      respond([gateway]);
+      assert.deepEqual((await read())[0].Items, []);
+      for (const snapshot of [
+        {}, [null], [gateway, gateway], [{ ...gateway, ID: "" }],
+        [{ ...gateway, Accounts: {} }], [{ ...gateway, Items: [null] }],
+        [{ ...gateway, Report: { Status: "invalid" } }],
+        [{ ...gateway, States: { x: null } }],
+        [{ ...gateway, Report: { DNSHistory: {} } }],
+        [{ ...gateway, Report: { DNSHistory: [null] } }],
+        [{ ...gateway, Report: { DNSHistory: [{ Policy: "p", Name: "host", Resolver: "dns", At: 0, Addresses: "bad" }] } }],
+        [{ ...gateway, Report: { RuleTraffic: [null] } }],
+        [{ ...gateway, Report: { Destinations: {} } }],
+        [{ ...gateway, Report: { RuleUsage: { id: "1" } } }],
+        [{ ...gateway, Items: [{ ID: "p", Kind: "policy", Domains: { host: [false] } }] }],
+        [{ ...gateway, Capabilities: [{}] }], [{ ...gateway, Capabilities: [{ Engine: 1 }] }],
+        [{ ...gateway, Capabilities: [{ Engine: "wg", Features: {} }] }],
+        [{ ...gateway, FeatureCatalog: {} }], [{ ...gateway, RequiredFeatures: [false] }],
+        [{ ...gateway, AgentFeatures: [] }], [{ ...gateway, UsedFeatures: {} }],
+        [{ ...gateway, Downloads: { p: "zip" } }], [{ ...gateway, Names: { p: {} } }],
+        [{ ...gateway, Revision: "1" }], [{ ...gateway, SharedDirectory: true }],
+      ]) {
+        respond(snapshot);
+        await assert.rejects(read(), /формате/);
+      }
+    });
+    await t.test("a repeated sample cannot mask another profile's counter reset", () => {
+      const sample = (rx) => ({
+        ID: "gw", Rates: { rxBps: 100, txBps: 200 },
+        Items: ["a", "b"].map(ID => ({ ID, Kind: "profile" })),
+        States: {
+          a: { Measured: 10, RX: 20, TX: 10 },
+          b: { Measured: 10, RX: rx, TX: 5 },
+        },
+      });
+      const old = sample(10);
+      const { Rates, ...current } = sample(0);
+      assert.equal(withRates([current], [old])[0].Rates, undefined);
+      assert.deepEqual(withRates([{ ...old, Rates: undefined }], [old])[0].Rates, Rates);
+    });
+    await t.test("compact gateway does not offer downloads for unknown formats", () => {
+      assert.deepEqual(expandDirectory([]), []);
+      const [gateway] = expandDirectory([{ DownloadKinds: { p: "unknown", q: "known" }, FormatsByKind: { known: [] } }]);
+      assert.deepEqual(gateway.Downloads, { q: [] });
     });
     await t.test("compact gateway preserves download permissions and status", () => {
       const status = { ID: "ok", State: "running" };

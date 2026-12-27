@@ -2,6 +2,7 @@ package master
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +10,99 @@ import (
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
 )
+
+func TestFullSourceAcceptsOnlyNames(t *testing.T) {
+	const url = "https://example.org/geosite.dat"
+	const data = "\x0a\x15\x0a\x02US\x12\x0f\x08\x03\x12\x0bexample.org"
+	const source = url + "#geosite:US\n"
+	ctx, cleanup := cacheFeeds(t.Context())
+	defer cleanup()
+	cache, ok := ctx.Value(feedCacheKey{}).(*feedCache)
+	if !ok {
+		t.Fatal("missing cache")
+	}
+	if err := cache.store(url, strings.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	n := testPanel(t)
+	for _, invalid := range []string{"8.8.8.0/24", "2001:db8::1", "domain:example.org", "exact:example.org", "regexp:.*", " # empty", "-123", "123-.45", "a_b", "foo..bar"} {
+		entries, err := n.fetchList(ctx, source+"full:"+invalid)
+		var detail *listError
+		if entries != "" || !errors.As(err, &detail) || detail.Code != "list.source.invalid" || detail.Line != 2 {
+			t.Errorf("full:%s produced %q, err=%v", invalid, entries, err)
+		}
+	}
+	got, err := n.fetchList(ctx, source+"full: Shop.Example.org. # note: /\nfull:8.8.8.8. # /24\ndomain:example.net")
+	if err != nil || got != "example.org\nshop.example.org\nfull:8.8.8.8\ndomain:example.net" {
+		t.Fatalf("entries %q, err=%v", got, err)
+	}
+	for _, name := range []string{"1-2.345", "printer"} {
+		got, err = n.fetchList(ctx, source+"full:"+name+". # explicit selector")
+		if err != nil || got != "example.org\nfull:"+name {
+			t.Errorf("full:%s produced %q, err=%v", name, got, err)
+		}
+		if _, err = listEntries(name); err == nil {
+			t.Errorf("accepted bare name %q", name)
+		}
+	}
+}
+
+func TestNumericNamesStayOutOfNetworkRules(t *testing.T) {
+	const source = "https://example.org/geosite.dat"
+	const data = "\x0a\x11\x0a\x02US\x12\x0b\x08\x03\x12\x078.8.8.8"
+	ctx, cleanup := cacheFeeds(t.Context())
+	defer cleanup()
+	cache, ok := ctx.Value(feedCacheKey{}).(*feedCache)
+	if !ok {
+		t.Fatal("missing cache")
+	}
+	if err := cache.store(source, strings.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	n := testPanel(t)
+	entries, err := n.fetchList(ctx, source+"#geosite:US\nfull:1.1.1.1\nfull:1-2.345\nfull:printer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = n.writeList(ctx, routeList{ID: fixtureSitesID, Entries: entries}, saveAction); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := n.listSummaries(ctx)
+	if err != nil || len(rows) != 1 || rows[0].NetworksOnly {
+		t.Fatalf("numeric names became networks: %+v, %v", rows, err)
+	}
+	set := domain.RuleSet{Lists: []domain.RuleList{{ID: fixtureSitesID.String(), Updated: rows[0].Updated}}}
+	if err = n.withTx(ctx, func(tx *sql.Tx) error { return expandPolicySet(tx, &set) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(set.Parts) != 1 || !set.Parts[0].Names {
+		t.Fatalf("unexpected sections for %q: %+v", entries, set.Parts)
+	}
+	p := domain.Resource{RuleSets: map[string]domain.RuleSet{"@list": set}}
+	if err = n.AttachSections(domain.Snapshot{Items: []domain.Resource{p}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	match := p.NameRules()
+	if !match.Matches("8.8.8.8") || !match.Matches("1.1.1.1") || match.Matches("x.8.8.8.8") {
+		t.Fatalf("unexpected DNS selectors for %q", entries)
+	}
+	for _, name := range []string{"1-2.345", "printer"} {
+		if !match.Matches(name) || match.Matches("x."+name) {
+			t.Errorf("incorrect exact match for %q", name)
+		}
+	}
+	for _, pattern := range []string{"exact:8.8.8.8", "full:1.1.1.1", "domain:8.8.8.8", "exact:1-2.345", "full:printer"} {
+		if got, err := expand("site.example\n"+pattern, ""); err == nil || got != "" {
+			t.Errorf("ambiguous static name %q expanded to %q, err=%v", pattern, got, err)
+		}
+	}
+	if got, err := expand("keyword:8", "8.8.8.8"); err == nil || got != "" {
+		t.Fatalf("numeric candidate expanded to %q, err=%v", got, err)
+	}
+	if got, err := expand("domain:ru", "example.ru"); err != nil || got != "example.ru" {
+		t.Fatalf("suffix expansion = %q, err=%v", got, err)
+	}
+}
 
 func TestPublishedListVersion(t *testing.T) {
 	n := testPanel(t)

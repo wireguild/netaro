@@ -4,8 +4,15 @@ export const alternativeThemes = {
   mono: "Mono",
 }
 
-export const consoleThemes = ["light", "dark", ...Object.keys(alternativeThemes)]
+export const consoleThemes = [
+  "light",
+  "dark",
+  ...Object.keys(alternativeThemes),
+]
 
 export function isDarkTheme(theme?: string) {
-  return theme === "dark" || (theme != null && Object.hasOwn(alternativeThemes, theme))
+  return (
+    theme === "dark" ||
+    (theme != null && Object.hasOwn(alternativeThemes, theme))
+  )
 }

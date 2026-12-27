@@ -17,7 +17,7 @@ import (
 
 func fakeTools(t *testing.T) *gateway {
 	d := t.TempDir()
-	check(t, os.WriteFile(d+"/docker", []byte("#!/bin/bash\ncase $1 in ps) exit 0;; inspect) if [[ -n $STARTED ]]; then echo \"$FAKE_IMAGE 018f0000-0000-7000-8000-677700000000:018f0000-0000-7000-8000-776700000000 true $STARTED\"; else exit 1; fi;; exec) echo \"$REPLY_STATS\";; esac\n"), 0o700))
+	check(t, os.WriteFile(d+"/docker", []byte("#!/bin/bash\ncase $1 in ps) exit 0;; inspect) if [[ -n $STARTED ]]; then echo \"$FAKE_IMAGE 018f0000-0000-7000-8000-677700000000:018f0000-0000-7000-8000-776700000000 true $STARTED\"; else exit 1; fi;; exec) printf '%s:%s:' \"${#REPLY_STATS}\" \"$REPLY_STATS\";; esac\n"), 0o700))
 	t.Setenv("PATH", d)
 	t.Setenv("STARTED", "run1")
 	_, ok := domain.ReleaseImages[runtime.GOARCH]

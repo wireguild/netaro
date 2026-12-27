@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -75,18 +76,13 @@ func (n *Master) profilesByOwner() (map[uuid.UUID][]profileRow, error) {
 			case p.Disabled && !g.Revoking[p.ID]:
 				state = b.message("отключён", "disabled", "已停用") + " · " + state
 			case p.Disabled:
-				prefix := b.message("отозван", "revoked", "已撤销")
-				if g.DisabledState(p) != "отозван" {
-					prefix = b.message("ожидает подтверждения отзыва", "revocation pending", "等待确认撤销")
-				}
-
-				state = prefix + " · " + state
+				state = b.message("ожидает подтверждения отзыва", "revocation pending", "等待确认撤销") + " · " + state
 			}
 
 			rows[p.Owner] = append(rows[p.Owner], profileRow{
 				display: strings.Join([]string{shortLabel(g.name, g.ID.String()), shortLabel(g.Names[p.Instance], p.Instance.String()), shortLabel(g.Names[p.ID], p.ID.String())}, " / "),
 				Gateway: g.ID, Instance: p.Instance, Profile: p.ID, Status: state,
-				CanRevoke: p.CurrentProfile(now), CanDownload: p.Exportable(g.index, now),
+				CanRevoke: p.CurrentProfile(now), CanDownload: g.CanDownload(p) && p.Exportable(g.index, now),
 			})
 		}
 	}
@@ -160,6 +156,33 @@ func (n *Master) ownerActive(owner uuid.UUID) bool {
 	return err == nil && enabled
 }
 
+// Reject partially decoded forms before spending a single-use launch code.
+func validChannelForm(r *http.Request) bool {
+	kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		return false
+	}
+
+	if kind == "multipart/form-data" {
+		reader, err := r.MultipartReader()
+		if err != nil {
+			return false
+		}
+
+		form, err := reader.ReadForm(maxChannelBodyBytes)
+		if err != nil {
+			return false
+		}
+		defer func() { _ = form.RemoveAll() }()
+
+		r.PostForm = form.Value
+	} else {
+		err = r.ParseForm()
+	}
+
+	return err == nil && len(r.PostForm["code"]) <= 1 && len(r.PostForm["command"]) == 1 && strings.TrimSpace(r.PostForm.Get("command")) != ""
+}
+
 func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	r.Body = http.MaxBytesReader(w, r.Body, maxChannelBodyBytes)
@@ -170,29 +193,34 @@ func (n *Master) channel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token := settings.Token
-	uid, command, owner := "", "", uuid.Nil()
+	var (
+		uid, command string
+		owner        uuid.UUID
+	)
 
 	bot := r.URL.Path == "/telegram"
-	if bot {
+	switch {
+	case bot:
 		var handled bool
 
 		uid, command, handled = n.webhookCommand(w, r, settings)
 		if handled {
 			return
 		}
-	} else {
+
+		owner = n.telegramOwner(uid)
+	case !validChannelForm(r):
+		http.Error(w, "invalid", http.StatusBadRequest)
+		return
+	default:
 		if r.URL.Path == appPath {
-			uid, owner = n.consumeLaunch(r.PostFormValue("code"))
+			uid, owner = n.consumeLaunch(r.PostForm.Get("code"))
 		} else {
-			uid = telegram.MiniAppUser(r.Header.Get(telegram.MiniAppInitHeader), token, time.Now())
+			uid = telegram.MiniAppUser(r.Header.Get(telegram.MiniAppInitHeader), settings.Token, time.Now())
+			owner = n.telegramOwner(uid)
 		}
 
-		command = r.PostFormValue("command")
-	}
-
-	if r.URL.Path != appPath {
-		owner = n.telegramOwner(uid)
+		command = r.PostForm.Get("command")
 	}
 
 	if uid == "" || settings.DisableClients || !domain.IsID(owner) || !n.ownerActive(owner) {

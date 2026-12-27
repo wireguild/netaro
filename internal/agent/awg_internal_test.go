@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -76,11 +78,24 @@ func TestManaged(t *testing.T) {
 	}
 }
 
+// Emulated Docker may need more time to start or remove a fixture. Engine
+// commands inside the gateway still use the production runTool deadline.
+func managedDocker(ctx context.Context, args ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	err := exec.CommandContext(ctx, "docker", args...).Run()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
 // Each version reuses the same subnet. Wait for removal before deleting the
 // network and starting the next version, even if a test assertion fails.
 func removeManagedFixture(t *testing.T, args ...string) {
 	t.Helper()
-	if _, err := runTool("", "docker", args...); err != nil {
+	if err := managedDocker(t.Context(), args...); err != nil {
 		t.Errorf("clean up managed fixture %v: %v", args, err)
 	}
 }
@@ -88,14 +103,13 @@ func removeManagedFixture(t *testing.T, args ...string) {
 func managedPair(t *testing.T, kind string) {
 	name := "netaro-test-" + strings.ToLower(rand.Text())
 	t.Setenv("NETARO_GATEWAY_CONTAINER", name)
-	_, e := runTool("", "docker", "network", "create", "--internal", "--ipv6", "--subnet", "2001:db8:6::/64", "--subnet", "198.18.6.0/24", name)
-	check(t, e)
+	// Docker can create the resource even if its client times out.
 	defer removeManagedFixture(t, "network", "rm", name)
+	check(t, managedDocker(t.Context(), "network", "create", "--internal", "--ipv6", "--subnet", "2001:db8:6::/64", "--subnet", "198.18.6.0/24", name))
 	// Under emulation a single version can take over two minutes. The
 	// ten-minute limit only guards against a test process that dies.
-	_, e = runTool("", "docker", "run", "-d", "--rm", "--network", name, "--ip6", "2001:db8:6::2", "--sysctl", "net.ipv6.conf.all.forwarding=1", "--ip", "198.18.6.2", "--sysctl", "net.ipv4.ip_forward=1", "--name", name, "--cap-add", "NET_ADMIN", "netaro-phase0", "sleep", "600")
-	check(t, e)
 	defer removeManagedFixture(t, "rm", "-f", name)
+	check(t, managedDocker(t.Context(), "run", "-d", "--rm", "--network", name, "--ip6", "2001:db8:6::2", "--sysctl", "net.ipv6.conf.all.forwarding=1", "--ip", "198.18.6.2", "--sysctl", "net.ipv4.ip_forward=1", "--name", name, "--cap-add", "NET_ADMIN", "netaro-phase0", "sleep", "600"))
 	a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 	w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
 		return dockerFixtureTool(name, input, tool, args...)
@@ -136,7 +150,7 @@ func managedPair(t *testing.T, kind string) {
 		check(t, a.accept(domain.Pack(s)))
 		r, e := a.reconcile(w)
 		check(t, e)
-		if r.Applied != s.Revision {
+		if r.Revision != s.Revision || !r.FullyApplied() {
 			t.Fatalf("%+v", r)
 		}
 	}
@@ -178,8 +192,15 @@ func managedPair(t *testing.T, kind string) {
 	result, e := a.reconcile(w)
 	check(t, e)
 	w.execute = normal
-	if result.Applied == s.Revision {
-		t.Fatal("unexpected success")
+	if inject || result.Applied == s.Revision {
+		t.Fatalf("expected injected port change failure, injected=%t, applied=%d", !inject, result.Applied)
+	}
+	restored := slices.ContainsFunc(result.Status, func(st domain.Status) bool {
+		return st.ID == fixtureAwgID && st.State == domain.StateError && st.Applied == s.Items[4].Generation-1 &&
+			st.ActualPort == 51113 && st.Problem == "previous configuration restored"
+	})
+	if !restored {
+		t.Fatalf("missing AWG rollback status: %+v", result.Status)
 	}
 	port, e := w.wg.control(fixtureAwgID, "show", iface(fixtureAwgID), "listen-port")
 	check(t, e)
@@ -223,9 +244,8 @@ func managedPair(t *testing.T, kind string) {
 }
 
 func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
-	_, e := runTool("", "docker", "run", "-d", "--rm", "--network", name, "--ip6", "2001:db8:6::5", "--ip", "198.18.6.5", "--name", name+"-target", "netaro-phase0", "sleep", "60")
-	check(t, e)
 	defer removeManagedFixture(t, "rm", "-f", name+"-target")
+	check(t, managedDocker(t.Context(), "run", "-d", "--rm", "--network", name, "--ip6", "2001:db8:6::5", "--ip", "198.18.6.5", "--name", name+"-target", "netaro-phase0", "sleep", "60"))
 	r, e := w.n.reconcile(w)
 	check(t, e)
 	for i, id := range []uuid.UUID{fixtureClientID, fixtureTabletID} {
@@ -234,9 +254,8 @@ func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
 		if i == 1 {
 			image, tool = os.Getenv("NETARO_AWG_IMAGE"), "awg"
 		}
-		_, e = runTool("", "docker", "run", "-d", "--rm", "--network", name, "--name", client, "--device", "/dev/net/tun", "--cap-add", "NET_ADMIN", "--entrypoint", "sleep", image, "60")
-		check(t, e)
 		defer removeManagedFixture(t, "rm", "-f", client)
+		check(t, managedDocker(t.Context(), "run", "-d", "--rm", "--network", name, "--name", client, "--device", "/dev/net/tun", "--cap-add", "NET_ADMIN", "--entrypoint", "sleep", image, "60"))
 		file := w.n.export(&syncwire.Ticket{ID: id, Generation: 1}, r)
 		if file.File == "" {
 			t.Fatal("empty config")
@@ -259,6 +278,14 @@ func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
  ip route add 198.18.6.5/32 dev cli`)
 		check(t, e)
 	}
+	// Starting both client containers can consume the ten-second metered
+	// lease. Reconcile as the running gateway would before sending traffic.
+	// Keep the probes single-shot so retries cannot inflate the quota.
+	r, e = w.n.reconcile(w)
+	check(t, e)
+	if r.Revision != s.Revision || !r.FullyApplied() {
+		t.Fatalf("clients not ready at revision %d: %+v", s.Revision, r.Status)
+	}
 	done := make(chan error, 2)
 	for _, id := range []uuid.UUID{fixtureClientID, fixtureTabletID} {
 		go func() {
@@ -280,13 +307,18 @@ func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
 	r, e = w.n.reconcile(w)
 	check(t, e)
 	var total uint64
+	missing := map[uuid.UUID]bool{fixtureClientID: true, fixtureTabletID: true}
 	for _, st := range r.Status {
-		if st.ID == fixtureClientID || st.ID == fixtureTabletID {
+		if missing[st.ID] {
+			delete(missing, st.ID)
 			if st.RX == 0 || st.TX == 0 || st.Blocked != "monthly limit" {
 				t.Fatalf("bad sample %+v", st)
 			}
 			total += st.RX + st.TX
 		}
+	}
+	if len(missing) != 0 {
+		t.Fatalf("missing quota samples for %v", missing)
 	}
 	t.Log("quota", total, "after", time.Since(start))
 	s.Revision++

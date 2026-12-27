@@ -151,7 +151,7 @@ func initRole(dir, role string, link Invitation, password string) error {
 
 	// Only the process that exclusively created identity may initialize the database.
 	if role == RoleMaster {
-		cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: id.Cert})
+		cert := pem.EncodeToMemory(&pem.Block{Type: certificatePEMType, Bytes: id.Cert})
 		if err = root.WriteFile("master.pem", cert, 0o600); err != nil {
 			return err
 		}
@@ -295,7 +295,7 @@ func Open(dir, role string) (*Store, error) {
 	}
 
 	n.TLS, err = tls.X509KeyPair(
-		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: n.Cert}),
+		pem.EncodeToMemory(&pem.Block{Type: certificatePEMType, Bytes: n.Cert}),
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: n.Key}),
 	)
 	if err != nil || !ValidNodeCertificate(n.TLS.Leaf) {
@@ -310,6 +310,10 @@ func Open(dir, role string) (*Store, error) {
 	err = n.upgradeDatabase(context.Background())
 	if err == nil && role == RoleMaster {
 		err = n.migrateAdminPassword(root, disk.Admin)
+		if err == nil {
+			err = n.cleanWebChain(context.Background())
+		}
+
 		if err == nil {
 			// SQLite runs in WAL mode. Keep long chart scans off the serialized
 			// writer, with at most one concurrent history scan per master.

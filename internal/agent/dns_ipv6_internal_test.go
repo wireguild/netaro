@@ -214,3 +214,37 @@ func TestDirectDNSOutboundFamily(t *testing.T) {
 		}
 	}
 }
+
+func TestClientDNSModifiedRRSetSignatures(t *testing.T) {
+	q := dnsmessage.Question{Name: dnsmessage.MustNewName("example.net."), Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET}
+	sig := func(owner string, class dnsmessage.Class, covered dnsmessage.Type) dnsmessage.Resource {
+		return dnsmessage.Resource{
+			Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(owner), Class: class},
+			Body:   &dnsmessage.UnknownResource{Type: 46, Data: []byte{0, byte(covered)}},
+		}
+	}
+	m := dnsmessage.Message{Response: true, AuthenticData: true, Questions: []dnsmessage.Question{q},
+		Answers: []dnsmessage.Resource{
+			{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class}, Body: &dnsmessage.AAAAResource{}},
+			sig("Example.NET.", q.Class, q.Type),
+			sig("example.net.", q.Class, dnsmessage.TypeA),
+		},
+		Additionals: []dnsmessage.Resource{
+			sig("example.net.", 3, q.Type),
+			sig("other.net.", q.Class, q.Type),
+		},
+	}
+	raw, err := m.Pack()
+	check(t, err)
+	var got dnsmessage.Message
+	check(t, got.Unpack(filterClientDNS(raw, func(netip.Addr) bool { return true })))
+	if got.AuthenticData || len(got.Answers) != 1 {
+		t.Fatalf("expected only the A signature, got %+v", got.Answers)
+	}
+	if body, ok := got.Answers[0].Body.(*dnsmessage.UnknownResource); !ok || body.Type != 46 || !bytes.Equal(body.Data, []byte{0, 1}) {
+		t.Errorf("wrong signature: %+v", got.Answers[0])
+	}
+	if len(got.Additionals) != 2 || got.Additionals[0].Header.Class != 3 || got.Additionals[1].Header.Name.String() != "other.net." {
+		t.Errorf("lost unrelated signatures: %+v", got.Additionals)
+	}
+}

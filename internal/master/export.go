@@ -179,8 +179,14 @@ func (n *Master) Pending(h syncwire.Hello) *syncwire.Ticket {
 	}
 
 	if h.Transfer != nil && h.Transfer.Nonce == req.Nonce {
+		// Older agents can render the file before their final status check.
+		var file string
+		if req.Ready(h.Report) {
+			file = h.Transfer.File
+		}
+
 		select {
-		case req.Answer <- h.Transfer.File:
+		case req.Answer <- file:
 		default:
 		}
 

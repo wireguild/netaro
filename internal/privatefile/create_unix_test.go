@@ -19,7 +19,17 @@ func TestRetryAfterFailedWrite(t *testing.T) {
 	const child = "NETARO_TEST_FILE_LIMIT"
 	if path := os.Getenv(child); path != "" {
 		signal.Ignore(syscall.SIGXFSZ)
-		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{}); err != nil {
+		var original syscall.Rlimit
+		if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &original); err != nil {
+			t.Fatal(err)
+		}
+		// The coverage runtime writes its report after the test returns.
+		t.Cleanup(func() {
+			if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &original); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Max: original.Max}); err != nil {
 			t.Fatal(err)
 		}
 		if err := privatefile.Create(path, []byte("archive")); !errors.Is(err, syscall.EFBIG) {

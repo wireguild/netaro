@@ -58,7 +58,8 @@ import {
   type AuditRow,
 } from "./master-monitor"
 import { tr, fullTimestamp } from "./locale"
-import { useListValue } from "./list-memory"
+import { isStringList } from "./json-values"
+import { useListValue, useStoredListValue } from "./list-memory"
 import { Suspense, useState, type ReactNode } from "react"
 
 import {
@@ -135,6 +136,7 @@ import {
 
 import {
   type AccessUpdate,
+  compareAccessNames,
   affectedGroups,
   hiddenSelectionCount,
   occupied,
@@ -211,12 +213,13 @@ export function ResourceDetails({
     r.Kind === "profile"
       ? g.Accounts.find((a) => a.Device === r.Device)
       : undefined
+  const profileServer = account && g.Items.find((i) => i.ID === r.Instance)
   const reasons = account
     ? profileReasons({
         gateway: g,
         item: r,
         account,
-        server: g.Items.find((i) => i.ID === r.Instance),
+        ...(profileServer && { server: profileServer }),
       })
     : []
   const link = (page: string, id: string, name: string) =>
@@ -354,9 +357,7 @@ export function ResourceDetails({
       <Obfuscation g={g} item={r} />
       {route.rules.map((rule, i) => (
         <div className="flex items-center gap-2 text-sm wrap-anywhere" key={i}>
-          {sets[rule.Destination]
-            ? ruleName(sets[rule.Destination])
-            : rule.Destination}
+          {ruleName(sets[rule.Destination], rule.Destination)}
           <ArrowRight className="size-4 shrink-0" />
           {ruleExitLabel(g, route, rule.Exit)}
         </div>
@@ -504,7 +505,7 @@ function Downloads({
     )
   }
 
-  function actions(group: typeof formats) {
+  function actions(group: typeof standard) {
     return (
       <div className="grid auto-cols-fr grid-flow-col gap-1.5">
         {group.map((f) => {
@@ -535,7 +536,8 @@ function Downloads({
       action="/export"
       onSubmit={(event) => {
         event.preventDefault()
-        const submitter = (event.nativeEvent as SubmitEvent).submitter
+        if (!(event.nativeEvent instanceof SubmitEvent)) return
+        const submitter = event.nativeEvent.submitter
         if (submitter instanceof HTMLButtonElement)
           void downloadSigned("/export", request(submitter.value))
       }}
@@ -633,17 +635,17 @@ function Table<T extends RecordData>({
       )
   )
   return (
-    <DataTable
-      actionName={searchName ? (row) => searchName(row as T) : undefined}
+    <DataTable<T>
+      {...(searchName ? { actionName: searchName } : {})}
       hideSinglePage={compact}
       entries={filtered}
-      columns={columns.map(([label, render, className]): Column => ({
-        className,
+      columns={columns.map(([label, render, className]): Column<T> => ({
+        ...(className !== undefined && { className }),
         label,
-        render: (r) => render(r as T),
+        render,
       }))}
-      actions={actions ? (r) => actions(r as T) : undefined}
-      rowKey={(r) => identity(r as T)}
+      {...(actions ? { actions } : {})}
+      rowKey={identity}
       toolbar={
         alwaysSearch ||
         !!resetFilters ||
@@ -651,7 +653,7 @@ function Table<T extends RecordData>({
           <>
             {searchFilter ? (
               <SearchBox
-                placeholder={placeholder}
+                {...(placeholder !== undefined && { placeholder })}
                 value={search}
                 onChange={setSearch}
                 filter={searchFilter}
@@ -660,7 +662,7 @@ function Table<T extends RecordData>({
             ) : (
               <div className="flex w-full min-w-0 gap-2 sm:w-auto">
                 <SearchBox
-                  placeholder={placeholder}
+                  {...(placeholder !== undefined && { placeholder })}
                   value={search}
                   onChange={setSearch}
                 />
@@ -684,9 +686,13 @@ function Table<T extends RecordData>({
         ) : undefined
       }
       empty={search ? tr("Ничего не найдено") : empty}
-      emptyHint={search ? tr("Измените запрос или очистите поиск.") : emptyHint}
-      results={count ? { total: rows.length, filtered: !!search } : undefined}
-      memoryKey={memoryKey}
+      emptyHint={
+        search ? tr("Измените запрос или очистите поиск.") : (emptyHint ?? "")
+      }
+      {...(count
+        ? { results: { total: rows.length, filtered: !!search } }
+        : {})}
+      {...(memoryKey !== undefined && { memoryKey })}
       pageKey={search}
     />
   )
@@ -738,9 +744,9 @@ function InterfaceTable({
         memoryKey={
           exits ? "exits/" + g.ID + "/" + exits.query : "server/" + g.ID
         }
-        query={exits?.query}
+        {...(exits?.query !== undefined && { query: exits?.query })}
         alwaysSearch={!!exits && exits.total > 1}
-        resetFilters={exits?.reset}
+        {...(exits?.reset !== undefined && { resetFilters: exits?.reset })}
         empty={
           exits
             ? exits.reset
@@ -748,13 +754,15 @@ function InterfaceTable({
               : tr("Нет настроенных выходов")
             : tr("Ничего не найдено")
         }
-        emptyHint={
-          exits
-            ? exits.reset
-              ? tr("Измените запрос или сбросьте фильтры.")
-              : tr("Добавьте WireGuard, Cloudflare WARP, AmneziaWG или SOCKS5.")
-            : undefined
-        }
+        {...(exits
+          ? {
+              emptyHint: exits.reset
+                ? tr("Измените запрос или сбросьте фильтры.")
+                : tr(
+                    "Добавьте WireGuard, Cloudflare WARP, AmneziaWG или SOCKS5."
+                  ),
+            }
+          : {})}
         actions={actions}
         columns={[
           [
@@ -863,11 +871,9 @@ function InterfacePage({
       status={state(g, item)}
       backLabel={editing ? name : exit ? tr("Выходы") : tr("VPN-сервер")}
       back={editing ? () => setEditing(false) : back}
-      settings={
-        !editing && (configure.length || !exit)
-          ? () => setEditing(true)
-          : undefined
-      }
+      {...(!editing && (configure.length || !exit)
+        ? { settings: () => setEditing(true) }
+        : {})}
       actions={operations}
     >
       {problem && <Notice error={problem} />}
@@ -1038,7 +1044,10 @@ function ActivityLog({
           if (g) refresh?.()
           else update((x) => x + 1)
         }}
-        journal={{ data: items ? { items, limit: 512 } : undefined, error }}
+        journal={{
+          ...(items ? { data: { items, limit: 512 } } : {}),
+          ...(error !== undefined && { error }),
+        }}
       />
     )
   }
@@ -1062,15 +1071,15 @@ function ActivityLog({
         identity={(r) => String(r.Seq)}
         alwaysSearch
         placeholder={tr("Поиск по сообщению")}
-        resetFilters={
-          level || period || category
-            ? () => {
+        {...(level || period || category
+          ? {
+              resetFilters: () => {
                 setCategory("")
                 setLevel("")
                 setPeriod("")
-              }
-            : undefined
-        }
+              },
+            }
+          : {})}
         searchFilter={
           <Picker
             aria-label={tr("События")}
@@ -1134,7 +1143,7 @@ function ActivityLog({
                           [tr("Шлюз"), r.Gateway || "—"],
                           [tr("Объект"), r.Label || r.Target || "—"],
                           ...(r.Label
-                            ? [["ID", r.Target] as [string, string]]
+                            ? [["ID", r.Target] satisfies [string, string]]
                             : []),
                           ...(r.Started
                             ? ([
@@ -1142,7 +1151,7 @@ function ActivityLog({
                                 [tr("Начало"), time(r.Started)],
                                 [tr("Завершение"), time(r.Closed)],
                                 ["ID", String(-r.Seq)],
-                              ] as [string, string][])
+                              ] satisfies [string, string][])
                             : []),
                         ]}
                       />
@@ -1212,9 +1221,10 @@ export function pageActions({
         if (peers.some((i) => i.Port === port)) defaults.autoport = true
         else defaults.port = port
       }
+      const firstEndpoint = peers[0]?.Endpoint
       const sharedIP =
-        peers.length && peers.every((i) => i.Endpoint === peers[0].Endpoint)
-          ? peers[0].Endpoint
+        firstEndpoint && peers.every((i) => i.Endpoint === firstEndpoint)
+          ? firstEndpoint
           : ""
       defaults.endpoint ??= sharedIP || g.Summary?.ServerIP || ""
       if (fields.some((field) => field.key === "address"))
@@ -1383,7 +1393,7 @@ function exitImport(
 ): DialogSpec {
   const socks = kind === "socks5-exit"
   const awg = kind === "awg-exit"
-  const protocol = protocolNames[kind]
+  const protocol = protocolNames[kind] ?? kind
   return {
     title:
       requireIPv6 && id
@@ -1540,9 +1550,9 @@ function editExitDialog(g: Gateway, refresh: () => void, r: Item): DialogSpec {
     }
   )
   const replacement = exitImport(g, refresh, r.Kind, r.ID)
+  const { collapsibleSections: _sections, ...base } = manual
   return {
-    ...manual,
-    collapsibleSections: undefined,
+    ...base,
     fields: [
       {
         key: "replace_config",
@@ -1559,9 +1569,8 @@ function editExitDialog(g: Gateway, refresh: () => void, r: Item): DialogSpec {
       })),
       ...(manual.fields ?? [])
         .filter((field) => field.key !== "checkurl")
-        .map((field) => ({
+        .map(({ section: _section, ...field }) => ({
           ...field,
-          section: undefined,
           visibleWhen: (values: RecordData) =>
             !values.replace_config && (field.visibleWhen?.(values) ?? true),
         })),
@@ -2192,9 +2201,10 @@ export function MasterPages(props: Props) {
     listKey && listKey + "/sort",
     "ip"
   )
-  const [checked, select] = useListValue<string[]>(
+  const [checked, select] = useStoredListValue<string[]>(
     listKey && listKey + "/selection",
-    []
+    [],
+    isStringList
   )
   const serverKinds = new Map(
     g.Items.filter((i) => section(i.Kind) === "server").map((i) => [
@@ -2220,12 +2230,9 @@ export function MasterPages(props: Props) {
       const traffic = (id: string) =>
         (g.States[id]?.RX ?? 0) + (g.States[id]?.TX ?? 0)
       if (sortName === "traffic") return traffic(b.ID) - traffic(a.ID)
-      return (
-        sortName === "name" ? g.Names?.[a.ID] || a.ID : a.Address || ""
-      ).localeCompare(
-        sortName === "name" ? g.Names?.[b.ID] || b.ID : b.Address || "",
-        undefined,
-        { numeric: true }
+      return compareAccessNames(
+        sortName === "name" ? g.Names?.[a.ID] || a.ID : a.Address || "",
+        sortName === "name" ? g.Names?.[b.ID] || b.ID : b.Address || ""
       )
     })
   const assign = (warning: string) =>
@@ -2350,7 +2357,7 @@ export function MasterPages(props: Props) {
       key={String(archive)}
       count={false}
       rows={filtered}
-      resetFilters={filter ? () => setFilter("") : undefined}
+      {...(filter ? { resetFilters: () => setFilter("") } : {})}
       searchName={(r) =>
         [
           g.Names?.[r.ID],
@@ -2407,7 +2414,7 @@ export function MasterPages(props: Props) {
                     }
                   />
                 ),
-              ] as [string, (r: Item) => ReactNode],
+              ] satisfies [string, (r: Item) => ReactNode],
             ]
           : []),
         [
@@ -2467,7 +2474,7 @@ export function MasterPages(props: Props) {
   )
   const directoryView = (
     <AccessDirectory
-      progress={progress}
+      {...(progress !== undefined && { progress })}
       {...props}
       id={allGateways ? props.directoryRow || "" : id}
       action={action}
@@ -2793,7 +2800,7 @@ export function MasterPages(props: Props) {
                   )
                 if (tab === "clients")
                   return (
-                    <Table
+                    <Table<Item>
                       rows={gatewayItems(g, "profiles")}
                       searchName={(i) => g.Names?.[i.ID]}
                       alwaysSearch
@@ -2808,13 +2815,13 @@ export function MasterPages(props: Props) {
                               [
                                 tr("Политика"),
                                 (i: Item) => g.Names?.[i.Policy] || i.Policy,
-                              ] as [string, (i: Item) => ReactNode],
+                              ] satisfies [string, (i: Item) => ReactNode],
                             ]
                           : []),
                       ]}
-                      actions={
-                        multiplePolicies
-                          ? (i) =>
+                      {...(multiplePolicies
+                        ? {
+                            actions: (i) =>
                               i.Disabled
                                 ? []
                                 : [
@@ -2824,9 +2831,9 @@ export function MasterPages(props: Props) {
                                       i.ID,
                                       { Policy: i.Policy }
                                     ),
-                                  ]
-                          : undefined
-                      }
+                                  ],
+                          }
+                        : {})}
                     />
                   )
                 if (tab === "protection")
@@ -2879,7 +2886,7 @@ export function MasterPages(props: Props) {
                 query: id === "+" ? "" : id,
                 total: items.length,
                 filter: toolbar(filtered),
-                reset: filter ? () => setFilter("") : undefined,
+                ...(filter ? { reset: () => setFilter("") } : {}),
               }}
             />
           ) : null)}
@@ -3130,7 +3137,7 @@ export function MasterSettings({
               gateways={list}
               go={go}
               tab="list-sources"
-              g={g}
+              {...(g !== undefined && { g })}
               show={show}
               refresh={refresh}
             />

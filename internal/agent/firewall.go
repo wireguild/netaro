@@ -67,6 +67,8 @@ func (n *Agent) configureFirewall(snapshot domain.Snapshot, raw []byte, run fire
 		return err
 	}
 
+	s.RestoreSharedBans(now)
+
 	previous := s
 	if raw != nil {
 		if err = s.Change(raw, now); err != nil {
@@ -77,6 +79,7 @@ func (n *Agent) configureFirewall(snapshot domain.Snapshot, raw []byte, run fire
 	if s.Trial != nil && s.Deadline <= now {
 		s.Trial = nil
 		s.Deadline = 0
+		s.Bans, s.SavedBans = s.SavedBans, nil
 	}
 
 	if s.Revision == 0 {
@@ -90,15 +93,9 @@ func (n *Agent) configureFirewall(snapshot domain.Snapshot, raw []byte, run fire
 		}
 	}
 
-	s.Bans = nil
-
 	journalErr := updateBans(&s, now, run)
-	if journalErr != nil {
-		if raw != nil {
-			return journalErr
-		}
-
-		s.Bans = previous.Bans
+	if journalErr != nil && raw != nil {
+		return journalErr
 	}
 
 	script, err := s.Compile(snapshot, now)
@@ -168,21 +165,51 @@ func firewallInstalled(script string, run firewallTool) bool {
 }
 
 func updateBans(s *protection.State, now int64, run firewallTool) error {
-	p := s.Current
+	lookback := func(p protection.Policy) int {
+		if !p.Enabled || !p.AutoBan {
+			return 0
+		}
+
+		return p.Lookback()
+	}
+
+	saved := lookback(s.Current)
+	trial := 0
+
 	if s.Trial != nil {
-		p = *s.Trial
+		trial = lookback(*s.Trial)
 	}
 
-	if !p.Enabled || !p.AutoBan {
-		return nil
+	// Read one journal snapshot. Each policy applies its own time window,
+	// trusted networks and threshold, including when the trial disables bans.
+	var current, candidate []protection.Ban
+
+	if window := max(saved, trial); window > 0 {
+		logs, err := run("", "journalctl", "--no-pager", "-o", "short-unix", "--since", fmt.Sprintf("@%d", now-int64(window)), "-n", "10000", "_COMM=sshd", "_COMM=sshd-session")
+		if err != nil {
+			// A trial disabling automatic bans needs no journal. Retain the
+			// last committed bans with their original rollback deadlines.
+			if s.Trial != nil && trial == 0 {
+				s.Bans = nil
+				return nil
+			}
+
+			return err
+		}
+
+		if saved > 0 {
+			current = protection.Failures(logs, s.Current, now, s.Cleared)
+		}
+
+		if trial > 0 {
+			candidate = protection.Failures(logs, *s.Trial, now, s.Cleared)
+		}
 	}
 
-	logs, err := run("", "journalctl", "--no-pager", "-o", "short-unix", "--since", fmt.Sprintf("@%d", now-int64(p.Lookback())), "-n", "10000", "_COMM=sshd", "_COMM=sshd-session")
-	if err != nil {
-		return err
+	s.Bans, s.SavedBans = current, nil
+	if s.Trial != nil {
+		s.Bans, s.SavedBans = candidate, current
 	}
-
-	s.Bans = protection.Failures(logs, p, now, s.Cleared)
 
 	return nil
 }

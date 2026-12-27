@@ -176,18 +176,7 @@ func (n *Store) HostTemplates(ctx context.Context) (*Rows[TemplateRecord], error
 	rows, err := n.DB.QueryContext(ctx, "SELECT id,name,revision,body FROM host_templates ORDER BY name")
 
 	return records(rows, err, func(r *sql.Rows, v *TemplateRecord) error {
-		var raw sql.RawBytes
-		if e := r.Scan(&raw, &v.Name, &v.Revision, &v.Body); e != nil {
-			return e
-		}
-
-		if len(raw) != len(v.ID) {
-			return sql.ErrNoRows
-		}
-
-		copy(v.ID[:], raw)
-
-		return nil
+		return r.Scan(ScanUUID(&v.ID), &v.Name, &v.Revision, &v.Body)
 	})
 }
 
@@ -344,12 +333,20 @@ func (v *AccountRecord) decodeKeys(keys []byte) error {
 		return domain.ErrInvalid
 	}
 
-	v.User = uuid.UUID(keys)
-
-	v.Device = uuid.UUID{}
-	if len(keys) == 32 {
-		v.Device = uuid.UUID(keys[16:])
+	user := uuid.UUID(keys)
+	if !domain.IsID(user) {
+		return domain.ErrInvalid
 	}
+
+	var device uuid.UUID
+	if len(keys) == 32 {
+		device = uuid.UUID(keys[16:])
+		if !domain.IsID(device) {
+			return domain.ErrInvalid
+		}
+	}
+
+	v.User, v.Device = user, device
 
 	return nil
 }

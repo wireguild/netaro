@@ -1,9 +1,10 @@
+import { isRecord } from "./json-values.ts"
 import type { RecordData } from "./api"
 
 export function gatewayStatus(router: RecordData) {
   if (router.stale) return "stale"
   if (router.online !== true) return router.online === false ? "offline" : ""
-  const runtime = router.runtime as RecordData | undefined
+  const runtime = isRecord(router.runtime) ? router.runtime : undefined
   if (runtime?.status === "server_down") return "down"
   if (runtime?.status === "server_restart" || runtime?.status === "engine")
     return "starting"

@@ -42,12 +42,15 @@ func TestProxies(t *testing.T) {
 		check(t, err)
 	}
 	w := newGateway(hostRuntime{labTarget: destination, n: a, execute: func(input, tool string, args ...string) (string, error) {
-		return runTool(input, "docker", append([]string{"exec", "-i", gw, tool}, args...)...)
+		return dockerFixtureTool(gw, input, tool, args...)
 	}})
 	s := domain.Snapshot{ID: a.Link.ID, Revision: 1, Epoch: 1, Items: []domain.Resource{{ID: fixtureDirectID, Kind: "policy", Generation: 1, Direct: true}}}
-	for i, kind := range []string{"vless", "shadowsocks"} {
-		s.Items = append(s.Items, domain.Resource{ID: domain.NewID(), Kind: kind, Generation: 1, Port: 9443 + i, Endpoint: endpoint, Listen: endpoint})
-		if kind == "vless" {
+	// Xray's loopback API ports are derived from the IDs. Use a known
+	// non-overlapping pair even when the gateway itself is randomized.
+	for i, server := range []domain.Resource{{ID: fixtureFirstID, Kind: "vless"}, {ID: fixtureSsID, Kind: "shadowsocks"}} {
+		server.Generation, server.Port, server.Endpoint, server.Listen = 1, 9443+i, endpoint, endpoint
+		s.Items = append(s.Items, server)
+		if server.Kind == "vless" {
 			s.Items[len(s.Items)-1].RealityConfig = domain.RealityConfig{Target: "198.18.8.4:443", SNI: "lab.test", Fallbacks: []domain.XrayFallback{{Dest: "127.0.0.1:18080"}}}
 			if domain.IsIPv6(endpoint) {
 				s.Items[len(s.Items)-1].Target = "[2001:db8:8::4]:443"
@@ -67,7 +70,7 @@ func TestProxies(t *testing.T) {
 		r, e := a.reconcile(w)
 		latest = r
 		check(t, e)
-		if r.Applied != s.Revision {
+		if r.Revision != s.Revision || !r.FullyApplied() {
 			t.Fatalf("%+v", r)
 		}
 	}
@@ -316,6 +319,21 @@ ping -c 1 -W 2 198.18.8.4`)
 	check(t, e)
 	if !strings.Contains(nft, "counter packets") {
 		t.Fatal("no counters")
+	}
+
+	// Port 8012 belongs to the active Shadowsocks profile. Send fresh
+	// traffic after the last reconciliation and stop both real processes.
+	used := func() int64 {
+		t.Helper()
+		var bytes int64
+		check(t, a.DB.QueryRowContext(t.Context(), "SELECT coalesce(sum(rx+tx),0) FROM usage WHERE owner=?", nodestore.IDKey(s.Items[5].Owner)).Scan(&bytes))
+		return bytes
+	}
+	before := used()
+	probe(8012, true)
+	check(t, a.shutdown(w))
+	if after := used(); after <= before {
+		t.Fatalf("shutdown did not settle Shadowsocks traffic: %d -> %d", before, after)
 	}
 }
 

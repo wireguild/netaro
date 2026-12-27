@@ -239,7 +239,6 @@ function savePreference(key: string, value: string) {
   }
 }
 
-const pages = menu
 const currentRoute = () =>
   location.hash
     .slice(2)
@@ -253,9 +252,12 @@ function Workspace() {
     () => readPreference("netaro-gateway") ?? ""
   )
   const [memory] = useState(() => new Map<string, unknown>())
-  const [dialog, show] = useState<DialogSpec>()
+  const [dialog, setDialog] = useState<{ id: number; spec: DialogSpec }>()
+  const show = useCallback((spec: DialogSpec) => {
+    setDialog((previous) => ({ id: (previous?.id ?? 0) + 1, spec }))
+  }, [])
   const [searchOpen, setSearchOpen] = useState(false)
-  const [[page, id = "", row = ""], route] = useState(currentRoute)
+  const [[page = "", id = "", row = ""], route] = useState(currentRoute)
   const [revision, reload] = useState(0)
   const refresh = useCallback(() => reload((v) => v + 1), [])
   const { setOpenMobile, state: sidebarState, isMobile } = useSidebar()
@@ -263,7 +265,7 @@ function Workspace() {
     if (!isMobile) savePreference("netaro-sidebar", sidebarState)
   }, [isMobile, sidebarState])
 
-  const current = pages.find((p) => p.id === page) ?? overviewPage
+  const current = menu.find((p) => p.id === page) ?? overviewPage
   const gateway = list?.find((g) => g.ID === selected) ?? list?.[0]
   const gatewayID = gateway?.ID
   const rememberGateway =
@@ -280,8 +282,9 @@ function Workspace() {
     if (dest !== page || key !== id || selectedRow !== row) return
     history.replaceState({ ...history.state, netaroGateway: gatewayID }, "")
   }, [rememberGateway, gatewayID, page, id, row])
-  const routers = list?.map((g) => ({ id: g.ID, name: g.Name || g.ID })) ?? []
-  const directoryPage = isDirectoryPage(current.id, id, routers.length)
+  const gatewayOptions =
+    list?.map((g) => ({ id: g.ID, name: g.Name || g.ID })) ?? []
+  const directoryPage = isDirectoryPage(current.id, id, gatewayOptions.length)
   function changeSearch(open: boolean) {
     // Removing a focused input can skip focusout. React's selection tracking
     // would then retain the entire results list until another field is focused.
@@ -311,7 +314,10 @@ function Workspace() {
     else if (!directoryPage) go(current.id)
   }
   useEffect(() => {
-    const positions = new Map<string, { top: number; key?: string }>()
+    const positions = new Map<
+      string,
+      { top: number; key: string | undefined }
+    >()
     let frame = 0
     const change = (event: HashChangeEvent) => {
       const old = new URL(event.oldURL).hash
@@ -356,7 +362,13 @@ function Workspace() {
       frame = requestAnimationFrame(restore)
     }
     const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (
+        !e.defaultPrevented &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "k"
+      ) {
+        if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
+          return
         e.preventDefault()
         setSearchOpen(true)
       }
@@ -432,7 +444,7 @@ function Workspace() {
         subpages={subpages}
         route={{ page: current.id, id }}
         go={go}
-        routers={routers}
+        gateways={gatewayOptions}
         gatewayId={gateway?.ID ?? ""}
         switchGateway={switchGateway}
       />
@@ -470,7 +482,6 @@ function Workspace() {
                 variant="ghost"
                 size="icon"
                 aria-label={tr("Обновить данные")}
-
                 onClick={refresh}
               >
                 <RefreshCw />
@@ -569,11 +580,9 @@ function Workspace() {
           show={show}
           open={searchOpen}
           onOpenChange={changeSearch}
-          gateway={gateway}
+          {...(gateway !== undefined && { gateway })}
           gateways={list ?? []}
-          routers={routers}
-          activeNode={gateway?.ID ?? ""}
-          selectNode={switchGateway}
+          switchGateway={switchGateway}
           selectResource={(gatewayID, id) => {
             savePreference("netaro-gateway", gatewayID)
             select(gatewayID)
@@ -587,9 +596,11 @@ function Workspace() {
       )}
       {dialog && (
         <EditorDialog
-          key={dialog.title}
-          spec={dialog}
-          close={() => show(undefined)}
+          key={dialog.id}
+          spec={dialog.spec}
+          close={() =>
+            setDialog((active) => (active === dialog ? undefined : active))
+          }
         />
       )}
     </>

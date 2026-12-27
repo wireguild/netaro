@@ -123,6 +123,7 @@ export function configureExit(
           label: str(list.name) || str(list.id),
         }))
     const savedExit = object(current)
+    const quota = num(savedExit.quota)
     const ownList = lists.find((list) => list.id === savedExit.own_list)
     const usesDomains = assigned.includes(savedExit.own_list)
     const existingDomains =
@@ -158,7 +159,9 @@ export function configureExit(
     ]
     const spec: DialogSpec = {
       title: row ? tr("Настроить выход") : tr("Добавить выход"),
-      onCancel: continuation?.onCancel,
+      ...(continuation?.onCancel !== undefined && {
+        onCancel: continuation?.onCancel,
+      }),
       description: continuation
         ? tr("Сохранённый выход будет выбран в черновике правила.")
         : row
@@ -172,7 +175,7 @@ export function configureExit(
         ...previousRouting,
         fallback: str(savedExit.fallback) || "block",
         quota_action: str(savedExit.quota_action, "notify"),
-        quota_gb: num(savedExit.quota) ? num(savedExit.quota)! / 1024 ** 3 : "",
+        quota_gb: quota ? quota / 1024 ** 3 : "",
         bind: str(savedExit.bind),
         quic: savedExit.quic !== false,
       },
@@ -372,8 +375,8 @@ export function configureExit(
         continuation?.onCreated({ id: saved.id, name: values.name })
       },
     }
-    if (continuation)
-      spec.fields = spec.fields?.filter(
+    if (continuation && spec.fields)
+      spec.fields = spec.fields.filter(
         (field) => field.section === tr("Подключение")
       )
     if (!preparation.aborted) tools.show(spec)
@@ -651,7 +654,7 @@ export function ExitsPage(tools: PageTools) {
                               "IPv6",
                               <code>{str(active.address6) || "—"}</code>,
                             ],
-                          ] as [string, React.ReactNode][])
+                          ] satisfies [string, React.ReactNode][])
                         : []),
                     ]}
                   />
@@ -1022,13 +1025,11 @@ export function NodesPage(
         </>
       }
       empty={query ? tr("Шлюзы не найдены") : tr("Шлюзов пока нет")}
-      emptyHint={
-        query
+      {...((query || tools.clustered) && {
+        emptyHint: query
           ? tr("Проверьте имя, адрес или интерфейс.")
-          : tools.clustered
-            ? tr("Пригласите шлюз, чтобы подключить его к кластеру.")
-            : undefined
-      }
+          : tr("Пригласите шлюз, чтобы подключить его к кластеру."),
+      })}
       columns={[
         {
           label: tr("Шлюз"),
@@ -1456,7 +1457,7 @@ function OperationDetails({
                   operation.gatewayAccepted
                     ? tr("Шлюз принял команду.")
                     : tr("Мастер ждёт ответа шлюза."),
-                ] as [string, string],
+                ] satisfies [string, string],
               ]
             : []),
           ...(operation.code
@@ -1465,7 +1466,7 @@ function OperationDetails({
                   tr("Результат"),
                   serverText(str(operation.code), object(operation.params)) ??
                     tr("Подробности результата доступны в технических данных."),
-                ] as [string, string],
+                ] satisfies [string, string],
               ]
             : []),
         ]}
@@ -1552,7 +1553,7 @@ export function EventsPage(tools: PageTools) {
     tools.base,
     tools.revision,
     mode === "operations" || incident || cursors.length === 1 ? 20_000 : 0,
-    { search: mode === "events" && !incident ? query : undefined }
+    { ...(mode === "events" && !incident ? { search: query } : {}) }
   )
   const cursorExpired = source.errorCode === "err.cursor_expired"
   const data = cursorExpired ? {} : (source.data ?? {})
@@ -1567,7 +1568,7 @@ export function EventsPage(tools: PageTools) {
           <Notice
             error={source.error}
             retry={cursorExpired ? () => setCursors([""]) : tools.refresh}
-            retryLabel={cursorExpired ? tr("На первую страницу") : undefined}
+            {...(cursorExpired ? { retryLabel: tr("На первую страницу") } : {})}
           />
         ) : data.nodeStale === true ? (
           <Notice
@@ -1585,9 +1586,9 @@ export function EventsPage(tools: PageTools) {
             ? tr("Событий пока нет")
             : tr("Операций пока нет")
       }
-      emptyHint={
-        filtered ? tr("Измените запрос или сбросьте фильтры.") : undefined
-      }
+      {...(filtered
+        ? { emptyHint: tr("Измените запрос или сбросьте фильтры.") }
+        : {})}
       toolbar={
         mode === "events" &&
         !incident && (
@@ -1758,16 +1759,12 @@ export function EventsPage(tools: PageTools) {
         !incident && (
           <Pager
             count={num(data.count)}
-            previous={
-              !source.pending && !cursorExpired && cursors.length > 1
-                ? () => setCursors(cursors.slice(0, -1))
-                : undefined
-            }
-            next={
-              !source.pending && data.nextCursor
-                ? () => setCursors([...cursors, str(data.nextCursor)])
-                : undefined
-            }
+            {...(!source.pending && !cursorExpired && cursors.length > 1
+              ? { previous: () => setCursors(cursors.slice(0, -1)) }
+              : {})}
+            {...(!source.pending && data.nextCursor
+              ? { next: () => setCursors([...cursors, str(data.nextCursor)]) }
+              : {})}
           />
         )
       }
@@ -1879,7 +1876,13 @@ export function verifyRouting(tools: PageTools, rule?: RecordData) {
         : tr(
             "Проверьте, какое правило и выход выберет шлюз для IP-адреса или домена."
           ),
-      content: <RouteTraceForm tools={tools} inDialog expectedRule={rule} />,
+      content: (
+        <RouteTraceForm
+          tools={tools}
+          inDialog
+          {...(rule !== undefined && { expectedRule: rule })}
+        />
+      ),
     })
 }
 
@@ -2000,7 +2003,7 @@ function RouteTraceForm({
           } catch (error) {
             setState({
               error: message(error),
-              field: error instanceof ApiError ? error.field : undefined,
+              ...(error instanceof ApiError ? { field: error.field } : {}),
             })
           }
         }}
@@ -2118,14 +2121,14 @@ function RouteTraceForm({
                             "Выход не прошёл проверку · {0}",
                             dateTime(probeAt)
                           ),
-                    ] as [string, string],
+                    ] satisfies [string, string],
                   ]
                 : effectiveId && state.data.decision !== "blocked"
                   ? [
-                      [tr("Последняя проверка выхода"), tr("Нет замера")] as [
-                        string,
-                        string,
-                      ],
+                      [
+                        tr("Последняя проверка выхода"),
+                        tr("Нет замера"),
+                      ] satisfies [string, string],
                     ]
                   : []),
               ...(latency !== undefined && latencyAt
@@ -2137,24 +2140,44 @@ function RouteTraceForm({
                         Math.round(latency),
                         dateTime(latencyAt)
                       ),
-                    ] as [string, string],
+                    ] satisfies [string, string],
                   ]
                 : []),
               ...(actualOutbound === plannedOutbound
                 ? []
-                : [[tr("По правилам"), plannedOutbound] as [string, string]]),
+                : [
+                    [tr("По правилам"), plannedOutbound] satisfies [
+                      string,
+                      string,
+                    ],
+                  ]),
               ...(matchedRuleId
-                ? [[tr("Сработало правило"), matchedTitle] as [string, string]]
+                ? [
+                    [tr("Сработало правило"), matchedTitle] satisfies [
+                      string,
+                      string,
+                    ],
+                  ]
                 : []),
               ...(matchedLists
-                ? [[tr("Списки правила"), matchedLists] as [string, string]]
+                ? [
+                    [tr("Списки правила"), matchedLists] satisfies [
+                      string,
+                      string,
+                    ],
+                  ]
                 : []),
               [
                 tr("Назначение"),
                 str(state.data.destination ?? state.data.ip, "—"),
               ],
               ...(state.data.dnsAddress
-                ? [["DNS", str(state.data.dnsAddress)] as [string, string]]
+                ? [
+                    ["DNS", str(state.data.dnsAddress)] satisfies [
+                      string,
+                      string,
+                    ],
+                  ]
                 : []),
             ]}
           />

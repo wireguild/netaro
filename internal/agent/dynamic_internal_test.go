@@ -757,3 +757,55 @@ func TestDNSLargeAnswerOrderAndTTL(t *testing.T) {
 		t.Fatal(got, ttl)
 	}
 }
+
+func TestDNSNamesFoldOnlyASCII(t *testing.T) {
+	q := dnsmessage.Question{Name: dnsmessage.MustNewName("K.example."), Class: dnsmessage.ClassINET, Type: dnsmessage.TypeA}
+	m := dnsmessage.Message{Questions: []dnsmessage.Question{q}}
+	raw, err := m.Pack()
+	check(t, err)
+	if got := parseQuestion(raw); got.name != "" {
+		t.Errorf("accepted non-ASCII question as %q", got.name)
+	}
+	m.Questions[0].Name = dnsmessage.MustNewName("K.example.")
+	m.Answers = []dnsmessage.Resource{{
+		Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, Type: q.Type, TTL: 30},
+		Body:   &dnsmessage.AResource{A: [4]byte{1, 1, 1, 1}},
+	}}
+	if ips, _ := dnsAddresses(m, "k.example", 60); len(ips) != 0 {
+		t.Errorf("matched unrelated owner: %v", ips)
+	}
+}
+
+func TestDNSAliasChainOrder(t *testing.T) {
+	host := func(i int) dnsmessage.Name { return dnsmessage.MustNewName("host" + strconv.Itoa(i) + ".example.") }
+	q := dnsmessage.Question{Name: host(0), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}
+	m := dnsmessage.Message{Questions: []dnsmessage.Question{q}}
+	for i := 9; i >= 0; i-- {
+		m.Answers = append(m.Answers, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: host(i), Type: dnsmessage.TypeCNAME, Class: q.Class, TTL: uint32(10 - i)}, Body: &dnsmessage.CNAMEResource{CNAME: host(i + 1)}})
+	}
+	m.Answers = append(m.Answers, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: host(10), Type: q.Type, Class: q.Class, TTL: 30}, Body: &dnsmessage.AResource{A: [4]byte{8, 8, 8, 8}}})
+	const name = "host0.example"
+	ips, ttl := dnsAddresses(m, name, 60)
+	if !slices.Equal(ips, []string{"8.8.8.8"}) || ttl != 1 {
+		t.Fatalf("reversed alias chain = %v, TTL %d", ips, ttl)
+	}
+
+	// Trace and preview consume only the original name and the shortest TTL.
+	p := domain.Resource{
+		ID: fixtureAllowID, Kind: domain.KindPolicy, DNS: "1.1.1.1",
+		Domains: map[string][]string{name: {}},
+		Rules:   []domain.Rule{{Destination: name, Exit: domain.Route(domain.RouteDirect)}},
+	}
+	now := time.Now().Add(time.Minute)
+	w := newGateway(hostRuntime{answers: map[string]answer{
+		p.DNSKey(name): {ips: ips, until: now.Add(time.Duration(ttl) * time.Second)},
+	}})
+	answers := w.routeAnswers(map[uuid.UUID]domain.Resource{p.ID: p})
+	resolved, ok := p.ResolveForTrace(answers, now.Unix())
+	if len(answers) != 1 || !ok || !slices.Equal(resolved.Domains[name], ips) {
+		t.Fatal(answers, resolved.Domains)
+	}
+	if _, ok := p.ResolveForTrace(answers, now.Unix()+1); ok {
+		t.Fatal("trace used expired alias")
+	}
+}

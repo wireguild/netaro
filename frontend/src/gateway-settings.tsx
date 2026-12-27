@@ -86,19 +86,20 @@ export default function GatewaySettings({
   const servers = g.Items.filter((i) => section(i.Kind) === "server")
   const [selected, select] = useState("")
   const policy = policies.find((i) => i.ID === selected) ?? policies[0]
-  const picker = multiple ? (
-    <Picker
-      aria-label={tr("Политика")}
-      value={policy.ID}
-      onValueChange={select}
-    >
-      {policies.map((i) => (
-        <PickerOption key={i.ID} value={i.ID}>
-          {g.Names?.[i.ID] || i.ID}
-        </PickerOption>
-      ))}
-    </Picker>
-  ) : null
+  const picker =
+    multiple && policy ? (
+      <Picker
+        aria-label={tr("Политика")}
+        value={policy.ID}
+        onValueChange={select}
+      >
+        {policies.map((i) => (
+          <PickerOption key={i.ID} value={i.ID}>
+            {g.Names?.[i.ID] || i.ID}
+          </PickerOption>
+        ))}
+      </Picker>
+    ) : null
   const exits = g.Items.filter(
     (i) => section(i.Kind) === "exits" && !i.Disabled
   )
@@ -215,24 +216,21 @@ export default function GatewaySettings({
     const balance = value === "balance"
     show({
       title: tr("Выход по умолчанию") + " · " + label(value),
-      description:
-        [
-          multiple && exitName(policy.ID),
-          route.replacesRules &&
-            tr(
-              "Правила 0.0.0.0/0 и ::/0 будут заменены выбранным действием. Остальные правила сохранятся."
-            ),
-          exits.some((e) => value === "exit:" + e.ID && !e.Address6) &&
-            tr(
-              "У этого выхода нет IPv6-адреса. Для маршрута по умолчанию IPv6 будет заблокирован."
-            ),
-          balance &&
-            tr(
-              "Только для трафика без совпадений. Выберите минимум два выхода."
-            ),
-        ]
-          .filter(Boolean)
-          .join(" · ") || undefined,
+      description: [
+        multiple && policy && exitName(policy.ID),
+        route.replacesRules &&
+          tr(
+            "Правила 0.0.0.0/0 и ::/0 будут заменены выбранным действием. Остальные правила сохранятся."
+          ),
+        exits.some((e) => value === "exit:" + e.ID && !e.Address6) &&
+          tr(
+            "У этого выхода нет IPv6-адреса. Для маршрута по умолчанию IPv6 будет заблокирован."
+          ),
+        balance &&
+          tr("Только для трафика без совпадений. Выберите минимум два выхода."),
+      ]
+        .filter(Boolean)
+        .join(" · "),
       fields: balance ? balanceFields(route.fallback) : [],
       values: {
         members: route.mode === "balance" ? route.members : ids,
@@ -317,9 +315,11 @@ export default function GatewaySettings({
     return (
       <RoutingRuleForm
         policyDNS={String(policy?.DNS ?? "")}
-        domains={policy?.Domains as Record<string, string[]> | undefined}
+        {...(policy?.Domains != null && {
+          domains: policy.Domains,
+        })}
         current={!!current}
-        initial={initial}
+        {...(initial !== undefined && { initial })}
         manual={initial ? (initial.Manual ?? "") : (current?.Destination ?? "")}
         exits={memberOptions(pool?.members ?? [])}
         reserves={memberOptions(
@@ -334,7 +334,11 @@ export default function GatewaySettings({
         cancel={cancel}
         submit={submit}
         busy={busy}
-        used={g.Report.RuleUsage?.[policy?.ID + current?.Destination] ?? 0}
+        used={
+          policy && current
+            ? (g.Report.RuleUsage?.[policy.ID + current.Destination] ?? 0)
+            : 0
+        }
       />
     )
   }
@@ -343,13 +347,15 @@ export default function GatewaySettings({
     v: RecordData,
     signal: AbortSignal
   ) {
-    const rules = Array.isArray(policy?.Rules) ? policy.Rules : []
+    const rules = policy?.Rules ?? []
     const current = index === undefined ? undefined : rules[index]
     const firstDefault = rules.findIndex(
       (r) => r.Destination === "0.0.0.0/0" || r.Destination === "::/0"
     )
     const position = index ?? (firstDefault < 0 ? rules.length : firstDefault)
-    if (v.move !== undefined && index !== undefined && policy) {
+    if (index !== undefined && !current)
+      throw Error(tr("Проверьте состояние шлюза"))
+    if (v.move !== undefined && index !== undefined && policy && current) {
       const updated = [...rules]
       updated.splice(index, 1)
       updated.splice(Number(v.move), 0, current)
@@ -363,11 +369,14 @@ export default function GatewaySettings({
       v,
       signal
     )
-    if (Destination)
+    if (Destination) {
+      if (typeof v.exit !== "string")
+        throw Error(tr("Проверьте состояние шлюза"))
       updated.splice(position, 0, {
         Destination,
         Exit: v.exit,
       })
+    }
     const changes = route.updateRule(
       updated,
       current?.Exit,
@@ -440,9 +449,11 @@ export default function GatewaySettings({
     const clientsSection = tr("Клиенты VPN")
     show({
       title: tr("DNS для клиентов"),
-      description: policy
-        ? undefined
-        : tr("После сохранения трафик по умолчанию пойдёт напрямую."),
+      ...(!policy && {
+        description: tr(
+          "После сохранения трафик по умолчанию пойдёт напрямую."
+        ),
+      }),
       values,
       sectionAction: dnsPresets(serversSection),
       splitSections: {
@@ -529,7 +540,7 @@ export default function GatewaySettings({
           <RouteForm
             key={policy?.ID}
             g={g}
-            policy={policy}
+            {...(policy !== undefined && { policy })}
             configureIPv6={configureIPv6}
           />
         </CardContent>
@@ -578,7 +589,7 @@ export default function GatewaySettings({
           ruleForm={ruleForm}
           saveRule={saveRule}
           show={show}
-          policy={policy}
+          {...(policy !== undefined && { policy })}
           defaultPicker={defaultPicker}
           route={route}
           hint={
@@ -608,7 +619,7 @@ export default function GatewaySettings({
                     ? tr(
                         "Для балансировки добавьте и включите минимум два выхода."
                       )
-                    : undefined
+                    : ""
           }
           go={go}
           key={policy?.ID}
@@ -662,7 +673,7 @@ export default function GatewaySettings({
                           : policy.DNSTCP
                             ? "TCP"
                             : "UDP",
-                    ] as [string, string],
+                    ] satisfies [string, string],
                   ]
                 : []),
             ]}
@@ -1025,9 +1036,7 @@ function RuleList({
     index: i,
     destination: r.Destination,
     target: r.Exit,
-    name: sets[r.Destination]
-      ? ruleName(sets[r.Destination])
-      : String(r.Destination),
+    name: ruleName(sets[r.Destination], r.Destination),
     detail: sets[r.Destination]?.Lists?.map((l) => l.Name).join(", "),
     disabled: sets[r.Destination]?.Disabled,
     exhausted:
@@ -1097,7 +1106,10 @@ function RuleList({
       search("")
       goPage(Math.floor(rules.length / size))
     }
-    open({ index, generation: policy?.Generation })
+    open({
+      ...(index !== undefined && { index }),
+      ...(policy && { generation: policy.Generation }),
+    })
   }
   async function commit(index: number | undefined, v: RecordData) {
     if (busy) return
@@ -1315,12 +1327,12 @@ function RuleList({
         <div className="flex items-center justify-between border-t px-4 py-2">
           <Pager
             count={filtered.length}
-            previous={
-              !locked && current > 0 ? () => goPage(current - 1) : undefined
-            }
-            next={
-              !locked && current < last ? () => goPage(current + 1) : undefined
-            }
+            {...(!locked && current > 0
+              ? { previous: () => goPage(current - 1) }
+              : {})}
+            {...(!locked && current < last
+              ? { next: () => goPage(current + 1) }
+              : {})}
           />
         </div>
       )}

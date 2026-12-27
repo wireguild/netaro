@@ -264,3 +264,13 @@ test("all gateways keeps the selected gateway archive count and needs multiple g
   }
   assert.equal(profileView(g, "profiles", "all", 1).allGateways, false);
 });
+
+test("directory keeps numeric ordering for users and devices", () => {
+  const g = {
+    ID: "gw", Items: [],
+    Accounts: [10, 2, 1].map(n => ({ User: "u" + n, Device: "d" + n })),
+  };
+  const model = directory(g, [g]);
+  assert.deepEqual(model.users.map(r => r.id), ["u1", "u2", "u10"]);
+  assert.deepEqual(model.devices.map(r => r.id), ["d1", "d2", "d10"]);
+});

@@ -254,7 +254,7 @@ function importBackup(
                           [
                             tr("VPN-клиенты"),
                             `${num(preview.peersBefore)} → ${num(preview.peersAfter)}`,
-                          ] as [string, string],
+                          ] satisfies [string, string],
                         ]
                       : []),
                   ]}
@@ -685,12 +685,14 @@ function checkUpdates(tools: PageTools, submit: PrepareMaintenance) {
         </>
       ),
       action: tr("Установить обновление"),
-      submit: available
-        ? submit(
-            num(job.started) ?? 0,
-            release ? () => ({ release }) : undefined
-          )
-        : undefined,
+      ...(available
+        ? {
+            submit: submit(
+              num(job.started) ?? 0,
+              release ? () => ({ release }) : undefined
+            ),
+          }
+        : {}),
     })
   })
 }
@@ -729,13 +731,14 @@ function loadMaintenanceIntent(
     const created = num(saved.created) ?? 0
     const operationId = str(saved.operationId)
     if (!key || (!operationId && Date.now() - created >= retryWindow)) return
+    const previousStarted = num(saved.previousStarted)
     return {
       key,
       created,
       operationId,
       scope: str(saved.scope),
       state: str(saved.state),
-      previousStarted: num(saved.previousStarted),
+      ...(previousStarted !== undefined && { previousStarted }),
       payloadHash: str(saved.payloadHash),
       release: str(saved.release),
     }
@@ -792,7 +795,12 @@ function CommandStatus({
         entries={[
           [tr("Состояние"), <OperationState value={state} />],
           ...(result.updated
-            ? [[tr("Обновлён"), dateTime(result.updated)] as [string, string]]
+            ? [
+                [tr("Обновлён"), dateTime(result.updated)] satisfies [
+                  string,
+                  string,
+                ],
+              ]
             : []),
         ]}
       />
@@ -809,7 +817,7 @@ function CommandStatus({
   )
 }
 
-const commandTitles = {
+const commandTitles: Partial<Record<MaintenanceKind, string>> = {
   "system/tls/renewals": tr("Выпуск HTTPS-сертификата"),
   "system/updates": tr("Установка обновления Netaro"),
   "system/restores": tr("Восстановление резервной копии"),
@@ -826,31 +834,31 @@ function showMaintenanceProgress(
 ) {
   const update = kind === "system/updates"
   tools.show({
-    title:
-      kind in commandTitles
-        ? commandTitles[kind as keyof typeof commandTitles]
-        : tr("Обновление списка"),
+    title: commandTitles[kind] ?? tr("Обновление списка"),
     wide: update,
-    description: str(list?.name) || undefined,
+    description: str(list?.name),
     footerActions:
       update && operationId ? (
         <OperationLink tools={tools} id={operationId} />
       ) : undefined,
     content:
       kind === "system/tls/renewals" ? (
-        <CertificateStatus tools={tools} operationId={operationId} />
+        <CertificateStatus
+          tools={tools}
+          {...(operationId !== undefined && { operationId })}
+        />
       ) : update ? (
         <UpdateStatus
           tools={tools}
           initial={job}
-          operationId={operationId}
-          previousStarted={previousStarted}
+          {...(operationId !== undefined && { operationId })}
+          {...(previousStarted !== undefined && { previousStarted })}
         />
       ) : (
         <CommandStatus
           tools={tools}
-          operationId={operationId}
-          list={list}
+          {...(operationId !== undefined && { operationId })}
+          {...(list !== undefined && { list })}
           initial={job}
         />
       ),
@@ -889,7 +897,7 @@ function useMaintenanceCommand(
     tools.base,
     0,
     2500,
-    { operationRequest: intent && !intent.operationId ? intent : undefined }
+    { ...(intent && !intent.operationId ? { operationRequest: intent } : {}) }
   )
   const matching = rows((history ?? localHistory).data?.items).filter(
     (row) => row.kind === kind
@@ -1021,9 +1029,9 @@ function useMaintenanceCommand(
           scope,
           key: uuidV7(),
           created: Date.now(),
-          previousStarted,
-          payloadHash,
-          release: kind === "system/updates" ? str(body?.release) : undefined,
+          ...(previousStarted !== undefined && { previousStarted }),
+          ...(payloadHash !== undefined && { payloadHash }),
+          ...(kind === "system/updates" ? { release: str(body?.release) } : {}),
         }
       }
       await send(attempt, body)
@@ -1314,10 +1322,10 @@ export function telegramActions(tools: PageTools, telegram: RecordData) {
                 [tr("ID чата"), str(result.chat_id, chat)],
                 ...(typeof result.message_id === "number"
                   ? [
-                      [tr("Номер сообщения"), String(result.message_id)] as [
-                        string,
-                        string,
-                      ],
+                      [
+                        tr("Номер сообщения"),
+                        String(result.message_id),
+                      ] satisfies [string, string],
                     ]
                   : []),
               ]}

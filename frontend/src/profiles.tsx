@@ -140,7 +140,11 @@ function Profiles() {
         <meta name="robots" content="noindex,nofollow" />
         <meta name="referrer" content="no-referrer" />
         <title>AmneziaWG profiles · Netaro</title>
-        <link rel="icon" type="image/png" href="/s/assets/icons/netaro-favicon.png" />
+        <link
+          rel="icon"
+          type="image/png"
+          href="/s/assets/icons/netaro-favicon.png"
+        />
         <script src="/s/assets/i18n.js" />
         <script src="/s/assets/profiles-theme.js" />
         <link rel="stylesheet" href="/s/assets/console/public/style.css" />

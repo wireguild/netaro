@@ -30,7 +30,7 @@ func TestCertificates(t *testing.T) {
 	}
 	a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 	w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
-		return runTool(input, "docker", append([]string{"exec", "-i", name, tool}, args...)...)
+		return dockerFixtureTool(name, input, tool, args...)
 	}})
 	server := example().Items[0]
 	server.Kind = "openvpn-udp"

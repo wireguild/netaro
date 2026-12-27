@@ -253,6 +253,16 @@ func httpAge(header string) uint32 {
 	return uint32(age)
 }
 
+// RFC 2181 section 8: treat TTLs with the high bit set as zero,
+// before subtracting any HTTP cache age.
+func dnsTTL(ttl uint32) uint32 {
+	if ttl > math.MaxInt32 {
+		return 0
+	}
+
+	return ttl
+}
+
 // RFC 8484 section 5.1. Patch only TTLs in the validated wire message.
 // Repacking opaque RDATA could invalidate embedded compression pointers.
 func ageDNSReply(raw []byte, msg dnsmessage.Message, age uint32) bool {
@@ -270,7 +280,7 @@ func ageDNSReply(raw []byte, msg dnsmessage.Message, age uint32) bool {
 			}
 			// RFC 6891 section 6.1.3. OPT stores flags in the TTL field.
 			if rr.Header.Type != dnsmessage.TypeOPT {
-				ttl := rr.Header.TTL
+				ttl := dnsTTL(rr.Header.TTL)
 				rr.Header.TTL = ttl - min(ttl, age)
 				binary.BigEndian.PutUint32(raw[pos+4:], rr.Header.TTL)
 			}

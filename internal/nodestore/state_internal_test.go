@@ -370,3 +370,50 @@ func TestOpenRequiresPrivateIdentity(t *testing.T) {
 		t.Fatal("accepted public identity")
 	}
 }
+
+func TestOpenNormalizesMixedWebIdentity(t *testing.T) {
+	dir := t.TempDir()
+	if err := Init(dir, RoleMaster, Invitation{}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(dir, RoleMaster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	other, err := certificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := func(kind string, value []byte) []byte {
+		return pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: value})
+	}
+	first, second := encode("CERTIFICATE", store.Cert), encode("CERTIFICATE", other.Cert)
+	mixed := bytes.Join([][]byte{first, encode("PRIVATE KEY", store.Key), second}, nil)
+	want := bytes.Join([][]byte{first, second}, nil)
+	ctx := t.Context()
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO web_identity VALUES (1,'example.org',?,x'1234')", mixed); err != nil {
+		t.Fatal(err)
+	}
+	check := func(expected []byte) {
+		t.Helper()
+		reopened, err := Open(dir, RoleMaster)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.Close()
+		id, err := reopened.WebIdentity(ctx)
+		if err != nil || !bytes.Equal(id.Chain, expected) || id.Host != "example.org" || !bytes.Equal(id.Encrypted, []byte{0x12, 0x34}) {
+			t.Fatal("unexpected web identity", err)
+		}
+	}
+	check(want)
+	original := append([]byte("\n"), want...)
+	if _, err := store.DB.ExecContext(ctx, "UPDATE web_identity SET chain=?", original); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, "CREATE TRIGGER reject_change BEFORE UPDATE ON web_identity BEGIN SELECT RAISE(ABORT,'unexpected update'); END"); err != nil {
+		t.Fatal(err)
+	}
+	check(original)
+}

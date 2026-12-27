@@ -2,6 +2,7 @@ package master
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
+	"github.com/wireguild/netaro/internal/nodestore"
 )
 
 // Hold the previous snapshot open to control which callers are queued.
@@ -115,6 +117,40 @@ func TestCompactConsolePermissions(t *testing.T) {
 	for _, st := range compact.Report.Status {
 		if !reflect.DeepEqual(legacy.States[st.ID], st) {
 			t.Fatal(st.ID)
+		}
+	}
+}
+
+func TestConsoleDownloadRestrictions(t *testing.T) {
+	n, h := performanceGateway(t, 6)
+	profiles := h.Report.Status[2:]
+	profiles[1].State = domain.StateStopped
+	profiles[2].Applied = 0
+	profiles[3].Problem = "failed"
+	profiles[4].Blocked = "quota"
+	// Omit the last profile entirely.
+	h.Report.Status = h.Report.Status[:len(h.Report.Status)-1]
+	if err := n.withTx(t.Context(), func(tx *sql.Tx) error {
+		return nodestore.RecordReport(tx, h.ID, h.Report, time.Now().Unix())
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, compact := range []bool{false, true} {
+		views, err := n.loadViews(t.Context(), viewOptions{accounts: true, compact: compact})
+		if err != nil || len(views) != 1 {
+			t.Fatal(err)
+		}
+		v := views[0]
+		for i, st := range profiles {
+			p := domain.Resource{ID: st.ID, Kind: domain.KindProfile, Generation: 1}
+			if v.CanDownload(p) != (i == 0) || (v.DisabledState(p) == "отозван") != (i == 1) {
+				t.Fatalf("compact=%t: wrong permissions or state for profile %d", compact, i)
+			}
+		}
+		v.Stale = true
+		if v.CanDownload(domain.Resource{ID: profiles[0].ID, Generation: 1}) {
+			t.Fatalf("compact=%t: stale report allowed a download", compact)
 		}
 	}
 }

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-const { releaseLabel, newerRelease, releaseStep, sameVersion, stagedOrder } = await import(process.env.NETARO_TEST_ROOT
+const { isUpdatePlan, releaseLabel, newerRelease, releaseStep, sameVersion, stagedOrder } = await import(process.env.NETARO_TEST_ROOT
   ? pathToFileURL(resolve(process.env.NETARO_TEST_ROOT, "frontend/src/update-version.ts"))
   : new URL("../frontend/src/update-version.ts", import.meta.url));
 
@@ -79,4 +79,20 @@ test("badges distinguish GitHub Latest, previews and other releases", () => {
   assert.equal(releaseLabel("0.3.0", "v0.3.0"), "Latest");
   assert.equal(releaseLabel("v1.0.0", "v0.3.0"), "");
   assert.equal(releaseLabel("v0.3.0"), "");
+});
+
+test("stored plans require an ordered prefix of valid receipts and distinct gateways", () => {
+  const receipt = { node: "east", key: "key", scope: "scope" };
+  const plan = {
+    created: 12345, release: "demo", version: "1.0", nodes: ["east", "west"],
+    steps: [receipt, { node: "west", installed: true }],
+  };
+  assert.ok(isUpdatePlan(plan));
+  assert.ok(isUpdatePlan({ ...plan, steps: [{ ...receipt, id: "" }] }));
+  for (const patch of [
+    { nodes: ["east", "east"] }, { nodes: ["east", ".."] },
+    { nodes: ["east", {}] }, { created: "bad" }, { version: null },
+    { steps: [null] }, { steps: [{ ...receipt, scope: {} }] },
+    { steps: [{ ...receipt, id: 1 }] }, { steps: plan.steps.toReversed() },
+  ]) assert.equal(isUpdatePlan({ ...plan, ...patch }), false);
 });

@@ -34,9 +34,7 @@ const toOption = (row: RecordData) => ({
   label: str(row.name) || str(row.id),
 })
 const strings = (value: unknown) =>
-  Array.isArray(value)
-    ? (value.filter((entry) => typeof entry === "string") as string[])
-    : []
+  Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : []
 const words = (value: unknown) =>
   str(value)
     .split(/[\s,]+/)
@@ -129,6 +127,7 @@ export function ruleEditor(
       })
       return
     }
+    const quota = num(rule?.quota)
     const initialLists = initialList
       ? [str(initialList.id)]
       : strings(rule?.lists)
@@ -136,13 +135,14 @@ export function ruleEditor(
       ...rule,
       comment: rule?.comment ?? initialList?.name,
       lists:
-        initialLists.length || createList ? initialLists : [str(lists[0].id)],
+        initialLists.length || createList || !lists[0]
+          ? initialLists
+          : [str(lists[0].id)],
       enabled: rule?.enabled !== false,
       outbound: str(rule?.outbound, "direct"),
       balance_fb: str(rule?.balance_fb, "block"),
       quota_action: str(rule?.quota_action, "notify"),
-      quota_gb:
-        num(rule?.quota) === undefined ? "" : num(rule?.quota)! / 1024 ** 3,
+      quota_gb: quota === undefined ? "" : quota / 1024 ** 3,
       dns: strings(rule?.dns).join(", "),
     }
     function showRule(draft: RecordData) {
@@ -209,7 +209,7 @@ export function ruleEditor(
             label: tr("Списки назначений"),
             type: "multiple",
             options: listOptions,
-            relatedAction: addList,
+            ...(addList !== undefined && { relatedAction: addList }),
             help: lists.length
               ? tr("Домены и IP-сети используются в отдельных правилах.")
               : tr("Создайте список, чтобы указать назначения для правила."),
@@ -219,7 +219,7 @@ export function ruleEditor(
             label: tr("Выход"),
             type: "select",
             options: ensureChoice(choices, str(draft.outbound, "direct")),
-            relatedAction: addExit,
+            ...(addExit !== undefined && { relatedAction: addExit }),
           },
           {
             key: "dns",
@@ -401,14 +401,14 @@ export function clientRouting(tools: PageTools, client: RecordData) {
             path={path + "/rule-traffic"}
             rules={active}
             choices={options}
-            onEdit={
-              own
-                ? (rule) =>
-                    ruleEditor(tools, { ruleId: str(rule.id), clientId: id })()
-                : undefined
-            }
-            onRemove={own ? removeRule : undefined}
-            onReorder={own && active.length > 1 ? moveRule : undefined}
+            {...(own
+              ? {
+                  onEdit: (rule) =>
+                    ruleEditor(tools, { ruleId: str(rule.id), clientId: id })(),
+                }
+              : {})}
+            {...(own ? { onRemove: removeRule } : {})}
+            {...(own && active.length > 1 ? { onReorder: moveRule } : {})}
           />
         </div>
       ),
@@ -483,7 +483,7 @@ function RuleUsage({
         const outbound = object(data.assign)
         return (
           <DataTable
-            onReorder={onReorder}
+            {...(onReorder !== undefined && { onReorder })}
             inspect={!onEdit}
             entries={rules}
             empty={tr("Правил нет")}
@@ -537,18 +537,18 @@ function RuleUsage({
                 },
               },
             ]}
-            actions={
-              onEdit && onRemove
-                ? (row) => [
+            {...(onEdit && onRemove
+              ? {
+                  actions: (row) => [
                     { label: tr("Изменить"), act: () => onEdit(row) },
                     {
                       label: tr("Удалить"),
                       act: () => onRemove(row),
                       danger: true,
                     },
-                  ]
-                : undefined
-            }
+                  ],
+                }
+              : {})}
           />
         )
       }}
@@ -643,7 +643,7 @@ function ListContents({
             base={base}
             path={path}
             kind={group.id}
-            initial={pristine ? initial : undefined}
+            {...(pristine ? { initial: initial } : {})}
             query={query}
             onQuery={setQuery}
             onNavigate={() => setPristine(false)}
@@ -741,7 +741,11 @@ function ListEntries({
         </div>
       </div>
       <Resource
-        source={first ? { ...result, data: initial } : result}
+        source={
+          first
+            ? { ...result, ...(initial !== undefined && { data: initial }) }
+            : result
+        }
         retry={() => retry(revision + 1)}
       >
         {() => (

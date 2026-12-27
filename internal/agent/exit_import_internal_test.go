@@ -53,6 +53,28 @@ func TestAWGProfileDelivery(t *testing.T) {
 	}
 }
 
+func TestStaleProfileImport(t *testing.T) {
+	v := domain.Resource{ID: fixtureOutID, Kind: domain.ExitWG, Generation: 3,
+		ImportedProfile:    true,
+		ExitProfileVersion: 2}
+	s := domain.Snapshot{Revision: 4, Items: []domain.Resource{v}}
+	for _, job := range []syncwire.Job{
+		{Target: v.ID, Generation: 1},
+		{Target: v.ID, Generation: v.Generation},
+		{Target: v.ID, Generation: s.Revision},
+		{Target: fixtureClientID, Generation: v.ProfileVersion()},
+	} {
+		job.Kind = syncwire.ActionImportExit
+		job.Input = []byte("stale")
+		if got := new(Agent).runMaintenance(job, s); got != syncwire.JobStale {
+			t.Errorf("target %v generation %d: %s", job.Target, job.Generation, got)
+		}
+		if !bytes.Equal(job.Input, make([]byte, len(job.Input))) {
+			t.Error("stale profile input retained")
+		}
+	}
+}
+
 type trialHost struct {
 	recorded
 	outcome string

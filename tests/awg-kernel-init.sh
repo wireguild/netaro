@@ -43,6 +43,9 @@ for side in client target; do
     ip -n "$side" link set eth0 up
     ip -n "$side" addr add "198.18.$j.2/24" dev eth0
 done
+if grep -qw netaro-local-awg=yes /proc/cmdline; then
+    export NETARO_TEST_LOCAL_BUILDS=yes NETARO_TEST_AWG_TAG=netaro-local:awg
+fi
 if grep -qw netaro-soak=yes /proc/cmdline; then export NETARO_AWG_SOAK=yes; fi
 NETARO_AWG_GUEST=yes /check -test.v -test.run '^TestGuestAWGSwitch$' -test.timeout 12m
 echo 'AWG KERNEL PASS'

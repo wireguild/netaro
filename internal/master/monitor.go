@@ -33,14 +33,14 @@ func recordTraffic(tx *sql.Tx, gateway uuid.UUID, statuses []domain.Status, now 
 		return err
 	}
 
-	if len(statuses) == 0 {
-		return nil
-	}
-
 	// Keep minute detail for the configured window, then a checkpoint every half hour.
 	// Bound each cleanup pass even when a gateway returns after downtime.
 	if _, err := nodestore.CompactTraffic(ctx, tx, gateway, bucket-60*prefs.RawHours); err != nil {
 		return err
+	}
+
+	if len(statuses) == 0 {
+		return nil
 	}
 
 	return nodestore.WriteTraffic(ctx, tx, gateway, bucket, prefs.ExitHistory, statuses)

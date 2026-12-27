@@ -89,8 +89,9 @@ export default function AgentRollout({
   const eligible = tag && !branch ? list.filter((g) => !reason(g)) : []
   const single = list.length === 1 && eligible.length === 1
   const order = single
-    ? [eligible[0].ID]
+    ? eligible.map((gateway) => gateway.ID)
     : selected.filter((id) => eligible.some((g) => g.ID === id))
+  const activeGateway = plan?.Order[plan.Index]
   const failed = plan && !active && !["done", "stopped"].includes(plan.Phase)
   const retry =
     failed && single && plan.Tag === tag && plan.Order[plan.Index] === order[0]
@@ -101,9 +102,9 @@ export default function AgentRollout({
       : tr("Обновить выбранные")
   const version = (value?: string) => (
     <ReleaseVersion
-      tag={value}
-      latest={latest}
-      prerelease={value === tag && prerelease}
+      {...(value !== undefined && { tag: value })}
+      {...(latest !== undefined && { latest })}
+      prerelease={value === tag && !!prerelease}
     />
   )
   function confirm(action: string, title: string) {
@@ -154,10 +155,8 @@ export default function AgentRollout({
             <strong className={failed ? "text-destructive" : ""}>
               {failed ? tr("Обновление не выполнено") : label(plan.Phase)}
             </strong>
-            {plan.Phase !== "done" && plan.Order[plan.Index] && (
-              <span className="wrap-anywhere">
-                {name(plan.Order[plan.Index])}
-              </span>
+            {plan.Phase !== "done" && activeGateway && (
+              <span className="wrap-anywhere">{name(activeGateway)}</span>
             )}
             {(active || plan.Tag !== tag || branch) && (
               <span className="font-mono text-xs wrap-anywhere">

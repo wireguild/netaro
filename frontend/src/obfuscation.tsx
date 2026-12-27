@@ -196,31 +196,35 @@ function awgEditor(
         parameterRole: parameterRole(name),
         section,
         help: help[i],
-        valueHint: signatures.includes(name)
-          ? (value) => {
-              const size = signatureSize(value.trim())
-              return !value.trim() ? null : size <= 1400 ? (
-                tr("{0} байт", size)
-              ) : (
-                <span className="text-destructive">
-                  {tr("Проверьте теги и размер пакета до 1400 байт.")}
-                </span>
-              )
+        ...(signatures.includes(name)
+          ? {
+              valueHint: (value) => {
+                const size = signatureSize(value.trim())
+                return !value.trim() ? null : size <= 1400 ? (
+                  tr("{0} байт", size)
+                ) : (
+                  <span className="text-destructive">
+                    {tr("Проверьте теги и размер пакета до 1400 байт.")}
+                  </span>
+                )
+              },
             }
-          : undefined,
+          : {}),
         required: !imported && !signatures.includes(name),
         type: toggle
           ? "select"
           : signatures.includes(name)
             ? "textarea"
             : "text",
-        options: toggle
-          ? [
-              ...(imported ? [{ value: "", label: tr("По умолчанию") }] : []),
-              { value: "on", label: tr("Вкл.") },
-              { value: "off", label: tr("Выкл.") },
-            ]
-          : undefined,
+        ...(toggle
+          ? {
+              options: [
+                ...(imported ? [{ value: "", label: tr("По умолчанию") }] : []),
+                { value: "on", label: tr("Вкл.") },
+                { value: "off", label: tr("Выкл.") },
+              ],
+            }
+          : {}),
       })
     })
   if (server && mode === "edit") {

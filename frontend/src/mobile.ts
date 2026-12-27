@@ -1,3 +1,4 @@
+import { isRecord } from "./json-values.ts"
 import { useEffect, useRef } from "react"
 
 type TelegramApp = {
@@ -15,9 +16,30 @@ type TelegramApp = {
   }
 }
 
-export const telegram = (
-  window as Window & { Telegram?: { WebApp?: TelegramApp } }
-).Telegram?.WebApp
+function isTelegramApp(app: unknown): app is TelegramApp {
+  if (
+    !isRecord(app) ||
+    typeof app.initData !== "string" ||
+    (app.colorScheme !== "dark" && app.colorScheme !== "light") ||
+    !["ready", "expand", "onEvent", "offEvent"].every(
+      (key) => typeof app[key] === "function"
+    )
+  )
+    return false
+  const back = app.BackButton
+  return (
+    back === undefined ||
+    (isRecord(back) &&
+      ["show", "hide", "onClick", "offClick"].every(
+        (key) => typeof back[key] === "function"
+      ))
+  )
+}
+const webApp =
+  "Telegram" in window && isRecord(window.Telegram)
+    ? window.Telegram.WebApp
+    : undefined
+export const telegram = isTelegramApp(webApp) ? webApp : undefined
 
 // The keyboard can shrink the visible viewport without resizing the layout.
 export function useMobileViewport() {

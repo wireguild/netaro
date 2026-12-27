@@ -109,3 +109,51 @@ func TestInventoryOrderAndPending(t *testing.T) {
 		t.Fatal("previous inventory changed")
 	}
 }
+
+func TestCurrentTargetMissingSection(t *testing.T) {
+	n := inventoryStore(t)
+	var b domain.IndexBuilder
+	b.Add("192.0.2.0/24")
+	raw := b.Encode()
+	hash := domain.RouteHash(raw)
+	key := "@" + domain.NewID().String()
+	p := domain.Resource{ID: domain.NewID(), Generation: 1, Kind: domain.KindPolicy,
+		Rules:    []domain.Rule{{Destination: key, Exit: domain.Route(domain.RouteDeny)}},
+		RuleSets: map[string]domain.RuleSet{key: {Parts: []domain.RoutePart{{Hash: hash}}}}}
+	s := domain.Snapshot{Revision: 1, Items: []domain.Resource{p}}
+	env := domain.Pack(s)
+	env.Sections = map[string]string{hash: raw}
+	if err := n.SaveTarget(TargetUpdate{Envelope: env, Revision: 1, Items: s.Items, Changed: s.Items}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, ok, err := n.CurrentTarget(); err != nil || !ok || got.Validate() != nil {
+		t.Fatalf("valid target: found %t, %v", ok, err)
+	}
+	if _, err := n.DB.ExecContext(t.Context(), "DELETE FROM route_sections"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok, err := n.CurrentTarget(); ok || !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("incomplete target: found %t, %v", ok, err)
+	}
+}
+
+func TestRejectInvalidAppliedRevision(t *testing.T) {
+	n := inventoryStore(t)
+	env := domain.Pack(domain.Snapshot{Revision: 2, Items: []domain.Resource{}})
+	for _, applied := range []int{-1, 3} {
+		if err := n.SaveTarget(TargetUpdate{Envelope: env, Revision: 2, Applied: applied}); !errors.Is(err, domain.ErrInvalid) {
+			t.Fatalf("saved applied %d: %v", applied, err)
+		}
+	}
+	if err := n.SaveTarget(TargetUpdate{Envelope: env, Revision: 2, Applied: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, applied := range []int{-1, 3} {
+		if err := n.SaveApplication(applied, 2, "bad"); !errors.Is(err, domain.ErrInvalid) {
+			t.Fatalf("updated applied %d: %v", applied, err)
+		}
+	}
+	if row, err := n.ReadTarget(); err != nil || row == nil || row.Applied != 1 {
+		t.Fatal("lost prior application", err)
+	}
+}

@@ -20,6 +20,13 @@ test("template comparison ignores local grants and IP restrictions but detects r
   assert.deepEqual(differences({Rules:rules}, {Rules:rules.toReversed()}), ["Rules"]);
 });
 
+test("a template cannot supply missing local permissions or restrictions", () => {
+  const template = { ...initial, Access: { client: { SSH: true } }, DenyPanel: ["192.0.2.2"] };
+  const effective = forGateway(template, { Profiles: {} });
+  assert.deepEqual(effective, { Enabled: true, Isolate: true, Rules: [], Profiles: {} });
+  assert.equal(template.Access.client.SSH, true);
+});
+
 test("only notification changes can skip the gateway trial", () => {
   const next = { Notify: { ssh_ban: true }, ...initial };
   assert.equal(protectionChanged(initial, next), false);

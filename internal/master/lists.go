@@ -25,12 +25,13 @@ import (
 )
 
 const (
-	listStale        = "list.stale"
-	listDecodeError  = "list.decode"
-	listEntriesError = "list.entries"
-	saveAction       = "save"
-	impactAction     = "impact"
-	scheduleAction   = "list-schedule"
+	listStale         = "list.stale"
+	listDecodeError   = "list.decode"
+	listEntriesError  = "list.entries"
+	listSourceInvalid = "list.source.invalid"
+	saveAction        = "save"
+	impactAction      = "impact"
+	scheduleAction    = "list-schedule"
 )
 
 const (
@@ -80,6 +81,10 @@ func (s *listSink) append(name string) error {
 	s.text.WriteString(name)
 
 	return nil
+}
+
+func numericListName(name string) bool {
+	return strings.Trim(name, "0123456789.") == ""
 }
 
 func (s *listSink) add(line string) error {
@@ -272,12 +277,26 @@ func (n *Master) fetchList(ctx context.Context, source string) (string, error) {
 		i++
 
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, domain.PatternDomain+":") || strings.HasPrefix(line, domain.PatternFull+":") {
-			entry := strings.TrimPrefix(line, domain.PatternFull+":")
+
+		entry, full := strings.CutPrefix(line, domain.PatternFull+":")
+		if full || strings.HasPrefix(line, domain.PatternDomain+":") {
+			if full {
+				// Reject networks and nested selectors before parsing as a bare name.
+				name, _, _ := strings.Cut(entry, "#")
+
+				name = strings.TrimSpace(name)
+				if strings.ContainsAny(name, "/:") {
+					return "", &listError{Code: listSourceInvalid, Line: i}
+				}
+
+				if routelist.NeedsExactSelector(name) {
+					entry = domain.PatternFull + ":" + strings.TrimSuffix(name, ".")
+				}
+			}
 
 			normalized, err := listEntries(entry)
 			if err != nil {
-				return "", &listError{Code: "list.source.invalid", Line: i}
+				return "", &listError{Code: listSourceInvalid, Line: i}
 			}
 
 			if err := appendPart(normalized); err != nil {
@@ -291,7 +310,7 @@ func (n *Master) fetchList(ctx context.Context, source string) (string, error) {
 		if err != nil {
 			var detail *listError
 			if !errors.As(err, &detail) {
-				detail = &listError{Code: "list.source.invalid"}
+				detail = &listError{Code: listSourceInvalid}
 			}
 
 			detail.Line = i
@@ -318,6 +337,11 @@ func (n *Master) fetchList(ctx context.Context, source string) (string, error) {
 }
 
 func feedRedirect(req *http.Request, via []*http.Request) error {
+	// Match net/http's default bound even if each redirect has a new URL.
+	if len(via) >= 10 {
+		return http.ErrUseLastResponse
+	}
+
 	u := req.URL
 	if len(via) > 0 && via[0].URL.Host == "github.com" && u.Scheme == httpsScheme && u.User == nil && (u.Host == "github.com" || u.Host == "release-assets.githubusercontent.com") {
 		for _, previous := range via {

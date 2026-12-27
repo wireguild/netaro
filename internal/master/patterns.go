@@ -42,6 +42,10 @@ func expand(entries, names string) (string, error) {
 		}
 
 		if first != "" {
+			if numericListName(name) {
+				return "", domain.ErrInvalid
+			}
+
 			byPattern[first] = append(byPattern[first], name)
 		}
 	}
@@ -56,8 +60,18 @@ func expand(entries, names string) (string, error) {
 		switch kind {
 		case domain.PatternDomain, domain.PatternFull, domain.PatternExact:
 			name = strings.ToLower(name)
-			if validHost(name) && !matcher.Excluded(name) {
-				selected = append(selected, name)
+			if !matcher.Excluded(name) {
+				// A numeric name would lose its DNS selector in a static list.
+				if numericListName(name) {
+					return "", domain.ErrInvalid
+				}
+
+				if validHost(name) {
+					selected = append(selected, name)
+				} else if kind != domain.PatternDomain {
+					// Exact names cannot be replaced by matching subdomains.
+					return "", domain.ErrInvalid
+				}
 			}
 		}
 

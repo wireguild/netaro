@@ -130,7 +130,7 @@ export default function TrafficChart({
           type="number"
           scale="time"
           domain={timeline?.domain ?? ["dataMin", "dataMax"]}
-          ticks={timeline?.ticks}
+          {...(timeline?.ticks !== undefined && { ticks: timeline?.ticks })}
           allowDataOverflow={!!timeline}
           interval={timeline ? "preserveStartEnd" : "preserveEnd"}
           tickLine={false}
@@ -170,17 +170,21 @@ export default function TrafficChart({
               labelFormatter={(_, payload) =>
                 dateTime(payload[0]?.payload?.time) + (timeline ? " UTC" : "")
               }
-              formatter={(value, name) => (
-                <div className="flex flex-1 justify-between gap-3">
-                  <span className="flex items-center gap-1.5">
-                    <SeriesMark series={name as TrafficKey} />
-                    {label(name as TrafficKey)}
-                  </span>
-                  <span className="font-mono tabular-nums">
-                    {format(Number(value), name === "latency")}
-                  </span>
-                </div>
-              )}
+              formatter={(value, name) => {
+                const key = keys.find((k) => k === name)
+                if (!key) return null
+                return (
+                  <div className="flex flex-1 justify-between gap-3">
+                    <span className="flex items-center gap-1.5">
+                      <SeriesMark series={key} />
+                      {label(key)}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {format(Number(value), name === "latency")}
+                    </span>
+                  </div>
+                )
+              }}
             />
           }
         />
@@ -205,7 +209,7 @@ export default function TrafficChart({
             dataKey={key}
             stroke={`var(--color-${key})`}
             strokeWidth={key === "latency" && speed && !idle ? 1.5 : 2}
-            strokeDasharray={patterns[key]}
+            {...(patterns[key] && { strokeDasharray: patterns[key] })}
             activeDot={{
               fill: config[key].color,
               stroke: "var(--card)",

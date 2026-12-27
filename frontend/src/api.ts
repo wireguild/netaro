@@ -1,3 +1,5 @@
+import { isRecord } from "./json-values.ts"
+import { requestOptions } from "./passkey-options.ts"
 import { utcMillis } from "./utc.ts"
 import { tr, locale, serverText, hourCycle } from "./locale.ts"
 export type RecordData = Record<string, unknown>
@@ -20,7 +22,7 @@ declare global {
     netaroSession?: {
       Unavailable?: new (message?: string) => Error
       checkSession: () => Promise<boolean>
-      operationScope: () => Promise<string>
+      operationScope: (signal?: AbortSignal) => Promise<string>
       request: (
         path: string,
         init?: RequestInit,
@@ -40,9 +42,7 @@ export const clusterMode = workspace === "cluster"
 export const sessionBase = panelBase.replace(/\/nodes\/[^/]+$/, "")
 
 export const object = (value: unknown): RecordData =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as RecordData)
-    : {}
+  isRecord(value) ? value : {}
 export const rows = (value: unknown): RecordData[] =>
   Array.isArray(value) ? value.map(object) : []
 export const str = (value: unknown, fallback = "") =>
@@ -135,13 +135,22 @@ export function message(error: unknown) {
     : tr("Не удалось завершить действие.")
 }
 
+function unreadableBody(error: unknown) {
+  if (
+    error instanceof DOMException &&
+    (error.name === "AbortError" || error.name === "TimeoutError")
+  )
+    throw error
+  return undefined
+}
+
 async function parse(
   response: Response,
   parseJSON?: RequestOptions["parseJSON"]
 ) {
   const payload: unknown = await (
     parseJSON && response.ok ? response.text().then(parseJSON) : response.json()
-  ).catch(() => undefined)
+  ).catch(unreadableBody)
   const result = object(payload)
   if (!response.ok) {
     if (response.status === 401)
@@ -188,6 +197,7 @@ export async function request(
   base = panelBase,
   options: RequestOptions = {}
 ): Promise<RecordData> {
+  options.signal?.throwIfAborted()
   const headers = new Headers({ Accept: "application/json" })
   if (options.data !== undefined)
     headers.set("Content-Type", "application/json")
@@ -210,15 +220,23 @@ export async function request(
     headers.set("Idempotency-Key", key)
     if (scope) headers.set("Netaro-Operation-Scope", scope)
   } else if (write && !options.login && (nodeCommand || backgroundCommand)) {
-    const scope = await transport.operationScope()
+    const scope = await transport
+      .operationScope(options.signal)
+      .catch((error) => {
+        throw connectionError(error, false)
+      })
+    options.signal?.throwIfAborted()
     if (scope) headers.set("Netaro-Operation-Scope", scope)
     headers.set("Idempotency-Key", uuidV7())
   }
+  const timeout = AbortSignal.timeout(write ? 120_000 : 15_000)
   const init: RequestInit = {
     method: options.method ?? "GET",
     headers,
-    body: options.data === undefined ? undefined : JSON.stringify(options.data),
-    signal: options.signal ?? AbortSignal.timeout(write ? 120_000 : 15_000),
+    ...(options.data !== undefined && { body: JSON.stringify(options.data) }),
+    signal: options.signal
+      ? AbortSignal.any([options.signal, timeout])
+      : timeout,
   }
   const targetPath = `${base}/api/v1/${path}`
   let response: Response
@@ -236,7 +254,7 @@ export async function request(
     })
   }
   if (options.login && !response.ok) {
-    const result = object(await response.json().catch(() => undefined))
+    const result = object(await response.json().catch(unreadableBody))
     throw new ApiError(response.status, {
       ...result,
       detail:
@@ -305,14 +323,10 @@ export async function passkeySignIn() {
   })
   if (!globalThis.PublicKeyCredential?.parseRequestOptionsFromJSON)
     throw new Error(tr("Браузер не поддерживает вход с ключом доступа."))
-  const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(
-    object(options.options ?? options)
-      .publicKey as PublicKeyCredentialRequestOptionsJSON
-  )
-  const credential = (await navigator.credentials.get({
-    publicKey,
-  })) as PublicKeyCredential | null
-  if (!credential) throw new Error(tr("Вход с ключом доступа отменён."))
+  const publicKey = requestOptions(object(options.options ?? options).publicKey)
+  const credential = await navigator.credentials.get({ publicKey })
+  if (!(credential instanceof PublicKeyCredential))
+    throw new Error(tr("Вход с ключом доступа отменён."))
   await request("passkeys/login/verify", sessionBase, {
     method: "POST",
     data: { id: options.id, credential: credential.toJSON() },
@@ -383,8 +397,9 @@ export function uuidV7() {
     bytes[i] = time % 256
     time = Math.floor(time / 256)
   }
-  bytes[6] = (bytes[6]! & 15) | 112
-  bytes[8] = (bytes[8]! & 63) | 128
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  bytes[6] = (view.getUint8(6) & 15) | 112
+  bytes[8] = (view.getUint8(8) & 63) | 128
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
   return [
     hex.slice(0, 8),

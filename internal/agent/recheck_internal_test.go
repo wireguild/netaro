@@ -429,7 +429,7 @@ func TestRuleUsageUnchangedSkipsWrite(t *testing.T) {
 		return `{"nftables":[{"quota":{"family":"inet","table":"t","name":"qr1202612","used":12}}]}`, nil
 	}}}
 	read := func() {
-		used, err := w.readRuleUsage("t", "202612")
+		used, err := w.readRuleUsage("t", "202612", true)
 		if err != nil || used["qr1202612"] != 12 {
 			t.Fatal(used, err)
 		}
@@ -438,7 +438,7 @@ func TestRuleUsageUnchangedSkipsWrite(t *testing.T) {
 	_, err := a.DB.ExecContext(t.Context(), `CREATE TRIGGER forbid_write BEFORE INSERT ON host_state BEGIN SELECT RAISE(ABORT,'unchanged'); END`)
 	check(t, err)
 	read()
-	used, err := w.readRuleUsage("t", "202701")
+	used, err := w.readRuleUsage("t", "202701", true)
 	if err == nil || len(used) != 0 {
 		t.Fatal("month rollover must persist", used, err)
 	}

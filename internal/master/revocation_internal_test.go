@@ -61,6 +61,70 @@ func replacementProfile() Change {
 	return Change{Gateway: fixtureGwID, Revision: 2, Action: "create", Resource: domain.Resource{ID: fixtureNewID, Kind: domain.KindProfile, Device: fixtureLaptopID, Instance: fixtureWgID, Policy: fixturePolicyID}}
 }
 
+func TestOwnedProfilesDownloadReadiness(t *testing.T) {
+	n := addressMaster(t)
+	r := stoppedReport()
+	r.Revision, r.Applied = 1, 1
+	ready := domain.Status{ID: fixtureOldID, Generation: 1, Applied: 1, State: domain.StateRunning}
+	check := func(label string, want bool) {
+		t.Helper()
+		rows, err := n.OwnedProfiles(fixtureUID)
+		if err != nil || len(rows) != 1 || rows[0].Profile != fixtureOldID || rows[0].CanDownload != want || !rows[0].CanRevoke {
+			t.Errorf("%s: rows=%+v err=%v, want download=%t and revocation available", label, rows, err, want)
+		}
+	}
+	r.Status[2] = ready
+	reportAddresses(t, n, r)
+	check("running", true)
+	r.Status[2] = domain.Status{ID: fixtureOldID, Generation: 1, State: domain.StateError, Problem: "apply failed"}
+	reportAddresses(t, n, r)
+	check("same revision failed", false)
+	r.Status[2] = ready
+	r.Status[2].State, r.Status[2].Blocked = domain.StateStopped, domain.BlockedAccountingUncertain
+	reportAddresses(t, n, r)
+	check("blocked", false)
+	r.Status[2] = ready
+	reportAddresses(t, n, r)
+	check("recovered", true)
+	if _, err := n.DB.ExecContext(t.Context(), "UPDATE gateways SET seen=0 WHERE id=?", fixtureGwID[:]); err != nil {
+		t.Fatal(err)
+	}
+	check("stale", false)
+}
+
+func TestOwnedProfilesWaitForRevocationCleanup(t *testing.T) {
+	n := addressMaster(t)
+	if err := n.Change(Change{Gateway: fixtureGwID, Revision: 1, Action: syncwire.ActionRevoke, Resource: domain.Resource{ID: fixtureOldID}}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(r *domain.Report, want string) {
+		t.Helper()
+		reportAddresses(t, n, r)
+		views, err := n.Views()
+		if err != nil || len(views) != 1 {
+			t.Fatalf("read views: %v", err)
+		}
+		if got := views[0].DisabledState(views[0].index[fixtureOldID]); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+		rows, err := n.OwnedProfiles(fixtureUID)
+		if err != nil || len(rows) != 1 || !strings.HasPrefix(rows[0].Status, want) {
+			t.Errorf("got %+v, error %v, want status starting with %q", rows, err, want)
+		}
+	}
+	const pendingStatus = "ожидает подтверждения отзыва"
+	r := stoppedReport()
+	r.Status[2].Missing = true
+	check(r, pendingStatus)
+	r = stoppedReport()
+	r.Status[2].Blocked = domain.BlockedAccountingUncertain
+	check(r, pendingStatus)
+	r = stoppedReport()
+	r.FailedDeletes = []uuid.UUID{fixtureOldID}
+	check(r, pendingStatus)
+	check(stoppedReport(), "отозван")
+}
+
 func TestConfirmedAddressReuse(t *testing.T) {
 	n := addressMaster(t)
 	if err := n.Change(Change{Gateway: fixtureGwID, Revision: 1, Action: "revoke", Resource: domain.Resource{ID: fixtureOldID}}); err != nil {

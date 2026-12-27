@@ -32,9 +32,19 @@ func DecodeReader(raw io.Reader, format, category string) (string, error) {
 	return out.String(), nil
 }
 
+// NeedsExactSelector identifies DNS names that cannot be represented by
+// a bare list entry, which requires a dotted host with an ASCII letter.
+// The caller still validates the resulting selector.
+func NeedsExactSelector(name string) bool {
+	name = strings.TrimSuffix(name, ".")
+	return !strings.Contains(name, ".") || strings.Trim(name, "0123456789.-") == ""
+}
+
 // DecodeInto validates and yields individual entries. Discard all accumulated
 // output on error, including when a later group is malformed.
 func DecodeInto(raw io.Reader, format, category string, emit func(string) error) error {
+	var emitErr error
+
 	seen := false
 	add := func(v string) error {
 		name := v
@@ -50,6 +60,9 @@ func DecodeInto(raw io.Reader, format, category string, emit func(string) error)
 				}
 
 				v = name
+				if NeedsExactSelector(name) {
+					v = domain.PatternExact + ":" + strings.TrimSuffix(name, ".")
+				}
 			}
 		}
 
@@ -59,7 +72,9 @@ func DecodeInto(raw io.Reader, format, category string, emit func(string) error)
 
 		seen = true
 
-		return emit(v)
+		emitErr = emit(v)
+
+		return emitErr
 	}
 
 	var err error
@@ -79,6 +94,10 @@ func DecodeInto(raw io.Reader, format, category string, emit func(string) error)
 		err = readSRS(raw, add)
 	default:
 		return errFormat
+	}
+
+	if emitErr != nil {
+		return emitErr
 	}
 
 	if err != nil || !seen {

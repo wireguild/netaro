@@ -88,3 +88,57 @@ func TestUpgradeFromPrerelease(t *testing.T) {
 		}
 	}
 }
+
+func TestLatestReleasePages(t *testing.T) {
+	status := http.StatusOK
+	c := rollout.ReleaseClient(fakeRelease(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "api.github.com" || req.URL.Path != "/repos/wireguild/netaro/releases" {
+			t.Fatalf("unexpected page URL: %v", req.URL)
+		}
+		resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
+		var body string
+		switch req.URL.Query().Get("page") {
+		case "1":
+			resp.Header.Add("Link", `<https://unexpected.invalid/>; rel="last"`)
+			resp.Header.Add("Link", `<https://unexpected.invalid/>; rel="next"`)
+			body = `[{"tag_name":"v1.9.0"},{"tag_name":"v5.0.0","draft":true}]`
+		case "2":
+			resp.Header.Set("Link", `<https://unexpected.invalid/>; rel="prev", <https://unexpected.invalid/>; rel="next"`)
+			body = `[{"tag_name":"v1.8.0"}]`
+		case "3":
+			resp.StatusCode = status
+			body = `[{"tag_name":"v1.10.0"},{"tag_name":"v2.0.0-rc.3","prerelease":true}]`
+		default:
+			t.Fatal("unexpected page")
+		}
+		resp.Body = io.NopCloser(strings.NewReader(body))
+		return resp, nil
+	}))
+	for channel, want := range map[string]string{"stable": "v1.10.0", "unstable": "v2.0.0-rc.3"} {
+		if got, err := rollout.LatestRelease(t.Context(), c, channel); err != nil || got.Tag != want {
+			t.Errorf("%s: got %q, want %q, err %v", channel, got.Tag, want, err)
+		}
+	}
+	status = http.StatusBadGateway
+	if got, err := rollout.LatestRelease(t.Context(), c, "stable"); err == nil || got.Tag != "" {
+		t.Fatal("used partial release list", got, err)
+	}
+}
+
+func TestReleaseRedirectPolicy(t *testing.T) {
+	c := rollout.ReleaseClient(nil)
+	for url, allowed := range map[string]bool{
+		"https://release-assets.githubusercontent.com/binary": true,
+		"http://github.com/download":                          false,
+		"https://user@github.com/download":                    false,
+		"https://github.com.example.net/download":             false,
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.CheckRedirect(req, []*http.Request{req}) == nil; got != allowed {
+			t.Errorf("%s allowed=%t", url, got)
+		}
+	}
+}

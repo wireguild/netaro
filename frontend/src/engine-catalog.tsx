@@ -17,6 +17,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { utcMillis } from "./utc"
 import { dateTime } from "./api"
 import { panelRequest } from "./browser-session"
 import {
@@ -312,11 +313,11 @@ export function EngineCatalog({ g, show, refresh }: Props) {
     containers === "starting" ||
     (!containers &&
       event?.result === "running" &&
-      g.Seen - Date.parse(event.at) / 1000 < 1800)
+      g.Seen - utcMillis(event.at) / 1000 < 1800)
   const checking =
     progress?.last.stage === "ready" &&
     !compatible.kernel &&
-    g.Seen - Date.parse(progress.last.at) / 1000 < 45
+    g.Seen - utcMillis(progress.last.at) / 1000 < 45
   const locked = !synced || moduleBusy || containerBusy
   const note = g.Stale
     ? tr("Показано последнее известное состояние.")
@@ -369,7 +370,7 @@ export function EngineCatalog({ g, show, refresh }: Props) {
             "Шлюз установит пакеты из APT или соберёт AmneziaWG через DKMS из исходников с проверкой SHA-256. Для обновления загруженного модуля может потребоваться перезагрузка."
           )
         : operation === "check"
-          ? undefined
+          ? ""
           : tr("Агент перезапустится. Возможен краткий перерыв связи."),
       action: module ? title : tr("Подтвердить"),
       submit: async (_, signal) => {
@@ -748,7 +749,8 @@ function AWGServers({
       )}
       <div className="divide-y">
         {servers.map((server) => {
-          const engine = engines.find((e) => e.kind === server.Kind)!
+          const engine = engines.find((e) => e.kind === server.Kind)
+          if (!engine) return null
           const active = synced && runningEngine(server, g.States[server.ID])
           const target = server.KernelAWG ? "AmneziaWG Go" : tr("Модуль ядра")
           const switchLabel = server.KernelAWG

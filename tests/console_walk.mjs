@@ -585,14 +585,26 @@ export async function walk({
   assert.deepEqual(problems, []);
 }
 
-const rowMenu = (wait, index = 0) =>
-  wait((index) => {
+const rowMenu = (wait, index = 0, label = "") =>
+  wait((index, label) => {
     const b = [
       ...document.querySelectorAll('main button[aria-haspopup="menu"]'),
     ].filter(
       (b) => b.ariaLabel?.startsWith("Действия") && b.getClientRects().length,
     )[index];
-    if (!b) return false;
+    if (!b || b.disabled) return false;
+    // A state refresh can replace the trigger after pointerdown. Only click
+    // an item in the open menu belonging to the current row.
+    if (b.getAttribute("aria-expanded") === "true") {
+      const menu = document.getElementById(b.getAttribute("aria-controls"));
+      if (!menu?.getClientRects().length) return false;
+      if (!label) return true;
+      const item = [...menu.querySelectorAll('[role="menuitem"]:not([data-disabled])')]
+        .find(node => node.textContent.trim() === label && node.getClientRects().length);
+      if (!item) return false;
+      item.click();
+      return true;
+    }
     b.dispatchEvent(
       new PointerEvent("pointerdown", {
         bubbles: true,
@@ -600,8 +612,8 @@ const rowMenu = (wait, index = 0) =>
         button: 0,
       }),
     );
-    return true;
-  }, index);
+    return false;
+  }, index, label);
 
 export async function checkAccessChanges({
   wait,
@@ -687,8 +699,7 @@ export async function resourceLifecycle({
   await textIn('#main[data-page="users"]', prefix + "_phone");
   const closed = () => wait(() => !document.querySelector('[role="dialog"]'));
   const edit = async (label, field, value) => {
-    await rowMenu(wait, label === "Изменить срок доступа устройства" ? 1 : 0);
-    await accountItem(label);
+    await rowMenu(wait, label === "Изменить срок доступа устройства" ? 1 : 0, label);
     if (field === "quota")
       await textIn(dialog, "Между замерами возможен перерасход.");
     if (field) await fill(dialog + ' input[name="' + field + '"]', value);

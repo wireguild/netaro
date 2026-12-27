@@ -96,3 +96,26 @@ func TestRecoveryOmitsFailedUnpack(t *testing.T) {
 		t.Fatalf("published incomplete agent: %v", err)
 	}
 }
+
+func TestConfirmRequiresExactPendingRevision(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pending")
+	revision := fixtureGwID.String() + "/8"
+	if err := privatefile.Create(path, []byte(revision)); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", fixtureGwID.String() + "/7", fixtureOutID.String() + "/8", revision + "\n"} {
+		if err := recovery.Confirm(dir, bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if err := recovery.Confirm(dir, revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("marker remained: %v", err)
+	}
+	if recovery.Confirm(dir, revision) == nil {
+		t.Fatal("confirmation replayed")
+	}
+}

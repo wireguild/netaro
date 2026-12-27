@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Picker, PickerOption } from "@/components/ui/picker"
 import { ResourcePage } from "./resource-page"
 import { Card, CardContent } from "@/components/ui/card"
-import { bytes, dateTime, type RecordData } from "./api"
+import { bytes, dateTime } from "./api"
 import { tr } from "./locale"
 import {
   changeDialog,
@@ -12,7 +12,6 @@ import {
   gatewayItems,
   serverEndpoint,
   resourceState,
-  type Item,
   syncStatus,
   type Gateway,
 } from "./master"
@@ -192,8 +191,7 @@ export default function GatewayTable({
                   columns={[
                     {
                       label: tr("Название"),
-                      render: (row) => {
-                        const item = row as Item
+                      render: (item) => {
                         return (
                           <Button
                             variant="link"
@@ -217,8 +215,7 @@ export default function GatewayTable({
                     },
                     {
                       label: tr("Адрес"),
-                      render: (row) => {
-                        const item = row as Item
+                      render: (item) => {
                         const values = [
                           page === "server"
                             ? serverEndpoint(item)
@@ -240,7 +237,7 @@ export default function GatewayTable({
                     {
                       label: tr("Состояние"),
                       render: (row) => (
-                        <Status value={resourceState(node, row as Item)} />
+                        <Status value={resourceState(node, row)} />
                       ),
                     },
                   ]}
@@ -259,10 +256,10 @@ export default function GatewayTable({
         hideSinglePage
         memoryKey="nodes"
         entries={matching}
-        rowKey={(row) => (row as Row).gateway.ID}
-        actionName={(row) => (row as Row).name}
+        rowKey={(row) => row.gateway.ID}
+        actionName={(row) => row.name}
         actions={(row) => {
-          const { gateway: g } = row as Row
+          const { gateway: g } = row
           return [
             { label: tr("Обзор"), act: () => select(g.ID) },
             ...actions(g),
@@ -271,9 +268,9 @@ export default function GatewayTable({
         results={{ total: list.length, filtered }}
         pageKey={JSON.stringify([query, status])}
         empty={filtered ? tr("Ничего не найдено") : tr("Нет шлюзов")}
-        emptyHint={
-          filtered ? tr("Измените запрос или сбросьте фильтры.") : undefined
-        }
+        {...(filtered
+          ? { emptyHint: tr("Измените запрос или сбросьте фильтры.") }
+          : {})}
         toolbar={
           (list.length > 1 || filtered) && (
             <>
@@ -310,7 +307,7 @@ export default function GatewayTable({
           {
             label: tr("Шлюз"),
             render: (row) => {
-              const { gateway: g, name } = row as Row
+              const { gateway: g, name } = row
               return (
                 <Button
                   variant="link"
@@ -340,7 +337,7 @@ export default function GatewayTable({
           {
             label: tr("Состояние"),
             render: (row) => {
-              const { gateway: g, status, update } = row as Row
+              const { gateway: g, status, update } = row
               return (
                 <div className="grid justify-items-start gap-1 text-xs whitespace-normal text-muted-foreground">
                   <Status value={status} />
@@ -356,13 +353,13 @@ export default function GatewayTable({
           },
           ...sections.map((section) => ({
             label: section[1],
-            render: (row: RecordData) => link(row as Row, section),
+            render: (row: Row) => link(row, section),
           })),
           {
             label: tr("Трафик за месяц"),
             className: "hidden lg:table-cell",
             render: (row) => (
-              <span className="tabular-nums">{(row as Row).traffic}</span>
+              <span className="tabular-nums">{row.traffic}</span>
             ),
           },
         ]}

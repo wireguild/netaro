@@ -3,7 +3,10 @@ package syncwire
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"io"
 	"maps"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -43,5 +46,28 @@ func TestSectionOwnership(t *testing.T) {
 	clear(input)
 	if err != nil || !maps.Equal(got, want) {
 		t.Fatal("frame alias", err)
+	}
+}
+
+type shortSectionWriter struct{}
+
+func (shortSectionWriter) Write(b []byte) (int, error) { return len(b) - 1, nil }
+
+func TestSectionWriteLimits(t *testing.T) {
+	if err := WriteSections(shortSectionWriter{}, nil); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("short terminator write: %v", err)
+	}
+	for _, tc := range []struct{ count, size int }{
+		{domain.MaxRouteSections + 1, 1},
+		{domain.MaxRouteBytes/domain.MaxRouteSectionBytes + 1, domain.MaxRouteSectionBytes},
+	} {
+		body := strings.Repeat("x", tc.size)
+		sections := make(map[string]string, tc.count)
+		for i := range tc.count {
+			sections[strconv.Itoa(i)] = body
+		}
+		if err := WriteSections(io.Discard, sections); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("wrote %d sections of %d bytes: %v", tc.count, tc.size, err)
+		}
 	}
 }

@@ -531,3 +531,37 @@ func TestLongProfileReply(t *testing.T) {
 		}
 	}
 }
+
+func TestChannelFormValidationBeforeLaunch(t *testing.T) {
+	n := addressMaster(t)
+	saveTestBot(t, n, "100")
+	if _, err := n.DB.ExecContext(t.Context(), "INSERT INTO telegram_users VALUES('42',?)", nodestore.IDKey(fixtureUID)); err != nil {
+		t.Fatal(err)
+	}
+	send := func(path, body, contentType string, want int) {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), "POST", path, strings.NewReader(body))
+		r.Header.Set("Content-Type", contentType)
+		w := httptest.NewRecorder()
+		n.channel(w, r)
+		if w.Code != want {
+			t.Errorf("%s: status %d, want %d", path, w.Code, want)
+		}
+	}
+	const encoded = "application/x-www-form-urlencoded"
+	code := n.IssueCode("42")
+	body := url.Values{"code": {code}, "command": {"/status"}}.Encode()
+	exact := body + "&pad=" + strings.Repeat("x", maxChannelBodyBytes-len(body)-5)
+	for _, bad := range []string{"code=" + code + "&command=%", body + "&bad=%", body + "&code=other", body + "&command=other", exact + "x"} {
+		send(appPath, bad, encoded, 400)
+	}
+	send("/mini", "command=%", encoded, 400)
+	send(appPath, exact, encoded, 200)
+	send(appPath, body, encoded, 403)
+
+	code = n.IssueCode("42")
+	form := "--form\r\nContent-Disposition: form-data; name=\"code\"\r\n\r\n" + code + "\r\n--form\r\nContent-Disposition: form-data; name=\"command\"\r\n\r\n/status\r\n--form--\r\n"
+	const multipartType = "multipart/form-data; boundary=form"
+	send(appPath, strings.Replace(form, "/status", strings.Repeat("x", maxChannelBodyBytes), 1), multipartType, 400)
+	send(appPath, form, multipartType, 200)
+}

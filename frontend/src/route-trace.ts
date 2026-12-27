@@ -68,8 +68,8 @@ export function traceGroups(address: string, result: TraceResponse) {
     string,
     {
       exit: string
-      reason?: string
-      target?: string
+      reason: string | undefined
+      target: string | undefined
       addresses: { ip: string; rule: string }[]
     }
   >()

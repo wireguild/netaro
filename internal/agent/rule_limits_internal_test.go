@@ -135,3 +135,71 @@ func TestLastRuleQuotaReenabled(t *testing.T) {
 		t.Fatal(rules)
 	}
 }
+
+func TestRuleQuotaRemovalRecovery(t *testing.T) {
+	for _, scenario := range []string{"restart", "failed install"} {
+		t.Run(scenario, func(t *testing.T) {
+			a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
+			table := iface(a.Link.ID)
+			key := "@" + domain.NewID().String()
+			var polls, live int
+			var installed string
+			var fail bool
+			host := hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
+				if tool == "nft" && strings.Join(args, " ") == "-j list quotas" {
+					polls++
+					if live > 0 {
+						name := "q" + domain.RuleMeter(fixtureAllowID, key) + time.Now().UTC().Format("200601")
+						return fmt.Sprintf(`{"nftables":[{"quota":{"family":"inet","table":%q,"name":%q,"used":%d}}]}`, table, name, live), nil
+					}
+				}
+				if tool == "nft" && strings.Contains(input, "delete table inet "+table+"\n") {
+					if fail {
+						return "", domain.ErrInvalid
+					}
+					installed = input
+					live = 0
+				}
+				return `{"nftables":[]}`, nil
+			}}
+			w := newGateway(host)
+			apply := func(disabled bool) error {
+				p := domain.Resource{ID: fixtureAllowID, Kind: domain.KindPolicy,
+					Rules:    []domain.Rule{{Destination: key, Exit: domain.Route(domain.RouteDirect)}},
+					RuleSets: map[string]domain.RuleSet{key: {MonthlyBytes: 500, Disabled: disabled, Block: true, Targets: []string{"198.18.6.1/32"}}}}
+				return w.route(map[uuid.UUID]domain.Resource{p.ID: p}, nil)
+			}
+			check(t, apply(true))
+			if polls != 0 {
+				t.Fatal("queried nft quotas on a clean gateway")
+			}
+			check(t, apply(false))
+			if !strings.Contains(installed, "used 0 bytes") {
+				t.Fatal("quota not installed")
+			}
+			if scenario == "restart" {
+				w = newGateway(host)
+			} else {
+				live, fail = 200, true
+				if apply(true) == nil {
+					t.Fatal("expected install error")
+				}
+				fail = false
+			}
+			live = 345
+			check(t, apply(true))
+			if live != 0 {
+				t.Fatal("table not replaced")
+			}
+			before := polls
+			check(t, apply(true))
+			if polls != before {
+				t.Fatal("polled after successful quota removal")
+			}
+			check(t, apply(false))
+			if !strings.Contains(installed, "used 345 bytes") {
+				t.Fatal("lost final quota reading", w.ruleUsage)
+			}
+		})
+	}
+}

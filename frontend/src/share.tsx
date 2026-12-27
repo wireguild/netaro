@@ -218,7 +218,9 @@ async function copy(text: string) {
 }
 function matrix(text: string) {
   if (typeof qrcode === "undefined") return "share.qr_error"
-  qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"]
+  const utf8 = qrcode.stringToBytesFuncs["UTF-8"]
+  if (!utf8) return "share.qr_error"
+  qrcode.stringToBytes = utf8
   for (const level of ["M", "L"]) {
     try {
       const code = qrcode(0, level)
@@ -490,6 +492,7 @@ function Share() {
     }
   }
   const cfg = data?.config
+  const link = cfg?.link
   const themeName = t(dark ? "theme.light" : "theme.dark")
   return (
     <div className="min-h-dvh bg-background pt-(--edge-top) pr-(--edge-right) pb-(--edge-bottom) pl-(--edge-left)">
@@ -634,11 +637,11 @@ function Share() {
                       <Download data-icon="inline-start" />
                       {t("cl.download")}
                     </Button>
-                    {cfg.link && (
+                    {link && (
                       <Button
                         variant="outline"
                         id="s-link"
-                        onClick={() => void copy(cfg.link!)}
+                        onClick={() => void copy(link)}
                       >
                         <Copy data-icon="inline-start" />
                         {t("cl.copy_link")}
@@ -731,7 +734,9 @@ async function start() {
   } catch {
     setLang("en")
   }
-  createRoot(document.getElementById("root")!).render(
+  const root = document.getElementById("root")
+  if (!root) throw new Error("Missing root element")
+  createRoot(root).render(
     <TooltipProvider>
       <Share />
     </TooltipProvider>

@@ -72,6 +72,7 @@ import {
   ItemSeparator,
   ItemTitle,
 } from "@/components/ui/item"
+import { creationOptions } from "./passkey-options"
 import { Badge } from "@/components/ui/badge"
 import {
   clusterMode,
@@ -292,11 +293,17 @@ function listEditor(
     const values = row ? await request(path, tools.base) : { kind: "manual" }
     tools.show({
       title: row ? tr("Настроить список") : tr("Добавить список"),
-      description: continuation
-        ? tr("Сохранённый список будет выбран в черновике правила.")
-        : undefined,
+      ...(continuation
+        ? {
+            description: tr(
+              "Сохранённый список будет выбран в черновике правила."
+            ),
+          }
+        : {}),
       values,
-      onCancel: continuation?.onCancel,
+      ...(continuation?.onCancel !== undefined && {
+        onCancel: continuation?.onCancel,
+      }),
       fields: [
         nameField,
         {
@@ -347,7 +354,11 @@ export function RoutingPage(tools: PageTools) {
   const inlineTools = (id?: string) => ({
     ...tools,
     show: (spec: DialogSpec) =>
-      setDraft((prev) => ({ spec, id, key: (prev?.key ?? 0) + 1 })),
+      setDraft((prev) => ({
+        spec,
+        ...(id !== undefined && { id }),
+        key: (prev?.key ?? 0) + 1,
+      })),
   })
   const [pendingRule, setPendingRule] = useState<string>()
   const routingWrite = useRef(false)
@@ -617,7 +628,7 @@ export function RoutingPage(tools: PageTools) {
                                                 undefined
                                                   ? `${outboundLabel(preview.routeBefore, previewExits)} → ${outboundLabel(preview.routeAfter, previewExits)}`
                                                   : tr("Нет замера"),
-                                              ] as [string, string],
+                                              ] satisfies [string, string],
                                             ]
                                           : []),
                                       ]}
@@ -666,7 +677,7 @@ export function RoutingPage(tools: PageTools) {
               const addresses = object(data.addrs)
               if (tab === "clients")
                 return (
-                  <DataTable
+                  <DataTable<RecordData>
                     toolbar={searchBox(tr("Клиент или VPN-адрес"))}
                     pageKey={query}
                     results={{
@@ -781,7 +792,7 @@ export function RoutingPage(tools: PageTools) {
                         ]}
                       />
                     </SectionCard>
-                    <DataTable
+                    <DataTable<RecordData>
                       entries={[
                         ...(str(object(addresses.system).ip) &&
                         !rows(addresses.out).some(
@@ -1199,9 +1210,9 @@ export function RoutingPage(tools: PageTools) {
                             )
                           )
                     }
-                    inlineEditor={
-                      draft && {
-                        id: draft.id,
+                    {...(draft && {
+                      inlineEditor: {
+                        ...(draft.id !== undefined && { id: draft.id }),
                         content: (
                           <EditorDialog
                             inline
@@ -1210,8 +1221,8 @@ export function RoutingPage(tools: PageTools) {
                             close={() => setDraft(undefined)}
                           />
                         ),
-                      }
-                    }
+                      },
+                    })}
                     endRow={defaultRule}
                     rowClassName={(row) =>
                       !ruleEnabled(row)
@@ -1219,9 +1230,9 @@ export function RoutingPage(tools: PageTools) {
                         : undefined
                     }
                     pageKey={query}
-                    onReorder={
-                      !search && rules.length > 1 ? reorderRules : undefined
-                    }
+                    {...(!search && rules.length > 1
+                      ? { onReorder: reorderRules }
+                      : {})}
                     reorderDisabled={ruleChangesLocked}
                     toolbar={
                       <>
@@ -1584,7 +1595,7 @@ function serverEditor(
         )
       ),
     ]
-    const fields: Record<string, FormField[]> = {
+    const fields: Record<typeof section, FormField[]> = {
       network: [
         {
           key: "address",
@@ -1758,27 +1769,28 @@ function serverEditor(
           : section === "dns"
             ? tr("Расширенные настройки DNS")
             : tr("Настройки VPN-сервера"),
-      description:
-        section === "network" && settings.subnet_locked === true
-          ? tr("Изменение подсети на этом шлюзе недоступно.")
-          : undefined,
-      fields: fields[section].map((field) => ({
-        ...field,
-        section:
-          section === "network"
-            ? ["port", "address", "public_host"].includes(field.key)
-              ? tr("Подключение")
-              : field.key.startsWith("link_")
-                ? tr("Пропускная способность")
-                : tr("Клиенты")
-            : section === "dns"
-              ? field.key.startsWith("dns_history_")
-                ? tr("История DNS")
-                : field.key.startsWith("fallback")
-                  ? tr("Резервный DNS")
-                  : tr("Основной DNS")
-              : undefined,
-      })),
+      ...(section === "network" && settings.subnet_locked === true
+        ? { description: tr("Изменение подсети на этом шлюзе недоступно.") }
+        : {}),
+      fields: fields[section].map((field) =>
+        section === "addresses"
+          ? field
+          : {
+              ...field,
+              section:
+                section === "network"
+                  ? ["port", "address", "public_host"].includes(field.key)
+                    ? tr("Подключение")
+                    : field.key.startsWith("link_")
+                      ? tr("Пропускная способность")
+                      : tr("Клиенты")
+                  : field.key.startsWith("dns_history_")
+                    ? tr("История DNS")
+                    : field.key.startsWith("fallback")
+                      ? tr("Резервный DNS")
+                      : tr("Основной DNS"),
+            }
+      ),
       values,
       submit: async (submitted) => {
         if (section === "addresses") {
@@ -1848,7 +1860,7 @@ function serverEditor(
                     label,
                     values.join(", ") +
                       (remaining > 0 ? tr(" и ещё {0}", remaining) : ""),
-                  ] as [string, string],
+                  ] satisfies [string, string],
                 ]
               : []
           })
@@ -1894,9 +1906,9 @@ function simpleAction(
     tools.show({
       title,
       action: feedback?.action ?? (fields ? tr("Сохранить") : tr("Выполнить")),
-      description,
-      fields,
-      values,
+      ...(description !== undefined && { description }),
+      ...(fields !== undefined && { fields }),
+      ...(values !== undefined && { values }),
       submit: async (data) => {
         await write(
           tools,
@@ -1981,13 +1993,12 @@ function DNSHistory({
       <SectionCard
         icon={Clock}
         title={tr("История DNS")}
-        description={
-          history.data &&
-          tr(
+        {...(history.data && {
+          description: tr(
             "Хранятся последние {0} запросов к DNS-прокси на этом шлюзе.",
             dnsCount.format(num(history.data.capacity) ?? 0)
-          )
-        }
+          ),
+        })}
       >
         <div className="flex flex-wrap items-center gap-2">
           <SearchBox
@@ -2088,16 +2099,18 @@ function DNSHistory({
                     before || next ? (
                       <Pager
                         count={undefined}
-                        previous={
-                          before
-                            ? () => setCursors((pages) => pages.slice(0, -1))
-                            : undefined
-                        }
-                        next={
-                          next
-                            ? () => setCursors((pages) => [...pages, next])
-                            : undefined
-                        }
+                        {...(before
+                          ? {
+                              previous: () =>
+                                setCursors((pages) => pages.slice(0, -1)),
+                            }
+                          : {})}
+                        {...(next
+                          ? {
+                              next: () =>
+                                setCursors((pages) => [...pages, next]),
+                            }
+                          : {})}
                       />
                     ) : undefined
                   }
@@ -2892,14 +2905,10 @@ export function UserSettingsPage(tools: PageTools) {
           sessionBase,
           { method: "POST", data: values }
         )
-        const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(
-          object(challenge.options)
-            .publicKey as PublicKeyCredentialCreationOptionsJSON
-        )
-        const credential = (await navigator.credentials.create({
-          publicKey,
-        })) as PublicKeyCredential | null
-        if (!credential) throw new Error(tr("Регистрация ключа отменена."))
+        const publicKey = creationOptions(object(challenge.options).publicKey)
+        const credential = await navigator.credentials.create({ publicKey })
+        if (!(credential instanceof PublicKeyCredential))
+          throw new Error(tr("Регистрация ключа отменена."))
         await write(
           root,
           "passkeys/register/verify",
