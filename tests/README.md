@@ -19,6 +19,22 @@ For trusted local builds of Xray, PKI and egress, run `NETARO_TEST_LOCAL_BUILDS=
 
 Prepare the local Docker images and QEMU fixtures described in the [operations guide](../docs/operations.md) before running integration tests. Use an isolated test host with the required network capabilities.
 
+## Docker volume latency
+
+Run `tests/docker-latency.sh --require-async-discard` on an isolated host. Each run checks recovery and 5,000 durable commits before serving 16,000 GETs and 2,000 POSTs over five minutes. For a competing writer, run this three times in a second terminal during `BenchmarkAPIMixed`. Change only the writer's CPU limit between comparisons.
+
+```sh
+NETARO_PRESSURE_MIB=256 NETARO_BACKGROUND_CPUS=0.03 docker compose -f tests/volume-pressure/compose.yml run --rm writer
+```
+
+Observed on revision `44e4006`, OrbStack 2.3.2, Linux arm64, local Btrfs volumes, WAL and FULL, with 80–88 GiB free on the host. One run per condition, in this order.
+
+- Writer at 6 CPUs, about 30 s between batches. Maximum HTTP POST 755 ms. Three operations exceeded a second including the queue (maximum 1,178 ms), so the latency check failed.
+- No synthetic writer. Maximum HTTP POST 371 ms, 373 ms including the queue.
+- Writer at 0.03 CPU, about 6 s between batches. Maximum HTTP POST 57 ms, 59 ms including the queue. Each batch took 13–16 s versus 1–1.5 s at 6 CPUs.
+
+The operator waits for the previous revision. Keep both latency counters when comparing runs. Other host workloads and batch timing varied. These observations cannot establish a minimum free-space requirement or guarantee a latency bound.
+
 ## Browser acceptance
 
 Run `bash tests/console.sh netaro:ci` with a built master image, the local `netaro-phase0` gateway fixture, Node.js, OpenSSL and Chrome. Set `CHROME` to override the executable. The test creates a temporary network, database and browser profile, registers a gateway, checks desktop and mobile layouts, creates a user, device, policy, WireGuard server and profile, and verifies that the profile becomes downloadable. It removes its containers and browser profile on exit.
