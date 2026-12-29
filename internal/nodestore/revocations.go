@@ -83,7 +83,7 @@ func ConfirmRevocations(tx *sql.Tx, gateway uuid.UUID, report *domain.Report) er
 func ReleasedProfiles(tx *sql.Tx, gateway uuid.UUID) ([]domain.Resource, error) {
 	const archived = " AND id IN (SELECT id FROM profile_revocations WHERE gateway=?1 AND released IS NOT NULL)"
 
-	s, err := readConfigs(tx, gateway, resourceCount+archived, resourceConfigs+archived+" ORDER BY id")
+	s, err := readConfigs(tx, gateway, resourceCount+archived, resourceConfigs+archived+" ORDER BY id", nil)
 
 	return s.Items, err
 }

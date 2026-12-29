@@ -182,6 +182,26 @@ func BenchmarkAPIMixed(b *testing.B) {
 	wg.Wait()
 	b.StopTimer()
 	probes.Wait()
+	// Earlier revisions must be acknowledged before dispatch. Keep the
+	// samples paired until we have separated backlog from scheduler delay.
+	var backlog, dispatch time.Duration
+	worst := 0
+	for i, total := range post {
+		var queued time.Duration
+		if i > 0 {
+			queued = max(0, post[i-1]-period)
+		}
+		backlog = max(backlog, queued)
+		dispatch = max(dispatch, total-postHTTP[i]-queued)
+		if total > post[worst] {
+			worst = i
+		}
+	}
+	b.ReportMetric(float64(backlog.Microseconds()), "POST-backlog-max-us")
+	b.ReportMetric(float64(dispatch.Microseconds()), "POST-dispatch-max-us")
+	if post[worst] >= time.Second {
+		b.Logf("wave %d POST %v including %v before dispatch and %v HTTP", worst, post[worst], post[worst]-postHTTP[worst], postHTTP[worst])
+	}
 	if probe != nil {
 		// Testing truncates benchmark logs. Keep the worst POST visible
 		// even if many shorter waits preceded it.

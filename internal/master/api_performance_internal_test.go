@@ -390,3 +390,31 @@ func TestAPIReadDuringWrite(t *testing.T) {
 		t.Fatalf("stale revision %d, want %d", got, before+1)
 	}
 }
+
+func TestValidationReadsCurrentTransaction(t *testing.T) {
+	n, h := performanceGateway(t, 8)
+	for _, invalid := range []bool{false, true, false} {
+		tx, err := n.DB.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if invalid {
+			server, ok, err := nodestore.FindResource(tx, h.ID, fixtureWgID)
+			if err != nil || !ok {
+				t.Fatal("missing server", err)
+			}
+			// Existing peers would be outside the edited tunnel.
+			server.Address = "10.78.0.1/16"
+			if err := nodestore.UpdateResource(tx, h.ID, server); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err = n.validator.Validate(tx, h.ID, 0)
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			t.Fatal(rollbackErr)
+		}
+		if (err != nil) != invalid {
+			t.Fatalf("invalid=%v, validation returned %v", invalid, err)
+		}
+	}
+}

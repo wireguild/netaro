@@ -247,21 +247,12 @@ func (n *Master) change(tx *sql.Tx, c Change) error {
 		return e
 	}
 
-	s, e := nodestore.ReadResources(tx, c.Gateway)
-	if e != nil {
-		return e
-	}
-
 	panelPort, e := n.gatewayPanelPort(tx, c.Gateway)
 	if e != nil {
 		return e
 	}
 
-	if e = s.ValidateWithPanel(panelPort); e != nil {
-		return e
-	}
-
-	if e = nodestore.CheckSections(tx, s); e != nil {
+	if e = n.validator.Validate(tx, c.Gateway, panelPort); e != nil {
 		return e
 	}
 
