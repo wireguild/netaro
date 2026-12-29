@@ -1,13 +1,19 @@
 package master
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
+	"io"
 	"math"
 	"mime"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
@@ -19,6 +25,51 @@ const (
 	apiPath  = "/api"
 	jsonType = "application/json"
 )
+
+//nolint:gochecknoglobals // Reuse bounded buffers without retaining response writers.
+var apiWriters = sync.Pool{New: func() any { return bufio.NewWriterSize(nil, 64<<10) }}
+
+// Batch encoder writes without buffering the whole snapshot. Keep the existing
+// escaping, field selection and trailing newline of json.Encoder.
+func writeAPI(w http.ResponseWriter, views []View) {
+	if err := encodeAPI(w, views); err != nil {
+		panic(http.ErrAbortHandler)
+	}
+}
+
+func sharedAPI(views []View) ([]byte, error) {
+	var buf bytes.Buffer
+
+	// Size the initial buffer for profiles and their two status records.
+	// Cap the hint so a large gateway cannot force a huge upfront allocation.
+	if len(views) > 0 {
+		buf.Grow(min(len(views[0].Items), 2048) * 1536)
+	}
+
+	err := encodeAPI(&buf, views)
+
+	return buf.Bytes(), err
+}
+
+func encodeAPI(w io.Writer, views []View) error {
+	out, _ := apiWriters.Get().(*bufio.Writer)
+	out.Reset(w)
+
+	defer func() {
+		out.Reset(nil)
+		apiWriters.Put(out)
+	}()
+
+	if err := jsonv2.MarshalWrite(out, views, json.DefaultOptionsV1()); err != nil {
+		return err
+	}
+
+	if err := out.WriteByte('\n'); err != nil {
+		return err
+	}
+
+	return out.Flush()
+}
 
 func (n *Master) ServeAdmin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -100,14 +151,27 @@ func (n *Master) ServeAdmin(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api":
-		v, e := n.loadViews(r.Context(), viewOptions{})
+		v, data, e := readSnapshot(r.Context(), &n.apiQueue, func(ctx context.Context) ([]View, error) {
+			return n.loadViews(ctx, viewOptions{api: true})
+		}, sharedAPI)
 		if e != nil {
 			http.Error(w, "unavailable", http.StatusInternalServerError)
 			return
 		}
 
 		w.Header().Set("Content-Type", jsonType)
-		_ = json.NewEncoder(w).Encode(v)
+
+		if data != nil {
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+
+			if _, err := w.Write(data); err != nil {
+				panic(http.ErrAbortHandler)
+			}
+
+			return
+		}
+
+		writeAPI(w, v)
 	case "POST /change", "POST /api":
 		n.submitChange(w, r)
 	case "POST /console/share", "POST /console/invite", "POST /console/cancel", "POST /console/name", "POST /console/backup":

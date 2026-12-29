@@ -26,6 +26,23 @@ type consoleBatch struct {
 // A lone request streams directly to its writer. Only queued peers need a
 // common encoding. Separate queues keep the two directory formats apart.
 func (q *consoleQueue) read(ctx context.Context, load func(context.Context) ([]View, error)) ([]consoleView, []byte, error) {
+	return readSnapshot(ctx, q, func(ctx context.Context) ([]consoleView, error) {
+		views, err := load(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		return consoleRows(views), nil
+	}, func(rows []consoleView) ([]byte, error) {
+		var buf bytes.Buffer
+
+		err := json.NewEncoder(&buf).Encode(consoleResponse(rows))
+
+		return buf.Bytes(), err
+	})
+}
+
+func readSnapshot[T any](ctx context.Context, q *consoleQueue, load func(context.Context) ([]T, error), encode func([]T) ([]byte, error)) ([]T, []byte, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
@@ -40,7 +57,7 @@ func (q *consoleQueue) read(ctx context.Context, load func(context.Context) ([]V
 			previous := q.active
 			q.mu.Unlock()
 
-			return q.run(ctx, b, previous, load)
+			return runSnapshot(ctx, q, b, previous, load, encode)
 		}
 
 		b.joined = true
@@ -57,7 +74,7 @@ func (q *consoleQueue) read(ctx context.Context, load func(context.Context) ([]V
 	}
 }
 
-func (q *consoleQueue) run(ctx context.Context, b *consoleBatch, previous <-chan struct{}, load func(context.Context) ([]View, error)) ([]consoleView, []byte, error) {
+func runSnapshot[T any](ctx context.Context, q *consoleQueue, b *consoleBatch, previous <-chan struct{}, load func(context.Context) ([]T, error), encode func([]T) ([]byte, error)) ([]T, []byte, error) {
 	defer close(b.done)
 
 	if previous != nil {
@@ -83,15 +100,10 @@ func (q *consoleQueue) run(ctx context.Context, b *consoleBatch, previous <-chan
 
 	// Group requests during row preparation. The next SQLite read can
 	// overlap encoding, but never serves a snapshot taken before the request.
-	rows, err := func() ([]consoleView, error) {
+	rows, err := func() ([]T, error) {
 		defer close(next)
 
-		views, e := load(ctx)
-		if e != nil {
-			return nil, e
-		}
-
-		return consoleRows(views), nil
+		return load(ctx)
 	}()
 	if err != nil {
 		b.err = err
@@ -104,10 +116,7 @@ func (q *consoleQueue) run(ctx context.Context, b *consoleBatch, previous <-chan
 		return rows, nil, nil
 	}
 
-	var buf bytes.Buffer
-
-	b.err = json.NewEncoder(&buf).Encode(consoleResponse(rows))
-	b.data = buf.Bytes()
+	b.data, b.err = encode(rows)
 
 	return nil, b.data, b.err
 }

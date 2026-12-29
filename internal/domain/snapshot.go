@@ -232,21 +232,26 @@ func Pack(s Snapshot) *Envelope {
 func (s Snapshot) Validate() error { return s.ValidateWithPanel(0) }
 
 func (s Snapshot) ValidateWithPanel(panel int) error {
-	_, err := s.ValidatedIndex(panel)
+	_, err := s.validate(panel, false)
 	return err
 }
 
 // ValidatedIndex returns the resource index built during validation.
 // A failed check never exposes a partially validated snapshot.
 func (s Snapshot) ValidatedIndex(panel int) (map[uuid.UUID]Resource, error) {
-	index, err := s.validatedIndex(panel)
+	return s.validate(panel, true)
+}
+
+func (s Snapshot) validate(panel int, includeProfiles bool) (map[uuid.UUID]Resource, error) {
+	index, err := s.validatedIndex(panel, includeProfiles)
 	if err != nil {
 		return nil, err
 	}
 	// Reserve both configurations while replacement is pending.
 	var fallback Snapshot
 
-	for i, v := range s.Items {
+	for i := range s.Items {
+		v := &s.Items[i]
 		if v.PreviousExit == nil {
 			continue
 		}
@@ -261,11 +266,11 @@ func (s Snapshot) ValidatedIndex(panel int) (map[uuid.UUID]Resource, error) {
 		}
 
 		fallback.Items[i] = v.RestoreExit()
-		if _, err = fallback.validatedIndex(panel); err != nil {
+		if _, err = fallback.validatedIndex(panel, false); err != nil {
 			return nil, err
 		}
 
-		fallback.Items[i] = v
+		fallback.Items[i] = *v
 	}
 
 	if fallback.Items != nil {
@@ -275,7 +280,7 @@ func (s Snapshot) ValidatedIndex(panel int) (map[uuid.UUID]Resource, error) {
 			}
 		}
 
-		if _, err = fallback.validatedIndex(panel); err != nil {
+		if _, err = fallback.validatedIndex(panel, false); err != nil {
 			return nil, err
 		}
 	}
@@ -283,7 +288,7 @@ func (s Snapshot) ValidatedIndex(panel int) (map[uuid.UUID]Resource, error) {
 	return index, nil
 }
 
-func (s Snapshot) validatedIndex(panel int) (map[uuid.UUID]Resource, error) {
+func (s Snapshot) validatedIndex(panel int, includeProfiles bool) (map[uuid.UUID]Resource, error) {
 	if s.Items == nil || s.Revision < 0 {
 		return nil, ErrInvalid
 	}
@@ -292,20 +297,47 @@ func (s Snapshot) validatedIndex(panel int) (map[uuid.UUID]Resource, error) {
 		return nil, ErrInvalid
 	}
 
-	index := make(map[uuid.UUID]Resource, len(s.Items))
+	// Validation looks up servers, policies and exits. Keep profile IDs for
+	// uniqueness, but only copy profile values when the caller uses the index.
+	profiles := 0
+
+	for i := range s.Items {
+		if s.Items[i].Kind == KindProfile {
+			profiles++
+		}
+	}
+
+	var profileIDs map[uuid.UUID]bool
+
+	capacity := len(s.Items)
+
+	if !includeProfiles {
+		capacity -= profiles
+		profileIDs = make(map[uuid.UUID]bool, profiles)
+	}
+
+	index := make(map[uuid.UUID]Resource, capacity)
 	ports := NewPortManager(panel)
 	tables := map[string]bool{}
 
 	var nets []netip.Prefix
 
-	profiles := 0
-
 	for _, v := range s.Items {
-		if !v.ValidShape() || !IsID(v.ID) || index[v.ID].ID != uuid.Nil() || v.Generation < 1 {
+		if !v.ValidShape() || !IsID(v.ID) || profileIDs[v.ID] || index[v.ID].ID != uuid.Nil() || v.Generation < 1 {
 			return nil, ErrInvalid
 		}
 
-		index[v.ID] = v
+		if !includeProfiles && v.Kind == KindProfile {
+			profileIDs[v.ID] = true
+		} else {
+			index[v.ID] = v
+		}
+
+		// ValidShape already excludes listeners and fallbacks on profiles.
+		if v.Kind == KindProfile {
+			continue
+		}
+
 		if !ports.Reserve(v) {
 			return nil, ErrInvalid
 		}
@@ -327,8 +359,6 @@ func (s Snapshot) validatedIndex(panel int) (map[uuid.UUID]Resource, error) {
 
 			nets = append(nets, p)
 
-		case v.Kind == KindProfile:
-			profiles++
 		case v.Kind == KindPolicy:
 		default:
 			return nil, ErrInvalid
@@ -447,6 +477,13 @@ func (v Resource) interfaceNetwork() (netip.Prefix, error) {
 	return p, nil
 }
 
+func validPeer4(address string, prefix netip.Prefix) bool {
+	addr, err := netip.ParseAddr(address)
+
+	return err == nil && prefix.Contains(addr) && prefix.Contains(addr.Next()) &&
+		addr != prefix.Addr() && addr != prefix.Masked().Addr()
+}
+
 func (s Snapshot) validateProfiles(index map[uuid.UUID]Resource, profiles int) error {
 	used := make(map[string]bool, profiles)
 	marks := map[uint32]bool{}
@@ -454,7 +491,15 @@ func (s Snapshot) validateProfiles(index map[uuid.UUID]Resource, profiles int) e
 	pairs := make(map[[2]uuid.UUID]bool, profiles)
 	limits := make(map[uuid.UUID][2]int64, profiles)
 
-	for _, v := range s.Items {
+	var (
+		server Resource
+		prefix netip.Prefix
+		proxy  bool
+	)
+
+	for i := range s.Items {
+		v := &s.Items[i]
+
 		if v.Kind == KindPolicy {
 			if !v.ValidPolicy(index) {
 				return ErrInvalid
@@ -483,8 +528,19 @@ func (s Snapshot) validateProfiles(index map[uuid.UUID]Resource, profiles int) e
 
 		limits[v.Owner] = limit
 
-		server := index[v.Instance]
-		if server.IsProxy() {
+		// Adjacent profiles often use the same tunnel. Parse its network once.
+		if server.ID != v.Instance || server.Kind == "" {
+			server = index[v.Instance]
+			proxy = server.IsProxy()
+
+			if server.IsTunnel() {
+				prefix, _ = netip.ParsePrefix(server.Address)
+			} else if !proxy {
+				return ErrInvalid
+			}
+		}
+
+		if proxy {
 			if index[v.Policy].HasPatterns() {
 				return ErrInvalid
 			}
@@ -498,15 +554,12 @@ func (s Snapshot) validateProfiles(index map[uuid.UUID]Resource, profiles int) e
 			continue
 		}
 
-		p, _ := netip.ParsePrefix(server.Address)
-
-		addr, e := netip.ParseAddr(v.Address)
-		if !server.IsTunnel() || e != nil || !p.Contains(addr) || !p.Contains(addr.Next()) || addr == p.Addr() || addr == p.Masked().Addr() || used[v.Address] {
+		if !validPeer4(v.Address, prefix) || used[v.Address] {
 			return ErrInvalid
 		}
 
 		used[v.Address] = true
-		if !validPeer6(v, server, used) {
+		if !validPeer6(v.Address6, server.Address6, used) {
 			return ErrInvalid
 		}
 	}

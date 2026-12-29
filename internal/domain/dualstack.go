@@ -119,19 +119,19 @@ func (s Snapshot) validDualStack() bool {
 	return true
 }
 
-func validPeer6(v, server Resource, used map[string]bool) bool {
-	if server.Address6 == "" {
-		return v.Address6 == ""
+func validPeer6(address, network string, used map[string]bool) bool {
+	if network == "" {
+		return address == ""
 	}
 
-	prefix, err := netip.ParsePrefix(server.Address6)
+	prefix, err := netip.ParsePrefix(network)
 
-	ip, e := netip.ParseAddr(v.Address6)
-	if err != nil || e != nil || ip.String() != v.Address6 || !prefix.Contains(ip) || ip == prefix.Addr() || ip == prefix.Masked().Addr() || used[v.Address6] {
+	ip, e := netip.ParseAddr(address)
+	if err != nil || e != nil || ip.String() != address || !prefix.Contains(ip) || ip == prefix.Addr() || ip == prefix.Masked().Addr() || used[address] {
 		return false
 	}
 
-	used[v.Address6] = true
+	used[address] = true
 
 	return true
 }

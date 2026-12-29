@@ -63,3 +63,57 @@ func TestPeerAddressExcludesSubnetBroadcast(t *testing.T) {
 		}
 	}
 }
+
+func TestValidationProfileIDs(t *testing.T) {
+	server := domain.Resource{ID: domain.NewID(), Kind: domain.KindWireGuard, Generation: 1, Port: 51820, Address: "10.0.0.1/24"}
+	policy := domain.Resource{ID: domain.NewID(), Kind: domain.KindPolicy, Generation: 1, Direct: true}
+	peer := domain.Resource{ID: domain.NewID(), Kind: domain.KindProfile, Generation: 1, Instance: server.ID, Policy: policy.ID, Device: domain.NewID(), Owner: domain.NewID(), KeyGeneration: 1, Address: "10.0.0.2"}
+	s := domain.Snapshot{Items: []domain.Resource{peer, server, policy}}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	index, err := s.ValidatedIndex(0)
+	if err != nil || len(index) != 3 || index[peer.ID].Address != peer.Address {
+		t.Fatal("incomplete validated index", err)
+	}
+
+	other := peer
+	other.Device, other.Address = domain.NewID(), "10.0.0.3"
+	duplicate := peer
+	duplicate.ID = server.ID
+	for _, items := range [][]domain.Resource{
+		{peer, server, policy, other},
+		{duplicate, server, policy},
+		{server, policy, duplicate},
+	} {
+		s.Items = items
+		if s.Validate() == nil {
+			t.Fatal("accepted duplicate resource ID")
+		}
+		if index, err := s.ValidatedIndex(0); err == nil || index != nil {
+			t.Fatal("exposed invalid index")
+		}
+	}
+}
+
+func TestValidationSwitchesTunnelNetworks(t *testing.T) {
+	a := domain.Resource{ID: domain.NewID(), Kind: domain.KindWireGuard, Generation: 1, Port: 51820, Address: "10.0.0.1/24"}
+	b := a
+	b.ID, b.Port, b.Address = domain.NewID(), 51821, "10.0.1.1/24"
+	policy := domain.Resource{ID: domain.NewID(), Kind: domain.KindPolicy, Generation: 1, Direct: true}
+	peer := func(server domain.Resource, ip string) domain.Resource {
+		return domain.Resource{ID: domain.NewID(), Kind: domain.KindProfile, Generation: 1, Instance: server.ID, Policy: policy.ID, Device: domain.NewID(), Owner: domain.NewID(), KeyGeneration: 1, Address: ip}
+	}
+	s := domain.Snapshot{Items: []domain.Resource{a, b, policy, peer(a, "10.0.0.2"), peer(b, "10.0.1.2"), peer(a, "10.0.0.3")}}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	s.Items[5].Address = "10.0.1.3"
+	if s.Validate() == nil {
+		t.Fatal("used the previous tunnel's prefix")
+	}
+	s.Items[5].Instance = uuid.Nil()
+	if s.Validate() == nil {
+		t.Fatal("accepted a missing tunnel")
+	}
+}

@@ -21,6 +21,7 @@ type Master struct {
 	web          webSettings
 	auth         adminAuth
 	releaseCheck sync.Mutex
+	apiQueue     consoleQueue
 	consoleFull  consoleQueue
 	sharedQueue  consoleQueue
 	compactQueue consoleQueue

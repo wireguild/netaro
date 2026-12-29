@@ -76,7 +76,7 @@ func (n *Master) Views() ([]View, error) {
 	return n.loadViews(context.Background(), viewOptions{})
 }
 
-type viewOptions struct{ accounts, names, shared, compact bool }
+type viewOptions struct{ accounts, names, shared, compact, api bool }
 
 func (n *Master) loadViews(ctx context.Context, opts viewOptions) ([]View, error) {
 	result, gateways, err := n.readViews(ctx, opts)
@@ -125,17 +125,19 @@ func (n *Master) loadViews(ctx context.Context, opts viewOptions) ([]View, error
 			}
 		}
 
-		// The console needs only servers and policies for export checks.
-		// History also checks profile ownership, so retain its complete index.
-		if opts.accounts && len(v.Report.DNSHistory) == 0 {
+		// DNS history needs the full index to check profile ownership.
+		// Otherwise the API only serializes exported fields and the console
+		// only needs non-profile resources for export checks.
+		switch {
+		case len(v.Report.DNSHistory) != 0 || (!opts.accounts && !opts.api):
+			v.index = (domain.Snapshot{Items: v.Items}).ByID()
+		case opts.accounts:
 			v.index = make(map[uuid.UUID]domain.Resource)
 			for i := range v.Items {
 				if v.Items[i].Kind != domain.KindProfile {
 					v.index[v.Items[i].ID] = v.Items[i]
 				}
 			}
-		} else {
-			v.index = (domain.Snapshot{Items: v.Items}).ByID()
 		}
 
 		now := time.Now().Unix()
