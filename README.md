@@ -244,6 +244,20 @@ Run `tests/docker-latency.sh` from the repository root with a local Docker daemo
 
 Compare runs while the host is quiet and while the usual background jobs run. `POST-http-max-us` measures the request itself. `POST-max-us` also includes the wait for earlier revisions. For POSTs still in flight after 250 ms, the script also measures a separate file sync on the same volume (`probe-max-us`). This diagnostic adds I/O only during slow requests. A storage stall can delay multiple revisions because each write waits for a successful commit. If delays coincide with a bulk job, reschedule or rate-limit that job and repeat the check on the same host. Keep `synchronous=FULL` enabled.
 
+### Sharing the Docker disk with a batch writer
+
+Two local volumes in OrbStack can share one Btrfs filesystem. In a stress test with concurrent scattered writes, the master waited for Btrfs metadata reservations and transaction commits while a separate container wrote to its own volume. A second volume alone did not isolate the master.
+
+Check `orbctl config get data.discard`. For stalls during deletion of fragmented files or volumes, OrbStack 2.3.2 supports asynchronous discard. This batches the return of freed space to macOS. Leave spare disk space. SQLite WAL and `synchronous=FULL` are unchanged.
+
+1. With the default `sync` setting, run `make orbstack-discard-async` to configure `async` globally. This target never restarts OrbStack and leaves `off` untouched.
+2. Restart OrbStack in a maintenance window. This interrupts **all containers and virtual machines**. Check the effective mount options printed by `tests/docker-latency.sh` for `discard=async` and compare the same workload.
+3. To roll back, run `orbctl config set data.discard sync` and restart during maintenance.
+
+This targets block reclamation only. Stalls also occurred when no discard completed and a native macOS sync was slow. Schedule large writes and volume cleanup away from latency-sensitive periods. CPU and IOPS limits on a competing job did not reliably prevent stalls in repeated tests.
+
+To reproduce on an isolated test host, run `tests/docker-latency.sh`. Once `BenchmarkAPIMixed` starts, run `docker compose -f tests/volume-pressure/compose.yml run --rm writer` in another terminal. The test writes 1.25 GiB across sparse files on a disposable volume. Repeat with `NETARO_BACKGROUND_CPUS=6` for comparison on a host with at least six cores. The higher limit can stall other users of the Docker disk. Compare the job runtime and the API counters. The probe reports timer lag, file write and sync separately.
+
 ### Dedicated disk for the master
 
 With SQLite WAL and `synchronous=FULL`, a write waits for the storage device to sync the journal. If the Docker volume stalls during sync, use a separate persistent local disk with reliable file locking, shared memory and durable sync. Another volume on the same busy device may have the same stalls. Avoid network shares and RAM disks.

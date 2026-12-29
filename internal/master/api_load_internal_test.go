@@ -1,6 +1,7 @@
 package master
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -119,7 +120,14 @@ func BenchmarkAPIMixed(b *testing.B) {
 		defer probe.Close()
 	}
 	var probes sync.WaitGroup
-	syncTimes := make([]time.Duration, b.N)
+	type sample struct {
+		late, write, syncTime time.Duration
+		at                    time.Time
+	}
+	var samples []sample
+	if probe != nil {
+		samples = make([]sample, b.N)
+	}
 	b.ResetTimer()
 	start := time.Now()
 	// One operator must commit revision i before submitting i+1. Include
@@ -131,8 +139,11 @@ func BenchmarkAPIMixed(b *testing.B) {
 			var timer *time.Timer
 			if probe != nil {
 				probes.Add(1)
-				timer = time.AfterFunc(250*time.Millisecond, func() {
+				const delay = 250 * time.Millisecond
+				dueProbe := time.Now().Add(delay)
+				timer = time.AfterFunc(delay, func() {
 					defer probes.Done()
+					at := time.Now()
 					if _, err := probe.WriteAt([]byte{1}, int64(i)); err != nil {
 						b.Error(err)
 						return
@@ -141,7 +152,7 @@ func BenchmarkAPIMixed(b *testing.B) {
 					if err := probe.Sync(); err != nil {
 						b.Error(err)
 					}
-					syncTimes[i] = time.Since(t)
+					samples[i] = sample{late: at.Sub(dueProbe), write: t.Sub(at), syncTime: time.Since(t), at: at}
 				})
 			}
 			dispatched := time.Now()
@@ -172,15 +183,28 @@ func BenchmarkAPIMixed(b *testing.B) {
 	b.StopTimer()
 	probes.Wait()
 	if probe != nil {
-		count := 0
-		for i, elapsed := range syncTimes {
-			if elapsed > 0 {
-				count++
-				b.Logf("wave %d: POST %v, independent file sync %v", i, postHTTP[i], elapsed)
+		// Testing truncates benchmark logs. Keep the worst POST visible
+		// even if many shorter waits preceded it.
+		var slow []int
+		var maxSync, maxWrite, maxLate time.Duration
+		for i, v := range samples {
+			if v.at.IsZero() {
+				continue
 			}
+			slow = append(slow, i)
+			maxSync = max(maxSync, v.syncTime)
+			maxWrite = max(maxWrite, v.write)
+			maxLate = max(maxLate, v.late)
 		}
-		b.ReportMetric(float64(count), "sync-probes")
-		b.ReportMetric(float64(slices.Max(syncTimes).Microseconds()), "probe-max-us")
+		slices.SortFunc(slow, func(i, j int) int { return cmp.Compare(postHTTP[j], postHTTP[i]) })
+		for _, i := range slow {
+			v := samples[i]
+			b.Logf("wave %d POST %v, probe at %s, timer lag %v, write %v, sync %v", i, postHTTP[i], v.at.UTC().Format(time.RFC3339Nano), v.late, v.write, v.syncTime)
+		}
+		b.ReportMetric(float64(len(slow)), "sync-probes")
+		b.ReportMetric(float64(maxSync.Microseconds()), "probe-max-us")
+		b.ReportMetric(float64(maxWrite.Microseconds()), "probe-write-max-us")
+		b.ReportMetric(float64(maxLate.Microseconds()), "probe-lag-max-us")
 	}
 	b.ReportMetric(readers+1, "requests/op")
 	got, err := n.Views()

@@ -66,3 +66,15 @@ docker-awg: ## Build the AWG image
 compose-check: ## Validate the master service
 	docker compose -f build/compose.yml --project-directory . config --quiet
 	NETARO_DATA_DIR=/mnt/netaro docker compose -f build/compose.yml -f build/compose.storage.yml --project-directory . config --quiet
+	docker compose -f tests/volume-pressure/compose.yml config --quiet
+
+.PHONY: orbstack-discard-async
+orbstack-discard-async: ## Set global OrbStack discard to async without restarting it
+	@set -eu; mode=$$(orbctl config get data.discard); \
+	case "$$mode" in \
+	  sync) orbctl config set data.discard async; \
+	        test "$$(orbctl config get data.discard)" = async ;; \
+	  async) echo "Async discard already configured." ;; \
+	  *) echo "Leaving data.discard=$$mode unchanged." >&2; exit 1 ;; \
+	esac; \
+	echo "No restart performed. Restart OrbStack during maintenance to apply a changed setting."

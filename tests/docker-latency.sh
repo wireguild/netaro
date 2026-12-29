@@ -17,6 +17,7 @@ docker run --rm --network none --read-only --memory 3g --cpus 6 \
     --mount type=volume,dst=/data \
     --mount "type=bind,src=$work/bin,dst=/bench,readonly" \
     -e NETARO_TEST_SYNC_PROBE=1 -e TMPDIR=/data golang:1.27.5-bookworm sh -ec '
+    findmnt -n -o FSTYPE,OPTIONS /data
     chown 10001:10001 /data
     cd /data
     run() { setpriv --reuid=10001 --regid=10001 --clear-groups "$@"; }
