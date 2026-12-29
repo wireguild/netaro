@@ -1,5 +1,5 @@
 // Fixed-work competitor for tests/docker-latency.sh. Each worker scatters
-// 80 MiB of 4 KiB writes across a sparse file, then waits for durability.
+// 16 or 80 MiB of 4 KiB writes across a sparse file, then waits for durability.
 // All files are anonymous after creation and live on a disposable volume.
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -9,7 +9,10 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { workers = 16, blocks = 20480, stride = 65536 };
+#ifndef WRITE_MIB
+#define WRITE_MIB 1280
+#endif
+enum { workers = 16, blocks = WRITE_MIB * 256 / workers, stride = 65536 };
 static pthread_barrier_t ready;
 
 static void *write_file(void *unused) {
@@ -51,7 +54,7 @@ int main(void) {
         if (pthread_join(threads[i], NULL) != 0)
             return 1;
     clock_gettime(CLOCK_MONOTONIC, &end);
-    printf("1280 MiB synced in %.3f s\n",
+    printf("%d MiB synced in %.3f s\n", WRITE_MIB,
            end.tv_sec - start.tv_sec + (end.tv_nsec - start.tv_nsec) / 1e9);
     return 0;
 }

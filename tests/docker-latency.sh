@@ -2,6 +2,12 @@
 # Exercise the standard local Docker volume, never the running master's data.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+require_async=0
+case "$#:${1-}" in
+    0:) ;;
+    1:--require-async-discard) require_async=1 ;;
+    *) echo "Usage: $0 [--require-async-discard]" >&2; exit 2 ;;
+esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -m 755 "$work/bin"
@@ -16,8 +22,17 @@ done
 docker run --rm --network none --read-only --memory 3g --cpus 6 \
     --mount type=volume,dst=/data \
     --mount "type=bind,src=$work/bin,dst=/bench,readonly" \
-    -e NETARO_TEST_SYNC_PROBE=1 -e TMPDIR=/data golang:1.27.5-bookworm sh -ec '
-    findmnt -n -o FSTYPE,OPTIONS /data
+    -e REQUIRE_ASYNC="$require_async" -e NETARO_TEST_SYNC_PROBE=1 -e TMPDIR=/data golang:1.27.5-bookworm sh -ec '
+    fs=$(findmnt -n -o FSTYPE /data)
+    opts=$(findmnt -n -o OPTIONS /data)
+    echo "$fs $opts"
+    # The configured mode can differ from the live mount until a VM restart.
+    if [ "$REQUIRE_ASYNC" = 1 ]; then
+        case "$fs:,$opts," in
+            btrfs:*,discard=async,*) ;;
+            *) echo "Expected Btrfs with discard=async on /data" >&2; exit 1 ;;
+        esac
+    fi
     chown 10001:10001 /data
     cd /data
     run() { setpriv --reuid=10001 --regid=10001 --clear-groups "$@"; }

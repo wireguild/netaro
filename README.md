@@ -251,12 +251,12 @@ Two local volumes in OrbStack can share one Btrfs filesystem. In a stress test w
 Check `orbctl config get data.discard`. For stalls during deletion of fragmented files or volumes, OrbStack 2.3.2 supports asynchronous discard. This batches the return of freed space to macOS. Leave spare disk space. SQLite WAL and `synchronous=FULL` are unchanged.
 
 1. With the default `sync` setting, run `make orbstack-discard-async` to configure `async` globally. This target never restarts OrbStack and leaves `off` untouched.
-2. Restart OrbStack in a maintenance window. This interrupts **all containers and virtual machines**. Check the effective mount options printed by `tests/docker-latency.sh` for `discard=async` and compare the same workload.
+2. Restart OrbStack in a maintenance window. This interrupts **all containers and virtual machines**. Run `tests/docker-latency.sh --require-async-discard` to repeat the workload. It fails before the benchmarks if the live volume lacks `discard=async`.
 3. To roll back, run `orbctl config set data.discard sync` and restart during maintenance.
 
 This targets block reclamation only. Stalls also occurred when no discard completed and a native macOS sync was slow. Schedule large writes and volume cleanup away from latency-sensitive periods. CPU and IOPS limits on a competing job did not reliably prevent stalls in repeated tests.
 
-To reproduce on an isolated test host, run `tests/docker-latency.sh`. Once `BenchmarkAPIMixed` starts, run `docker compose -f tests/volume-pressure/compose.yml run --rm writer` in another terminal. The test writes 1.25 GiB across sparse files on a disposable volume. Repeat with `NETARO_BACKGROUND_CPUS=6` for comparison on a host with at least six cores. The higher limit can stall other users of the Docker disk. Compare the job runtime and the API counters. The probe reports timer lag, file write and sync separately.
+To reproduce on an isolated test host, run `tests/docker-latency.sh`. Once `BenchmarkAPIMixed` starts, run `docker compose -f tests/volume-pressure/compose.yml run --rm writer` in another terminal. The test writes 1.25 GiB across sparse files on a disposable volume. With limited free space, set `NETARO_PRESSURE_MIB=256` for a 256 MiB run. Use the same size for both runs. Repeat with `NETARO_BACKGROUND_CPUS=6` for comparison on a host with at least six cores. The higher limit can stall other users of the Docker disk. Compare the job runtime and the API counters. The probe reports timer lag, file write and sync separately.
 
 ### Dedicated disk for the master
 
