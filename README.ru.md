@@ -238,6 +238,26 @@ docker compose -f build/compose.yml --project-directory . up -d master
 
 Compose публикует TCP/443. Для другой привязки задайте `NETARO_LISTEN`, например `127.0.0.1:443`. В сети Docker с частным IP мастер использует внутренний сертификат. Путь входа хранится в `/data/master/panel.path` внутри контейнера.
 
+### Отдельный диск для мастера
+
+В режиме SQLite WAL с `synchronous=FULL` запись ждёт синхронизации журнала с диском. Если том Docker надолго задерживает синхронизацию, используйте отдельный постоянный локальный диск с поддержкой файловых блокировок, разделяемой памяти и надёжной синхронизации. Другой том на том же занятом диске может давать те же задержки. Не используйте сетевые папки и диски в памяти.
+
+Для **новой установки** соберите образ, как указано выше. На хосте Docker создайте на смонтированном диске закрытый каталог с правом записи для UID/GID 10001. Во всех командах для этой установки указывайте оба файла Compose.
+
+```sh
+export NETARO_DATA_DIR=/mnt/ssd/netaro
+docker compose -f build/compose.yml -f build/compose.storage.yml --project-directory . run --rm master init /data/master
+docker compose -f build/compose.yml -f build/compose.storage.yml --project-directory . up -d master
+```
+
+Для **существующей установки** сначала остановите мастер. Создайте резервную копию и перенесите всё содержимое `/data`, включая `master/` и файлы WAL, с сохранением владельца и прав. Проверьте копию и подключение диска, затем выполните только команду `up` выше с заданным `NETARO_DATA_DIR`. Сохраните исходный том до проверки восстановления. Без второго файла Compose подключится исходный том.
+
+Для сравнения дисков запустите команду из каталога исходников в том же окружении Linux, что и мастер. Укажите на каждом диске существующий временный каталог с правом записи. Сравните `p99-commit-us`, `max-commit-us` и `commits-at-least-1s` при сходной нагрузке.
+
+```sh
+TMPDIR=/mnt/ssd/probe go test -tags nofrontend ./internal/nodestore -run '^TestMasterCommitRecovery$' -bench '^BenchmarkMasterCommit$' -benchtime 5000x -count=1
+```
+
 ## Сборка и тестирование
 
 Версия Go указана в [go.mod](go.mod), версии Node.js и pnpm — в [frontend/package.json](frontend/package.json).

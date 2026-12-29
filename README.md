@@ -238,6 +238,26 @@ docker compose -f build/compose.yml --project-directory . up -d master
 
 Compose publishes TCP/443. Set `NETARO_LISTEN` to change the binding, for example `127.0.0.1:443`. A master on a private Docker network uses its internal certificate. Read the login path from `/data/master/panel.path` inside the container.
 
+### Dedicated disk for the master
+
+With SQLite WAL and `synchronous=FULL`, a write waits for the storage device to sync the journal. If the Docker volume stalls during sync, use a separate persistent local disk with reliable file locking, shared memory and durable sync. Another volume on the same busy device may have the same stalls. Avoid network shares and RAM disks.
+
+For a **new installation**, build the image as above. On the Docker host, create a private directory on the mounted disk, writable by UID/GID 10001. Use both Compose files for every command with this installation.
+
+```sh
+export NETARO_DATA_DIR=/mnt/ssd/netaro
+docker compose -f build/compose.yml -f build/compose.storage.yml --project-directory . run --rm master init /data/master
+docker compose -f build/compose.yml -f build/compose.storage.yml --project-directory . up -d master
+```
+
+For an **existing installation**, stop the master first. Back up and copy the entire contents of `/data`, including `master/` and any WAL files, preserving ownership and permissions. Verify the copy and mount before running only the `up` command above. Keep the original volume until recovery is verified. Omitting the override selects the original volume.
+
+To compare disks, run this from the source tree in the same Linux environment as the master. Use an existing writable scratch directory on each mount. Compare `p99-commit-us`, `max-commit-us` and `commits-at-least-1s` under similar load.
+
+```sh
+TMPDIR=/mnt/ssd/probe go test -tags nofrontend ./internal/nodestore -run '^TestMasterCommitRecovery$' -bench '^BenchmarkMasterCommit$' -benchtime 5000x -count=1
+```
+
 ## Build and test
 
 Use the Go version in [go.mod](go.mod) and the Node.js and pnpm versions in [frontend/package.json](frontend/package.json).

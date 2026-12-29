@@ -65,3 +65,4 @@ docker-awg: ## Build the AWG image
 
 compose-check: ## Validate the master service
 	docker compose -f build/compose.yml --project-directory . config --quiet
+	NETARO_DATA_DIR=/mnt/netaro docker compose -f build/compose.yml -f build/compose.storage.yml --project-directory . config --quiet

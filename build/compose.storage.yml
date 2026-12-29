@@ -1,0 +1,10 @@
+# Optional override. Replace the entire /data mount so the database, WAL,
+# shared memory and identity stay together on the selected filesystem.
+services:
+  master:
+    volumes:
+      - type: bind
+        source: ${NETARO_DATA_DIR:?Set NETARO_DATA_DIR to an existing absolute directory on the Docker host}
+        target: /data
+        bind:
+          create_host_path: false
