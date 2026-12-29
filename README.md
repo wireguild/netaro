@@ -238,6 +238,12 @@ docker compose -f build/compose.yml --project-directory . up -d master
 
 Compose publishes TCP/443. Set `NETARO_LISTEN` to change the binding, for example `127.0.0.1:443`. A master on a private Docker network uses its internal certificate. Read the login path from `/data/master/panel.path` inside the container.
 
+### Check latency on a standard Docker volume
+
+Run `tests/docker-latency.sh` from the repository root with a local Docker daemon and at least six CPUs available to Docker. The script builds the Linux test binaries first, then uses a disposable local volume. It checks recovery after writer exit, times 5,000 durable commits and runs five minutes of mixed API traffic (16,000 GETs and 2,000 POSTs). A missing counter or any latency of one second or more fails the check. The production database is never mounted.
+
+Compare runs while the host is quiet and while the usual background jobs run. `POST-http-max-us` measures the request itself. `POST-max-us` also includes the wait for earlier revisions. For POSTs still in flight after 250 ms, the script also measures a separate file sync on the same volume (`probe-max-us`). This diagnostic adds I/O only during slow requests. A storage stall can delay multiple revisions because each write waits for a successful commit. If delays coincide with a bulk job, reschedule or rate-limit that job and repeat the check on the same host. Keep `synchronous=FULL` enabled.
+
 ### Dedicated disk for the master
 
 With SQLite WAL and `synchronous=FULL`, a write waits for the storage device to sync the journal. If the Docker volume stalls during sync, use a separate persistent local disk with reliable file locking, shared memory and durable sync. Another volume on the same busy device may have the same stalls. Avoid network shares and RAM disks.

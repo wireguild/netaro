@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,14 @@ func BenchmarkAPIMixed(b *testing.B) {
 	const period = 150 * time.Millisecond
 	const token = "local-mixed"
 	n, h := performanceGateway(b, 2048)
+	var journal string
+	var mode int
+	if err := n.DB.QueryRowContext(b.Context(), "PRAGMA journal_mode").Scan(&journal); err != nil || journal != "wal" {
+		b.Fatalf("expected WAL, got %q: %v", journal, err)
+	}
+	if err := n.DB.QueryRowContext(b.Context(), "PRAGMA synchronous").Scan(&mode); err != nil || mode != 2 {
+		b.Fatalf("expected FULL (2), got %d: %v", mode, err)
+	}
 	tx, err := n.DB.BeginTx(b.Context(), nil)
 	if err != nil {
 		b.Fatal(err)
@@ -98,6 +107,19 @@ func BenchmarkAPIMixed(b *testing.B) {
 	get, post := make([]time.Duration, b.N*readers), make([]time.Duration, b.N)
 	getHTTP, postHTTP := make([]time.Duration, len(get)), make([]time.Duration, len(post))
 	lag := make([]time.Duration, b.N)
+	// In the Docker diagnostic only, sample a separate file on the same
+	// mount when a POST has already stalled. Never hold up the next POST
+	// waiting for the probe. Each callback owns its own sample slot.
+	var probe *os.File
+	if os.Getenv("NETARO_TEST_SYNC_PROBE") == "1" {
+		probe, err = os.CreateTemp(b.TempDir(), "sync-*")
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer probe.Close()
+	}
+	var probes sync.WaitGroup
+	syncTimes := make([]time.Duration, b.N)
 	b.ResetTimer()
 	start := time.Now()
 	// One operator must commit revision i before submitting i+1. Include
@@ -106,9 +128,28 @@ func BenchmarkAPIMixed(b *testing.B) {
 		for i := range b.N {
 			due := start.Add(time.Duration(i)*period + 2*time.Millisecond)
 			time.Sleep(time.Until(due))
+			var timer *time.Timer
+			if probe != nil {
+				probes.Add(1)
+				timer = time.AfterFunc(250*time.Millisecond, func() {
+					defer probes.Done()
+					if _, err := probe.WriteAt([]byte{1}, int64(i)); err != nil {
+						b.Error(err)
+						return
+					}
+					t := time.Now()
+					if err := probe.Sync(); err != nil {
+						b.Error(err)
+					}
+					syncTimes[i] = time.Since(t)
+				})
+			}
 			dispatched := time.Now()
 			call(i, true)
 			end := time.Now()
+			if timer != nil && timer.Stop() {
+				probes.Done()
+			}
 			post[i] = end.Sub(due)
 			postHTTP[i] = end.Sub(dispatched)
 		}
@@ -129,6 +170,18 @@ func BenchmarkAPIMixed(b *testing.B) {
 	}
 	wg.Wait()
 	b.StopTimer()
+	probes.Wait()
+	if probe != nil {
+		count := 0
+		for i, elapsed := range syncTimes {
+			if elapsed > 0 {
+				count++
+				b.Logf("wave %d: POST %v, independent file sync %v", i, postHTTP[i], elapsed)
+			}
+		}
+		b.ReportMetric(float64(count), "sync-probes")
+		b.ReportMetric(float64(slices.Max(syncTimes).Microseconds()), "probe-max-us")
+	}
 	b.ReportMetric(readers+1, "requests/op")
 	got, err := n.Views()
 	if err != nil || len(got) != 1 || got[0].Revision != rev+b.N || got[0].index[fixtureWgID].Disabled != (b.N%2 == 1) {
