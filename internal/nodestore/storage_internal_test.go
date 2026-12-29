@@ -294,3 +294,30 @@ func TestGatewayHistoryIndependentOfWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAPIReaderQueryOnly(t *testing.T) {
+	dir := t.TempDir()
+	if err := Init(dir, RoleMaster, Invitation{}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := Open(dir, RoleMaster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	reader := n.APIReader()
+	if reader == n.DB || reader == n.history || reader.Stats().MaxOpenConnections != 1 {
+		t.Fatal("expected an independent single API connection")
+	}
+	// Reopen on every call to check that the DSN enforces the same policy.
+	reader.SetMaxIdleConns(0)
+	for range 2 {
+		var enabled int
+		if err := reader.QueryRowContext(t.Context(), "PRAGMA query_only").Scan(&enabled); err != nil || enabled != 1 {
+			t.Fatalf("query_only=%d, err=%v", enabled, err)
+		}
+		if _, err := reader.ExecContext(t.Context(), "CREATE TABLE unexpected_write (id INTEGER)"); err == nil {
+			t.Fatal("API reader accepted a write")
+		}
+	}
+}

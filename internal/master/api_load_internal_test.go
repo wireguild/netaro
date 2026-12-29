@@ -143,6 +143,10 @@ func BenchmarkAPIMixed(b *testing.B) {
 
 func reportAPILatency(b *testing.B, prefix string, times []time.Duration) {
 	slices.Sort(times)
+	// A single stall can disappear below p99 in a long run.
+	firstSlow, _ := slices.BinarySearch(times, time.Second)
+	b.ReportMetric(float64(len(times)-firstSlow), prefix+"at-least-1s")
+	b.ReportMetric(float64(times[len(times)-1].Nanoseconds())/1000, prefix+"max-us")
 	for _, p := range []int{50, 95, 99} {
 		// Avoid reporting the maximum as a tail percentile in short runs.
 		if len(times)*(100-p) < 100 {

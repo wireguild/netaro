@@ -33,11 +33,11 @@ func (n *Store) TelegramUsers(ctx context.Context) (*Rows[TelegramRecord], error
 }
 
 func (n *Store) OperatorToken(ctx context.Context, digest []byte) *sql.Row {
-	return n.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM read_tokens JOIN operator_tokens USING(name) WHERE digest=? AND expires>unixepoch())", digest)
+	return n.APIReader().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM read_tokens JOIN operator_tokens USING(name) WHERE digest=? AND expires>unixepoch())", digest)
 }
 
 func (n *Store) ReadToken(ctx context.Context, digest []byte) *sql.Row {
-	return n.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM read_tokens WHERE digest=? AND expires>unixepoch())", digest)
+	return n.APIReader().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM read_tokens WHERE digest=? AND expires>unixepoch())", digest)
 }
 
 type TokenRecord struct {

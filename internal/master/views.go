@@ -164,7 +164,12 @@ func (n *Master) readViews(ctx context.Context, opts viewOptions) ([]View, []nod
 		}
 	}
 
-	tx, e := n.DB.BeginTx(ctx, nil)
+	db := n.DB
+	if opts.api {
+		db = n.APIReader()
+	}
+
+	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, nil, e
 	}

@@ -2,6 +2,7 @@ package master
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -342,5 +343,50 @@ func TestQueuedAPIReads(t *testing.T) {
 	got := read()
 	if err := json.Unmarshal(got.Body.Bytes(), &updated); err != nil || len(updated) != 1 || updated[0].Revision != full[0].Revision+1 {
 		t.Fatal("stale response after write", err)
+	}
+}
+
+// A WAL writer may be waiting for durable storage. Readers must still see
+// the last committed revision, including through the authorization path.
+func TestAPIReadDuringWrite(t *testing.T) {
+	n, h := performanceGateway(t, 8)
+	const token = "local-overlap"
+	if err := n.withTx(t.Context(), func(tx *sql.Tx) error {
+		_, err := nodestore.IssueReadToken(t.Context(), tx, domain.NewID(), domain.Digest([]byte(token)), 3600)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() int {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, apiPath, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		n.ServeAdmin(w, r)
+		var views []View
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &views) != nil || len(views) != 1 || views[0].ID != h.ID {
+			t.Fatalf("GET /api failed, status %d, context %v", w.Code, ctx.Err())
+		}
+		return views[0].Revision
+	}
+	before := read()
+	tx, err := n.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := nodestore.AdvanceRevision(t.Context(), tx, h.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got != before {
+		t.Fatalf("uncommitted revision %d, want %d", got, before)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); got != before+1 {
+		t.Fatalf("stale revision %d, want %d", got, before+1)
 	}
 }

@@ -95,7 +95,7 @@ func (n *Store) ReadPasskeys(ctx context.Context) ([]byte, bool, error) {
 }
 
 func (n *Store) ReadLoginPolicy(ctx context.Context) ([]byte, bool, error) {
-	return optionalBody(n.DB.QueryRowContext(ctx, "SELECT body FROM login_policy WHERE id=1"))
+	return optionalBody(n.APIReader().QueryRowContext(ctx, "SELECT body FROM login_policy WHERE id=1"))
 }
 
 func optionalBody(row *sql.Row) ([]byte, bool, error) {

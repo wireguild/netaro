@@ -203,6 +203,10 @@ func initRole(dir, role string, link Invitation, password string) error {
 }
 
 func database(dir, role string, create bool) (*sql.DB, error) {
+	return openDatabase(dir, role, create, false)
+}
+
+func openDatabase(dir, role string, create, queryOnly bool) (*sql.DB, error) {
 	if role == RoleAgent {
 		role = "gateway"
 	}
@@ -230,6 +234,12 @@ func database(dir, role string, create bool) (*sql.DB, error) {
 	}
 
 	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw&_pragma=foreign_keys%281%29&_pragma=synchronous%28FULL%29"}
+
+	if queryOnly {
+		// Configure every replacement connection too. In query-only mode the
+		// driver starts a deferred transaction instead of BEGIN IMMEDIATE.
+		u.RawQuery += "&_pragma=query_only%281%29"
+	}
 
 	// This connection also serves migrations and backups. Limit the page
 	// cache without imposing a hard heap limit on writes or transactions.
@@ -336,10 +346,14 @@ func Open(dir, role string) (*Store, error) {
 			// writer, with at most one concurrent history scan per master.
 			n.history, err = database(dir, role, false)
 		}
+
+		if err == nil {
+			n.apiReader, err = openDatabase(dir, role, false, true)
+		}
 	}
 
 	if err != nil {
-		n.DB.Close()
+		_ = n.Close()
 		n.DB = nil
 	}
 
@@ -353,14 +367,31 @@ type Store struct {
 	Admin         string `json:"-"` // In-memory only.
 	DB            *sql.DB
 	history       *sql.DB
+	apiReader     *sql.DB
 	TLS           tls.Certificate
 	ClockDisputed bool
 }
 
-func (n *Store) Close() error {
-	if n.history != nil {
-		return errors.Join(n.history.Close(), n.DB.Close())
+// APIReader keeps short authorization queries and API snapshots independent
+// of both durable commits and long history scans. Only masters have this pool.
+func (n *Store) APIReader() *sql.DB {
+	if n.apiReader != nil {
+		return n.apiReader
 	}
 
-	return n.DB.Close()
+	return n.DB
+}
+
+func (n *Store) Close() error {
+	var err error
+
+	if n.apiReader != nil {
+		err = n.apiReader.Close()
+	}
+
+	if n.history != nil {
+		err = errors.Join(err, n.history.Close())
+	}
+
+	return errors.Join(err, n.DB.Close())
 }

@@ -110,12 +110,12 @@ func TestTokenReadFailure(t *testing.T) {
 // while the request is still waiting for the session lock.
 func TestPendingAuthorizationRechecksPolicy(t *testing.T) {
 	m := testPanel(t)
-	conn, err := m.DB.Conn(t.Context())
+	conn, err := m.APIReader().Conn(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	before := m.DB.Stats().WaitCount
+	before := m.APIReader().Stats().WaitCount
 	done := make(chan int, 1)
 	r := httptest.NewRequestWithContext(t.Context(), "GET", apiPath, nil)
 	r.RemoteAddr = "198.51.100.1:1234"
@@ -125,7 +125,7 @@ func TestPendingAuthorizationRechecksPolicy(t *testing.T) {
 		done <- w.Code
 	}()
 	deadline := time.Now().Add(3 * time.Second)
-	for m.DB.Stats().WaitCount == before {
+	for m.APIReader().Stats().WaitCount == before {
 		if time.Now().After(deadline) {
 			t.Fatal("request never reached SQLite")
 		}
@@ -140,7 +140,7 @@ func TestPendingAuthorizationRechecksPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		// With a single connection, the waiting reader gets it first.
-		if err := m.DB.PingContext(t.Context()); err != nil {
+		if err := m.APIReader().PingContext(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		update := httptest.NewRequestWithContext(t.Context(), "POST", accessPath, nil)
