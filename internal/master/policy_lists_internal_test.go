@@ -249,3 +249,21 @@ func TestPublishedLineBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestAmneziaDNSPolicyInput(t *testing.T) {
+	var c Change
+	fields := map[string]string{"dns": domain.AmneziaDNS, "dnsexit": fixturePID.String(), "transport": "udp"}
+	if err := readPolicy(&c.Resource, func(k string) string { return fields[k] }); err != nil {
+		t.Fatal(err)
+	}
+	if c.Resource.DNSExit.ID != fixturePID || c.Resource.DNS != domain.AmneziaDNS {
+		t.Fatal("missing resolver or exit")
+	}
+	if err := resolvePolicyLists(nil, &c); err != nil {
+		t.Fatal(err)
+	}
+	c.Resource.DNSExit = domain.Route(domain.RouteDirect)
+	if err := resolvePolicyLists(nil, &c); err == nil {
+		t.Fatal("accepted private resolver via ingress")
+	}
+}

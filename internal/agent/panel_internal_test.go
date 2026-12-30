@@ -114,7 +114,12 @@ func TestLivePanel(t *testing.T) {
 	s1.Items[1].DNSFallback = "198.18.5.5"
 	s1.Items[1].DNSRedirect = true
 	s1.Items[1].DNSHistory = true
-	if mode := os.Getenv("NETARO_TEST_DNS"); mode != "" {
+	amnezia := os.Getenv("NETARO_TEST_DNS") == "amnezia"
+	if amnezia {
+		s1.Items[1].DNS = domain.AmneziaDNS
+		s1.Items[1].DNSFallback = ""
+		s1.Items[1].DNSExit = domain.RouteTarget{ID: egress}
+	} else if mode := os.Getenv("NETARO_TEST_DNS"); mode != "" {
 		s1.Items[1].DNSTLS = mode == "dot"
 		s1.Items[1].DNSHTTPS = mode == "doh"
 		s1.Items[1].DNSTLSName = "dns.example"
@@ -211,6 +216,12 @@ func TestLivePanel(t *testing.T) {
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
+			if amnezia {
+				// Resolve the static rule through the same tunnel after the peer is enrolled.
+				s1.Items[1].Domains["test.example"] = nil
+				changeAPI(domain.KindPolicy, s1.Items[1])
+				wait(false)
+			}
 			via := i.ID.String() + "/" + egress.String()
 			if !strings.Contains(send("/console/integrations", "", "", 200), via) {
 				t.Fatal("missing Telegram tunnel")
@@ -250,20 +261,24 @@ func TestLivePanel(t *testing.T) {
 			var views []master.View
 			check(t, json.Unmarshal([]byte(send("/api", "", "", 200)), &views))
 			var observations []domain.DNSObservation
+			resolved := false
 			for _, o := range views[0].Report.DNSHistory {
-				if o.Name == "test.example" {
+				if o.Name == "test.example" && o.Client == "" && o.Resolver == domain.AmneziaDNS && len(o.Addresses) == 1 && o.Addresses[0] == "198.18.5.4" {
+					resolved = true
+				}
+				if o.Name == "test.example" && o.Client != "" {
 					observations = append(observations, o)
 				}
 			}
-			if len(observations) > j {
+			if len(observations) > j && (!amnezia || resolved) {
 				o := observations[j]
-				if o.Client != "10.77.0.2" || o.Profile != profile || o.Name != "test.example" || o.Resolver != "198.18.5.4" {
+				if o.Client != "10.77.0.2" || o.Profile != profile || o.Name != "test.example" || o.Resolver != s1.Items[1].DNS {
 					t.Fatal(o)
 				}
 				break
 			}
 			if attempt == 49 {
-				t.Fatal("missing client DNS observation")
+				t.Fatalf("missing DNS observation: clients=%d, static=%v", len(observations), resolved)
 			}
 			time.Sleep(100 * time.Millisecond)
 		}

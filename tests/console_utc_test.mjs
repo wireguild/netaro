@@ -46,3 +46,10 @@ test("offset-free engine timestamps use the same UTC clock as the gateway", (t) 
   for (const at of ["2026-07-01T10:00:00", "2026-07-01T12:00:00+02:00"])
     assert.equal(seen - utcMillis(at), 30_000);
 });
+
+test("invalid calendar days never roll into the next month", () => {
+  assert.throws(() => utcSeconds("2026-02-29T12:30"), RangeError);
+  assert.ok(Number.isNaN(utcMillis("2026-02-30")));
+  assert.equal(utcMillis("2024-02-29T23:30:00-03:00"), Date.UTC(2024, 2, 1, 2, 30));
+  assert.equal(utcSeconds("2024-02-29T12:30"), Date.UTC(2024, 1, 29, 12, 30) / 1000);
+});

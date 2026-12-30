@@ -952,6 +952,8 @@ const featureLabels: Record<string, string> = {
   "source-protection-v1": tr("Пробная блокировка источников и откат"),
   "dual-stack-v1": tr("Совместная работа IPv4 и IPv6"),
   "awg-settings-v1": tr("Версии и параметры обфускации AmneziaWG"),
+  "amnezia-dns-v1": "Amnezia DNS",
+  "dns-exit-v1": tr("Выход для DNS"),
   "dns-advanced-v1": tr("DoH, DoT, резервный DNS, перехват и история"),
   "exit-balancing-v1": tr("Балансировка и резервные выходы"),
   "traffic-limits-v1": tr("Лимиты скорости и месячные квоты правил"),

@@ -20,7 +20,7 @@ func writeDNSRedirects(dst *strings.Builder, index map[uuid.UUID]domain.Resource
 		}
 
 		p := index[v.Policy]
-		if p.EncryptedDNS() || !p.DNSRedirect || p.Disabled {
+		if p.ForwardDNS() || !p.DNSRedirect || p.Disabled {
 			continue
 		}
 

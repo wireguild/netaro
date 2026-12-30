@@ -18,19 +18,19 @@ import (
 
 const dnsConnections = 16
 
-// Static lookups always originate on the host. A batch never borrows a
+// Static lookups use the policy DNS exit. A batch never borrows a
 // listener's client routes or transports and ends with the refresh pass.
 type resolverBatch struct {
 	mu      sync.Mutex
 	servers map[resolverKey]resolverEndpoint
 }
 
-func (b *resolverBatch) server(ip string, p domain.PolicyConfig) resolverEndpoint {
+func (b *resolverBatch) server(ip string, p domain.PolicyConfig, dial *net.Dialer) resolverEndpoint {
 	if b == nil {
-		return endpoint(ip, p, &net.Dialer{})
+		return endpoint(ip, p, dial)
 	}
 
-	key := resolverKey{address: ip, name: resolverName(ip, p), https: p.DNSHTTPS}
+	key := resolverKey{exit: p.DNSExit.ID, address: ip, name: resolverName(ip, p), https: p.DNSHTTPS}
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -39,7 +39,7 @@ func (b *resolverBatch) server(ip string, p domain.PolicyConfig) resolverEndpoin
 		return e
 	}
 
-	e := endpoint(ip, p, &net.Dialer{})
+	e := endpoint(ip, p, dial)
 	// Bound retained sockets even for configurations with many resolvers.
 	if len(b.servers) < dnsConnections {
 		if b.servers == nil {
@@ -85,7 +85,7 @@ func (l *dnsListener) bindPools(routes dnsClients) {
 	for _, r := range routes {
 		for j := range r.servers {
 			e := &r.servers[j]
-			if !e.direct && e.exit == uuid.Nil() {
+			if e.plain != "" || !e.direct && e.exit == uuid.Nil() {
 				continue
 			}
 

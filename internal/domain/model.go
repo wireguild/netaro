@@ -107,6 +107,7 @@ type (
 		Domains            map[string][]string
 		Groups             map[string][]uuid.UUID
 		BalanceFallbacks   map[string]RouteTarget `json:",omitempty"`
+		DNSExit            RouteTarget            `json:",omitzero"`
 		DNSFallback        string                 `json:",omitempty"`
 		DNS                string
 		DNSTLSName         string `json:",omitempty"`
@@ -267,7 +268,7 @@ func (p Resource) Enabled(index map[uuid.UUID]Resource) bool {
 }
 
 func (p PolicyConfig) hasDNS() bool {
-	return p.EncryptedDNS() || p.DNSTLSName != "" || p.DNSFallbackTLSName != "" || p.DNSRedirect || p.ClientDNS || p.DNSHistory || p.DNSFallback != "" || p.DNSTTL != 0 || p.DNSTimeout != 0 || p.DNSTCP || p.DNS != ""
+	return p.ForwardDNS() || p.DNSTLSName != "" || p.DNSFallbackTLSName != "" || p.DNSRedirect || p.ClientDNS || p.DNSHistory || p.DNSFallback != "" || p.DNSTTL != 0 || p.DNSTimeout != 0 || p.DNSTCP || p.DNS != ""
 }
 
 func (v Resource) hasPolicy() bool {

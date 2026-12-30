@@ -18,6 +18,9 @@ case ${NETARO_ARCH:-arm64} in
         device=virtio-blk-pci ;;
     *) echo "Unsupported NETARO_ARCH" >&2; exit 2 ;;
 esac
+vm=${NETARO_FIXTURE_VM:-$vm}
+awg=${NETARO_FIXTURE_AWG:-$awg}
+egress=${NETARO_FIXTURE_EGRESS:-$egress}
 runner=()
 boot=(-no-reboot)
 run_guest(){

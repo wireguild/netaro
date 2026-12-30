@@ -153,6 +153,7 @@ func readPolicy(v *domain.Resource, f func(string) string) error {
 
 	v.Outbound = strings.TrimSpace(f("outbound"))
 	v.DNS = strings.TrimSpace(f("dns"))
+	v.DNSExit = domain.Route(strings.TrimSpace(f("dnsexit")))
 
 	v.DockerClients = f("dockerclients") == "on"
 	v.Strict = f("strict") == "on"

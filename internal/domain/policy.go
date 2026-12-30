@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	AmneziaDNS  = "172.29.172.254"
 	RouteDeny   = "deny"
 	RouteDirect = "direct"
 )
@@ -27,6 +28,13 @@ const (
 
 // DNSKey separates cached answers when the resolver transport or lifetime changes.
 func (p PolicyConfig) DNSKey(name string) string {
+	if p.DNSExit != (RouteTarget{}) {
+		target, _ := p.DNSExit.MarshalText()
+		p.DNSExit = RouteTarget{}
+
+		return string(target) + "|" + p.DNSKey(name)
+	}
+
 	if p.EncryptedDNS() {
 		return fmt.Sprintf("tls:%t|%s|%s|%s|%s|%d|%d/%s", p.DNSHTTPS, p.DNS, p.DNSFallback, p.DNSTLSName, p.DNSFallbackTLSName, p.DNSTTL, p.DNSTimeout, name)
 	}
@@ -100,7 +108,7 @@ func (p PolicyConfig) ValidPolicy(index map[uuid.UUID]Resource) bool {
 		return false
 	}
 
-	if !p.validSets() || !p.validDNS() || !p.validBalances(index) {
+	if !p.validSets() || !p.validDNS(index) || !p.validBalances(index) {
 		return false
 	}
 
@@ -1024,6 +1032,9 @@ func validTLSName(name string) bool {
 	return true
 }
 
+// ForwardDNS routes tunnel queries through the agent when transport or egress is explicit.
+func (p PolicyConfig) ForwardDNS() bool { return p.EncryptedDNS() || p.DNSExit != (RouteTarget{}) }
+
 func (p PolicyConfig) EncryptedDNS() bool { return p.DNSTLS || p.DNSHTTPS }
 func (p PolicyConfig) validEncryptedDNS() bool {
 	if !p.EncryptedDNS() {
@@ -1037,7 +1048,31 @@ func ValidDNSAddress(ip netip.Addr) bool {
 	return ValidIP(ip) && ip.IsGlobalUnicast() && !ip.IsPrivate()
 }
 
-func (p PolicyConfig) validDNS() bool {
+// ValidPrimaryDNS checks the resolver before the gateway's exit index is available.
+func (p PolicyConfig) ValidPrimaryDNS() bool {
+	if p.DNS == AmneziaDNS {
+		return p.DNSExit.ID != uuid.Nil() && !p.EncryptedDNS()
+	}
+
+	ip, err := netip.ParseAddr(p.DNS)
+
+	return err == nil && ValidDNSAddress(ip)
+}
+
+// CanUseAmneziaDNS limits the private resolver exception to the selected tunnel.
+func (p PolicyConfig) CanUseAmneziaDNS(exit Resource) bool {
+	return p.DNS == AmneziaDNS && p.ValidPrimaryDNS() && exit.ID == p.DNSExit.ID && (exit.Kind == ExitAWG || exit.Kind == ExitWG)
+}
+
+func (p PolicyConfig) validDNS(index map[uuid.UUID]Resource) bool {
+	if p.DNSExit != (RouteTarget{}) && (p.DNS == "" || p.DNSExit != Route(RouteDirect) && !index[p.DNSExit.ID].IsExit()) {
+		return false
+	}
+
+	if p.DNS == AmneziaDNS && !p.CanUseAmneziaDNS(index[p.DNSExit.ID]) {
+		return false
+	}
+
 	if !p.validEncryptedDNS() {
 		return false
 	}
@@ -1061,14 +1096,13 @@ func (p PolicyConfig) validDNS() bool {
 		return true
 	}
 
-	primary, err := netip.ParseAddr(p.DNS)
-	if err != nil || !ValidDNSAddress(primary) {
+	if !p.ValidPrimaryDNS() {
 		return false
 	}
 
 	if p.DNSFallback != "" {
 		ip, e := netip.ParseAddr(p.DNSFallback)
-		if e != nil || !ValidDNSAddress(ip) || ip.String() != p.DNSFallback || ip == primary {
+		if e != nil || !ValidDNSAddress(ip) || ip.String() != p.DNSFallback || ip == netip.MustParseAddr(p.DNS) {
 			return false
 		}
 	}

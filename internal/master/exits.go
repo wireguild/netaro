@@ -55,6 +55,11 @@ func (n *Master) replaceExitReferences(tx *sql.Tx, c Change, rev int) error {
 func replaceRoutes(p *domain.PolicyConfig, from, to uuid.UUID) bool {
 	changed := false
 
+	if p.DNSExit.ID == from {
+		p.DNSExit = domain.RouteTarget{ID: to}
+		changed = true
+	}
+
 	for i, r := range p.Rules {
 		if r.Exit.ID == from {
 			p.Rules[i].Exit = domain.RouteTarget{ID: to}

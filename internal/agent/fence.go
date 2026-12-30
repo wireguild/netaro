@@ -110,6 +110,10 @@ func (w *gateway) fence(index map[uuid.UUID]domain.Resource, pending []domain.Re
 }
 
 func dependsOnTrial(policy domain.Resource, trials map[uuid.UUID]bool) bool {
+	if trials[policy.DNSExit.ID] {
+		return true
+	}
+
 	for _, r := range policy.Rules {
 		if trials[r.Exit.ID] || trials[policy.BalanceFallbacks[r.Exit.Name].ID] {
 			return true

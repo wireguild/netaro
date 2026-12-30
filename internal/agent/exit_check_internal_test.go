@@ -4,10 +4,31 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 )
+
+func TestHandshakeTimeoutRestoresKeepalive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &gateway{}
+		var changes []string
+		g.linkCommand = func(_ uuid.UUID, args ...string) (string, error) {
+			if args[0] == "set" {
+				changes = append(changes, args[len(args)-1])
+				return "", nil
+			}
+			return "peer 0", nil
+		}
+		if g.checkHandshake(domain.Resource{ID: fixtureOutID, PublicKey: "peer"}, "0") {
+			t.Fatal("accepted a peer without a handshake")
+		}
+		if !slices.Equal(changes, []string{"1", "0"}) {
+			t.Fatalf("keepalive changes: %v", changes)
+		}
+	})
+}
 
 func TestExitCheckFallback(t *testing.T) {
 	var seen []string

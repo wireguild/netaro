@@ -24,6 +24,7 @@ const (
 )
 
 type resolverEndpoint struct {
+	plain          string
 	ip             string
 	addr           string
 	dial           *net.Dialer
@@ -49,6 +50,15 @@ func resolverName(ip string, p domain.PolicyConfig) string {
 }
 
 func endpoint(ip string, p domain.PolicyConfig, d *net.Dialer) resolverEndpoint {
+	if !p.EncryptedDNS() && p.ForwardDNS() {
+		network := domain.TransportUDP
+		if p.DNSTCP {
+			network = domain.TransportTCP
+		}
+
+		return resolverEndpoint{ip: ip, addr: net.JoinHostPort(ip, "53"), dial: d, plain: network}
+	}
+
 	cfg := syncwire.HTTPSConfig()
 	cfg.ServerName = resolverName(ip, p)
 
@@ -75,6 +85,8 @@ func (e resolverEndpoint) exchange(ctx context.Context, data []byte, r *dnsmessa
 	)
 
 	switch {
+	case e.plain != "":
+		reply, err = e.plainQuery(ctx, data)
 	case e.https:
 		reply, age, err = e.post(ctx, data)
 	case e.pool != nil:
@@ -96,6 +108,44 @@ func (e resolverEndpoint) exchange(ctx context.Context, data []byte, r *dnsmessa
 	}
 
 	return reply, nil
+}
+
+func (e resolverEndpoint) plainQuery(ctx context.Context, data []byte) ([]byte, error) {
+	dial := *e.dial
+	if local, ok := dial.LocalAddr.(*net.TCPAddr); ok && e.plain == domain.TransportUDP {
+		dial.LocalAddr = &net.UDPAddr{IP: local.IP}
+	}
+
+	c, err := dial.DialContext(ctx, e.plain, e.addr)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+
+	if e.plain == domain.TransportTCP {
+		return dnswire.ExchangeFrame(ctx, c, data)
+	}
+
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(time.Second)
+	}
+
+	if err = c.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+
+	if _, err = c.Write(data); err != nil {
+		return nil, err
+	}
+
+	reply := make([]byte, maxDNSMessage)
+	n, err := c.Read(reply)
+
+	return reply[:n], err
 }
 
 func (e resolverEndpoint) stream(ctx context.Context, data []byte) ([]byte, error) {

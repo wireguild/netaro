@@ -11,7 +11,16 @@ import { tr } from "./locale"
 import type { RecordData } from "./api"
 import type { DialogSpec } from "./ui"
 
+export const amneziaDNS = "172.29.172.254"
 const providers = [
+  {
+    name: "Amnezia DNS",
+    note: tr("На выходе AmneziaWG или WireGuard · UDP и TCP"),
+    dns: amneziaDNS,
+    dnsfallback: "",
+    dot: "",
+    doh: "",
+  },
   {
     name: "Cloudflare",
     note: tr("Без фильтрации"),
@@ -72,7 +81,9 @@ function selected(values: RecordData) {
 }
 
 export function plainDnsOnly(values: RecordData) {
-  return selected(values)?.dot === ""
+  return (
+    selected(values)?.dot === "" || String(values.dns).trim() === amneziaDNS
+  )
 }
 
 type Action = NonNullable<DialogSpec["sectionAction"]>
@@ -92,10 +103,10 @@ function DNSPresets({ values, update, busy }: Parameters<Action["render"]>[0]) {
     update({
       preset: provider.dns,
       presetPrimary: true,
-      presetFallback: true,
+      presetFallback: !!provider.dnsfallback,
       dns: provider.dns,
       dnsfallback: provider.dnsfallback,
-      fallback: true,
+      fallback: !!provider.dnsfallback,
       ...tlsFields(provider, values.transport),
     })
   }
@@ -129,29 +140,31 @@ function DNSPresets({ values, update, busy }: Parameters<Action["render"]>[0]) {
           <p className="px-2 py-2 text-xs text-muted-foreground">
             {tr("Заменить основной и резервный DNS")}
           </p>
-          {providers.map((p) => (
-            <DropdownMenuItem
-              key={p.dns}
-              data-dns={p.dns}
-              textValue={p.name}
-              disabled={busy || (secure && !p.dot)}
-              onSelect={() => apply(p)}
-              className="cursor-pointer justify-between rounded-none border-t py-2.5 text-sm"
-            >
-              <span className="min-w-0 font-semibold">
-                {p.name}
-                <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
-                  {p.note}
+          {providers
+            .filter((p) => p.dns !== amneziaDNS || "dnsexit" in values)
+            .map((p) => (
+              <DropdownMenuItem
+                key={p.dns}
+                data-dns={p.dns}
+                textValue={p.name}
+                disabled={busy || (secure && !p.dot)}
+                onSelect={() => apply(p)}
+                className="cursor-pointer justify-between rounded-none border-t py-2.5 text-sm"
+              >
+                <span className="min-w-0 font-semibold">
+                  {p.name}
+                  <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                    {p.note}
+                  </span>
                 </span>
-              </span>
-              <span className="shrink-0 text-right font-mono text-xs leading-5">
-                {p.dns}
-                <span className="block text-muted-foreground">
-                  {p.dnsfallback}
+                <span className="shrink-0 text-right font-mono text-xs leading-5">
+                  {p.dns}
+                  <span className="block text-muted-foreground">
+                    {p.dnsfallback}
+                  </span>
                 </span>
-              </span>
-            </DropdownMenuItem>
-          ))}
+              </DropdownMenuItem>
+            ))}
         </DropdownMenuContent>
       </DropdownMenu>
       {active && (

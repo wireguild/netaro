@@ -30,13 +30,13 @@ func TestResolveTrace(t *testing.T) {
 		}
 		return []netip.Addr{netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("2001:db8::1")}, nil
 	}
-	r := w.resolveTrace(t.Context(), query, config)
+	r := w.resolveTrace(t.Context(), query, newDNSQuery(config, query.Name, nil, nil))
 	if r.ID != query.ID || r.Error != "" || !slices.Equal(r.Addresses, []string{"10.0.0.1", "2001:db8::1"}) || !slices.Equal(servers, []string{config.DNS, config.DNSFallback}) || len(w.answers) != 0 {
 		t.Fatal(r, servers)
 	}
 	for code, err := range map[string]error{"dns_not_found": &net.DNSError{IsNotFound: true}, "dns_timeout": context.DeadlineExceeded, "dns_failed": domain.ErrInvalid} {
 		failure = err
-		if r := w.resolveTrace(t.Context(), query, config); r.Error != code {
+		if r := w.resolveTrace(t.Context(), query, newDNSQuery(config, query.Name, nil, nil)); r.Error != code {
 			t.Fatalf("%s: %+v", code, r)
 		}
 	}

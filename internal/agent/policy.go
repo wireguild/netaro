@@ -22,12 +22,17 @@ type answer struct {
 
 func resolvePlain(ctx context.Context, address, name string, config domain.PolicyConfig) ([]netip.Addr, error) {
 	// A temporary failure for either family leaves domain rules incomplete.
+	dial, err := policyDNSDialer(config)
+	if err != nil {
+		return nil, err
+	}
+
 	resolver := net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		if config.DNSTCP {
 			network = "tcp"
 		}
 
-		return (&net.Dialer{}).DialContext(ctx, network, address)
+		return dial.DialContext(ctx, network, address)
 	}}
 
 	return resolver.LookupNetIP(ctx, "ip", strings.TrimSuffix(name, ".")+".")
@@ -62,7 +67,7 @@ func (w *router) prepare(index map[uuid.UUID]domain.Resource, failed map[uuid.UU
 
 		return !p.DNSHistory || p.Disabled || !exists || len(ips) != 0 || o.At < now.Unix()-domain.DNSHistorySeconds
 	})
-	w.refreshDomains(ready, now)
+	w.refreshDomains(ready, down, now)
 
 	for id, p := range ready {
 		if p.Kind != domain.KindPolicy || p.Disabled {
@@ -282,12 +287,12 @@ func dnsAnswer(addrs []netip.Addr, err error, now time.Time) answer {
 
 // Bound the whole refresh, so independent leases do not wait for a timeout
 // per name. Only the reconciliation goroutine updates the shared cache.
-func (w *router) refreshDomains(index map[uuid.UUID]domain.Resource, now time.Time) {
-	pending := w.pendingQueries(index)
+func (w *router) refreshDomains(index map[uuid.UUID]domain.Resource, down map[uuid.UUID]bool, now time.Time) {
+	pending := w.pendingQueries(index, down)
 	w.runQueries(pending, now)
 }
 
-func (w *router) pendingQueries(index map[uuid.UUID]domain.Resource) map[string]*dnsQuery {
+func (w *router) pendingQueries(index map[uuid.UUID]domain.Resource, down map[uuid.UUID]bool) map[string]*dnsQuery {
 	pending := map[string]*dnsQuery{}
 
 	for _, p := range index {
@@ -303,7 +308,7 @@ func (w *router) pendingQueries(index map[uuid.UUID]domain.Resource) map[string]
 			key := p.DNSKey(name)
 			if _, cached := w.answers[key]; !cached && len(ips) == 0 {
 				if pending[key] == nil {
-					pending[key] = &dnsQuery{config: p.PolicyConfig, name: name}
+					pending[key] = newDNSQuery(p.PolicyConfig, name, index, down)
 				}
 
 				if p.DNSHistory {
@@ -417,7 +422,29 @@ func (w *router) routeAnswers(index map[uuid.UUID]domain.Resource) map[domain.DN
 	return out
 }
 
+func policyDNSDialer(p domain.PolicyConfig) (*net.Dialer, error) {
+	if p.DNSExit.ID != uuid.Nil() {
+		return exitDialer(p.DNSExit.ID)
+	}
+
+	return &net.Dialer{}, nil
+}
+
+func newDNSQuery(p domain.PolicyConfig, name string, index map[uuid.UUID]domain.Resource, down map[uuid.UUID]bool) *dnsQuery {
+	q := &dnsQuery{config: p, name: name}
+	if p.DNSExit != (domain.RouteTarget{}) {
+		for i, server := range []string{p.DNS, p.DNSFallback} {
+			if server != "" {
+				q.blocked[i] = !dnsExitAvailable(p, netip.MustParseAddr(server), index, down)
+			}
+		}
+	}
+
+	return q
+}
+
 type dnsQuery struct {
+	blocked    [2]bool
 	diagnostic bool
 	err        error
 	policies   []uuid.UUID
@@ -442,6 +469,11 @@ func (w *hostRuntime) lookupDomain(ctx context.Context, q *dnsQuery, now time.Ti
 			break
 		}
 
+		if q.blocked[i] {
+			q.err = domain.ErrInvalid
+			continue
+		}
+
 		deadline := expires
 		if server == q.config.DNS && q.config.DNSFallback != "" {
 			deadline = deadline.Add(-time.Duration(budget) * time.Millisecond / 2)
@@ -463,8 +495,13 @@ func (w *hostRuntime) lookupDomain(ctx context.Context, q *dnsQuery, now time.Ti
 		case server == "" && q.diagnostic:
 			addrs, err = (&net.Resolver{PreferGo: true, StrictErrors: true}).LookupNetIP(child, "ip", q.name+".")
 		case q.config.EncryptedDNS():
-			e := batch.server(server, q.config)
-			addrs, ttl, err = e.lookupAddresses(child, q.name, ttl, q.diagnostic)
+			var dial *net.Dialer
+
+			dial, err = policyDNSDialer(q.config)
+			if err == nil {
+				e := batch.server(server, q.config, dial)
+				addrs, ttl, err = e.lookupAddresses(child, q.name, ttl, q.diagnostic)
+			}
 		default:
 			addrs, err = resolvePlain(child, net.JoinHostPort(server, strconv.Itoa(domain.DNSPort)), q.name, q.config)
 		}

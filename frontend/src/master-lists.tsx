@@ -1,3 +1,4 @@
+import { amneziaDNS } from "./dns-presets"
 import { isRecord } from "./json-values"
 import { uuidV7 } from "./api"
 import { ruleSets, type RuleSet } from "./routing-default"
@@ -435,7 +436,7 @@ function Scenarios({
             Disabled: p.Disabled,
             Generation: p.Generation,
             // Country presets supply plain DNS addresses without TLS identities.
-            ...(preset && !p.DNSHTTPS && !p.DNSTLS
+            ...(preset && p.DNS !== amneziaDNS && !p.DNSHTTPS && !p.DNSTLS
               ? {
                   DNS: p.DNS || preset[0],
                   DNSFallback:

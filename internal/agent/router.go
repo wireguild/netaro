@@ -139,7 +139,7 @@ func (w *router) route(index map[uuid.UUID]domain.Resource, failed map[uuid.UUID
 }
 
 func (w *router) prepareTunnelProfiles(prepared map[uuid.UUID]domain.Resource, down map[uuid.UUID]bool, ownedPorts map[uuid.UUID]bool) {
-	// Routes are installed before tunnel creation. Withhold encrypted profiles
+	// Routes are installed before tunnel creation. Withhold profiles that use the DNS listener
 	// until the next pass can bind the resolver to the owned interface.
 	var used map[string]int
 
@@ -151,7 +151,7 @@ func (w *router) prepareTunnelProfiles(prepared map[uuid.UUID]domain.Resource, d
 		}
 
 		if v.Disabled {
-			if w.keepPolicySlot(v, prepared) && !down[id] && (!prepared[v.Policy].EncryptedDNS() || ownedPorts[v.Instance]) {
+			if w.keepPolicySlot(v, prepared) && !down[id] && (!prepared[v.Policy].ForwardDNS() || ownedPorts[v.Instance]) {
 				if used == nil {
 					used = profileAddresses(prepared)
 				}
@@ -166,7 +166,7 @@ func (w *router) prepareTunnelProfiles(prepared map[uuid.UUID]domain.Resource, d
 			continue
 		}
 
-		if prepared[v.Policy].EncryptedDNS() && !ownedPorts[v.Instance] {
+		if prepared[v.Policy].ForwardDNS() && !ownedPorts[v.Instance] {
 			down[id] = true
 		}
 	}

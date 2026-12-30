@@ -75,8 +75,21 @@ func TestLegacyConfigurationAndDowngrade(t *testing.T) {
 	deliver("", true)
 	deliver(syncwire.DualStack, true)
 	deliver(syncwire.Features(syncwire.AgentFeatures), false)
-	policy.DNSHistory = false
+	policy.DNSExit = domain.Route(domain.RouteDirect)
+	if err := change(3, domain.KindPolicy, policy); !errors.Is(err, errAgentUpdate) {
+		t.Fatalf("legacy agent accepted DNS exit: %v", err)
+	}
+	if _, err := n.DB.ExecContext(ctx, "UPDATE gateway_features SET features=?", syncwire.AgentFeatures); err != nil {
+		t.Fatal(err)
+	}
 	if err := change(3, domain.KindPolicy, policy); err != nil {
+		t.Fatal(err)
+	}
+	deliver(syncwire.AdvancedDNS, true)
+	deliver(syncwire.Features(syncwire.AgentFeatures), false)
+	policy.DNSExit = domain.RouteTarget{}
+	policy.DNSHistory = false
+	if err := change(4, domain.KindPolicy, policy); err != nil {
 		t.Fatal(err)
 	}
 	deliver("", false)

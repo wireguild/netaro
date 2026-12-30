@@ -19,6 +19,8 @@ const (
 	SourceProtection  = "source-protection-v1"
 	DualStack         = "dual-stack-v1"
 	AWGSettings       = "awg-settings-v1"
+	AmneziaDNS        = "amnezia-dns-v1"
+	DNSExit           = "dns-exit-v1"
 	AdvancedDNS       = "dns-advanced-v1"
 	Balancing         = "exit-balancing-v1"
 	TrafficLimits     = "traffic-limits-v1"
@@ -104,6 +106,20 @@ var registry = []feature{
 		}
 
 		return []any{v.Kind, v.AWGOptions, v.HeaderVersion, v.S1, v.S2, v.S3, v.S4, v.H1, v.H2, v.H3, v.H4, v.Jc, v.Jmin, v.Jmax, v.ImportedAWG}
+	}},
+	{AmneziaDNS, func(v *domain.Resource) any {
+		if v.DNS == domain.AmneziaDNS {
+			return true
+		}
+
+		return nil
+	}},
+	{DNSExit, func(v *domain.Resource) any {
+		if v.DNSExit == (domain.RouteTarget{}) {
+			return nil
+		}
+
+		return v.DNSExit
 	}},
 	{AdvancedDNS, func(v *domain.Resource) any {
 		if !v.DNSHTTPS && !v.DNSTLS && !v.DNSTCP && !v.DNSRedirect && !v.DNSHistory && !v.ClientDNS && v.DNSFallback == "" && v.DNSTLSName == "" && v.DNSFallbackTLSName == "" && v.DNSTTL == 0 && v.DNSTimeout == 0 {

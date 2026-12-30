@@ -41,7 +41,7 @@ import {
   type FormField,
 } from "./ui"
 import { dnsServerFields } from "./dns-fields"
-import { dnsPresets } from "./dns-presets"
+import { amneziaDNS, dnsPresets } from "./dns-presets"
 import {
   routingDefault,
   routingPolicies,
@@ -413,10 +413,18 @@ export default function GatewaySettings({
     )
   }
   function dnsSettings(toggle?: string) {
+    const tunnelExits = exits.filter(
+      (e) => e.Kind === "awg-exit" || e.Kind === "wg-exit"
+    )
+    const chooseTunnel = tr(
+      "Выберите выход AmneziaWG или WireGuard с установленным Amnezia DNS."
+    )
+
     const next =
       toggle === "DNSFallback" ? !policy?.DNSFallback : !!policy?.DNSFallback
     const values: Record<string, string | number | boolean> = {
       fallback: next,
+      dnsexit: String(policy?.DNSExit || "auto"),
       transport: policy?.DNSHTTPS
         ? "doh"
         : policy?.DNSTLS
@@ -463,6 +471,40 @@ export default function GatewaySettings({
       fields: [
         ...dnsServerFields(serversSection, "gateway"),
         {
+          section: serversSection,
+          key: "dnsexit",
+          label: tr("Выход для DNS"),
+          type: "select",
+          required: true,
+          optionsWhen: (v) =>
+            String(v.dns).trim() === amneziaDNS
+              ? [
+                  {
+                    value: "auto",
+                    label: tunnelExits.length
+                      ? tr("Выберите выход")
+                      : tr("Нет доступных выходов AmneziaWG или WireGuard"),
+                  },
+                  ...tunnelExits.map((e) => ({
+                    value: e.ID,
+                    label: exitName(e.ID),
+                  })),
+                ]
+              : undefined,
+          options: [
+            { value: "auto", label: tr("Автоматически") },
+            { value: "direct", label: tr("Через входной шлюз") },
+            ...memberOptions(
+              policy?.DNSExit && policy.DNSExit !== "direct"
+                ? [String(policy.DNSExit)]
+                : []
+            ),
+          ],
+          help: tr(
+            "Выбранный выход используется для запросов клиентов и доменных правил. В автоматическом режиме клиенты следуют правилам маршрутизации, а шлюз запрашивает DNS напрямую."
+          ),
+        },
+        {
           section: clientsSection,
           key: "clientdns",
           label: tr("Добавлять DNS в профили"),
@@ -494,6 +536,17 @@ export default function GatewaySettings({
       ],
       action: tr("Применить"),
       submit: async (v, signal) => {
+        if (
+          String(v.dns).trim() === amneziaDNS &&
+          !tunnelExits.some((e) => e.ID === v.dnsexit)
+        )
+          throw Error(chooseTunnel)
+        if (
+          String(v.dns).trim() === amneziaDNS &&
+          v.transport !== "udp" &&
+          v.transport !== "tcp"
+        )
+          throw Error(tr("Для Amnezia DNS выберите UDP или TCP."))
         const resource = {
           ...(policy ?? {
             Kind: "policy",
@@ -501,6 +554,7 @@ export default function GatewaySettings({
             Direct: true,
           }),
           DNS: String(v.dns).trim(),
+          DNSExit: v.dnsexit === "auto" ? undefined : v.dnsexit,
           DNSFallback: v.fallback ? String(v.dnsfallback).trim() : "",
           ClientDNS: !!v.clientdns,
           DNSRedirect: !!v.dnsredirect,
@@ -659,11 +713,25 @@ export default function GatewaySettings({
               ],
               [
                 tr("DNS-серверы"),
-                [policy?.DNS, policy?.DNSFallback].filter(Boolean).join(", ") ||
-                  "—",
+                [
+                  policy?.DNS === amneziaDNS
+                    ? `Amnezia DNS (${amneziaDNS})`
+                    : policy?.DNS,
+                  policy?.DNSFallback,
+                ]
+                  .filter(Boolean)
+                  .join(", ") || "—",
               ],
               ...(policy?.DNS
                 ? [
+                    [
+                      tr("Выход для DNS"),
+                      policy.DNSExit === "direct"
+                        ? tr("Через входной шлюз")
+                        : policy.DNSExit
+                          ? exitName(String(policy.DNSExit))
+                          : tr("Автоматически"),
+                    ] satisfies [string, string],
                     [
                       tr("Транспорт DNS"),
                       policy.DNSHTTPS

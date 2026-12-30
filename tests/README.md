@@ -15,9 +15,15 @@ The same run includes three mandatory tests. They require cgroup v2 with swap ac
 - `TestLiveMemoryBudget` exercises 256, 512 and 1024 MiB limits without swap. An OOM event fails the run.
 - `TestLivePanel` tests UDP DNS, DoT and DoH both directly and through a WireGuard exit.
 
-For trusted local builds of Xray, PKI and egress, run `NETARO_TEST_LOCAL_BUILDS=yes make integration`. This selects the local fixture IDs for this run only. Use plain `make integration` to test against the release pins. For a trusted local AWG build, run `NETARO_TEST_LOCAL_BUILDS=yes NETARO_TEST_AWG_TAG=netaro-local:awg make integration`. The tests verify the image ID against the specified tag.
+Run `make integration` from a clean clone on an isolated host. Use Go and Linux Docker of the same architecture (amd64 or arm64), Compose v2, Bash 4+, curl, tar and sha256sum. The host needs network access to GitHub, container registries and build dependencies. Docker must support IPv6, WireGuard, nftables, NET_ADMIN and /dev/net/tun.
 
-Prepare the local Docker images and QEMU fixtures described in the [operations guide](../docs/operations.md) before running integration tests. Use an isolated test host with the required network capabilities.
+The default run downloads the [v1.0.0-rc.12 installer](https://github.com/wireguild/netaro/releases/tag/v1.0.0-rc.12) to a temporary directory, verifies its SHA-256 before extraction and checks the four archives and the release manifest. It loads missing `netaro-engine:<engine>-<arch>` images and checks their platform and IDs. A conflicting tag stops the run. The verified linker input applies only to the host integration tests.
+
+The runner fetches nginx by digest, builds the XFRM guest image and uses Docker for QEMU if the host lacks the emulator or qemu-img. The installer, manifest and temporary image tags are removed on exit. Docker keeps the engine images and nginx for reuse.
+
+For individual scripts or local builds, see the [operations guide](../docs/operations.md#reproducing-tests).
+
+For trusted local builds of Xray, PKI and egress, run `NETARO_TEST_LOCAL_BUILDS=yes make integration`. This selects the local fixture IDs for this run only. Use plain `make integration` to test against the release pins. For a trusted local AWG build, run `NETARO_TEST_LOCAL_BUILDS=yes NETARO_TEST_AWG_TAG=netaro-local:awg make integration`. The tests verify the image ID against the specified tag.
 
 ## Docker volume latency
 

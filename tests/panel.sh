@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 name=netaro-panel-$$
 transport=${NETARO_TEST_DNS:-}
-case "$transport" in ""|dot|doh) ;; *) exit 2 ;; esac
+case "$transport" in ""|dot|doh) ;; amnezia) [[ ${1:-} == exit ]] || exit 2 ;; *) exit 2 ;; esac
 cleanup() {
     docker stop -t 1 "$name-server" "$name-client" "$name-target" >/dev/null || true
     docker network rm "$name" >/dev/null
@@ -18,7 +18,7 @@ for role in server client target; do
     esac
     docker run -d --rm --name "$name-$role" --network "$name" --ip "198.18.5.$id" \
       --add-host api.telegram.org:198.18.5.4 --cap-add NET_ADMIN --sysctl net.ipv4.ip_forward=1 --tmpfs /tmp \
-      -v "${NETARO_TEST_BIN:-$PWD/bin/netaro-test}:/check:ro" netaro-phase0 sleep 100 >/dev/null
+      -v "${NETARO_TEST_BIN:-$PWD/bin/netaro-test}:/check:ro" "${NETARO_FIXTURE_PHASE:-netaro-phase0}" sleep 100 >/dev/null
 done
 docker exec "$name-target" ip addr add 198.18.5.7/32 dev eth0
 docker exec "$name-target" ip addr add 192.168.9.4/32 dev eth0
@@ -28,14 +28,17 @@ docker exec "$name-server" ping -c 1 -W 1 192.168.9.4
 docker exec "$name-target" nft 'add table inet dns_test'
 docker exec "$name-target" nft 'add chain inet dns_test check { type filter hook input priority 0; }'
 docker exec "$name-target" nft 'add rule inet dns_test check meta l4proto { tcp, udp } th dport 53 counter'
-if [[ -n $transport ]]; then
+if [[ $transport == amnezia ]]; then
+    docker exec "$name-target" ip addr add 172.29.172.254/32 dev lo
+    docker exec "$name-target" nft 'add rule inet dns_test check ip saddr 10.79.0.2 ip daddr 172.29.172.254 udp dport 53 counter'
+elif [[ -n $transport ]]; then
     source=198.18.5.2
     [[ ${1:-} != exit ]] || source=10.79.0.2
     port=853
     [[ $transport != doh ]] || port=443
     docker exec "$name-target" nft "add rule inet dns_test check ip saddr $source tcp dport $port counter"
 fi
-docker exec -e NETARO_HTTP_TARGET=yes "$name-target" sh -ec 'echo $$ >/tmp/http.pid; exec /check -test.v -test.run "^TestHTTPDestination$"' &
+docker exec -e NETARO_TEST_DNS="$transport" -e NETARO_HTTP_TARGET=yes "$name-target" sh -ec 'echo $$ >/tmp/http.pid; exec /check -test.v -test.run "^TestHTTPDestination$"' &
 http_pid=$!
 peer=""
 if [[ ${1:-} == exit ]]; then
@@ -61,6 +64,9 @@ for i in 0 1; do
     # Keep the existing tunnel up until the agent has measured the client.
     # A pipeline starts the client shell immediately, before the file arrives.
     docker exec "$name-server" timeout 18 bash -c 'until test -s /tmp/profile$1; do sleep .1; done' _ "$i"
+    resolver=198.18.5.6
+    # Cover both interception of another resolver and a query to the private DNS itself.
+    if [[ $transport == amnezia && $i == 1 ]]; then resolver=172.29.172.254; fi
     docker exec "$name-server" cat "/tmp/profile$i" |
     docker exec -i "$name-client" bash -eu -c '
         if ip link show client0 >/dev/null 2>&1; then ip link del client0; fi
@@ -70,13 +76,13 @@ for i in 0 1; do
         ip link set client0 up
         ip route add 198.18.5.4/32 dev client0
         ping -c 1 -W 2 198.18.5.4
-        ip route add 198.18.5.6/32 dev client0
-        printf "\\x01\\x02\\x01\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x04test\\x07example\\x00\\x00\\x01\\x00\\x01" >/dev/udp/198.18.5.6/53
+        ip route add "$2/32" dev client0
+        printf "\\x01\\x02\\x01\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x04test\\x07example\\x00\\x00\\x01\\x00\\x01" >/dev/udp/"$2"/53
         ip route add 198.18.5.7/32 dev client0
         if [[ $1 == 0 ]]; then
             if ping -c 1 -W 1 198.18.5.7; then exit 1; fi
         fi
-        exec 4<>/dev/udp/198.18.5.6/53
+        exec 4<>/dev/udp/"$2"/53
         printf "\x01\x03\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03new\x04live\x07example\x00\x00\x01\x00\x01" >&4
         timeout 5 head -c 1 <&4 >/dev/null
         exec 4>&-
@@ -93,10 +99,12 @@ for i in 0 1; do
         if ping -I 10.77.0.91 -c 1 -W 1 198.18.5.4; then exit 1; fi
         ip route add 10.77.0.1/32 dev client0
         ip route add 192.168.9.4/32 dev client0
-        if ping -c 1 -W 1 10.77.0.1 || ping -c 1 -W 1 192.168.9.4; then exit 1; fi' _ "$i"
+        if ping -c 1 -W 1 10.77.0.1 || ping -c 1 -W 1 192.168.9.4; then exit 1; fi' _ "$i" "$resolver"
     # Consume all docker output under pipefail, even if a counter matches early.
     expected=$((2*(i+1)))
-    if [[ -n $transport ]]; then
+    if [[ $transport == amnezia ]]; then
+        docker exec "$name-target" nft list chain inet dns_test check | grep -E "ip saddr 10.79.0.2 ip daddr 172.29.172.254 udp dport 53 counter packets [1-9]" >/dev/null
+    elif [[ -n $transport ]]; then
         expected=0
         docker exec "$name-target" nft list chain inet dns_test check | grep -E "ip saddr $source tcp dport $port counter packets [1-9]" >/dev/null
         docker exec "$name-client" timeout 6 bash -ec '
@@ -104,7 +112,9 @@ for i in 0 1; do
             printf "\x00\x22\x01\x04\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03new\x04live\x07example\x00\x00\x01\x00\x01" >&5
             head -c 4 <&5 | tail -c 2 | cmp - <(printf "\x01\x04")'
     fi
-    docker exec "$name-target" nft list chain inet dns_test check | grep "dport 53 counter packets $expected " >/dev/null
+    if [[ $transport != amnezia ]]; then
+        docker exec "$name-target" nft list chain inet dns_test check | grep "dport 53 counter packets $expected " >/dev/null
+    fi
     if [[ -n $peer && $i == 0 ]]; then
         docker exec "$name-target" wg show remote transfer | awk '{ok=$2>0 && $3>0} END {exit !ok}'
         docker exec "$name-target" ip link set remote down

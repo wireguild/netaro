@@ -100,6 +100,13 @@ func removeManagedFixture(t *testing.T, args ...string) {
 	}
 }
 
+func phaseImage() string {
+	if image := os.Getenv("NETARO_FIXTURE_PHASE"); image != "" {
+		return image
+	}
+	return "netaro-phase0"
+}
+
 func managedPair(t *testing.T, kind string) {
 	name := "netaro-test-" + strings.ToLower(rand.Text())
 	t.Setenv("NETARO_GATEWAY_CONTAINER", name)
@@ -109,7 +116,7 @@ func managedPair(t *testing.T, kind string) {
 	// Under emulation a single version can take over two minutes. The
 	// ten-minute limit only guards against a test process that dies.
 	defer removeManagedFixture(t, "rm", "-f", name)
-	check(t, managedDocker(t.Context(), "run", "-d", "--rm", "--network", name, "--ip6", "2001:db8:6::2", "--sysctl", "net.ipv6.conf.all.forwarding=1", "--ip", "198.18.6.2", "--sysctl", "net.ipv4.ip_forward=1", "--name", name, "--cap-add", "NET_ADMIN", "netaro-phase0", "sleep", "600"))
+	check(t, managedDocker(t.Context(), "run", "-d", "--rm", "--network", name, "--ip6", "2001:db8:6::2", "--sysctl", "net.ipv6.conf.all.forwarding=1", "--ip", "198.18.6.2", "--sysctl", "net.ipv4.ip_forward=1", "--name", name, "--cap-add", "NET_ADMIN", phaseImage(), "sleep", "600"))
 	a := freshAgent(t, nodestore.Invitation{ID: domain.NewID(), Epoch: 1})
 	w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
 		return dockerFixtureTool(name, input, tool, args...)
@@ -245,12 +252,12 @@ func managedPair(t *testing.T, kind string) {
 
 func testTwoTunnels(t *testing.T, w *gateway, s domain.Snapshot, name string) {
 	defer removeManagedFixture(t, "rm", "-f", name+"-target")
-	check(t, managedDocker(t.Context(), "run", "-d", "--rm", "--network", name, "--ip6", "2001:db8:6::5", "--ip", "198.18.6.5", "--name", name+"-target", "netaro-phase0", "sleep", "60"))
+	check(t, managedDocker(t.Context(), "run", "-d", "--rm", "--network", name, "--ip6", "2001:db8:6::5", "--ip", "198.18.6.5", "--name", name+"-target", phaseImage(), "sleep", "60"))
 	r, e := w.n.reconcile(w)
 	check(t, e)
 	for i, id := range []uuid.UUID{fixtureClientID, fixtureTabletID} {
 		client := name + id.String()
-		image, tool := "netaro-phase0", "wg"
+		image, tool := phaseImage(), "wg"
 		if i == 1 {
 			image, tool = os.Getenv("NETARO_AWG_IMAGE"), "awg"
 		}

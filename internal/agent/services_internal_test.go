@@ -25,7 +25,11 @@ import (
 // Only the isolated test network trusts this disposable endpoint.
 func startTestServices(t *testing.T) {
 	t.Helper()
-	dns, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", "198.18.5.4:53")
+	resolver := "198.18.5.4:53"
+	if os.Getenv("NETARO_TEST_DNS") == "amnezia" {
+		resolver = "172.29.172.254:53"
+	}
+	dns, err := (&net.ListenConfig{}).ListenPacket(t.Context(), "udp", resolver)
 	check(t, err)
 	t.Cleanup(func() { _ = dns.Close() })
 	go func() {
@@ -34,6 +38,10 @@ func startTestServices(t *testing.T) {
 			n, peer, e := dns.ReadFrom(buf)
 			if e != nil {
 				return
+			}
+			if resolver == "172.29.172.254:53" && !strings.HasPrefix(peer.String(), "10.79.0.2:") {
+				t.Error("wrong DNS source", peer)
+				continue
 			}
 			raw := fixtureAnswer(buf[:n])
 			if raw == nil {
@@ -113,11 +121,25 @@ func startTestServices(t *testing.T) {
 
 func fixtureAnswer(data []byte) []byte {
 	var m dnsmessage.Message
-	if m.Unpack(data) != nil || len(m.Questions) != 1 || m.Questions[0].Name.String() != "new.live.example." {
+	if m.Unpack(data) != nil || len(m.Questions) != 1 {
+		return nil
+	}
+	addr := [4]byte{198, 18, 5, 7}
+	switch m.Questions[0].Name.String() {
+	case "new.live.example.":
+	case "test.example.":
+		if os.Getenv("NETARO_TEST_DNS") != "amnezia" {
+			return nil
+		}
+		addr[3] = 4
+	default:
 		return nil
 	}
 	m.Response = true
-	m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{198, 18, 5, 7}}}}
+	m.RecursionAvailable = true
+	if m.Questions[0].Type == dnsmessage.TypeA {
+		m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: addr}}}
+	}
 	raw, _ := m.Pack()
 	return raw
 }

@@ -20,16 +20,18 @@ func (n *Agent) startTrace(ctx context.Context, query syncwire.TraceQuery) <-cha
 		done <- &syncwire.TraceResult{ID: query.ID, Error: "policy_changed"}
 		return done
 	}
+
+	q := newDNSQuery(p.PolicyConfig, query.Name, n.targetCache.index, nil)
 	go func() {
-		done <- (&hostRuntime{}).resolveTrace(ctx, query, p.PolicyConfig)
+		done <- (&hostRuntime{}).resolveTrace(ctx, query, q)
 	}()
 
 	return done
 }
 
-func (w *hostRuntime) resolveTrace(ctx context.Context, query syncwire.TraceQuery, config domain.PolicyConfig) *syncwire.TraceResult {
-	q := dnsQuery{name: query.Name, config: config, diagnostic: true}
-	w.lookupDomain(ctx, &q, time.Now(), nil)
+func (w *hostRuntime) resolveTrace(ctx context.Context, query syncwire.TraceQuery, q *dnsQuery) *syncwire.TraceResult {
+	q.diagnostic = true
+	w.lookupDomain(ctx, q, time.Now(), nil)
 	result := &syncwire.TraceResult{ID: query.ID, Addresses: q.ips}
 
 	var (

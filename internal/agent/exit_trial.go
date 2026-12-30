@@ -36,16 +36,19 @@ func (w *gateway) checkHandshake(v domain.Resource, original string) bool {
 		return false
 	}
 
+	ready := false
+
 	for range 16 {
 		time.Sleep(500 * time.Millisecond)
 		delete(w.checks, v.ID)
 
 		if w.exitReady(v, time.Now()) {
-			return keepalive(original) == nil
+			ready = true
+			break
 		}
 	}
 
-	return false
+	return keepalive(original) == nil && ready
 }
 
 func (n *Agent) saveTrial(v domain.Resource, result string) error {

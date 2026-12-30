@@ -975,6 +975,23 @@ export const adminMessages = {
     "Blocks ads and trackers",
     "拦截广告和跟踪器",
   ],
+  "На выходе AmneziaWG или WireGuard · UDP и TCP": [
+    "On an AmneziaWG or WireGuard exit · UDP and TCP",
+    "通过 AmneziaWG 或 WireGuard 出口 · UDP 和 TCP",
+  ],
+  "Для Amnezia DNS выберите UDP или TCP.": [
+    "Select UDP or TCP for Amnezia DNS.",
+    "请为 Amnezia DNS 选择 UDP 或 TCP。",
+  ],
+  "Выберите выход": ["Select an exit", "选择出口"],
+  "Выберите выход AmneziaWG или WireGuard с установленным Amnezia DNS.": [
+    "Select an AmneziaWG or WireGuard exit with Amnezia DNS installed.",
+    "请选择已安装 Amnezia DNS 的 AmneziaWG 或 WireGuard 出口。",
+  ],
+  "Нет доступных выходов AmneziaWG или WireGuard": [
+    "No AmneziaWG or WireGuard exits available",
+    "没有可用的 AmneziaWG 或 WireGuard 出口",
+  ],
   "Яндекс DNS": ["Yandex DNS", "Yandex DNS"],
   "Базовый · только UDP и TCP": [
     "Basic · UDP and TCP only",
@@ -1062,6 +1079,13 @@ export const adminMessages = {
     "分配给 VPN 客户端的解析器。",
   ],
   "Расширенные настройки DNS": ["Advanced DNS settings", "高级 DNS 设置"],
+  "Выход для DNS": ["DNS exit", "DNS 出口"],
+  "Через входной шлюз": ["Via the ingress gateway", "通过入口网关"],
+  "Выбранный выход используется для запросов клиентов и доменных правил. В автоматическом режиме клиенты следуют правилам маршрутизации, а шлюз запрашивает DNS напрямую.":
+    [
+      "The selected exit handles client and domain rule lookups. In automatic mode, client queries follow routing rules and the gateway queries DNS directly.",
+      "所选出口用于客户端和域名规则查询。自动模式下，客户端查询遵循路由规则，网关直接查询 DNS。",
+    ],
   "DNS-серверы": ["DNS servers", "DNS 服务器"],
   "Входящие и исходящие адреса": [
     "Inbound and outbound addresses",

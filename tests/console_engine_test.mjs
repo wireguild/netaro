@@ -157,3 +157,8 @@ test("a previous boot's installation cannot keep requesting a reboot", () => {
   assert.equal(moduleProgress(at + " reboot", seen, 3600).last.stage, "reboot");
   assert.equal(moduleProgress(at + " reboot", seen, 60), undefined);
 });
+
+test("impossible calendar dates cannot mark an engine update as running", () => {
+  assert.equal(containerEvent("2026-02-29T12:00:00Z update all running"), undefined);
+  assert.equal(lastModuleEvent("2026-04-31T12:00:00Z build"), undefined);
+});

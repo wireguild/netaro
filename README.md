@@ -293,7 +293,7 @@ Run `make frontend` before using `go build ./cmd/netaro` or `go test ./...` dire
 
 - `make check` runs Go vet, race tests, installer checks and Compose validation.
 - `make test-ui` builds and tests the console and checks profile downloads.
-- `make integration` requires an isolated host with [Docker images and QEMU fixtures](docs/operations.md#reproducing-tests). See the [test guide](tests/README.md) for browser and live checks.
+- `make integration` prepares the images and QEMU guest automatically on an isolated host. See the [test guide](tests/README.md) for prerequisites, browser tests and live checks.
 
 See [architecture](docs/architecture.md) for synchronization and failure handling, [operations](docs/operations.md) for backups and recovery, and [distribution](docs/distribution.md) for release contents.
 

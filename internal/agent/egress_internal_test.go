@@ -62,7 +62,7 @@ func TestEgress(t *testing.T) {
 			remote := name + "-remote"
 			for j, id := range []string{name, remote} {
 				defer runTool("", "docker", "stop", "-t", "1", id)
-				docker("", "run", "-d", "--rm", "--network", name, "--ip6", []string{"fd42:11::2", "fd42:11::3"}[j], "--ip", []string{"198.18.11.2", "198.18.11.3"}[j], "--name", id, "--cap-add", "NET_ADMIN", "netaro-egress", "sleep", "90")
+				docker("", "run", "-d", "--rm", "--network", name, "--ip6", []string{"fd42:11::2", "fd42:11::3"}[j], "--ip", []string{"198.18.11.2", "198.18.11.3"}[j], "--name", id, "--cap-add", "NET_ADMIN", os.Getenv("NETARO_EXIT_IMAGE"), "sleep", "90")
 			}
 			docker("", "exec", remote, "bash", "-ec", "ip addr add 198.18.12.1/32 dev lo; ip -6 addr add 2001:db8:12::1/128 dev lo; dnsmasq --no-resolv --no-hosts --address=/proof.test/198.18.12.9")
 			for _, listen := range []string{"TCP4-LISTEN", "UDP4-RECVFROM"} {

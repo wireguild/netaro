@@ -51,21 +51,26 @@ func TestDNSMissingInspectionAfterRevoke(t *testing.T) {
 func TestStaticResolverBatch(t *testing.T) {
 	var b resolverBatch
 	p := domain.PolicyConfig{DNS: "1.1.1.1", DNSHTTPS: true, DNSTLSName: "one.example", DNSFallback: "9.9.9.9", DNSFallbackTLSName: "two.example"}
-	e := b.server(p.DNS, p)
-	if e.pool == nil || e.pool.transport == nil || e.pool.transport.TLSHandshakeTimeout <= 0 || b.server(p.DNS, p).pool != e.pool {
+	e := b.server(p.DNS, p, &net.Dialer{})
+	if e.pool == nil || e.pool.transport == nil || e.pool.transport.TLSHandshakeTimeout <= 0 || b.server(p.DNS, p, &net.Dialer{}).pool != e.pool {
 		t.Fatal("missing bounded reusable transport")
 	}
-	backup := b.server(p.DNSFallback, p)
+	p.DNSExit = domain.RouteTarget{ID: fixtureAwgID}
+	if b.server(p.DNS, p, &net.Dialer{}).pool == e.pool {
+		t.Fatal("shared resolver connection across exits")
+	}
+	p.DNSExit = domain.RouteTarget{}
+	backup := b.server(p.DNSFallback, p, &net.Dialer{})
 	if backup.pool == e.pool || backup.config.ServerName != "two.example" {
 		t.Fatal("fallback identity lost")
 	}
 	p.DNSTLSName = "other.example"
-	if b.server(p.DNS, p).pool == e.pool {
+	if b.server(p.DNS, p, &net.Dialer{}).pool == e.pool {
 		t.Fatal("shared TLS identity")
 	}
 	p.DNSHTTPS, p.DNSTLS = false, true
-	dot := b.server(p.DNS, p)
-	if dot.pool == nil || dot.pool.transport != nil || b.server(p.DNS, p).pool != dot.pool {
+	dot := b.server(p.DNS, p, &net.Dialer{})
+	if dot.pool == nil || dot.pool.transport != nil || b.server(p.DNS, p, &net.Dialer{}).pool != dot.pool {
 		t.Fatal("wrong DoT pool")
 	}
 	b.close()
@@ -74,7 +79,7 @@ func TestStaticResolverBatch(t *testing.T) {
 	}
 	var next resolverBatch
 	defer next.close()
-	if next.server(p.DNS, p).pool == dot.pool {
+	if next.server(p.DNS, p, &net.Dialer{}).pool == dot.pool {
 		t.Fatal("reused a retired batch")
 	}
 }

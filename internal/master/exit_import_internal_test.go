@@ -295,6 +295,7 @@ func TestBotRouteAfterExclusion(t *testing.T) {
 func TestReplaceRoutes(t *testing.T) {
 	old, next, other := fixtureOldID, fixtureNewID, fixtureOtherID
 	p := domain.PolicyConfig{
+		DNSExit:          domain.RouteTarget{ID: old},
 		Rules:            []domain.Rule{{Exit: domain.RouteTarget{ID: old}}, {Exit: domain.RouteTarget{Name: domain.RouteDirect}}},
 		BalanceFallbacks: map[string]domain.RouteTarget{"pool": {ID: old}, "other": {ID: other}},
 		Groups:           map[string][]uuid.UUID{"pool": {old, other, next}, "other": {next, other, old}},
@@ -302,7 +303,7 @@ func TestReplaceRoutes(t *testing.T) {
 	if !replaceRoutes(&p, old, next) || replaceRoutes(&p, old, next) {
 		t.Fatal("expected exactly one change")
 	}
-	if p.Rules[0].Exit.ID != next || p.Rules[1].Exit.Name != domain.RouteDirect || p.BalanceFallbacks["pool"].ID != next || p.BalanceFallbacks["other"].ID != other {
+	if p.DNSExit.ID != next || p.Rules[0].Exit.ID != next || p.Rules[1].Exit.Name != domain.RouteDirect || p.BalanceFallbacks["pool"].ID != next || p.BalanceFallbacks["other"].ID != other {
 		t.Fatal("unexpected rule or fallback")
 	}
 	for _, name := range []string{"pool", "other"} {

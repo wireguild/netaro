@@ -257,6 +257,11 @@ func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q
 		l.inspect.observeSecureQuery(r.profile, key, q, index == 0)
 		ctx, cancel := context.WithTimeout(parent, r.timeout)
 
+		// Keep a client's TCP retry after a truncated UDP reply on the same exit.
+		if !udp && e.plain == domain.TransportUDP {
+			e.plain = domain.TransportTCP
+		}
+
 		var msg dnsmessage.Message
 
 		reply, err := e.exchange(ctx, q, &msg)
@@ -435,7 +440,18 @@ func (w *router) dnsDecisions(id uuid.UUID, index map[uuid.UUID]domain.Resource,
 	d := dnsDecisions{key: key, live: l, hide: p.DNSIPv6FilterWithHosts(exits, lookup)}
 	for pos, ip := range []string{p.DNS, p.DNSFallback} {
 		if ip != "" {
-			d.resolve[pos] = p.TraceResolver(netip.MustParseAddr(ip), exits, down)
+			addr := netip.MustParseAddr(ip)
+
+			if p.DNSExit != (domain.RouteTarget{}) {
+				target := p.DNSExit
+				if !dnsExitAvailable(p.PolicyConfig, addr, exits, down) {
+					target = domain.Route(domain.RouteDeny)
+				}
+
+				d.resolve[pos] = func(uuid.UUID) domain.TraceDecision { return domain.TraceDecision{Rule: domain.Rule{Exit: target}} }
+			} else {
+				d.resolve[pos] = p.TraceResolver(addr, exits, down)
+			}
 		}
 	}
 
@@ -444,6 +460,21 @@ func (w *router) dnsDecisions(id uuid.UUID, index map[uuid.UUID]domain.Resource,
 	}
 
 	return d
+}
+
+func dnsExitAvailable(p domain.PolicyConfig, ip netip.Addr, index map[uuid.UUID]domain.Resource, down map[uuid.UUID]bool) bool {
+	target := p.DNSExit
+	v := index[target.ID]
+
+	if domain.BlockedDestination(ip) && (ip.String() != domain.AmneziaDNS || !p.CanUseAmneziaDNS(v)) {
+		return false
+	}
+
+	if target == domain.Route(domain.RouteDirect) {
+		return true
+	}
+
+	return v.IsExit() && !v.Disabled && !down[target.ID] && (!ip.Is6() || v.Address6 != "")
 }
 
 func clientDNSRoute(v domain.Resource, index map[uuid.UUID]domain.Resource, failed map[uuid.UUID]bool) dnsRoute {
@@ -476,6 +507,7 @@ func (dns dnsDecisions) route(v domain.Resource, index map[uuid.UUID]domain.Reso
 			continue
 		case domain.RouteDirect:
 			d = &net.Dialer{}
+
 			if p.Outbound != "" && domain.IsIPv6(p.Outbound) == domain.IsIPv6(ip) {
 				d.LocalAddr = &net.TCPAddr{IP: net.ParseIP(p.Outbound)}
 			}
@@ -513,7 +545,7 @@ func (w *router) secureClients(dst *strings.Builder, index map[uuid.UUID]domain.
 		v := index[id]
 
 		server, p := index[v.Instance], index[v.Policy]
-		if !p.EncryptedDNS() || (!v.Enabled(index) && !w.keepPolicySlot(v, index)) || !server.IsTunnel() || failed[id] || failed[v.Instance] || failed[v.Policy] {
+		if !p.ForwardDNS() || (!v.Enabled(index) && !w.keepPolicySlot(v, index)) || !server.IsTunnel() || failed[id] || failed[v.Instance] || failed[v.Policy] {
 			continue
 		}
 
