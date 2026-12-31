@@ -212,7 +212,7 @@ Older versions could write `identity` before the database was ready. If the dire
 
 ### Issue the first profile
 
-Check that the gateway reports its capabilities in the console. Configure a routing policy and start a server supported by the gateway. Under **Profiles**, select **Issue profile**. Choose an existing user and device or create them together with the profile. Wait for the agent to confirm the change before downloading the profile. Share it only with the device owner.
+Check that the gateway reports its capabilities in the console. Configure a routing policy and start a server supported by the gateway. Under **Users**, select **Add user**. Enter a name, keep **Add a device and issue a profile** checked, and select a server. The device and profile default to the user’s name. For an existing user, select **Profiles** → **Issue profile**. Wait for the agent to confirm the change before downloading the profile. Share it only with the device owner.
 
 ### Access the panel over VPN
 

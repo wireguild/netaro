@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -338,5 +339,52 @@ func TestTrialIsolatesSavedSSHBans(t *testing.T) {
 	check(t, err)
 	if strings.Contains(string(wire), "SavedBans") {
 		t.Fatal("sent the fallback list in a sync message")
+	}
+}
+
+func TestLiveHostPanelRules(t *testing.T) {
+	if os.Getenv(isolatedTestEnv) != "yes" {
+		t.Skip("requires disposable Linux")
+	}
+	defer func() { _, _ = runTool("", "nft", "delete", "table", "inet", protection.HostTable) }()
+	policy := func(port int, source string) protection.Policy {
+		p := protection.Default()
+		p.Enabled, p.DefaultDeny, p.LogDrops = true, true, true
+		p.PanelPort = port
+		p.Trusted = []string{"192.0.2.10", "2001:db8::10"}
+		p.DenyPanel = []string{"192.0.2.50"}
+		p.Rules = []protection.Rule{{Protocol: "tcp", Port: p.SSHPort, Source: source}, {Protocol: "tcp", Port: port, Source: source}}
+		return p
+	}
+	now := time.Now().Unix()
+	saved, trial := policy(443, ""), policy(9443, "trusted")
+	apply := func(plan protection.Plan) string {
+		t.Helper()
+		script, err := plan.Compile(example(), now)
+		check(t, err)
+		_, err = runTool(script, "nft", "-f", "-")
+		check(t, err)
+		table, err := runTool("", "nft", "-n", "list", "table", "inet", protection.HostTable)
+		check(t, err)
+		if !firewallInstalled(script, runTool) || strings.Contains(table, "8443") {
+			t.Fatal(table)
+		}
+		return table
+	}
+	table := apply(protection.Plan{Current: saved, Trial: &trial, Deadline: now + 120})
+	before, after, ok := strings.Cut(table, "chain candidate {")
+	if !ok || !strings.Contains(before, "tcp dport 443 counter packets 0 bytes 0 accept") || strings.Contains(before, "dport 9443") ||
+		!strings.Contains(after, "goto candidate") || !strings.Contains(after, "jump saved") {
+		t.Fatal(table)
+	}
+	for _, part := range []string{after, apply(protection.Plan{Current: trial})} {
+		for _, match := range []string{"ip daddr 192.0.2.50 tcp dport 9443 counter packets 0 bytes 0 drop", "udp dport 51111 accept", "ip saddr 192.0.2.10 tcp dport 22", "ip saddr 192.0.2.10 tcp dport 9443", "ip6 saddr 2001:db8::10 tcp dport 9443"} {
+			if !strings.Contains(part, match) {
+				t.Fatalf("missing %s in %s", match, part)
+			}
+		}
+		if strings.Contains(part, "dport 443 ") || strings.Contains(part, "\n\t\ttcp dport 9443 ") {
+			t.Fatal(part)
+		}
 	}
 }

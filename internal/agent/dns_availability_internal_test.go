@@ -18,13 +18,13 @@ func TestLiveAvailability(t *testing.T) {
 		{"ipv6", "2606:4700::1/128", "2606:4700::1", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := domain.Resource{Kind: domain.KindPolicy, ID: fixtureAllowID}
-			p.DNS = "1.1.1.1"
-			p.Domains = map[string][]string{"domain:host.example": nil}
-			p.Rules = []domain.Rule{
-				{Destination: "domain:host.example", Exit: domain.RouteTarget{ID: fixtureAwgID}},
-				{Destination: tc.target, Exit: domain.Route(domain.RouteDirect)},
-			}
+			p := domain.Resource{Kind: domain.KindPolicy, ID: fixtureAllowID,
+				DNS:     "1.1.1.1",
+				Domains: map[string][]string{"domain:host.example": nil},
+				Rules: []domain.Rule{
+					{Destination: "domain:host.example", Exit: domain.RouteTarget{ID: fixtureAwgID}},
+					{Destination: tc.target, Exit: domain.Route(domain.RouteDirect)},
+				}}
 			if domain.IsPattern(tc.target) {
 				p.Domains[tc.target] = nil
 			}
@@ -67,13 +67,13 @@ func TestLiveAvailability(t *testing.T) {
 }
 
 func BenchmarkLiveAvailability(b *testing.B) {
-	p := domain.Resource{Kind: domain.KindPolicy, ID: fixtureAllowID}
-	p.DNS = "1.1.1.1"
-	p.Domains = map[string][]string{"domain:host.example": nil}
-	p.Rules = []domain.Rule{
-		{Destination: "domain:host.example", Exit: domain.RouteTarget{ID: fixtureAwgID}},
-		{Destination: "8.2.8.8/32", Exit: domain.Route(domain.RouteDirect)},
-	}
+	p := domain.Resource{Kind: domain.KindPolicy, ID: fixtureAllowID,
+		DNS:     "1.1.1.1",
+		Domains: map[string][]string{"domain:host.example": nil},
+		Rules: []domain.Rule{
+			{Destination: "domain:host.example", Exit: domain.RouteTarget{ID: fixtureAwgID}},
+			{Destination: "8.2.8.8/32", Exit: domain.Route(domain.RouteDirect)},
+		}}
 	idx := map[uuid.UUID]domain.Resource{fixtureAwgID: {ID: fixtureAwgID, Kind: domain.ExitWG}}
 	if !p.ValidPolicy(idx) {
 		b.Fatal("invalid fixture")
@@ -100,9 +100,9 @@ func BenchmarkLiveAvailability(b *testing.B) {
 }
 
 func TestLiveAvailabilityCompiled(t *testing.T) {
-	p := domain.Resource{Kind: domain.KindPolicy, ID: fixtureAllowID}
-	p.DNS = "1.1.1.1"
-	p.Domains = map[string][]string{"domain:host.example": nil}
+	p := domain.Resource{Kind: domain.KindPolicy, ID: fixtureAllowID,
+		DNS:     "1.1.1.1",
+		Domains: map[string][]string{"domain:host.example": nil}}
 	target := "@" + domain.NewID().String()
 	p.RuleSets = map[string]domain.RuleSet{target: indexedDNSRule(t, "8.8.8.8/31")}
 	p.Rules = []domain.Rule{

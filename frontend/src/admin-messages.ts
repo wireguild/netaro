@@ -1,4 +1,9 @@
 export const adminMessages = {
+  "Порт панели в черновике изменён с {0} на {1}. Проверьте правила перед применением.":
+    [
+      "The draft changes the panel port from {0} to {1}. Review the rules before applying.",
+      "草稿中的面板端口已从 {0} 改为 {1}。请在应用前检查规则。",
+    ],
   "Предпросмотр. Защита включится после применения настроек.": [
     "Preview. Protection will start when you apply the settings.",
     "预览。应用设置后防护将启用。",
@@ -1132,11 +1137,15 @@ export const adminMessages = {
 
   Устройство: ["Device", "设备"],
 
-  "После создания пользователя можно добавить его устройства и выдать им VPN-профили.":
-    [
-      "Once the user is created, you can add devices and issue VPN profiles.",
-      "创建用户后，即可添加设备并签发 VPN 配置文件。",
-    ],
+  "На шлюзе нет VPN-сервера. Сейчас можно добавить только пользователя.": [
+    "This gateway has no VPN server. You can only add a user for now.",
+    "此网关没有 VPN 服务器。目前只能添加用户。",
+  ],
+  "Как у пользователя": ["Same as user name", "与用户同名"],
+  "Добавить устройство и выдать профиль": [
+    "Add a device and issue a profile",
+    "添加设备并签发配置文件",
+  ],
   Имя: ["Name", "名称"],
 
   "Добавить ключ доступа": ["Add passkey", "添加通行密钥"],

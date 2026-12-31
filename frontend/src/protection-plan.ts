@@ -111,6 +111,34 @@ export function shared(p: Policy) {
   }
 }
 
+// Only rebind the standard SSH + panel presets in the editable draft.
+// A custom rule on the former port can belong to another service.
+export function panelDraft(policy: Policy, port?: number): Policy {
+  if (port === undefined || policy.PanelPort === port) return policy
+  const rules = policy.Rules ?? []
+  const [ssh, panel] = rules
+  const preset =
+    policy.DefaultDeny &&
+    rules.length === 2 &&
+    ssh?.Port === policy.SSHPort &&
+    (ssh.Source === "" || ssh.Source === "trusted") &&
+    panel?.Port === policy.PanelPort &&
+    rules.every(
+      (r) =>
+        r.Protocol === "tcp" &&
+        !r.Deny &&
+        !r.Until &&
+        !r.Family &&
+        !r.Destination &&
+        r.Source === ssh.Source
+    )
+  return {
+    ...policy,
+    PanelPort: port,
+    Rules: preset ? (port ? [ssh, { ...panel, Port: port }] : [ssh]) : rules,
+  }
+}
+
 export function forGateway(template: Policy, current: Policy): Policy {
   const { Access, Profiles, DenyVPN, DenyPanel } = current
   const result = { ...template, Profiles }
@@ -121,6 +149,20 @@ export function forGateway(template: Policy, current: Policy): Policy {
   if (DenyPanel === undefined) delete result.DenyPanel
   else result.DenyPanel = DenyPanel
   return result
+}
+
+// A shared template must not transfer the master's listener to other hosts.
+// Keep a remote gateway's explicit management port for its destination blocks.
+export function hostTemplatePolicy(
+  template: Policy,
+  current: Policy,
+  localPort?: number
+) {
+  const draft = panelDraft(template, localPort ?? 0)
+  const policy = forGateway(draft, current)
+  if (!localPort && current.DenyPanel?.length)
+    policy.PanelPort = current.PanelPort
+  return policy
 }
 
 function canonical(value: unknown) {

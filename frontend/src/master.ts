@@ -85,6 +85,7 @@ export type Gateway = RecordData & {
     ServerIP?: string
     TunnelIPv4?: string
     TunnelIPv6?: string
+    LocalPanelPort?: number
     VPNListeners?: VPNListener[]
     Firewall?: import("./host-protection").Firewall
     MonthBytes: number | null
@@ -497,10 +498,143 @@ const panelAccess = field("panelaccess", tr("Доступ к админке"), {
     "Разрешить доступ через все текущие и будущие VPN-профили пользователя на всех шлюзах. Для входа нужна авторизация."
   ),
 })
+function profileConnectionFields(g: Gateway) {
+  const select = (key: string, label: string, ids: string[]) =>
+    field(key, label, {
+      type: "select",
+      options: ids.map((value) => ({
+        value,
+        label: g.Names?.[value] || value,
+      })),
+      required: true,
+    })
+  const { policies, multiple } = routingPolicies(g.Items)
+  const servers = g.Items.filter((i) => section(i.Kind) === "server")
+  const selectedServer = (v: RecordData) =>
+    servers.find((s) => s.ID === (v.instance ?? servers[0]?.ID))
+  const needsIP = (v: RecordData) =>
+    !["vless", "shadowsocks"].includes(selectedServer(v)?.Kind ?? "")
+  return group(tr("Подключение"), [
+    field("instance", tr("Сервер"), {
+      type: "select",
+      required: true,
+      options: servers.map((s) => ({
+        value: s.ID,
+        label:
+          (g.Names?.[s.ID] || s.ID) + " · " + (protocolNames[s.Kind] ?? s.Kind),
+      })),
+    }),
+    ...(!multiple
+      ? []
+      : [
+          select(
+            "policy",
+            tr("Политика"),
+            policies.map((i) => i.ID)
+          ),
+        ]),
+    field("address", tr("IPv4 клиента"), {
+      optional: true,
+      placeholder: tr("Автоматически"),
+      help: tr(
+        "Оставьте поле пустым для автоматического выбора или укажите свободный адрес из подсети сервера."
+      ),
+      visibleWhen: needsIP,
+    }),
+    field("address6", tr("IPv6 клиента"), {
+      optional: true,
+      placeholder: tr("Автоматически"),
+      visibleWhen: (v) => needsIP(v) && Boolean(selectedServer(v)?.Address6),
+    }),
+  ])
+}
+
+export function newUserDialog(
+  g: Gateway,
+  refresh: () => void,
+  title: string,
+  created: (page: "users" | "profiles", id: string) => void
+): DialogSpec {
+  const connection = profileConnectionFields(g)
+  const instance = connection.find((f) => f.key === "instance")?.options?.[0]
+    ?.value
+  const user = changeDialog(
+    g,
+    refresh,
+    title,
+    "user",
+    [{ ...resourceName, label: tr("Имя пользователя") }],
+    {},
+    false,
+    (id) => created("users", id)
+  )
+  user.action = tr("Добавить")
+  if (!instance)
+    return {
+      ...user,
+      description:
+        g.Name +
+        " · " +
+        tr(
+          "На шлюзе нет VPN-сервера. Сейчас можно добавить только пользователя."
+        ),
+    }
+  const profile = changeDialog(
+    g,
+    refresh,
+    title,
+    "create",
+    [],
+    { kind: "profile" },
+    false,
+    (id) => created("profiles", id)
+  )
+  const optionalName = (key: string, label: string) =>
+    field(key, label, {
+      optional: true,
+      resourceName: true,
+      section: tr("Подключение"),
+      placeholder: tr("Как у пользователя"),
+      visibleWhen: (v) => !!v.issue,
+    })
+  return {
+    ...user,
+    description: g.Name,
+    values: { issue: true, instance },
+    fields: [
+      ...user.fields!,
+      field("issue", tr("Добавить устройство и выдать профиль"), {
+        section: tr("Подключение"),
+        type: "checkbox",
+      }),
+      optionalName("devicename", tr("Имя устройства")),
+      optionalName("profilename", tr("Имя профиля")),
+      ...connection.map((f) => ({
+        ...f,
+        visibleWhen: (v: RecordData) =>
+          !!v.issue && (!f.visibleWhen || f.visibleWhen(v)),
+      })),
+    ],
+    submit: ({ issue, name, devicename, profilename, ...settings }, signal) =>
+      issue
+        ? profile.submit!(
+            {
+              ...settings,
+              owner: "+",
+              username: name,
+              device: "+",
+              devicename: devicename || name,
+              name: profilename || name,
+            },
+            signal
+          )
+        : user.submit!({ name }, signal),
+  }
+}
+
 export function creationFields(g: Gateway, kind: string): FormField[] {
   const fields = [resourceName]
   const tunnel = kind !== "vless" && kind !== "shadowsocks"
-  if (kind === "user") return fields
   if (kind === "device")
     return [
       ...fields,
@@ -518,21 +652,6 @@ export function creationFields(g: Gateway, kind: string): FormField[] {
       }),
     ]
   if (kind === "profile") {
-    const select = (key: string, label: string, ids: string[]) =>
-      field(key, label, {
-        type: "select",
-        options: ids.map((value) => ({
-          value,
-          label: g.Names?.[value] || value,
-        })),
-        required: true,
-      })
-    const { policies, multiple } = routingPolicies(g.Items)
-    const servers = g.Items.filter((i) => section(i.Kind) === "server")
-    const selectedServer = (v: RecordData) =>
-      servers.find((s) => s.ID === (v.instance ?? servers[0]?.ID))
-    const needsIP = (v: RecordData) =>
-      !["vless", "shadowsocks"].includes(selectedServer(v)?.Kind ?? "")
     const users = new Map<string, string>()
     const devices = new Map<string, { value: string; label: string }[]>()
     for (const a of g.Accounts) {
@@ -585,42 +704,7 @@ export function creationFields(g: Gateway, kind: string): FormField[] {
           (v) => !devicesFor(v).some((d) => d.value === v.device)
         ),
       ]),
-      ...group(tr("Подключение"), [
-        field("instance", tr("Сервер"), {
-          type: "select",
-          required: true,
-          options: servers.map((s) => ({
-            value: s.ID,
-            label:
-              (g.Names?.[s.ID] || s.ID) +
-              " · " +
-              (protocolNames[s.Kind] ?? s.Kind),
-          })),
-        }),
-        ...(!multiple
-          ? []
-          : [
-              select(
-                "policy",
-                tr("Политика"),
-                policies.map((i) => i.ID)
-              ),
-            ]),
-        field("address", tr("IPv4 клиента"), {
-          optional: true,
-          placeholder: tr("Автоматически"),
-          help: tr(
-            "Оставьте поле пустым для автоматического выбора или укажите свободный адрес из подсети сервера."
-          ),
-          visibleWhen: needsIP,
-        }),
-        field("address6", tr("IPv6 клиента"), {
-          optional: true,
-          placeholder: tr("Автоматически"),
-          visibleWhen: (v) =>
-            needsIP(v) && Boolean(selectedServer(v)?.Address6),
-        }),
-      ]),
+      ...profileConnectionFields(g),
     ]
   }
   if (tunnel)

@@ -448,6 +448,8 @@ done
 
 ## Host protection
 
+On a gateway running the master, the recommended and strict presets use the TCP port the master listens on. After a port change, open host protection and review the draft. The console updates the standard SSH and HTTPS rule pair in the draft and preserves trusted source restrictions. Check custom rules manually. The active firewall changes only when you apply the draft. A separate gateway without a local console does not need to open the master port.
+
 Before applying changes check the SSH port, trusted networks and console access from a separate device. The nftables trial lasts 120 seconds. Open a new SSH connection and confirm on each gateway. If disconnected, wait for the kernel rule to expire. Existing sessions can survive a block, so always test new connections.
 
 Automatic blocks require agent access to the SSH journal via `journalctl` with `_COMM=sshd` and `_COMM=sshd-session` filters. Verify entries on the host. Containers without the system journal cannot use this feature. When investigating a block check trusted addresses and unblock the specific IP in the console.

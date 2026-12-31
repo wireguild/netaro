@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const { differences, forGateway, policyFromDraft, protectionChanged } = await import(process.env.NETARO_TEST_ROOT
+const { differences, forGateway, hostTemplatePolicy, panelDraft, policyFromDraft, protectionChanged } = await import(process.env.NETARO_TEST_ROOT
   ? pathToFileURL(resolve(process.env.NETARO_TEST_ROOT, "frontend/src/protection-plan.ts"))
   : new URL("../frontend/src/protection-plan.ts", import.meta.url));
 
@@ -50,4 +50,45 @@ test("client grants retain permissions and explicit removal of all grants", () =
   assert.deepEqual(policyFromDraft({ ...initial, Access }, "").Access,
     { client: { SSH: true, Networks: ["192.0.2.0/24"] } });
   assert.deepEqual(policyFromDraft({ ...initial, Access: {} }, "").Access, {});
+});
+
+test("local panel drafts follow the listener and retain preset restrictions", () => {
+  for (const Source of ["", "trusted"]) {
+    const Rules = [22, 8443].map(Port => ({ Protocol: "tcp", Port, Source, Deny: false, Until: 0 }));
+    const saved = { Enabled: true, DefaultDeny: true, SSHPort: 22, PanelPort: 8443, Rules };
+    const draft = panelDraft(saved, 443);
+    assert.equal(draft.PanelPort, 443);
+    assert.deepEqual(draft.Rules, [Rules[0], { ...Rules[1], Port: 443 }]);
+    assert.equal(panelDraft(draft, 9443).Rules[1].Port, 9443);
+    assert.equal(saved.Rules[1].Port, 8443);
+    assert.equal(panelDraft(saved, undefined), saved);
+  }
+  assert.equal(panelDraft({ PanelPort: 0, Rules: [] }, 9443).PanelPort, 9443);
+});
+
+test("panel port detection does not grant access or rewrite custom rules", () => {
+  const ssh = { Protocol: "tcp", Port: 22, Source: "", Deny: false, Until: 0 };
+  const old = { ...ssh, Port: 8443 };
+  for (const Rules of [[ssh], [old], [ssh, old, ssh], ...[
+    { Deny: true }, { Source: "192.0.2.1" }, { Protocol: "udp" },
+    { Until: 100 }, { Destination: "192.0.2.2" }, { Family: "ip" },
+  ].map(patch => [ssh, { ...old, ...patch }])]) {
+    const policy = { DefaultDeny: true, SSHPort: 22, PanelPort: 8443, Rules };
+    assert.deepEqual(panelDraft(policy, 443).Rules, Rules);
+  }
+});
+
+test("shared presets only grant the panel port on the master host", () => {
+  const Rules = [22, 443].map(Port => ({ Protocol: "tcp", Port, Source: "trusted", Deny: false, Until: 0 }));
+  const template = { DefaultDeny: true, SSHPort: 22, PanelPort: 443, Rules };
+  const remote = hostTemplatePolicy(template, { PanelPort: 0 });
+  assert.equal(remote.PanelPort, 0);
+  assert.deepEqual(remote.Rules, [Rules[0]]);
+  const restricted = hostTemplatePolicy(template, { PanelPort: 6443, DenyPanel: ["192.0.2.4"] });
+  assert.equal(restricted.PanelPort, 6443);
+  assert.deepEqual(restricted.DenyPanel, ["192.0.2.4"]);
+  assert.deepEqual(restricted.Rules, [Rules[0]]);
+  const local = hostTemplatePolicy(template, {}, 9443);
+  assert.deepEqual(local.Rules, [Rules[0], { ...Rules[1], Port: 9443 }]);
+  assert.equal(template.Rules[1].Port, 443);
 });

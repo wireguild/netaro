@@ -22,7 +22,7 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       querySelector: () => null,
       documentElement: { lang: "ru" },
     };
-    const { editFields,quotaBytes,readGateways,expandDirectory, creationFields, changeDialog, incompatibleGateways, compatibilityState, featureError, withRates } =
+    const { editFields,quotaBytes,readGateways,expandDirectory, creationFields, newUserDialog, changeDialog, incompatibleGateways, compatibilityState, featureError, withRates } =
       await import("../frontend/src/master.ts");
     await t.test("overview rates resume after two readings in the same UTC month", () => {
       const midnight = Date.UTC(2026, 11, 1) / 1000;
@@ -252,6 +252,32 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       Accounts: [],
       Items: [{ Kind: "vless", ID: "v" }],
     };
+    await t.test("new user includes a device and profile by default", async () => {
+      const dialog = newUserDialog(g, () => {}, "Add user", () => {});
+      const signal = new AbortController().signal;
+      assert.deepEqual(dialog.values, { issue: true, instance: "v" });
+      const visible = (values) => dialog.fields
+        .filter(f => !f.visibleWhen || f.visibleWhen(values)).map(f => f.key);
+      assert.deepEqual(visible(dialog.values), ["name", "issue", "devicename", "profilename", "instance"]);
+      assert.deepEqual(visible({ issue: false }), ["name", "issue"]);
+      await dialog.submit({ ...dialog.values, name: "Alice" }, signal);
+      for (const [key, value] of Object.entries({
+        action: "create", kind: "profile", owner: "+", device: "+", instance: "v",
+        username: "Alice", devicename: "Alice", name: "Alice", policy: "+",
+      })) assert.equal(request.sent.get(key), value, key);
+      await dialog.submit({ ...dialog.values, name: "Alice", devicename: "Phone", profilename: "Work" }, signal);
+      assert.equal(request.sent.get("username"), "Alice");
+      assert.equal(request.sent.get("devicename"), "Phone");
+      assert.equal(request.sent.get("name"), "Work");
+      assert.equal(request.sent.has("profilename"), false);
+      assert.equal(request.sent.has("issue"), false);
+      await dialog.submit({ name: "Alice", issue: false }, signal);
+      assert.equal(request.sent.get("action"), "user");
+      assert.equal(request.sent.get("name"), "Alice");
+      assert.equal(request.sent.has("kind"), false);
+      const bare = newUserDialog({ ...g, Items: [] }, () => {}, "Add user", () => {});
+      assert.deepEqual(bare.fields.map(f => f.key), ["name"]);
+    });
     const fields = () => creationFields(g, "profile");
     const choice = () => fields().find((f) => f.key === "policy");
     const submit = (draft) =>

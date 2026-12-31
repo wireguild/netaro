@@ -80,7 +80,6 @@ type writer struct {
 // Default returns the initial protection settings.
 func Default() Policy {
 	return Policy{
-		PanelPort: 8443,
 		SSHPort:   22,
 		Threshold: 5,
 		Window:    600,

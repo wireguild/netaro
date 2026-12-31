@@ -103,6 +103,37 @@ func TestPanelPortReservedOnlyForLocalGateway(t *testing.T) {
 	}
 }
 
+func TestProtectionPanelListener(t *testing.T) {
+	m := testPanel(t)
+	local, err := m.InviteLocal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.Invite(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.DB.ExecContext(t.Context(), "UPDATE gateways SET peer=randomblob(32),seen=unixepoch(),capabilities=x'80'"); err != nil {
+		t.Fatal(err)
+	}
+
+	for addr, port := range map[string]int{"[::]:443": 443, "127.0.0.1:9443": 9443} {
+		m.Server(addr)
+		views, err := m.loadViews(t.Context(), viewOptions{accounts: true})
+		if err != nil || len(views) != 2 {
+			t.Fatalf("views: %d, %v", len(views), err)
+		}
+		for _, row := range consoleRows(views) {
+			want := 0
+			if row.ID == local.ID {
+				want = port
+			}
+			if row.Summary.LocalPanelPort != want {
+				t.Fatalf("%s gateway %s: got %d, want %d", addr, row.ID, row.Summary.LocalPanelPort, want)
+			}
+		}
+	}
+}
+
 func TestServeWaitsForWorkersOnListenFailure(t *testing.T) {
 	m := testPanel(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

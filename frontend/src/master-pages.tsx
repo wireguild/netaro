@@ -122,6 +122,7 @@ import {
   exitCheck,
   resourceName,
   changeDialog,
+  newUserDialog,
   compatibilityState,
   featureError,
   incompatibleGateways,
@@ -1188,21 +1189,13 @@ export function pageActions({
   go,
 }: Pick<Props, "g" | "show" | "refresh" | "go">) {
   const create = (kind: string, label: string, values: RecordData = {}) => {
-    const fields = creationFields(g, kind)
-    const created = (id: string) => {
-      if (kind === "profile") go("profiles", id)
-      else go(kind === "user" ? "users" : "devices", id)
-    }
     if (kind === "user") {
-      show({
-        ...changeDialog(g, refresh, label, "user", fields, {}, false, created),
-        description: tr(
-          "После создания пользователя можно добавить его устройства и выдать им VPN-профили."
-        ),
-        action: tr("Добавить"),
-      })
+      show(newUserDialog(g, refresh, label, go))
       return
     }
+    const fields = creationFields(g, kind)
+    const created = (id: string) =>
+      go(kind === "profile" ? "profiles" : "devices", id)
     if (
       g.Capabilities.some((c) => c.Engine === kind) &&
       section(kind) === "server"
@@ -1345,7 +1338,7 @@ export function pageActions({
         g,
         refresh,
         label,
-        ["user", "device"].includes(kind) ? kind : "create",
+        kind === "device" ? kind : "create",
         fields,
         { kind, ...values },
         false,

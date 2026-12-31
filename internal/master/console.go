@@ -332,13 +332,14 @@ func (n *Master) serveConsole(w http.ResponseWriter, r *http.Request) bool {
 }
 
 type consoleSummary struct {
-	VPNListeners []protection.VPNListener `json:",omitempty"`
-	ServerIP     string                   `json:",omitempty"`
-	TunnelIPv6   string                   `json:",omitempty"`
-	TunnelIPv4   string                   `json:",omitempty"`
-	Firewall     *protection.State
-	MonthBytes   *int64
-	Host         *hostPoint
+	LocalPanelPort int                      `json:",omitempty"`
+	VPNListeners   []protection.VPNListener `json:",omitempty"`
+	ServerIP       string                   `json:",omitempty"`
+	TunnelIPv6     string                   `json:",omitempty"`
+	TunnelIPv4     string                   `json:",omitempty"`
+	Firewall       *protection.State
+	MonthBytes     *int64
+	Host           *hostPoint
 }
 
 func readSummary(tx *sql.Tx, v *View) error {

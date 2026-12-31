@@ -448,7 +448,7 @@ func (w *router) dnsDecisions(id uuid.UUID, index map[uuid.UUID]domain.Resource,
 					target = domain.Route(domain.RouteDeny)
 				}
 
-				d.resolve[pos] = func(uuid.UUID) domain.TraceDecision { return domain.TraceDecision{Rule: domain.Rule{Exit: target}} }
+				d.resolve[pos] = func(uuid.UUID) domain.TraceDecision { return domain.TraceDecision{Exit: target} }
 			} else {
 				d.resolve[pos] = p.TraceResolver(addr, exits, down)
 			}

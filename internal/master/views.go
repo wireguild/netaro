@@ -198,6 +198,10 @@ func (n *Master) readViews(ctx context.Context, opts viewOptions) ([]View, []nod
 		}
 
 		if opts.accounts {
+			if g.Local {
+				v.summary.LocalPanelPort = n.PanelPort
+			}
+
 			if e = v.readDirectory(ctx, tx, g.ID, opts.shared && j > 0, len(gateways[j].Configs)); e != nil {
 				return nil, nil, e
 			}

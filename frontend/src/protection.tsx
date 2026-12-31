@@ -258,6 +258,7 @@ type TemplateActions = {
   hostDraft?: boolean
   host?: {
     name: string
+    panelPort: number | undefined
     listeners: (VPNListener & { name: string; protocol: string })[]
     pending: boolean
     failed: boolean
@@ -1850,6 +1851,7 @@ function Editor({
                     <Input
                       id={"protection-" + k}
                       type="number"
+                      readOnly={k === "PanelPort" && !!host?.panelPort}
                       value={p[k] || ""}
                       onChange={(e) => change({ [k]: Number(e.target.value) })}
                     />

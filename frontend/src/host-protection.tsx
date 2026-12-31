@@ -1,5 +1,5 @@
 import { Checkbox } from "@/components/ui/checkbox"
-import { differences, forGateway } from "./protection-plan"
+import { differences, hostTemplatePolicy, panelDraft } from "./protection-plan"
 import { StatusBadge } from "@/components/status-badge"
 import { Plus, RefreshCw, ArrowUpRight } from "lucide-react"
 import { Notice } from "./ui"
@@ -45,6 +45,7 @@ export function HostProtection({
     return <Notice error={tr("Нет актуальных данных о защите шлюза.")} />
   const { Revision, Deadline, Current, Trial } = state
   const active = Trial && Deadline > now
+  const draft = active ? Trial : panelDraft(Current, g.Summary?.LocalPanelPort)
   function send(
     title: string,
     Mode: string,
@@ -144,12 +145,24 @@ export function HostProtection({
           </Button>
         </div>
       ))}
+      {!active && Current.PanelPort && draft.PanelPort !== Current.PanelPort ? (
+        <p role="status">
+          {tr(
+            "Порт панели в черновике изменён с {0} на {1}. Проверьте правила перед применением.",
+            Current.PanelPort,
+            draft.PanelPort
+          )}
+        </p>
+      ) : null}
       <TemplatePolicyEditor
-        key={g.ID + ":" + Revision + ":" + reset + ":" + !!active}
-        policy={active ? Trial : Current}
+        key={[g.ID, Revision, reset, !!active, g.Summary?.LocalPanelPort].join(
+          ":"
+        )}
+        policy={draft}
         actions={{
           host: {
             name: g.Name || g.ID,
+            panelPort: g.Summary?.LocalPanelPort,
             listeners: (g.Summary?.VPNListeners ?? []).map((l) => ({
               ...l,
               name: g.Names?.[l.ID] || l.ID,
@@ -322,8 +335,18 @@ export function HostTemplates({
       : []
   const selected = available.flatMap((g) => {
     const state = g.Summary?.Firewall
-    return state && targets.includes(g.ID) && !(state.Deadline > now)
-      ? [{ g, state }]
+    return current && state && targets.includes(g.ID) && !(state.Deadline > now)
+      ? [
+          {
+            g,
+            state,
+            policy: hostTemplatePolicy(
+              current.Policy,
+              state.Current,
+              g.Summary?.LocalPanelPort
+            ),
+          },
+        ]
       : []
   })
   function apply() {
@@ -335,10 +358,10 @@ export function HostTemplates({
       ),
       content: (
         <div>
-          {selected.map(({ g, state }) => (
+          {selected.map(({ g, state, policy }) => (
             <p key={g.ID}>
               {g.Name || g.ID} ·{" "}
-              {differences(state.Current, current.Policy).join(", ") || "—"}
+              {differences(state.Current, policy).join(", ") || "—"}
             </p>
           ))}
         </div>
@@ -348,7 +371,7 @@ export function HostTemplates({
       action: tr("Подтвердить"),
       submit: async (_v, signal) => {
         const results = await Promise.allSettled(
-          selected.map(({ g, state }) => {
+          selected.map(({ g, state, policy }) => {
             return post(
               "maintenance",
               {
@@ -359,7 +382,7 @@ export function HostTemplates({
                 policy: JSON.stringify({
                   Revision: state.Revision,
                   Mode: "trial",
-                  Policy: forGateway(current.Policy, state.Current),
+                  Policy: policy,
                 }),
               },
               signal
@@ -431,14 +454,17 @@ export function HostTemplates({
         <Button
           disabled={!available.length || data.length >= 32}
           onClick={() => {
-            const policy = available[0]?.Summary?.Firewall?.Current
+            const summary =
+              available.find((g) => g.Summary?.LocalPanelPort)?.Summary ??
+              available[0]?.Summary
+            const policy = summary?.Firewall?.Current
             if (!policy) return
             goSection("rules")
             edit({
               ID: uuidV7(),
               Name: "",
               Revision: 0,
-              Policy: policy,
+              Policy: panelDraft(policy, summary?.LocalPanelPort),
             })
           }}
         >
@@ -462,6 +488,17 @@ export function HostTemplates({
         {gateways.map((g) => {
           const f = g.Summary?.Firewall
           const active = f && f.Deadline > now
+          const changes =
+            f && current
+              ? differences(
+                  f.Current,
+                  hostTemplatePolicy(
+                    current.Policy,
+                    f.Current,
+                    g.Summary?.LocalPanelPort
+                  )
+                )
+              : []
           return (
             <div
               key={g.ID}
@@ -491,8 +528,7 @@ export function HostTemplates({
                     : active
                       ? tr("Применить с автооткатом")
                       : current
-                        ? differences(f.Current, current.Policy).join(", ") ||
-                          "✓"
+                        ? changes.join(", ") || "✓"
                         : f.Current.Enabled
                           ? tr("Защита включена")
                           : tr("Защита выключена")}
@@ -502,7 +538,7 @@ export function HostTemplates({
                 <StatusBadge tone="warn">{tr("Нет данных")}</StatusBadge>
               ) : !current ? (
                 <StatusBadge tone="neutral">{tr("Не назначен")}</StatusBadge>
-              ) : !differences(f.Current, current.Policy).length ? (
+              ) : !changes.length ? (
                 <StatusBadge tone="good">
                   {tr("Совпадает с шаблоном")}
                 </StatusBadge>
