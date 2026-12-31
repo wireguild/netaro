@@ -102,5 +102,7 @@ for name in "${installed[@]}"; do
 done
 systemctl daemon-reload
 if [[ -L $cli && $(readlink "$cli") == "$base/netaro" ]]; then rm -- "$cli"; fi
+setup=$cli-setup
+if [[ -L $setup && $(readlink "$setup") == "$base/install.sh" ]]; then rm -- "$setup"; fi
 rm -rf --one-file-system -- "$base"
 printf '\n%s[OK] Netaro removed.%s\n' "$success" "$reset"

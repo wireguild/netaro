@@ -6,6 +6,8 @@ The [release workflow](../.github/workflows/release.yml) publishes `install.sh`,
 
 For a systemd installation, use either the full archive or `netaro-install-linux-ARCH.tar.gz` for the host architecture (`amd64` or `arm64`). For an update from a local file with `netaro update`, use the full archive and its checksum. Only the full archive includes `scripts/apply-update.sh`.
 
+The installer saves `/opt/netaro/install.sh` with mode `0755` and creates the `/usr/local/bin/netaro-setup` symlink if the path is free. Updates replace the script alongside the binary and create the link if missing. Rollback restores the previous script. Uninstall removes the link only if it points to `/opt/netaro/install.sh`.
+
 The installer copies `update.sh`, `engines.sh` and `uninstall.sh` from `netaro/scripts/` to `/opt/netaro/scripts/`. The CLI runs these files through Bash. The binary contains no embedded maintenance scripts.
 
 Download files and checksums from the same release. In the download directory, run the first command for the archive or the second for both standalone binaries.

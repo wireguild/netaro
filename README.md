@@ -98,14 +98,14 @@ sudo systemctl status netaro.service
 
 ### Run the installer again
 
-Run `sudo ./install.sh` without arguments in a terminal. On an existing installation, the maintenance menu shows the installed version and host role.
+Run `sudo netaro-setup` without arguments in a terminal. The menu opens without contacting GitHub and shows the installed version and host role. If the command name is already taken, run `sudo /opt/netaro/install.sh`.
 
 - **1. Update Netaro.** Review the selected channel and confirm the update and service restart.
 - **2. Manage gateway engines.** List engines, check for updates, add engines, or update or roll back one group or all groups. Use the same release archive to add engines. On a panel-only host, this option adds a local gateway instead.
 - **3. Show panel URL.** On a panel host this prints the direct login URL with the current path. It never displays a password. An external reverse proxy may use a different address.
 - **4. Reset admin password.** Type `RESET`. The installer stops a running panel, changes the password and starts the service again. All sessions end. Two-factor settings and passkeys stay unchanged. Save the new password when it appears, as it is shown only once. Update Netaro first if the installed version lacks this command.
 - **5. Panel HTTPS.** Select an IP or domain and confirm the panel restart. This ends current sessions and preserves the login path and password. If Cloudflare or an external ACME helper already manages renewals, review the HTTPS settings in the panel first.
-- **6. Restore admin panel access for a VPN user.** Run `sudo ./install.sh` on the panel host over SSH or from the server console. Choose `6`. The menu lists 15 users per page with active VPN profiles and no panel permission. Enter `/name` or `/partial-ID` to search, `/` to reset, and `n` or `p` to change pages. Enter a user number, verify the name and ID and confirm with `y`. Services stay online and the password stays unchanged.
+- **6. Restore admin panel access for a VPN user.** Run `sudo netaro-setup` on the panel host over SSH or from the server console. Choose `6`. The menu lists 15 users per page with active VPN profiles and no panel permission. Enter `/name` or `/partial-ID` to search, `/` to reset, and `n` or `p` to change pages. Enter a user number, verify the name and ID and confirm with `y`. Services stay online and the password stays unchanged.
 - **7. Uninstall Netaro** (3 on a gateway-only host). Type `DELETE` to remove local services, settings and data.
 - **0 or Enter.** Exit the main menu or return from a submenu.
 
@@ -218,7 +218,7 @@ Check that the gateway reports its capabilities in the console. Configure a rout
 
 VPN access to the panel is off by default. Open **Users**, select a user and choose **Admin panel access** from the actions menu. The permission covers all current and future tunnel profiles on every managed gateway across all of that user’s devices. Clear the checkbox to revoke access. Each gateway applies changes on its next successful sync without reissuing profiles. Update the master and agents before enabling access.
 
-If you lock yourself out, use option 6 in `sudo ./install.sh` on the panel host.
+If you lock yourself out, use option 6 in `sudo netaro-setup` on the panel host.
 
 The exception applies even under strict routing policies. It grants no administrator privileges. Panel authentication, quotas and profile expiry still apply.
 

@@ -26,6 +26,11 @@ export NETARO_BINARY=/bundle/netaro
 install_master() { bash /bundle/install.sh master 127.0.0.1:18443 >/dev/null; }
 install_master
 base=/opt/netaro
+setup=/usr/local/bin/netaro-setup
+[[ $(readlink "$setup") == "$base/install.sh" && $(stat -c '%u:%a' "$base/install.sh") == 0:755 ]]
+cmp "$setup" /bundle/install.sh
+printf '0\n' | script -qec 'unset NETARO_BINARY; netaro-setup' /dev/null > /menu
+grep -q Maintenance /menu
 for cmd in engines update uninstall; do
   file=$base/scripts/$cmd.sh
   [[ $(stat -c '%u:%a' "$file") == 0:755 ]]
@@ -52,7 +57,8 @@ echo 'printf "%s\n" "$@"' >"$file"
 case $(uname -m) in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac
 mkdir -p /release/netaro/build/release-bin
 cp /bundle/netaro "/release/netaro/build/release-bin/netaro-linux-$arch"
-cp -R /bundle/scripts /release/netaro/
+cp -R /bundle/scripts /bundle/install.sh /release/netaro/
+echo '# next release' >>/release/netaro/install.sh
 # Only the target package knows about this new installation step.
 echo 'echo applied >>/applied' >>/release/netaro/scripts/apply-update.sh
 echo '# next release' >>/release/netaro/scripts/update.sh
@@ -61,7 +67,10 @@ sha256sum release.tar.gz > release.tar.gz.sha256
 touch /fail
 if netaro update ./release.tar.gz; then exit 1; fi
 [[ ! -e /fail && $(netaro engines rollback) == rollback ]]
+cmp "$setup" /bundle/install.sh
+rm "$setup" "$base/install.sh"
 netaro update ./release.tar.gz
+cmp "$setup" /release/netaro/install.sh
 [[ $(cat /applied) == applied ]]
 cmp "$base/scripts/update.sh" /release/netaro/scripts/update.sh
 cmp "$file" /bundle/scripts/engines.sh
@@ -77,9 +86,11 @@ cmp /panel-path "$base/master/panel.path"
 [[ $(netaro update channel) == unstable:feature/review ]]
 if netaro uninstall <<<NO; then exit 1; fi
 netaro uninstall --yes
-[[ ! -e $base && ! -L /usr/local/bin/netaro && ! -e /etc/systemd/system/netaro.service ]]
+[[ ! -e $base && ! -L $setup && ! -L /usr/local/bin/netaro && ! -e /etc/systemd/system/netaro.service ]]
+ln -s /unrelated "$setup"
 install_master
 netaro update --help
 netaro uninstall --yes
+[[ $(readlink "$setup") == /unrelated ]]
 echo 'Maintenance CLI PASS'
 CONTAINER

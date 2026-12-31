@@ -16,6 +16,8 @@ for name in update engines uninstall; do
   echo "# old $name" >"$base/scripts/$name.sh"
   echo "# new $name" >"netaro/scripts/$name.sh"
 done
+echo '# old installer' >"$base/install.sh"
+echo '# new installer' >netaro/install.sh
 cp "$OLDPWD/scripts/promote.sh" netaro/scripts/
 touch "$base/master/identity" "$gateway/agent/identity" "$base/promote" "$gateway/promote"
 echo old >"$base/netaro"
@@ -32,6 +34,7 @@ sed -e 's|^base=/opt/netaro$|base=$FIXTURE/netaro-host|' \
     -e 's|^\[\[ $EUID .*|:|' \
     "$OLDPWD/scripts/update.sh" >update
 sed -e 's|/etc/systemd/system/netaro-awg.service|$FIXTURE/netaro-awg.service|' \
+    -e 's|^setup=/usr/local/bin/netaro-setup$|setup=$FIXTURE/bin/netaro-setup|' \
     -e 's|"/proc/$pid/exe"|"$pid"|' -e 's/^sleep 3$/:/' \
     "$OLDPWD/scripts/apply-update.sh" >netaro/scripts/apply-update.sh
 grep -Fqx 'base=$FIXTURE/netaro-host' update
@@ -107,12 +110,14 @@ case $1 in
 esac
 STUB
 pack() {
-  tar -czf release netaro/build/release-bin netaro/scripts
+  tar -czf release netaro/build/release-bin netaro/scripts netaro/install.sh
   sha256sum release >release.sha256
 }
 reject() {
   if bash update release; then echo 'Expected rejection' >&2; exit 1; fi
   for name in update engines uninstall; do grep -qx "# old $name" "$base/scripts/$name.sh"; done
+  grep -qx '# old installer' "$base/install.sh"
+  [[ ! -L bin/netaro-setup ]]
   grep -qx old "$base/netaro"
   grep -qx old "$gateway/netaro"
   for home in "$base" "$gateway"; do
@@ -165,6 +170,8 @@ for name in update engines uninstall; do
   cmp "$base/scripts/$name.sh" "netaro/scripts/$name.sh"
   test -x "$base/scripts/$name.sh"
 done
+cmp netaro/install.sh "$base/install.sh"
+[[ -x $base/install.sh && $(readlink bin/netaro-setup) == "$base/install.sh" ]]
 cmp valid "$base/netaro"
 cmp valid "$gateway/netaro"
 new_sum=$(sha256sum valid)
@@ -178,7 +185,8 @@ grep -qx "NETARO_PKI_IMAGE=$new" "$gateway/environment"
 grep -qx "netaro-engine:pki-amd64 $new" "$gateway/engine-images"
 grep -qx "$new" image
 mkdir src
-cp -R netaro/scripts src/
+cp -R netaro/scripts netaro/install.sh src/
+echo '# branch' >>src/install.sh
 echo '# branch' >>src/scripts/update.sh
 echo 'touch branch-applied' >>src/scripts/apply-update.sh
 tar -czf source.tar.gz src
@@ -214,6 +222,7 @@ rm incompatible
 bash update
 test -f branch-applied
 cmp "$base/scripts/update.sh" src/scripts/update.sh
+cmp "$base/install.sh" src/install.sh
 grep -qx refs/heads/feature/review ref
 grep -q "ENGINE_PINS=NETARO_PKI_IMAGE=$new" build
 bash update unstable master
@@ -231,7 +240,7 @@ bash update release
 [[ ! -e $base/environment ]]
 # An extracted updater can migrate a binary-only installation.
 mv "$base/scripts" saved-scripts
-(cd netaro && tar -czf ../release build/release-bin scripts)
+(cd netaro && tar -czf ../release build/release-bin scripts install.sh)
 sha256sum release >release.sha256
 bash update release
 for name in update engines uninstall; do cmp "$base/scripts/$name.sh" "netaro/scripts/$name.sh"; done

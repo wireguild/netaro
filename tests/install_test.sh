@@ -264,6 +264,8 @@ mkdir "$work/previous"
 reject master
 rmdir "$work/previous"
 check_scripts() {
+  cmp "$work/install" "$work/netaro/install.sh"
+  [[ -x $work/netaro/install.sh && $(readlink "$work/bin/netaro-setup") == "$work/netaro/install.sh" ]]
   for script in update engines uninstall; do
     cmp "scripts/$script.sh" "$work/netaro/scripts/$script.sh"
     test -x "$work/netaro/scripts/$script.sh"

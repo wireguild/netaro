@@ -1286,6 +1286,7 @@ wait_for_local_master() {
 step 2/4 "Installing Netaro $version in $install_root"
 install_payload "$install_root"
 if [[ $install_root == "$base" ]]; then
+  install -m 0755 "${BASH_SOURCE[0]}" "$base/install.sh"
   mkdir -m 0755 "$base/scripts"
   for script in "${maintenance[@]}"; do
     install -m 0755 "$root/scripts/$script" "$base/scripts/$script"
@@ -1335,6 +1336,12 @@ if [[ ! -L $cli ]]; then
 fi
 trap - EXIT INT TERM
 finish_awg keep
+setup=$cli-setup
+if [[ ! -e $setup && ! -L $setup ]]; then
+  ln -s "$base/install.sh" "$setup" || echo "Could not create $setup. Run sudo $base/install.sh for maintenance." >&2
+elif [[ ! -L $setup || $(readlink "$setup") != "$base/install.sh" ]]; then
+  echo "Keeping existing $setup. Run sudo $base/install.sh for maintenance." >&2
+fi
 
 if (( install_master_role )); then
   step 4/4 "Checking panel HTTPS"

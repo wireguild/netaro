@@ -93,6 +93,7 @@ if [[ $source == unstable* ]]; then
 else
   # Official releases have a netaro/ prefix. Local installer bundles start at build/.
   tar -tzf "$work/release" | awk -v arch="$arch" '
+    $0 ~ /^(netaro\/)?install[.]sh$/ {print}
     $0 ~ /^(netaro\/)?scripts\/(update|engines|uninstall|awg-install|promote)[.]sh$/ {print}
     $0 ~ "^(netaro/)?build/release-bin/(netaro-linux-" arch "|(awg|xray|pki|egress)-" arch "[.](ids|tar[.]gz))$" {print}
   ' >"$work/members"
@@ -119,13 +120,15 @@ maintenance=(update.sh engines.sh uninstall.sh)
 if [[ -e $base/scripts || -L $base/scripts ]]; then
   [[ -d $base/scripts && ! -L $base/scripts ]] || fail 'Unsafe installed scripts directory.'
 fi
-for name in "${maintenance[@]}"; do
-  file=$scripts/$name
-  dest=$base/scripts/$name
+paths=(install.sh "${maintenance[@]/#/scripts/}")
+for path in "${paths[@]}"; do
+  name=${path##*/}
+  file=${scripts%/scripts}/$path
+  dest=$base/$path
   [[ -f $file && -s $file && ! -L $file ]] || fail "Missing or invalid maintenance script: $name"
   [[ ! -L $dest && ( ! -e $dest || -f $dest ) ]] || fail "Unsafe maintenance script: $dest"
-  install -m 0755 "$file" "$work/$name"
-  /bin/bash -np "$work/$name" || fail "Invalid Bash syntax: $name"
+  install -m 0755 "$file" "$work/new-$name"
+  /bin/bash -np "$work/new-$name" || fail "Invalid Bash syntax: $name"
 done
 
 replace() {
@@ -200,8 +203,8 @@ if [[ ! -d $base/scripts ]]; then
   mkdir -m 0755 "$base/scripts"
   created_scripts=1
 fi
-for name in "${maintenance[@]}"; do
-  replace "$work/$name" "$base/scripts/$name"
+for path in "${paths[@]}"; do
+  replace "$work/new-${path##*/}" "$base/$path"
 done
 # Check the actual command dispatch against the newly installed scripts.
 # A syntactically valid but empty or mismatched script must not strand the CLI.
@@ -252,6 +255,12 @@ for unit in "${units[@]}"; do
   pid=$(systemctl show -p MainPID --value "$unit")
   cmp -s "$candidate" "/proc/$pid/exe" || fail "$unit did not start the expected binary."
 done
+setup=/usr/local/bin/netaro-setup
+if [[ ! -e $setup && ! -L $setup ]]; then
+  ln -s "$base/install.sh" "$setup" || echo "Could not create $setup. Run sudo $base/install.sh for maintenance." >&2
+elif [[ ! -L $setup || $(readlink "$setup") != "$base/install.sh" ]]; then
+  echo "Keeping existing $setup. Run sudo $base/install.sh for maintenance." >&2
+fi
 success='' reset=''
 if [[ -t 1 && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
   success=$'\033[1;32m' reset=$'\033[0m'
