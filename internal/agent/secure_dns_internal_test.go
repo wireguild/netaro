@@ -300,3 +300,36 @@ func TestDNSHighBitTTL(t *testing.T) {
 		}
 	}
 }
+
+func TestPlainUDPReplyOwnership(t *testing.T) {
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	check(t, err)
+	e := resolverEndpoint{plain: domain.TransportUDP, addr: server.LocalAddr().String(), dial: &net.Dialer{}}
+	first := bytes.Repeat([]byte{1}, 8192)
+	second := bytes.Repeat([]byte{2}, len(first))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, data := range [][]byte{first, second} {
+			var q [1]byte
+			_, src, err := server.ReadFromUDPAddrPort(q[:])
+			if err != nil {
+				return
+			}
+			if _, err := server.WriteToUDPAddrPort(data, src); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	defer func() { _ = server.Close(); <-done }()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	a, err := e.plainQuery(ctx, []byte{1})
+	check(t, err)
+	b, err := e.plainQuery(ctx, []byte{2})
+	check(t, err)
+	if !bytes.Equal(a, first) || !bytes.Equal(b, second) || cap(a) >= maxDNSMessage {
+		t.Fatal("UDP reply truncated, overwritten or retaining the receive buffer")
+	}
+}

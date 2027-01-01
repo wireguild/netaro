@@ -306,3 +306,40 @@ func TestWriterGroupsResolvedAddresses(t *testing.T) {
 		}
 	}
 }
+
+func TestOrderedCoverageMatchesAllAncestorLengths(t *testing.T) {
+	seen := Coverage{}
+	for _, block := range blockedPrefixes {
+		seen.Add(block)
+	}
+	var p PolicyConfig
+	var want, got []netip.Prefix
+	add := func(prefix netip.Prefix) {
+		p.Rules = append(p.Rules, Rule{prefix.String(), Route(RouteDeny)})
+		if seen.Add(prefix) {
+			want = append(want, prefix)
+		}
+	}
+	for _, base := range []string{"11.0.0.0", "2001:db8::"} {
+		ip := netip.MustParseAddr(base)
+		// Adjacent hosts merge repeatedly, including lengths never
+		// present in the input. Revisit their parents and descendants.
+		for range 256 {
+			add(netip.PrefixFrom(ip, ip.BitLen()))
+			ip = ip.Next()
+		}
+		ip = netip.MustParseAddr(base)
+		for n := ip.BitLen(); n >= 0; n-- {
+			add(netip.PrefixFrom(ip, n).Masked())
+			add(netip.PrefixFrom(ip.Next(), ip.BitLen()))
+		}
+	}
+	for _, target := range p.orderedTargets(nil) {
+		if target.prefix.IsValid() {
+			got = append(got, target.prefix)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ordered prefixes differ from exhaustive coverage, got %d want %d", len(got), len(want))
+	}
+}

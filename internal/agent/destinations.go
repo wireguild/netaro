@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,7 +50,7 @@ func countDestination(b *strings.Builder, match string, id uuid.UUID, proxy, ipv
 }
 
 var (
-	destinationSets     = regexp.MustCompile(`(?s)\bset dst(up|down)([46])(nt[0-9a-f]{12})\s*\{[^{}]*elements\s*=\s*\{([^}]*)`)
+	destinationSets     = regexp.MustCompile(`(?s)\bset dst(up|down)([46])(nt[0-9a-f]{12})\s*\{[^{}]*elements\s*=\s*\{`)
 	destinationElements = regexp.MustCompile(`^\s*([0-9a-fA-F.:]+)\s+[^,]*?counter packets [0-9]+ bytes ([0-9]+)\b`)
 )
 
@@ -64,25 +65,49 @@ func parseDestinations(raw string, index map[uuid.UUID]domain.Resource) []domain
 
 	type key struct {
 		profile uuid.UUID
-		addr    string
+		addr    netip.Addr
 	}
 
-	totals := map[key]domain.DestinationTraffic{}
+	type counters struct{ up, down uint64 }
 
-	for _, set := range destinationSets.FindAllStringSubmatch(raw, -1) {
-		id := profiles[set[3]]
+	totals := map[key]counters{}
+
+	// Match only the header. Walking the entire elements list through the
+	// regexp engine is expensive for full sets. A closing brace is also
+	// a non-word character for the next header.
+	for {
+		set := destinationSets.FindStringSubmatchIndex(raw)
+		if set == nil {
+			break
+		}
+
+		up, ipv4 := raw[set[2]:set[3]] == "up", raw[set[4]] == '4'
+		id := profiles[raw[set[6]:set[7]]]
+
+		var elements string
+
+		elements, raw, _ = strings.Cut(raw[set[1]:], "}")
+
 		if id == uuid.Nil() {
 			continue
 		}
 
-		for entry := range strings.SplitSeq(set[4], ",") {
+		if len(totals) == 0 {
+			// A destination set holds at most 256 entries. The opposite
+			// direction often reports the same addresses.
+			if count := strings.Count(elements, ",") + 1; count > 8 {
+				totals = make(map[key]counters, min(256, count))
+			}
+		}
+
+		for entry := range strings.SplitSeq(elements, ",") {
 			m := destinationElements.FindStringSubmatch(entry)
 			if m == nil {
 				continue
 			}
 
 			ip, err := netip.ParseAddr(m[1])
-			if err != nil || ip.Is4() != (set[2] == "4") {
+			if err != nil || ip.Is4() != ipv4 {
 				continue
 			}
 
@@ -91,14 +116,13 @@ func parseDestinations(raw string, index map[uuid.UUID]domain.Resource) []domain
 				continue
 			}
 
-			k := key{id, ip.String()}
+			k := key{id, ip}
 			v := totals[k]
 
-			v.Profile, v.Address = id, k.addr
-			if set[1] == "up" {
-				v.Up = n
+			if up {
+				v.up = n
 			} else {
-				v.Down = n
+				v.down = n
 			}
 
 			totals[k] = v
@@ -106,8 +130,8 @@ func parseDestinations(raw string, index map[uuid.UUID]domain.Resource) []domain
 	}
 
 	rows := make([]domain.DestinationTraffic, 0, len(totals))
-	for _, row := range totals {
-		rows = append(rows, row)
+	for k, v := range totals {
+		rows = append(rows, domain.DestinationTraffic{Profile: k.profile, Address: k.addr.String(), Up: v.up, Down: v.down})
 	}
 
 	sort.Slice(rows, func(i, j int) bool {
@@ -123,5 +147,10 @@ func parseDestinations(raw string, index map[uuid.UUID]domain.Resource) []domain
 		return a.Address < b.Address
 	})
 
-	return rows[:min(1024, len(rows))]
+	// The router keeps this sample until its next refresh.
+	if len(rows) > 1024 {
+		return slices.Clone(rows[:1024])
+	}
+
+	return rows
 }

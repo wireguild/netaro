@@ -62,3 +62,54 @@ func BenchmarkParseDestinations(b *testing.B) {
 		})
 	}
 }
+
+func TestDestinationSampleBound(t *testing.T) {
+	index := groupedProfiles(6)
+	var dump strings.Builder
+	// A rejected header must not redirect attribution to its profile.
+	fmt.Fprintf(&dump, "unset dstup4%s { elements = { 192.0.2.1 counter packets 1 bytes 99999 } }", iface(groupPeerID(0)))
+	for profile := range 6 {
+		fmt.Fprintf(&dump, "set dstup4%s { elements = { ", iface(groupPeerID(profile)))
+		for i := range 256 {
+			if i != 0 {
+				dump.WriteString(", ")
+			}
+			fmt.Fprintf(&dump, "198.18.2.%d counter packets 1 bytes %d", i, profile*256+i+1)
+		}
+		dump.WriteString(" } }")
+	}
+	rows := parseDestinations(dump.String(), index)
+	if len(rows) != 1024 || cap(rows) >= 1536 {
+		t.Fatalf("sample len=%d cap=%d", len(rows), cap(rows))
+	}
+	for i, row := range rows {
+		if row.Up != uint64(1536-i) || row.Profile != groupPeerID(5-i/256) {
+			t.Fatalf("row %d: %+v", i, row)
+		}
+	}
+}
+
+func BenchmarkDestinationSample(b *testing.B) {
+	index := groupedProfiles(16)
+	var dump strings.Builder
+	for profile := range 16 {
+		for _, direction := range []string{"up", "down"} {
+			fmt.Fprintf(&dump, "set dst%s4%s { elements = { ", direction, iface(groupPeerID(profile)))
+			for i := range 256 {
+				if i != 0 {
+					dump.WriteString(", ")
+				}
+				fmt.Fprintf(&dump, "198.18.2.%d timeout 2m expires 33s counter packets 1 bytes %d", i, profile*256+i+1)
+			}
+			dump.WriteString(" } }")
+		}
+	}
+	raw := dump.String()
+	b.SetBytes(int64(len(raw)))
+	for b.Loop() {
+		rows := parseDestinations(raw, index)
+		if len(rows) != 1024 || rows[0].Up != 4096 || rows[1023].Down != 3073 {
+			b.Fatal("incomplete destination sample")
+		}
+	}
+}

@@ -244,7 +244,8 @@ func (seen Coverage) Add(p netip.Prefix) bool {
 	return true
 }
 
-func (seen Coverage) insert(p netip.Prefix) {
+// insert returns the shortest prefix formed by merging siblings.
+func (seen Coverage) insert(p netip.Prefix) int {
 	for {
 		seen[p] = true
 		if p.Bits() == 0 {
@@ -261,6 +262,27 @@ func (seen Coverage) insert(p netip.Prefix) {
 		}
 
 		p = netip.PrefixFrom(p.Addr(), bit).Masked()
+	}
+
+	return p.Bits()
+}
+
+// A packed list can contain thousands of hosts of the same length.
+// Only probe ancestor lengths that have actually been inserted, including
+// parents formed by merging siblings. Each family has its own lengths.
+type coverageDepths struct {
+	present [129]bool
+	lengths [129]uint8
+	count   int
+}
+
+func (d *coverageDepths) record(first, last int) {
+	for n := first; n <= last; n++ {
+		if !d.present[n] {
+			d.present[n] = true
+			d.lengths[d.count] = uint8(n) // #nosec G115 -- IP prefix lengths are in [0,128].
+			d.count++
+		}
 	}
 }
 
@@ -338,12 +360,40 @@ func (p PolicyConfig) orderedTargets(include func(netip.Prefix) bool) iter.Seq2[
 
 func (p PolicyConfig) walkTargets(include func(netip.Prefix) bool, dns StagedDNS, yield func(matchedRule, routeTarget) bool) {
 	seen := Coverage{}
+
+	var v4, v6 coverageDepths
+
+	depths := func(p netip.Prefix) *coverageDepths {
+		if p.Addr().Is4() {
+			return &v4
+		}
+
+		return &v6
+	}
+
+	insert := func(p netip.Prefix) {
+		depths(p).record(seen.insert(p), p.Bits())
+	}
 	for _, prefix := range blockedPrefixes {
-		seen.Add(prefix)
+		insert(prefix)
 	}
 
 	add := func(prefix netip.Prefix) bool {
-		return (include == nil || include(prefix)) && seen.Add(prefix)
+		if include != nil && !include(prefix) {
+			return false
+		}
+
+		d := depths(prefix)
+		for _, length := range d.lengths[:d.count] {
+			bits := int(length)
+			if bits <= prefix.Bits() && seen[netip.PrefixFrom(prefix.Addr(), bits).Masked()] {
+				return false
+			}
+		}
+
+		insert(prefix)
+
+		return true
 	}
 
 	if dns == nil && !p.addressTargets(func(ip netip.Addr) bool {
@@ -361,7 +411,7 @@ func (p PolicyConfig) walkTargets(include func(netip.Prefix) bool, dns StagedDNS
 			}
 		}
 
-		seen.insert(host)
+		insert(host)
 
 		return true
 	}, yield) {

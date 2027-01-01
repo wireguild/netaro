@@ -131,3 +131,68 @@ func BenchmarkDNSAddresses(b *testing.B) {
 		})
 	}
 }
+
+// Exercise the upstream UDP exchange, including the socket and reply validation.
+func BenchmarkPlainDNSExchange(b *testing.B) {
+	m := dnsmessage.Message{ID: 33, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("example.org."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+	query, err := m.Pack()
+	if err != nil {
+		b.Fatal(err)
+	}
+	m.Response = true
+	m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 1}}}}
+	want, err := m.Pack()
+	if err != nil {
+		b.Fatal(err)
+	}
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		b.Fatal(err)
+	}
+	e := resolverEndpoint{plain: domain.TransportUDP, addr: server.LocalAddr().String(), dial: &net.Dialer{}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var buf [512]byte
+		for {
+			n, src, err := server.ReadFromUDPAddrPort(buf[:])
+			if err != nil {
+				return
+			}
+			if !bytes.Equal(buf[:n], query) {
+				b.Error("unexpected question")
+				return
+			}
+			if _, err := server.WriteToUDPAddrPort(want, src); err != nil {
+				b.Error(err)
+				return
+			}
+		}
+	}()
+	defer func() { _ = server.Close(); <-done }()
+	exchange := func() bool {
+		var reply dnsmessage.Message
+		got, err := e.exchange(b.Context(), query, &reply)
+		if err != nil || !bytes.Equal(got, want) {
+			b.Errorf("unexpected UDP reply: %v", err)
+			return false
+		}
+		return true
+	}
+	b.Run("serial", func(b *testing.B) {
+		for b.Loop() {
+			if !exchange() {
+				return
+			}
+		}
+	})
+	b.Run("parallel", func(b *testing.B) {
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				if !exchange() {
+					return
+				}
+			}
+		})
+	})
+}

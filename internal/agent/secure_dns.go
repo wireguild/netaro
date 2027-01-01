@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/binary"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 	"uuid"
 
@@ -110,6 +112,11 @@ func (e resolverEndpoint) exchange(ctx context.Context, data []byte, r *dnsmessa
 	return reply, nil
 }
 
+// Read the entire datagram without retaining 64 KiB per pending DNS verdict.
+//
+//nolint:gochecknoglobals // Only temporary receive buffers are shared across queries.
+var upstreamUDPBuffers = sync.Pool{New: func() any { return new([maxDNSMessage]byte) }}
+
 func (e resolverEndpoint) plainQuery(ctx context.Context, data []byte) ([]byte, error) {
 	dial := *e.dial
 	if local, ok := dial.LocalAddr.(*net.TCPAddr); ok && e.plain == domain.TransportUDP {
@@ -142,10 +149,12 @@ func (e resolverEndpoint) plainQuery(ctx context.Context, data []byte) ([]byte, 
 		return nil, err
 	}
 
-	reply := make([]byte, maxDNSMessage)
-	n, err := c.Read(reply)
+	buf, _ := upstreamUDPBuffers.Get().(*[maxDNSMessage]byte)
+	defer upstreamUDPBuffers.Put(buf)
 
-	return reply[:n], err
+	n, err := c.Read(buf[:])
+
+	return bytes.Clone(buf[:n]), err
 }
 
 func (e resolverEndpoint) stream(ctx context.Context, data []byte) ([]byte, error) {

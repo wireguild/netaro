@@ -92,6 +92,22 @@ func BenchmarkRouteLookup(b *testing.B) {
 			}
 		}
 	})
+	b.Run("late-hit", func(b *testing.B) {
+		last := ip.Prev().Prev()
+		want := last.String() + "/32"
+		for b.Loop() {
+			if got := p.TraceResolver(last, exits, nil)(uuid.Nil()); got.Destination != want {
+				b.Fatal(got)
+			}
+		}
+	})
+	b.Run("decode", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := domain.DecodeRouteIndex(body); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 	b.Run("ipv6filter", func(b *testing.B) {
 		for b.Loop() {
 			if p.DNSIPv6Filter(exits) == nil {
