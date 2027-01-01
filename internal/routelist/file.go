@@ -62,7 +62,8 @@ func OpenGeo(f *os.File, size int64) (*GeoFile, error) {
 		end := start + int64(n)
 		code := ""
 
-		r.Reset(io.NewSectionReader(f, start, int64(n)))
+		group := io.NewSectionReader(f, start, int64(n))
+		r.Reset(group)
 
 		_, err = readGroupFields(r, false, func() bool { return false }, func(_ int, value []byte) error {
 			if code != "" {
@@ -75,6 +76,11 @@ func OpenGeo(f *os.File, size int64) (*GeoFile, error) {
 		})
 		if err != nil {
 			return nil, err
+		}
+
+		// EOF between fields also occurs when the file ends before the group does.
+		if consumed, err := group.Seek(0, io.SeekCurrent); err != nil || consumed != group.Size() {
+			return nil, errFormat
 		}
 
 		g.groups[code] = append(g.groups[code], geoRange{off, end - off})

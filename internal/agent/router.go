@@ -345,6 +345,10 @@ chain egress {
 	sort.Strings(ports)
 
 	if err := w.syncForward(table, ports, now); err != nil {
+		// nft committed the staged DNS sets, but route will skip publishLive.
+		// Rebuild them on retry even if the staged changes have since expired.
+		w.installedLive = nil
+
 		return err
 	}
 

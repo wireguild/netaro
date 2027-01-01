@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
@@ -112,5 +113,64 @@ func TestAWGRollbackWriteFailure(t *testing.T) {
 	check(t, err)
 	if h.attempts != 1 || r.FullyApplied() || r.Status[0].Problem != domain.AWGRollback || r.Status[0].Applied != 1 || h.recorded[v.ID].Generation != 1 {
 		t.Fatal(h.attempts, r.Status, h.recorded)
+	}
+}
+
+func TestAWGRollbackRecoversRetryBudget(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
+	s := example()
+	s.Items = s.Items[:1]
+	v := &s.Items[0]
+	v.Kind = domain.KindAWG31
+	h := &failedAWGSwitch{recorded: recorded{}}
+	check(t, a.accept(domain.Pack(s)))
+	_, err := a.reconcile(h)
+	check(t, err)
+
+	s.Revision++
+	v.Generation++
+	v.KernelAWG = true
+	v.AWGSwitch = v.Generation
+	check(t, a.accept(domain.Pack(s)))
+	_, err = a.reconcile(h)
+	check(t, err)
+
+	now := time.Now()
+	start := func(seconds int, fail bool, want string) lifecycle {
+		t.Helper()
+		h.failBoth = fail
+		st, err := a.start(h, *v, s.ByID(), now.Add(time.Duration(seconds)*time.Second))
+		check(t, err)
+		state, err := a.life(v.ID)
+		check(t, err)
+		if st.Problem != want || !state.Fallback || h.attempts != 1 {
+			t.Fatalf("at %ds: status=%+v fallback=%t candidate starts=%d", seconds, st, state.Fallback, h.attempts)
+		}
+		return state
+	}
+	start(0, true, domain.AWGRestoreFailed)
+	// The engine recovers, but SQLite cannot clear the durable retry
+	// deadline. Retry immediately after storage becomes available again.
+	_, err = a.DB.ExecContext(t.Context(), `CREATE TRIGGER fail_recovery BEFORE INSERT ON lifecycle
+		BEGIN SELECT RAISE(ABORT,'recovery unavailable'); END`)
+	check(t, err)
+	h.failBoth = false
+	_, err = a.start(h, *v, s.ByID(), now.Add(5*time.Second))
+	if err == nil || !strings.Contains(err.Error(), "recovery unavailable") {
+		t.Fatalf("expected failed recovery write, got %v", err)
+	}
+	_, err = a.DB.ExecContext(t.Context(), "DROP TRIGGER fail_recovery")
+	check(t, err)
+	if state := start(5, false, domain.AWGRollback); state.Next != 0 || state.Attempts != 1 {
+		t.Errorf("restored engine: next=%d attempts=%d", state.Next, state.Attempts)
+	}
+	if state := start(304, false, domain.AWGRollback); state.Attempts != 1 {
+		t.Errorf("attempts reset before stability deadline: %d", state.Attempts)
+	}
+	if state := start(305, false, domain.AWGRollback); state.Attempts != 0 {
+		t.Errorf("attempts after five stable minutes: %d", state.Attempts)
+	}
+	if state := start(306, true, domain.AWGRestoreFailed); state.Next-state.Last != 5 {
+		t.Errorf("first retry after recovery in %ds", state.Next-state.Last)
 	}
 }

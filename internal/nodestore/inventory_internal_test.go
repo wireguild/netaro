@@ -136,6 +136,16 @@ func TestCurrentTargetMissingSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	update := TargetUpdate{Envelope: domain.Pack(s), Revision: s.Revision, Previous: &cached.Revision, Items: s.Items}
+	// Same-length corruption passes manifest size checks but breaks the next restart.
+	if _, err := n.DB.ExecContext(t.Context(), "UPDATE route_sections SET body=zeroblob(length(body))"); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.SaveTarget(update); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("committed revision with corrupt cached section: %v", err)
+	}
+	if err := n.CheckRevision(cached.Revision); err != nil {
+		t.Fatal("lost prior revision", err)
+	}
 	if _, err := n.DB.ExecContext(t.Context(), "UPDATE route_sections SET body=x''"); err != nil {
 		t.Fatal(err)
 	}

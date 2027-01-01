@@ -191,7 +191,9 @@ func BenchmarkTrafficHistory(b *testing.B) {
 func BenchmarkHostHistory(b *testing.B) {
 	n, h := performanceGateway(b, 8)
 	ctx := b.Context()
-	now := time.Now().Unix()
+	// HostMetrics uses a rolling six-hour cutoff. Keep all 360 minute
+	// buckets above it even when the benchmark runs for several minutes.
+	now := time.Now().Add(24 * time.Hour).Unix()
 	cpu := 43.75
 	m := syncwire.HostMetrics{GatewayIP: "192.0.2.1", CPU: &cpu, Used: 1 << 32, Total: 1 << 34, SyncMicros: 1523, Release: "1.2.3", EngineAvailable: map[string]string{"wg": "1.0", "awg": "2.0"}}
 	tx, err := n.DB.BeginTx(ctx, nil)

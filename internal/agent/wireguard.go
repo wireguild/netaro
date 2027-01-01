@@ -181,7 +181,7 @@ func (w *wgEngine) ensurePeer(v domain.PeerSpec, enabled bool) (domain.Status, e
 		w.peers[v.Instance] = existing
 	}
 
-	if w.peers[v.Instance][key] != v.AllowedIPs() {
+	if !sameRoutes(w.peers[v.Instance][key], v.AllowedIPs()) {
 		if _, e = w.control(v.Instance, "set", name, "peer", key, "allowed-ips", v.AllowedIPs()); e != nil {
 			return st, e
 		}
@@ -243,7 +243,7 @@ func (w *wgEngine) ensureExitPeer(v domain.EgressSpec) error {
 
 	for row := range strings.SplitSeq(peers, "\n") {
 		f := strings.Fields(row)
-		if len(f) >= 8 && f[0] == v.PublicKey && f[2] == v.Endpoint && f[3] == strings.Join(domain.RoutesFor(v.Address6), ",") && f[7] == "25" {
+		if len(f) >= 8 && f[0] == v.PublicKey && f[2] == v.Endpoint && sameRoutes(f[3], strings.Join(domain.RoutesFor(v.Address6), ",")) && f[7] == "25" {
 			return nil
 		}
 	}

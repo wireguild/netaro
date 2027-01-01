@@ -75,6 +75,14 @@ func (w *hostRuntime) containerFailure(id uuid.UUID, cause error) error {
 	return cause
 }
 
+// Only arm this cleanup for a newly started container. A failed refresh
+// must leave a previously working daemon alone.
+func (w *hostRuntime) cleanupFailedStart(id uuid.UUID, err *error) {
+	if *err != nil {
+		*err = errors.Join(*err, w.removeContainer(id, true))
+	}
+}
+
 func (w *hostRuntime) process(v domain.LinkSpec) (string, error) {
 	return w.processContext(context.Background(), v)
 }

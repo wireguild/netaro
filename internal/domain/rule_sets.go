@@ -144,7 +144,7 @@ func (p PolicyConfig) compiled(yield func(matchedRule, string) bool) {
 		}
 
 		dest := members[0]
-		if len(members) > 1 {
+		if len(members) > 1 || strings.Contains(dest, ", ") {
 			dest = "{ " + strings.Join(members, ", ") + " }"
 		}
 
@@ -177,7 +177,9 @@ func (p PolicyConfig) compiled(yield func(matchedRule, string) bool) {
 		pending = matchedRule{p.Rules[r.position-1], r.position}
 
 		if ips, ok := strings.CutPrefix(dest, "{ "); ok {
-			members = append(members, strings.Split(strings.TrimSuffix(ips, " }"), ", ")...)
+			// Resolved addresses already use the output separator. Keep each
+			// same-family group intact when merging adjacent targets.
+			members = append(members, strings.TrimSuffix(ips, " }"))
 		} else {
 			members = append(members, dest)
 		}
@@ -202,7 +204,7 @@ func (p PolicyConfig) grouped(pos int) bool {
 func CompactPrefixes(values []string) []string {
 	prefixes := make([]netip.Prefix, len(values))
 	for i, value := range values {
-		prefixes[i] = netip.MustParsePrefix(value)
+		prefixes[i] = netip.MustParsePrefix(value).Masked()
 	}
 
 	slices.SortFunc(prefixes, func(a, b netip.Prefix) int {

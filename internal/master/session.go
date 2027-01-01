@@ -155,6 +155,28 @@ func (n *Master) factor(r *http.Request) ([]byte, int64, error) {
 	return raw, step, nil
 }
 
+// RFC 9110 §11.6.1. Only the API accepts Bearer credentials. The
+// private challenge identifies the panel's signed browser session.
+func unauthorized(w http.ResponseWriter, r *http.Request) {
+	challenge := `NetaroSession realm="Netaro"`
+	if r.URL.Path == apiPath && (r.Method == http.MethodGet || r.Method == http.MethodPost) {
+		challenge = `Bearer realm="Netaro"`
+	}
+
+	w.Header().Set("WWW-Authenticate", challenge)
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+}
+
+func bearerToken(header string) string {
+	scheme, token, _ := strings.Cut(header, " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+
+	// RFC 9110 §11.4 permits one or more SP, not arbitrary whitespace.
+	return strings.TrimLeft(token, " ")
+}
+
 func (n *Master) authorize(w http.ResponseWriter, r *http.Request) bool {
 	if n.publicAsset(w, r) {
 		return false
@@ -200,9 +222,9 @@ func (n *Master) authorize(w http.ResponseWriter, r *http.Request) bool {
 	apiKey := "api/" + source
 	// Explicit API credentials never inherit the ambient browser session.
 	if headers := r.Header.Values("Authorization"); len(headers) != 0 {
-		scheme, token, _ := strings.Cut(headers[0], " ")
-		if len(headers) != 1 || !strings.EqualFold(scheme, "Bearer") || token == "" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		token := bearerToken(headers[0])
+		if len(headers) != 1 || token == "" {
+			unauthorized(w, r)
 			return false
 		}
 
@@ -225,7 +247,7 @@ func (n *Master) authorize(w http.ResponseWriter, r *http.Request) bool {
 			n.accountEvent(r, "api-block")
 		}
 
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		unauthorized(w, r)
 
 		return false
 	}
@@ -280,7 +302,7 @@ func (n *Master) authorizeSession(w http.ResponseWriter, r *http.Request, policy
 		active = false
 
 		if path != loginPath && path != passkeyPath {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			unauthorized(w, r)
 			return false
 		}
 	}
@@ -309,7 +331,7 @@ func (n *Master) authorizeSession(w http.ResponseWriter, r *http.Request, policy
 		if errors.Is(err, browserproof.ErrProofCacheFull) {
 			http.Error(w, "limited", http.StatusTooManyRequests)
 		} else {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			unauthorized(w, r)
 		}
 
 		return false
@@ -366,7 +388,7 @@ func (n *Master) login(w http.ResponseWriter, r *http.Request, secret []byte, st
 
 	valid, err := n.formPassword(r, r.ParseForm() == nil)
 	if err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		unauthorized(w, r)
 		return
 	}
 
@@ -375,7 +397,7 @@ func (n *Master) login(w http.ResponseWriter, r *http.Request, secret []byte, st
 
 		n.accountEvent(r, "denied")
 
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		unauthorized(w, r)
 
 		return
 	}
@@ -393,7 +415,7 @@ func (n *Master) login(w http.ResponseWriter, r *http.Request, secret []byte, st
 
 			n.accountEvent(r, "denied")
 
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			unauthorized(w, r)
 
 			return
 		}
@@ -405,7 +427,7 @@ func (n *Master) login(w http.ResponseWriter, r *http.Request, secret []byte, st
 		}
 
 		if !advanced {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			unauthorized(w, r)
 			return
 		}
 	}
@@ -414,6 +436,12 @@ func (n *Master) login(w http.ResponseWriter, r *http.Request, secret []byte, st
 }
 
 func (n *Master) startSession(w http.ResponseWriter, r *http.Request, now int64, id uuid.UUID, browser ed25519.PublicKey) {
+	p, err := n.loginRules(r)
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
 	a := &n.auth
 
 	a.failures = 0
@@ -433,12 +461,6 @@ func (n *Master) startSession(w http.ResponseWriter, r *http.Request, now int64,
 		}
 
 		delete(a.sessions, oldest)
-	}
-
-	p, err := n.loginRules(r)
-	if err != nil {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return
 	}
 
 	if id == uuid.Nil() {

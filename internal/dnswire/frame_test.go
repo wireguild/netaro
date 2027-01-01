@@ -188,3 +188,25 @@ func TestCancelAfterFrameSent(t *testing.T) {
 		t.Fatal("exchange still waiting for a response after cancellation")
 	}
 }
+
+func TestDoHExampleReply(t *testing.T) {
+	// RFC 8484 §4.2.2, including the compressed owner name.
+	raw := []byte{
+		0, 0, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, 3, 'w', 'w', 'w',
+		7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 28, 0,
+		1, 0xc0, 12, 0, 28, 0, 1, 0, 0, 0x0e, 0x7d, 0, 16, 0x20, 1, 0x0d,
+		0xb8, 0xab, 0xcd, 0, 0x12, 0, 1, 0, 2, 0, 3, 0, 4,
+	}
+	q := dnsmessage.Message{Questions: []dnsmessage.Question{{
+		Name: dnsmessage.MustNewName("www.example.com."), Class: dnsmessage.ClassINET, Type: dnsmessage.TypeAAAA,
+	}}}
+	var reply dnsmessage.Message
+	if !dnswire.ValidReply(raw, &q, &reply) || len(reply.Answers) != 1 {
+		t.Fatal("expected one AAAA record")
+	}
+	answer := reply.Answers[0]
+	addr, ok := answer.Body.(*dnsmessage.AAAAResource)
+	if !ok || net.IP(addr.AAAA[:]).String() != "2001:db8:abcd:12:1:2:3:4" || answer.Header.TTL != 3709 || answer.Header.Name != q.Questions[0].Name {
+		t.Fatal(answer)
+	}
+}

@@ -1,3 +1,4 @@
+import { mediaType } from "./api"
 import { RippleQR } from "@/components/ui/ripple-qr"
 import { panelPath } from "./panel-path"
 import { panelRequest } from "./browser-session"
@@ -281,11 +282,7 @@ export function ProfileQR({
           signal,
           redirect: "error",
         })
-        if (
-          !response.ok ||
-          response.headers.get("Content-Type") !== "image/png"
-        )
-          throw Error()
+        if (!response.ok || mediaType(response) !== "image/png") throw Error()
         const blob = await response.blob()
         const reader = new FileReader()
         reader.onload = () => {

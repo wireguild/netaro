@@ -86,11 +86,7 @@ func Delivery(tx *sql.Tx, h syncwire.Hello) (*domain.Envelope, error) {
 		report := *r
 		report.DNSHistory = report.DNSHistory[max(0, len(report.DNSHistory)-int(prefs.DNSLimit)):]
 
-		if err = nodestore.ConfirmRevocations(tx, gateway, &report); err != nil {
-			return nil, err
-		}
-
-		return nil, nodestore.RecordReport(tx, gateway, &report, time.Now().Unix())
+		return nil, recordGatewayReport(tx, gateway, &report, time.Now().Unix())
 	}
 
 	if e = nodestore.RecordReport(tx, gateway, nil, time.Now().Unix()); e != nil {
@@ -105,6 +101,14 @@ func Delivery(tx *sql.Tx, h syncwire.Hello) (*domain.Envelope, error) {
 	s.Items = resources.Items
 
 	return packSections(tx, s, h)
+}
+
+func recordGatewayReport(tx *sql.Tx, gateway uuid.UUID, report *domain.Report, now int64) error {
+	if err := nodestore.ConfirmRevocations(tx, gateway, report); err != nil {
+		return err
+	}
+
+	return nodestore.RecordReport(tx, gateway, report, now)
 }
 
 func packSections(tx *sql.Tx, s domain.Snapshot, h syncwire.Hello) (*domain.Envelope, error) {

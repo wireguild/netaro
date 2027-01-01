@@ -35,6 +35,11 @@ esac
 	if got, err := upstream.Resolve(t.Context(), "awg", "arm64"); err != nil || got != "v1.0.0 "+sha+" v1.1.0 "+sha {
 		t.Fatalf("tags %q, %v", got, err)
 	}
+	newSHA := strings.Repeat("b", 40)
+	t.Setenv("DAEMON", `[{"name":"v1.9.0","commit":{"sha":"`+sha+`"}},{"name":"v1.10.0","commit":{"sha":"`+newSHA+`"}},{"name":"v2.0.0-rc.1","commit":{"sha":"`+sha+`"}}]`)
+	if got, err := upstream.Resolve(t.Context(), "awg", "arm64"); err != nil || got != "v1.10.0 "+newSHA+" v1.1.0 "+sha {
+		t.Fatalf("out-of-order tags %q, %v", got, err)
+	}
 	digest := strings.Repeat("b", 64)
 	t.Setenv("WIDTH", "4194304")
 	t.Setenv("XRAY", `{"tag_name":"v1.2.3","assets":[{"name":"Xray-linux-64.zip","digest":"sha256:`+digest+`"}]}`)

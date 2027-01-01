@@ -91,3 +91,19 @@ func TestGeoInterruptedAfterGroup(t *testing.T) {
 		t.Fatalf("interrupted feed yielded %q, err=%v", got, err)
 	}
 }
+
+func TestGeoIndexRejectsShortFileAtFieldBoundary(t *testing.T) {
+	const group = "\x0a\x15\x0a\x02US\x12\x0f\x08\x03\x12\x0bexample.org"
+	f, err := os.CreateTemp(t.TempDir(), "feed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	// The second group's category is complete, but its record is missing.
+	if _, err := f.WriteString(group + group[:6]); err != nil {
+		t.Fatal(err)
+	}
+	if index, err := OpenGeo(f, int64(2*len(group))); err == nil || index != nil {
+		t.Fatalf("indexed short file: %v, %v", index, err)
+	}
+}

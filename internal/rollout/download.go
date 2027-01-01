@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -55,6 +56,21 @@ func asset(ctx context.Context, c *http.Client, tag, name string) (io.ReadCloser
 	return resp.Body, nil
 }
 
+// Keep cancellation observable even when the response headers arrived successfully.
+func bodyError(ctx context.Context, err, fallback error) error {
+	if ctx.Err() != nil {
+		return errors.Join(fallback, ctx.Err())
+	}
+
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			return errors.Join(fallback, cause)
+		}
+	}
+
+	return fallback
+}
+
 func Manifest(ctx context.Context, c *http.Client, tag string) (map[string]string, error) {
 	body, err := asset(ctx, c, tag, "netaro-binaries.sha256")
 	if err != nil {
@@ -66,7 +82,7 @@ func Manifest(ctx context.Context, c *http.Client, tag string) (map[string]strin
 
 	raw, err := io.ReadAll(io.LimitReader(body, maxManifestBytes+1))
 	if err != nil || len(raw) > maxManifestBytes {
-		return nil, errStage
+		return nil, bodyError(ctx, err, errStage)
 	}
 
 	hashes := map[string]string{}
@@ -119,7 +135,7 @@ func Download(ctx context.Context, c *http.Client, tag, arch, digest, path strin
 	closeErr := f.Close()
 	if copyErr != nil || closeErr != nil || size == 0 || size > maxBinary || hex.EncodeToString(hash.Sum(nil)) != digest {
 		_ = os.Remove(path)
-		return errStage
+		return bodyError(ctx, copyErr, errStage)
 	}
 
 	return nil

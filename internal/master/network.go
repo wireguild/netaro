@@ -123,7 +123,7 @@ func latestCommit(ctx context.Context, client *http.Client, branch string) (stri
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxSHABytes+1))
 	if err != nil || len(raw) > maxSHABytes {
-		return "", domain.ErrInvalid
+		return "", rollout.InvalidReleaseResponse(ctx, err)
 	}
 
 	sha, crlf := strings.CutSuffix(string(raw), "\r\n")

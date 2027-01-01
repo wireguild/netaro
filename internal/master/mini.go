@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"html/template"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -208,7 +207,7 @@ func (current botSettings) canDeliver(original botSettings, uid string, admin, p
 		return false
 	}
 
-	return !admin || (current.BackupChat == uid && slices.Equal(current.Events, original.Events))
+	return !admin || (current.BackupChat == uid && current.notificationID() == original.notificationID())
 }
 
 // Merge the administrator digest with personal changes only when both

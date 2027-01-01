@@ -105,7 +105,7 @@ func (w *vpnEngine) startDaemon(v domain.LinkSpec, command string) error {
 	return e
 }
 
-func (w *vpnEngine) ensureOpenVPN(v domain.LinkSpec, profiles []domain.PeerSpec) error {
+func (w *vpnEngine) ensureOpenVPN(v domain.LinkSpec, profiles []domain.PeerSpec) (err error) {
 	_, subnet, e := net.ParseCIDR(v.Address)
 	if e != nil {
 		return e
@@ -136,6 +136,8 @@ func (w *vpnEngine) ensureOpenVPN(v domain.LinkSpec, profiles []domain.PeerSpec)
 		if e = w.startDaemon(v, "mkdir /tmp/ccd; until test -s /tmp/server.conf; do sleep .05; done; exec openvpn --config /tmp/server.conf"); e != nil {
 			return e
 		}
+
+		defer w.cleanupFailedStart(v.ID, &err)
 	}
 
 	crl, e := w.n.crl(v)

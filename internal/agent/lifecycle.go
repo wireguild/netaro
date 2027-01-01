@@ -323,6 +323,15 @@ func (n *Agent) restoreAWG(host engine, v domain.Resource, index map[uuid.UUID]d
 		return domain.Status{Problem: l.Reason, LastAttempt: l.Last}, n.saveLaunch(v.ID, *l)
 	}
 
+	// A restored engine earns back its retry budget just like an ordinary
+	// launch. Keep the failed candidate blocked for this generation.
+	if l.Attempts > 0 && l.noteLaunch(timer, old, l.Image, now) {
+		l.Reason = domain.AWGRollback
+		if err := n.saveLaunch(v.ID, *l); err != nil {
+			return domain.Status{}, err
+		}
+	}
+
 	st.Problem = domain.AWGRollback
 	st.Applied = old.Generation
 	st.ActualPort = old.Port

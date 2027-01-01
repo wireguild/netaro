@@ -2,10 +2,16 @@ package master
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -266,4 +272,59 @@ func TestAmneziaDNSPolicyInput(t *testing.T) {
 	if err := resolvePolicyLists(nil, &c); err == nil {
 		t.Fatal("accepted private resolver via ingress")
 	}
+}
+
+func TestListPreviewUsesReviewedVersionWithoutPublishing(t *testing.T) {
+	n := addressMaster(t)
+	ctx := t.Context()
+	if err := n.demoReport(ctx, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.writeList(ctx, routeList{ID: fixtureSitesID, Entries: "8.8.8.8\n9.9.9.9"}, saveAction); err != nil {
+		t.Fatal(err)
+	}
+	lists, err := n.listSummaries(ctx)
+	if err != nil || len(lists) != 1 {
+		t.Fatalf("read catalog: %v", err)
+	}
+
+	post := func(form url.Values, want int) string {
+		t.Helper()
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, listPath, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		n.lists(w, r)
+		if w.Code != want {
+			t.Fatalf("%s: status %d, want %d: %s", form.Get("action"), w.Code, want, w.Body)
+		}
+		return w.Body.String()
+	}
+
+	list := lists[0]
+	form := url.Values{"action": {"expand"}, "id": {list.ID.String()}, "updated": {strconv.FormatInt(list.Updated, 10)}, "filter": {"8.8."}}
+	if got := post(form, http.StatusOK); got != "8.8.8.8/32" {
+		t.Fatalf("expanded %q", got)
+	}
+
+	key := "@" + domain.NewID().String()
+	p := domain.Resource{ID: fixturePolicyID, Kind: domain.KindPolicy, Direct: true, Rules: []domain.Rule{{Destination: key, Exit: domain.Route("deny")}}, RuleSets: map[string]domain.RuleSet{key: {Lists: []domain.RuleList{{ID: list.ID.String(), Updated: list.Updated}}}}}
+	draft, err := json.Marshal(Change{Action: domain.KindPolicy, Gateway: fixtureGwID, Revision: 1, Resource: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	impact := url.Values{"action": {impactAction}, "address": {"8.8.8.8"}, "draft": {string(draft)}}
+	var changes []routeDelta
+	if err := json.Unmarshal([]byte(post(impact, http.StatusOK)), &changes); err != nil || len(changes) != 1 || changes[0] != (routeDelta{fixtureOldID, domain.Route("direct"), domain.Route("deny")}) {
+		t.Fatalf("impact: %v, %v", changes, err)
+	}
+	var sections int
+	if err := n.DB.QueryRowContext(ctx, "SELECT count(*) FROM route_sections").Scan(&sections); err != nil || sections != 0 {
+		t.Fatalf("preview left %d sections: %v", sections, err)
+	}
+	list.Entries = "1.1.1.1"
+	if err := n.writeList(ctx, list, saveAction); err != nil {
+		t.Fatal(err)
+	}
+	post(form, http.StatusConflict)
+	post(impact, http.StatusConflict)
 }

@@ -29,7 +29,7 @@ import {
 } from "./routing-default"
 import { Switch } from "@/components/ui/switch"
 import type { RecordData } from "./api"
-import { readRule, reference } from "./routing-rule"
+import { monthlyInput, readRule, reference } from "./routing-rule"
 type Option = { value: string; label: string }
 function useSelection({
   clearError,
@@ -285,7 +285,11 @@ export function RoutingRuleForm({
         step="any"
         min={0}
         max={name === "monthly" ? 9000000 : 1000000}
-        defaultValue={rates[name] || ""}
+        defaultValue={
+          name === "monthly"
+            ? monthlyInput(initial?.MonthlyBytes)
+            : rates[name] || ""
+        }
         onChange={(e) => setRates({ ...rates, [name]: Number(e.target.value) })}
         onInvalid={() => expand(true)}
         placeholder={tr("Без лимита")}

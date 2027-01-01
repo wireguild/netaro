@@ -110,6 +110,12 @@ test("keeping a stopped member does not reshuffle clients or allow a new one-mem
   assert.deepEqual(balanceMembers(["a","b"], [], ["a","a"]), []);
 });
 
+test("exit replacement includes policies that only route DNS through the exit", () => {
+  const policy = { DNS: "1.1.1.1", DNSExit: "a", Direct: true };
+  assert.equal(exitReferences(policy, "a").used, true);
+  assert.equal(exitReferences(policy, "b").used, false);
+});
+
 test("exit replacement accounts for reserve-only references and rejects pool collisions", () => {
   const policy={Groups:{main:["a","b"],other:["a","c","d"]},DefaultBalance:"main",BalanceFallbacks:{main:"s",other:"deny"}};
   const backup=exitReferences(policy,"s");

@@ -168,7 +168,7 @@ func (w *xrayEngine) removeUser(v domain.ProxySpec, email string) error {
 	return nil
 }
 
-func (w *xrayEngine) syncRoster(v domain.ProxySpec, profiles []domain.PeerSpec, measured bool) error {
+func (w *xrayEngine) syncRoster(v domain.ProxySpec, profiles []domain.PeerSpec, measured bool) (err error) {
 	image := protocolImage(domain.Protocols[v.Kind])
 	label := w.n.Link.ID.String() + ":" + v.ID.String()
 	name := w.container(v.ID)
@@ -216,6 +216,8 @@ func (w *xrayEngine) syncRoster(v domain.ProxySpec, profiles []domain.PeerSpec, 
 	if e != nil {
 		return e
 	}
+
+	defer w.cleanupFailedStart(v.ID, &err)
 
 	_, e = runTool(string(data), "docker", "exec", "-i", name, "bash", "-ec", "cat >/tmp/input; mv /tmp/input /tmp/config.json")
 	if e != nil {
@@ -364,13 +366,29 @@ func (w *xrayEngine) updateRoster(v domain.ProxySpec, profiles []domain.PeerSpec
 		known[p.Email()] = true
 	}
 
+	var removed []string
+
 	for _, email := range roster {
 		if !known[email] {
-			if e = w.removeUser(v, email); e != nil {
-				return e
-			}
+			removed = append(removed, email)
 		} else {
 			delete(known, email)
+		}
+	}
+
+	// Xray applies each API operation separately. Invalidate the old roster
+	// before the first change so a failed update or interrupted process
+	// forces a rebuild even if the next snapshot restores the old users.
+	changed := len(removed) != 0 || len(known) != 0
+	if changed {
+		if _, e = runTool("", "docker", dockerExec, w.container(v.ID), "rm", "-f", "/tmp/roster"); e != nil {
+			return e
+		}
+	}
+
+	for _, email := range removed {
+		if e = w.removeUser(v, email); e != nil {
+			return e
 		}
 	}
 
@@ -408,7 +426,7 @@ func (w *xrayEngine) updateRoster(v domain.ProxySpec, profiles []domain.PeerSpec
 		}
 	}
 
-	if len(known) == 0 && len(roster) == len(profiles) {
+	if !changed {
 		return nil
 	}
 

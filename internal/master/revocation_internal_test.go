@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
@@ -393,5 +394,29 @@ func TestSuspensionRequiresCurrentAgent(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDemoConfirmsRevocation(t *testing.T) {
+	n := addressMaster(t)
+	if err := n.Change(Change{Gateway: fixtureGwID, Revision: 1, Action: syncwire.ActionRevoke, Resource: domain.Resource{ID: fixtureOldID}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if err := n.demoReport(t.Context(), time.Now().Unix()); err != nil {
+			t.Fatal(err)
+		}
+		views, err := n.Views()
+		if err != nil || len(views) != 1 {
+			t.Fatal(err)
+		}
+		if !views[0].Released[fixtureOldID] || views[0].States[fixtureOldID].State != domain.StateStopped {
+			t.Fatalf("poll %d did not confirm the stopped profile", i)
+		}
+	}
+	next := replacementProfile()
+	next.Resource.Device = fixturePhoneID
+	if err := n.Change(next); err != nil {
+		t.Fatalf("demo did not release the device and address: %v", err)
 	}
 }

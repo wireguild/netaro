@@ -296,7 +296,7 @@ export function exitReferences(policy: Policy, from: string) {
   const groups = policy.Groups ?? {}
   const reserves = policy.BalanceFallbacks ?? {}
   const excluded = new Set<string>()
-  let used = rules.some((r) => r.Exit === from)
+  let used = policy.DNSExit === from || rules.some((r) => r.Exit === from)
   for (const [key, ids] of Object.entries(groups)) {
     const fallback = reserves[key]
     if (fallback === from) {

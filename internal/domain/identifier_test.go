@@ -59,3 +59,12 @@ func TestParseIDCanonicalBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestUUIDv7Vector(t *testing.T) {
+	// RFC 9562 Appendix A.6, in Netaro's lowercase text profile.
+	const text = "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"
+	want := [16]byte{0x01, 0x7f, 0x22, 0xe2, 0x79, 0xb0, 0x7c, 0xc3, 0x98, 0xc4, 0xdc, 0x0c, 0x0c, 0x07, 0x39, 0x8f}
+	if id, ok := domain.ParseID([]byte(text)); !ok || id != want {
+		t.Fatalf("UUIDv7 bytes %x, valid=%t", id[:], ok)
+	}
+}

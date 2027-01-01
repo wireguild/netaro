@@ -41,13 +41,15 @@ func TestInstalledPanelUsesPrivatePath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, apiPath, nil)
-	request.Header.Set("Authorization", "Bearer test-key")
-	response = httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
+	for _, header := range []string{"Bearer test-key", "bEaReR   test-key"} {
+		request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, apiPath, nil)
+		request.Header.Set("Authorization", header)
+		response = httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
 
-	if response.Code != http.StatusOK {
-		t.Fatalf("direct Bearer API returned %d, want 200", response.Code)
+		if response.Code != http.StatusOK {
+			t.Fatalf("direct Bearer API returned %d, want 200", response.Code)
+		}
 	}
 }
 

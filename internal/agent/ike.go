@@ -99,7 +99,7 @@ func (n *Agent) ikeFiles(v domain.LinkSpec, profiles []domain.PeerSpec, client b
 	return files, e
 }
 
-func (w *vpnEngine) ikeEnsure(v domain.LinkSpec, profiles []domain.PeerSpec) error {
+func (w *vpnEngine) ikeEnsure(v domain.LinkSpec, profiles []domain.PeerSpec) (err error) {
 	for _, p := range profiles {
 		if _, err := w.n.issue(v, entityKey(p.ID), p.KeyGeneration); err != nil {
 			return err
@@ -152,6 +152,8 @@ func (w *vpnEngine) ikeEnsure(v domain.LinkSpec, profiles []domain.PeerSpec) err
 		if e = w.startDaemon(v, `printf '\ncharon {\n install_routes = no\n}\n' >>/etc/strongswan.conf; exec /usr/lib/strongswan/charon`); e != nil {
 			return e
 		}
+
+		defer w.cleanupFailedStart(v.ID, &err)
 	}
 
 	for path, raw := range files {

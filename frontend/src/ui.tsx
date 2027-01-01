@@ -1194,8 +1194,9 @@ export function EditorDialog({
       ? DrawerDescription
       : DialogDescription
   const EditorFooter = inline ? "footer" : drawer ? DrawerFooter : DialogFooter
+  const canCancel = !busy || !!spec.cancelWhileSubmitting
   function onOpenChange(open: boolean) {
-    if (open || (busy && !spec.cancelWhileSubmitting) || discard) return
+    if (open || !canCancel || discard) return
     if (busy) {
       cancel()
       return
@@ -1766,7 +1767,7 @@ export function EditorDialog({
         <Button
           type="button"
           variant="outline"
-          disabled={busy && !spec.cancelWhileSubmitting}
+          disabled={!canCancel}
           onClick={cancel}
         >
           {spec.submit && !submitted ? tr("Отмена") : tr("Закрыть")}
@@ -1836,7 +1837,7 @@ export function EditorDialog({
       <Drawer
         open
         onOpenChange={onOpenChange}
-        dismissible={!discard && (!busy || !!spec.cancelWhileSubmitting)}
+        dismissible={!discard && canCancel}
         repositionInputs={false}
       >
         <DrawerContent resetDrag={discard} data-editor="" className="text-sm">
@@ -1859,7 +1860,7 @@ export function EditorDialog({
             ? "md:max-w-[min(46rem,94vw)]"
             : "md:max-w-sm"
         )}
-        showCloseButton={!busy || (spec.cancelWhileSubmitting ?? true)}
+        showCloseButton={canCancel}
         onOpenAutoFocus={
           mobile ? (event) => event.preventDefault() : focusEditor
         }

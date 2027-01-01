@@ -148,11 +148,16 @@ func TestListManySources(t *testing.T) {
 
 func TestPolicyListChangeError(t *testing.T) {
 	n := new(Master)
-	for _, path := range []string{"/change", apiPath} {
+	for _, tc := range []struct{ path, accept string }{
+		{apiPath, ""},
+		{"/change", jsonType},
+		{"/change", "Application/JSON"},
+	} {
+		path := tc.path
 		for _, code := range []string{"list.dns.required", "policy.dns.invalid", listStale, listEntriesError} {
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
 			if path == "/change" {
-				r.Header.Set("Accept", jsonType)
+				r.Header.Set("Accept", tc.accept)
 			}
 			w := httptest.NewRecorder()
 			n.writeChangeError(w, r, Change{}, &listError{Code: code})
@@ -275,5 +280,23 @@ func TestPlainFeedInterruptedAtLineBoundary(t *testing.T) {
 	got, err := decodeFeed(body, "", "", "")
 	if got != "" || err == nil || err.Error() != "list.timeout" {
 		t.Fatalf("interrupted feed: got %q, err=%v, want list.timeout", got, err)
+	}
+}
+
+func TestGeoSiteExactRootDotAtDNSLimit(t *testing.T) {
+	field := func(tag byte, data string) string {
+		return string(binary.AppendUvarint([]byte{tag}, uint64(len(data)))) + data
+	}
+	name := strings.Repeat(strings.Repeat("x", 63)+".", 3) + strings.Repeat("a", 61)
+	for _, suffix := range []string{"", ".", "a.", ".."} {
+		feed := field(10, field(10, "US")+field(18, "\x08\x03"+field(18, name+suffix)))
+		got, err := decodeFeed(strings.NewReader(feed), "", "geosite", "US")
+		if suffix == "" || suffix == "." {
+			if err != nil || got != name {
+				t.Errorf("suffix %q: got %q, err=%v", suffix, got, err)
+			}
+		} else if err == nil || got != "" {
+			t.Errorf("accepted invalid suffix %q", suffix)
+		}
 	}
 }

@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 test("profile creation creates direct routing when absent, assigns the sole policy and respects explicit selection", async (t) => {
   const mock =
-    "data:text/javascript,export let sent;export let state;export function respond(value){state=value}export async function panelRequest(path,opts){if(path==='/console/state')return Response.json(state);sent=opts.body;return {status:204}}";
+    "data:text/javascript,export let sent;export let state;export function respond(value){state=value}export async function panelRequest(path,opts){if(path==='/console/state')return Response.json(state);sent=opts.body;return state instanceof Response?state:{status:204}}";
   const hooks = registerHooks({
     resolve(specifier, ctx, next) {
       if (specifier === "./browser-session")
@@ -164,6 +164,20 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       assert.match(featureError(response), /IPv4 и IPv6/);
     });
     const request = await import(mock);
+    await t.test("policy conflicts match the whole media type without regard to case", async () => {
+      const spec = changeDialog({ID:"gw", Revision:1}, () => {}, "", "policy", [], {kind:"policy"});
+      try {
+        for (const [type, message] of [
+          ["Application/JSON; charset=utf-8", /укажите основной DNS политики/],
+          ["application/jsonp", /уже есть профиль/],
+        ]) {
+          request.respond(new Response('{"code":"list.dns.required"}', {status:409, headers:{"Content-Type":type, "Netaro-Conflict":"profile"}}));
+          await assert.rejects(spec.submit(spec.values, new AbortController().signal), message);
+        }
+      } finally {
+        request.respond(undefined);
+      }
+    });
     await t.test("AWG listener edits preserve the selected kernel engine", async () => {
       const gateway = { ID: "gw", Revision: 7, Accounts: [] };
       for (const kind of ["awg1.5", "awg2.0", "awg3.1"]) {
@@ -200,6 +214,16 @@ test("profile creation creates direct routing when absent, assigns the sole poli
       assert.equal(request.sent.get("expires"), "1");
       await submit("");
       assert.equal(request.sent.get("expires"), "0");
+    });
+    await t.test("rule quotas keep each byte up to the 9 million GB limit", async () => {
+      const { monthlyInput, saveTargets } = await import("../frontend/src/routing-rule.ts");
+      const policy = { Rules: [{ Destination: "@a" }], RuleSets: { "@a": {} } };
+      for (const [monthly, bytes] of [["8999999.999999999", 8999999999999999], ["9000000", 9000000000000000], ["2.5", 2500000000], ["1e-9", 1], ["", 0]]) {
+        const draft = { monthly, destination: "192.0.2.0/24", lists: [], enabled: true };
+        const { sets } = await saveTargets(policy, 0, draft, new AbortController().signal);
+        assert.equal(sets["@a"].MonthlyBytes, bytes, monthly);
+        assert.equal(monthlyInput(bytes), monthly === "1e-9" ? "0.000000001" : monthly);
+      }
     });
     await t.test("editing a quota preserves expiry beyond the calendar range", async () => {
       const gateway = { ID: "gw", Revision: 7, Accounts: [] };

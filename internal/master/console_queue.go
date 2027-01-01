@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"runtime"
 	"sync"
 )
 
@@ -89,6 +90,13 @@ func runSnapshot[T any](ctx context.Context, q *consoleQueue, b *consoleBatch, p
 
 			return nil, nil, ctx.Err()
 		}
+	}
+
+	// With one scheduler P, a busy reader can start another SQLite scan
+	// before any of its peers get to join the pending batch. Yield once
+	// before fixing the snapshot boundary, without holding the queue lock.
+	if runtime.GOMAXPROCS(0) == 1 {
+		runtime.Gosched()
 	}
 
 	next := make(chan struct{})

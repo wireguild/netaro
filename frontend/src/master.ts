@@ -6,7 +6,7 @@ import {
 } from "./routing-default"
 import { utcInput, utcSeconds } from "./utc"
 import { panelPath } from "./panel-path"
-import { object, uuidV7, type RecordData } from "./api"
+import { mediaType, object, uuidV7, type RecordData } from "./api"
 import { policyError } from "./list-error"
 import { panelRequest } from "./browser-session"
 import { tr } from "./locale"
@@ -973,12 +973,7 @@ export function changeDialog(
         redirect: "error",
       })
       if (response.status === 409) {
-        if (
-          response.headers
-            .get("Content-Type")
-            ?.startsWith("application/json") &&
-          values.kind === "policy"
-        )
+        if (values.kind === "policy" && mediaType(response) === "application/json")
           throw await policyError(response)
         switch (response.headers.get("Netaro-Conflict")) {
           case "access":

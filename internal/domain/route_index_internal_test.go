@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/hex"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -94,6 +95,23 @@ func TestPackedRouteNamesCanonical(t *testing.T) {
 	first := b.Encode()
 	if first != want || b.Encode() != first {
 		t.Fatal("unstable section encoding")
+	}
+}
+
+func TestLargeRouteNameSection(t *testing.T) {
+	var b IndexBuilder
+	var names strings.Builder
+	const count = 8193
+	for i := range count {
+		name := fmt.Sprintf("site%05d.example", count-1-i)
+		if !b.Add("domain:"+name) || !b.Add("domain:"+strings.ToUpper(name)) || !b.Add("exact:"+name) {
+			t.Fatal(name)
+		}
+		fmt.Fprintf(&names, "site%05d.example\n", i)
+	}
+	want := "NRI1" + names.String() + "\x00" + names.String() + "\x00" + string(make([]byte, 8))
+	if raw := b.Encode(); raw != want || b.Encode() != want {
+		t.Fatal("wrong ordering or duplicate names after growing the index")
 	}
 }
 
@@ -258,6 +276,33 @@ func TestStaticNetworksAfterDNSResolution(t *testing.T) {
 			if !strings.HasSuffix(rules.String(), wantRule) || decision.Exit != Route(wantExit) {
 				t.Errorf("full=%t answer=%s: want %s, trace=%v, rules=%q", full, answer, wantExit, decision, rules.String())
 			}
+		}
+	}
+}
+
+func TestWriterGroupsResolvedAddresses(t *testing.T) {
+	p := PolicyConfig{
+		Rules: []Rule{{"@one", Route(RouteDeny)}, {"@two", Route(RouteDirect)}},
+		RuleSets: map[string]RuleSet{
+			"@one": {Targets: []string{"a.example", "b.example"}},
+			"@two": {Targets: []string{"c.example"}},
+		},
+		Domains: map[string][]string{
+			"a.example": {"8.8.8.8", "8.8.4.4"},
+			"b.example": {"9.9.9.9", "2001:db8::1"},
+			"c.example": {"1.1.1.1", "1.0.0.1"},
+		},
+	}
+	want := []string{"{ 8.8.8.8, 8.8.4.4, 9.9.9.9 }", "2001:db8::1", "{ 1.1.1.1, 1.0.0.1 }"}
+	for _, policy := range []PolicyConfig{p, p.WithStaticNetworks()} {
+		var got []string
+		for _, target := range policy.PrepareWriter().targets {
+			if target.rule.position != 0 {
+				got = append(got, target.destination)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("destinations %q, want %q", got, want)
 		}
 	}
 }

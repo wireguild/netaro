@@ -1,6 +1,7 @@
 package nodestore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -119,12 +120,44 @@ func saveSections(tx *sql.Tx, update TargetUpdate) error {
 
 	// A cached index can satisfy the running agent, but a restart must be
 	// able to load every section from this same transaction.
-	manifest, err := checkedManifest(tx, hashes)
+	manifest, err := verifiedManifest(tx, hashes)
 	if err != nil {
 		return err
 	}
 
 	return pruneHashes(tx, manifest)
+}
+
+// A cached index or an ignored duplicate insert can mask a damaged row.
+// Check the durable bytes one section at a time before advancing the target.
+func verifiedManifest(tx *sql.Tx, hashes map[string]bool) (string, error) {
+	manifest, err := checkedManifest(tx, hashes)
+	if err != nil || len(hashes) == 0 {
+		return manifest, err
+	}
+
+	return manifest, verifyStoredSections(tx, manifest)
+}
+
+func verifyStoredSections(tx *sql.Tx, manifest string) error {
+	rows, err := tx.QueryContext(context.Background(), "SELECT hash,body FROM route_sections WHERE hash IN (SELECT unhex(key) FROM json_each(?))", manifest)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	var hash, body sql.RawBytes
+	for rows.Next() {
+		if err := rows.Scan(&hash, &body); err != nil {
+			return err
+		}
+
+		if !bytes.Equal(hash, domain.Digest(body)) {
+			return domain.ErrInvalid
+		}
+	}
+
+	return rows.Err()
 }
 
 func pruneHashes(tx *sql.Tx, manifest string) error {
@@ -175,7 +208,7 @@ func PruneSections(tx *sql.Tx) error {
 	return pruneHashes(tx, string(manifest))
 }
 
-// CheckSections validates the whole manifest, including sections already present on a live
+// CheckSections checks the transfer budget for the whole manifest, including sections already present on a live
 // gateway. A fresh gateway must be able to receive it in one sync response.
 func CheckSections(tx *sql.Tx, s domain.Snapshot) error {
 	_, err := checkedManifest(tx, s.RouteHashes())

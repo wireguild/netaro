@@ -350,6 +350,10 @@ func Open(dir, role string) (*Store, error) {
 		if err == nil {
 			n.apiReader, err = openDatabase(dir, role, false, true)
 		}
+
+		if err == nil {
+			n.snapshotReader, err = openDatabase(dir, role, false, true)
+		}
 	}
 
 	if err != nil {
@@ -364,15 +368,26 @@ func Open(dir, role string) (*Store, error) {
 type Store struct {
 	Dir string
 	Identity
-	Admin         string `json:"-"` // In-memory only.
-	DB            *sql.DB
-	history       *sql.DB
-	apiReader     *sql.DB
-	TLS           tls.Certificate
-	ClockDisputed bool
+	Admin          string `json:"-"` // In-memory only.
+	DB             *sql.DB
+	history        *sql.DB
+	apiReader      *sql.DB
+	snapshotReader *sql.DB
+	TLS            tls.Certificate
+	ClockDisputed  bool
 }
 
-// APIReader keeps short authorization queries and API snapshots independent
+// SnapshotReader isolates full gateway scans from short queries on APIReader.
+// Both pools are query-only and limited to one connection each.
+func (n *Store) SnapshotReader() *sql.DB {
+	if n.snapshotReader != nil {
+		return n.snapshotReader
+	}
+
+	return n.APIReader()
+}
+
+// APIReader keeps short authorization queries independent
 // of both durable commits and long history scans. Only masters have this pool.
 func (n *Store) APIReader() *sql.DB {
 	if n.apiReader != nil {
@@ -387,6 +402,10 @@ func (n *Store) Close() error {
 
 	if n.apiReader != nil {
 		err = n.apiReader.Close()
+	}
+
+	if n.snapshotReader != nil {
+		err = errors.Join(err, n.snapshotReader.Close())
 	}
 
 	if n.history != nil {

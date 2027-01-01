@@ -166,7 +166,7 @@ func (n *Master) readViews(ctx context.Context, opts viewOptions) ([]View, []nod
 
 	db := n.DB
 	if opts.api {
-		db = n.APIReader()
+		db = n.SnapshotReader()
 	}
 
 	tx, e := db.BeginTx(ctx, nil)

@@ -105,13 +105,21 @@ func latestTag(ctx context.Context, repo string) (string, error) {
 		return "", err
 	}
 
+	// A maintenance tag can precede a newer stable series in the response.
+	validSHA := regexp.MustCompile(`^[a-f0-9]{40}$`)
+
+	var best tag
 	for _, t := range tags {
-		if stableTag(t.Name) && regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(t.Commit.SHA) {
-			return t.Name + " " + t.Commit.SHA, nil
+		if stableTag(t.Name) && semver.Compare(t.Name, best.Name) > 0 && validSHA.MatchString(t.Commit.SHA) {
+			best = t
 		}
 	}
 
-	return "", errMetadata
+	if best.Name == "" {
+		return "", errMetadata
+	}
+
+	return best.Name + " " + best.Commit.SHA, nil
 }
 
 // Resolve returns only validated versions, commits and SHA-256 asset URLs.

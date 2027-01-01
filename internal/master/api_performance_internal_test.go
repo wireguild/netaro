@@ -21,6 +21,16 @@ import (
 	"github.com/wireguild/netaro/internal/testsession"
 )
 
+// A long GET benchmark must not cross the freshness boundary. The Stale
+// flag changes the JSON length by one byte even with no writes.
+func ageAPIReport(b *testing.B, tx *sql.Tx, h syncwire.Hello) {
+	b.Helper()
+	seen := time.Now().Unix() - domain.GatewayFreshnessSeconds - 1
+	if err := nodestore.RecordReport(tx, h.ID, h.Report, seen); err != nil {
+		b.Fatal(err)
+	}
+}
+
 func BenchmarkAdminAPI(b *testing.B) {
 	for _, count := range []int{8, 2048} {
 		b.Run(strconv.Itoa(count), func(b *testing.B) {
@@ -30,6 +40,7 @@ func BenchmarkAdminAPI(b *testing.B) {
 				b.Fatal(err)
 			}
 			defer tx.Rollback()
+			ageAPIReport(b, tx, h)
 			const token = "benchmark-read"
 			if _, err := nodestore.IssueReadToken(b.Context(), tx, domain.NewID(), domain.Digest([]byte(token)), 3600); err != nil {
 				b.Fatal(err)
@@ -129,6 +140,9 @@ func BenchmarkAPIHTTP(b *testing.B) {
 					b.Fatal(err)
 				}
 				defer tx.Rollback()
+				if method == http.MethodGet {
+					ageAPIReport(b, tx, h)
+				}
 				key := domain.NewID()
 				const token = "local-operator"
 				if _, err := nodestore.IssueReadToken(b.Context(), tx, key, domain.Digest([]byte(token)), 3600); err != nil {

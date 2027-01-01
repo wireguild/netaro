@@ -305,6 +305,7 @@ func TestFinalExit(t *testing.T) {
 	v := domain.EgressSpec{ID: fixtureOutID, Kind: "wg-exit", Endpoint: "198.18.11.3:51001", PublicKey: "peer"}
 	writes := 0
 	endpoint := v.Endpoint
+	routes := "0.0.0.0/0"
 	g := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
 		if tool != "wg" {
 			t.Fatal(tool)
@@ -314,7 +315,7 @@ func TestFinalExit(t *testing.T) {
 			endpoint = args[5]
 			return "", nil
 		}
-		return "interface\npeer (none) " + endpoint + " 0.0.0.0/0 0 123 456 25", nil
+		return "interface\npeer (none) " + endpoint + " " + routes + " 0 123 456 25", nil
 	}})
 	check(t, g.wg.ensureExitPeer(v))
 	if writes != 0 {
@@ -325,6 +326,45 @@ func TestFinalExit(t *testing.T) {
 	check(t, g.wg.ensureExitPeer(v))
 	if writes != 1 || endpoint != v.Endpoint {
 		t.Fatal(writes, endpoint)
+	}
+	v.Address6 = "fd77::2/64"
+	routes = "::/0,0.0.0.0/0"
+	check(t, g.wg.ensureExitPeer(v))
+	if writes != 1 {
+		t.Fatal("rewrote unchanged dual-stack exit")
+	}
+}
+
+func TestSteadyDualStackPeer(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
+	s := example()
+	s.Items[0].Address6, s.Items[2].Address6 = "fd77::1/64", "fd77::2"
+	check(t, a.accept(domain.Pack(s)))
+	p := s.Items[2].Peer()
+	routes := "fd77::2/128 10.77.0.2/32"
+	writes := 0
+	var pub string
+	g := newGateway(hostRuntime{n: a, execute: func(_, _ string, args ...string) (string, error) {
+		if args[0] == "set" {
+			writes++
+			return "", nil
+		}
+		return pub + " " + routes, nil
+	}})
+	key, err := g.key(entityKey(p.ID), p.KeyGeneration, true)
+	check(t, err)
+	pub = public(key)
+	_, err = g.wg.ensurePeer(p, true)
+	check(t, err)
+	if writes != 0 {
+		t.Fatal("rewrote unchanged dual-stack peer")
+	}
+	delete(g.wg.peers, p.Instance)
+	routes = "10.77.0.2/32"
+	_, err = g.wg.ensurePeer(p, true)
+	check(t, err)
+	if writes != 1 {
+		t.Fatal("missing IPv6 route was not restored")
 	}
 }
 

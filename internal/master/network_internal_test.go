@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 	"uuid"
 
@@ -327,5 +328,21 @@ func TestReleaseBadges(t *testing.T) {
 	got, err := nodestore.ReadNetwork(ctx, m.DB)
 	if err != nil || got.Latest != p.Latest || got.GitHubLatest != latest || !got.Prerelease {
 		t.Fatal(got, err)
+	}
+}
+
+func TestReleaseBodyInterruptions(t *testing.T) {
+	for _, source := range []string{"stable", "unstable:master"} {
+		t.Run(source, func(t *testing.T) {
+			for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+				client := &http.Client{Transport: warpFixture(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(cause))}, nil
+				})}
+				got, err := latestRelease(t.Context(), client, source)
+				if got.Tag != "" || !errors.Is(err, cause) || !errors.Is(err, domain.ErrInvalid) {
+					t.Errorf("interrupted by %v: got %q, %v", cause, got.Tag, err)
+				}
+			}
+		})
 	}
 }

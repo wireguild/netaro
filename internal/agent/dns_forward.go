@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -17,6 +18,8 @@ import (
 	"github.com/wireguild/netaro/internal/dnswire"
 	"github.com/wireguild/netaro/internal/domain"
 )
+
+const maxDNSPayload = maxDNSMessage - 20 - 8 // IPv4 and UDP headers.
 
 type dnsRouteVersion struct {
 	identity           dnsIdentity
@@ -253,6 +256,12 @@ func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q
 			return nil
 		}
 
+		if index == 0 {
+			if reply := dnsFormatError(q); reply != nil {
+				return reply
+			}
+		}
+
 		key := connection{src, netip.AddrPortFrom(netip.MustParseAddr(e.ip), domain.DNSPort)}
 		l.inspect.observeSecureQuery(r.profile, key, q, index == 0)
 		ctx, cancel := context.WithTimeout(parent, r.timeout)
@@ -294,10 +303,73 @@ func (l *dnsListener) forwardRoute(parent context.Context, src netip.AddrPort, q
 	return nil
 }
 
+// Reject multiple questions in a standard query (RFC 9619 §4) and
+// duplicate OPT records (RFC 6891 §6.1.1) before forwarding or learning.
+func dnsFormatError(raw []byte) []byte {
+	// RFC 1035 §4.1.1. Avoid parsing ordinary queries twice.
+	const headerSize, qdCount, arCount = 12, 4, 10
+	if len(raw) < headerSize {
+		return nil
+	}
+
+	multiple := binary.BigEndian.Uint16(raw[qdCount:]) > 1
+	if !multiple && binary.BigEndian.Uint16(raw[arCount:]) < 2 {
+		return nil
+	}
+
+	var parser dnsmessage.Parser
+
+	h, err := parser.Start(raw)
+	if err != nil || h.Response || h.OpCode != 0 {
+		return nil
+	}
+
+	reply := dnsmessage.Message{
+		ID: h.ID, Response: true, RCode: dnsmessage.RCodeFormatError,
+		RecursionDesired: h.RecursionDesired, CheckingDisabled: h.CheckingDisabled,
+	}
+
+	if parser.SkipAllQuestions() == nil && parser.SkipAllAnswers() == nil && parser.SkipAllAuthorities() == nil {
+		for {
+			rr, err := parser.AdditionalHeader()
+			if err != nil || parser.SkipAdditional() != nil {
+				break
+			}
+
+			if rr.Type != dnsmessage.TypeOPT {
+				continue
+			}
+
+			if len(reply.Additionals) != 0 {
+				multiple = true
+				break
+			}
+
+			var opt dnsmessage.ResourceHeader
+			if err := opt.SetEDNS0(maxDNSPayload, 0, rr.DNSSECAllowed()); err != nil {
+				return nil
+			}
+
+			reply.Additionals = []dnsmessage.Resource{{Header: opt, Body: &dnsmessage.OPTResource{}}}
+		}
+	}
+
+	if !multiple {
+		return nil
+	}
+
+	data, err := reply.Pack()
+	if err != nil {
+		return nil
+	}
+
+	return data
+}
+
 // DoT and DoH can return more than the client's UDP buffer holds. Signal
 // a TCP retry after client-side filtering (RFC 1035 §4.2.1, RFC 6891 §6.2).
 func udpDNSReply(query, reply []byte, msg *dnsmessage.Message) []byte {
-	const defaultSize, maxPayload = 512, maxDNSMessage - 20 - 8 // IPv4 and UDP headers.
+	const defaultSize = 512
 
 	if len(reply) <= defaultSize {
 		return reply
@@ -317,12 +389,12 @@ func udpDNSReply(query, reply []byte, msg *dnsmessage.Message) []byte {
 			continue
 		}
 
-		if len(reply) <= min(maxPayload, max(defaultSize, int(rr.Header.Class))) {
+		if len(reply) <= min(maxDNSPayload, max(defaultSize, int(rr.Header.Class))) {
 			return reply
 		}
 
 		// Include a minimal OPT, retaining the upstream extended response code.
-		header := dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("."), Class: maxPayload}
+		header := dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("."), Class: maxDNSPayload}
 
 		for _, record := range msg.Additionals {
 			if record.Header.Type == dnsmessage.TypeOPT {

@@ -128,7 +128,14 @@ func (b *IndexBuilder) Add(target string) bool {
 			i = 1
 		}
 
-		b.names[i] = append(b.names[i], strings.ToLower(name))
+		// Grow large sorting windows geometrically. Publication discards the
+		// scratch slice after encoding, so spare slots do not enter the index.
+		names := b.names[i]
+		if len(names) == cap(names) && len(names) >= 1024 {
+			names = slices.Grow(names, len(names))
+		}
+
+		b.names[i] = append(names, strings.ToLower(name))
 
 		return true
 	}

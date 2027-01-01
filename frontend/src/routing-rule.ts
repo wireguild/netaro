@@ -27,6 +27,20 @@ export function readRule(form: FormData): RecordData {
   }
 }
 
+// The full byte range fits in a safe integer, but rounding to a JS number
+// in GB first can lose a byte. Shift the decimal point in text instead.
+export function monthlyInput(bytes = 0) {
+  if (!bytes) return ""
+  const digits = String(bytes).padStart(10, "0")
+  return (digits.slice(0, -9) + "." + digits.slice(-9)).replace(/\.?0+$/, "")
+}
+
+function monthlyBytes(input: unknown) {
+  if (!input) return 0
+  const [amount, exponent = "0"] = String(input).split(/e/i)
+  return Math.round(Number(amount + "e" + (Number(exponent) + 9)))
+}
+
 export async function saveTargets(
   policy: Item | undefined,
   index: number | undefined,
@@ -107,7 +121,7 @@ export async function saveTargets(
       }
     }
   }
-  const MonthlyBytes = Math.round(Number(v.monthly ?? 0) * 1e9),
+  const MonthlyBytes = monthlyBytes(v.monthly),
     Download = Math.round(Number(v.download ?? 0) * 125000),
     Upload = Math.round(Number(v.upload ?? 0) * 125000)
   if (

@@ -192,10 +192,11 @@ func (a *Accounting) ReadBaselines(batch []AccountingRecord) error {
 
 		for i := range count {
 			r := &batch[i]
+			r.Sample = Sample{}
 			args = append(args, r.sourceKey)
 		}
 		// #nosec G202 -- positions are integers and source keys are bound.
-		rows, err := a.tx.QueryContext(context.Background(), requestedIDs(count)+`SELECT j.pos,s.rx,s.tx,s.observed,s.uncertain,s.epoch,s.started FROM requested j CROSS JOIN samples s WHERE s.id=j.id`, args...)
+		rows, err := a.tx.QueryContext(context.Background(), requestedIDs(count)+`SELECT j.pos,s.rx,s.tx,s.observed,s.uncertain,s.epoch,s.started,s.missing FROM requested j CROSS JOIN samples s WHERE s.id=j.id`, args...)
 		if err != nil {
 			return err
 		}
@@ -390,7 +391,7 @@ func scanBaselines(rows *sql.Rows, batch []AccountingRecord) error {
 		s Sample
 	)
 	for rows.Next() {
-		if err := rows.Scan(&i, &s.RX, &s.TX, &s.Observed, &s.Uncertain, &s.Epoch, &s.Started); err != nil {
+		if err := rows.Scan(&i, &s.RX, &s.TX, &s.Observed, &s.Uncertain, &s.Epoch, &s.Started, &s.Missing); err != nil {
 			return err
 		}
 

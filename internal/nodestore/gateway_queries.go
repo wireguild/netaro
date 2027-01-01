@@ -95,10 +95,6 @@ func DemoGateways(ctx context.Context, tx *sql.Tx) (DemoRecord, error) {
 	return v, err
 }
 
-func UpdateDemoReport(ctx context.Context, tx *sql.Tx, report []byte, seen int64, gateway uuid.UUID) (sql.Result, error) {
-	return tx.ExecContext(ctx, "UPDATE gateways SET report=?,seen=? WHERE id=?", report, seen, IDKey(gateway))
-}
-
 type AddressRecord struct {
 	ID, Device        uuid.UUID
 	Address, Address6 string

@@ -1,4 +1,5 @@
 import { QRLoading } from "./feedback"
+import { amneziaDNS } from "./dns-presets"
 import { keepaliveValue } from "./awg-options"
 import type { ResourceAction } from "./exit-summary"
 import { Obfuscation, obfuscationDialog, withServerAWG } from "./obfuscation"
@@ -1949,8 +1950,15 @@ export function MasterPages(props: Props) {
         if (refs.used) affected.push(item)
         for (const id of refs.excluded) excluded.add(id)
       }
+      const needsTunnel = affected.some(
+        (p) => p.DNSExit === r.ID && p.DNS === amneziaDNS
+      )
       const alternatives = g.Items.filter(
-        (i) => !excluded.has(i.ID) && !i.Disabled && section(i.Kind) === "exits"
+        (i) =>
+          !excluded.has(i.ID) &&
+          !i.Disabled &&
+          section(i.Kind) === "exits" &&
+          (!needsTunnel || i.Kind === "awg-exit" || i.Kind === "wg-exit")
       )
       result.push(
         r.Disabled

@@ -63,3 +63,11 @@ func TestExitSelectionByAddressFamily(t *testing.T) {
 		t.Fatal("IPv6-only policy used an IPv4 exit after losing its dual-stack exit")
 	}
 }
+
+func TestCompactPrefixesWithHostBits(t *testing.T) {
+	values := []string{"192.0.2.1/32", "192.0.2.254/24", "2001:db8::1/128", "2001:db8::2/64"}
+	got := CompactPrefixes(values)
+	if len(got) != 2 || got[0] != "192.0.2.0/24" || got[1] != "2001:db8::/64" {
+		t.Fatalf("overlapping or unmasked prefixes: %v", got)
+	}
+}

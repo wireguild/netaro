@@ -183,9 +183,8 @@ func TestBotControls(t *testing.T) {
 
 func TestBotEventSelection(t *testing.T) {
 	n := testPanel(t)
-	submitBot(t, n, url.Values{"action": {"configure-bot"}, "token": {"123456:" + strings.Repeat("x", 32)}, "chat_id": {"123"}, "notify": {"yes"}, "events": {`["login","monthly"]`}}, 200)
+	submitBot(t, n, url.Values{"action": {"configure-bot"}, "token": {"123456:" + strings.Repeat("x", 32)}, "chat_id": {"123"}, "lang": {"en"}, "notify": {"yes"}, "events": {`["login","monthly"]`}}, 200)
 	b := n.botConfig(t.Context())
-	b.Language = "en"
 	var state botWatch
 	var sent []string
 	poll := func(month time.Month) {

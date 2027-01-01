@@ -366,3 +366,67 @@ sleep 1`)
 	_, err = runTool("", "docker", "exec", gateway, "timeout", "5", "bash", "-ec", `until [[ $(tail -c 16 /tmp/fallback) == netaro-delivery ]]; do sleep .1; done`)
 	check(t, err)
 }
+
+func TestProxyRosterRecoveryAfterPartialRemoval(t *testing.T) {
+	g := fakeTools(t)
+	s := example()
+	s.Items[0].Kind = "shadowsocks"
+	v := s.Items[0].XraySettings()
+	a, b := s.Items[2].Peer(), s.Items[2].Peer()
+	b.ID = fixtureOtherID
+	profiles := []domain.PeerSpec{a, b}
+	dir := os.Getenv("PATH")
+	t.Setenv("STATE", dir)
+	t.Setenv("OWNER", g.n.Link.ID.String()+":"+v.ID.String())
+	roster, err := json.Marshal([]string{a.Email(), b.Email()})
+	check(t, err)
+	check(t, os.WriteFile(dir+"/roster", roster, 0o600))
+	check(t, os.WriteFile(dir+"/docker", []byte(`#!/bin/bash
+case "$1" in
+ps) echo running ;;
+inspect) echo "$FAKE_IMAGE $OWNER true run1" ;;
+rm|run) exit 0 ;;
+exec)
+  case "$*" in
+    *"cat /tmp/roster") [[ -f "$STATE/roster" ]] || exit 1
+      body=$(<"$STATE/roster")
+      printf '%s:%s:' "${#body}" "$body" ;;
+    *"rm -f /tmp/roster") /bin/rm -f "$STATE/roster" ;;
+    *" rmu "*) echo removed >"$STATE/status" ;;
+    *" rmrules "*) exit 1 ;;
+    *"cat >/tmp/input"*) [[ ! -f "$STATE/config" ]] || exit 2
+      /bin/cat >"$STATE/config" ;;
+    *" statsquery "*) printf '2:{}:' ;;
+    *"cat >/tmp/roster"*) /bin/cat >"$STATE/roster" ;;
+    *) exit 2 ;;
+  esac ;;
+*) exit 2 ;;
+esac
+`), 0o700))
+
+	if err := g.xray.syncRoster(v, profiles[1:], true); err == nil {
+		t.Fatal("expected removal to fail after removing the user")
+	}
+	state, err := os.ReadFile(dir + "/status")
+	check(t, err)
+	if string(state) != "removed\n" {
+		t.Fatal("user was not removed")
+	}
+
+	// Resume before a retry. The desired emails match the original roster,
+	// but the running process no longer has the first user.
+	check(t, g.xray.syncRoster(v, profiles, true))
+	cfg, err := os.ReadFile(dir + "/config")
+	check(t, err)
+	for _, p := range profiles {
+		if !bytes.Contains(cfg, []byte(`"email":"`+p.Email()+`"`)) {
+			t.Fatal("missing user in the rebuilt configuration", p.Email())
+		}
+	}
+	check(t, g.xray.syncRoster(v, profiles, true))
+	got, err := os.ReadFile(dir + "/roster")
+	check(t, err)
+	if !bytes.Equal(got, roster) {
+		t.Fatal("roster was not preserved")
+	}
+}

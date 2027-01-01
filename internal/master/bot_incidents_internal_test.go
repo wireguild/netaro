@@ -477,3 +477,76 @@ func TestBotPublicIPCertificate(t *testing.T) {
 	check("🟢 Сертификат")
 	check("")
 }
+
+func TestMonthlyReportWaitsForActivity(t *testing.T) {
+	n, b := testAlertBot(t, `["monthly"]`)
+	ctx := t.Context()
+	now := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	var watch botWatch
+	n.watchBot(ctx, b, &watch, now.Add(-time.Minute))
+
+	if _, err := n.DB.ExecContext(ctx, "INSERT INTO activity(at,gateway,action,target) VALUES(?,NULL,'admin.denied','')", now.Unix()-1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.DB.ExecContext(ctx, "ALTER TABLE activity RENAME TO hidden_activity"); err != nil {
+		t.Fatal(err)
+	}
+	n.watchBot(ctx, b, &watch, now)
+	if len(watch.Summary) != 0 {
+		t.Errorf("published a partial monthly report: %v", watch.Summary)
+	}
+
+	n.saveLedger(ctx, &watch)
+	watch = botWatch{}
+	if _, err := n.DB.ExecContext(ctx, "ALTER TABLE hidden_activity RENAME TO activity"); err != nil {
+		t.Fatal(err)
+	}
+	n.watchBot(ctx, b, &watch, now.Add(time.Second))
+	if got := watch.message(b, now, true); !strings.Contains(got, "2026-01") || !strings.Contains(got, "Отклонённых попыток входа — 1") {
+		t.Fatalf("wrong report after recovery: %s", got)
+	}
+}
+
+func TestAdminDigestRechecksSettings(t *testing.T) {
+	_, original := testAlertBot(t, `["system"]`)
+	current := original
+	if !current.canDeliver(original, original.BackupChat, true, false) {
+		t.Fatal("unchanged settings rejected")
+	}
+	current.Language = "en"
+	if current.canDeliver(original, original.BackupChat, true, false) {
+		t.Error("old digest still deliverable after language change")
+	}
+	current = original
+	current.DisableClients = true
+	if current.canDeliver(original, original.BackupChat, true, false) {
+		t.Error("old digest still deliverable after client settings change")
+	}
+}
+
+func TestMonthlyReportCrossesMidnightDuringPoll(t *testing.T) {
+	n, b := testAlertBot(t, `["monthly"]`)
+	ctx := t.Context()
+	midnight := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	var watch botWatch
+	n.watchBot(ctx, b, &watch, midnight.Add(-time.Minute))
+	// The poll took its timestamp just before the new row committed.
+	if _, err := n.DB.ExecContext(ctx, "INSERT INTO activity(at,gateway,action,target) VALUES(?,NULL,'admin.denied','')", midnight.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	n.watchBot(ctx, b, &watch, midnight.Add(-time.Second))
+	if watch.Stats.Denied != 0 || len(watch.Summary) != 0 {
+		t.Fatal("counted February activity in January or published it early")
+	}
+	n.saveLedger(ctx, &watch)
+	watch = botWatch{}
+	for i := range 2 {
+		n.watchBot(ctx, b, &watch, midnight.Add(time.Duration(i)*time.Second))
+		if watch.Stats.Denied != 1 || watch.Month != "2026-02" {
+			t.Fatalf("February poll %d: month %s, denied %d", i, watch.Month, watch.Stats.Denied)
+		}
+	}
+	if got := watch.message(b, midnight, true); !strings.Contains(got, "2026-01") || !strings.Contains(got, "Отклонённых попыток входа — 0") {
+		t.Fatalf("wrong January summary: %s", got)
+	}
+}

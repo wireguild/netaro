@@ -416,7 +416,7 @@ func (n *Master) allowLogin(w http.ResponseWriter, r *http.Request, key string, 
 		if r.Method == http.MethodGet && r.URL.Path == "/" {
 			http.Redirect(w, r, n.panelBase+loginPath, http.StatusSeeOther)
 		} else {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			unauthorized(w, r)
 		}
 
 		return false

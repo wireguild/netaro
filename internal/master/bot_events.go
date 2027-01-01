@@ -368,17 +368,22 @@ func (n *Master) watchBot(ctx context.Context, b botSettings, last *botWatch, no
 		}
 
 		last.Month = month
-		last.Stats = monthlyStats{}
+		last.Stats = last.Reports[month]
+		delete(last.Reports, month)
 	}
 
 	if b.BackupChat == "" || len(b.Events) == 0 {
 		return
 	}
 
-	n.activityMessages(ctx, b, last, now)
-
-	for period, stats := range last.Reports {
-		n.monthlyReport(ctx, b, last, period, stats)
+	// Events from before midnight can still be waiting in the activity log.
+	// Keep their month open until the whole batch has been read.
+	if n.activityMessages(ctx, b, last, now) {
+		for period, stats := range last.Reports {
+			if period < month {
+				n.monthlyReport(ctx, b, last, period, stats)
+			}
+		}
 	}
 
 	n.statusMessages(ctx, b, last, now)

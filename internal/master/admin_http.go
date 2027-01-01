@@ -279,7 +279,7 @@ func (n *Master) submitChange(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " "); strings.EqualFold(scheme, "Bearer") {
+	if token := bearerToken(r.Header.Get("Authorization")); token != "" {
 		if !c.operatorAction() {
 			http.Error(w, "denied", http.StatusForbidden)
 			return
@@ -301,7 +301,7 @@ func (n *Master) submitChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.URL.Path == apiPath || r.Header.Get("Accept") == jsonType {
+	if r.URL.Path == apiPath || strings.EqualFold(r.Header.Get("Accept"), jsonType) {
 		if c.createdID != uuid.Nil() {
 			w.Header().Set("Netaro-Created", c.createdID.String())
 		}
@@ -314,7 +314,7 @@ func (n *Master) submitChange(w http.ResponseWriter, r *http.Request) {
 
 func (n *Master) writeChangeError(w http.ResponseWriter, r *http.Request, c Change, e error) {
 	if detail, ok := errors.AsType[*listError](e); ok {
-		if r.URL.Path == apiPath || r.Header.Get("Accept") == jsonType {
+		if r.URL.Path == apiPath || strings.EqualFold(r.Header.Get("Accept"), jsonType) {
 			w.Header().Set("Content-Type", jsonType)
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(detail)

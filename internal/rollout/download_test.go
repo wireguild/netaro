@@ -1,7 +1,9 @@
 package rollout_test
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/wireguild/netaro/internal/rollout"
 )
@@ -89,6 +92,36 @@ func TestUpgradeFromPrerelease(t *testing.T) {
 	}
 }
 
+func TestReleaseLinkRelations(t *testing.T) {
+	for _, tc := range []struct {
+		link string
+		want string
+	}{
+		{`<page2>; title="a\",b"; rel = "n\ext"`, "v1.1.0"},
+		{`<page2>; title="unfinished; rel=next`, "v1.0.0"},
+		{`<page2>; rel=next`, "v1.1.0"},
+		{`<a,b>; title="one, two"; REL="last  next"`, "v1.1.0"},
+		{`<page2>; rel="next"; anchor="/other"`, "v1.0.0"},
+		{`<page2>; rel=last; rel="next"`, "v1.0.0"},
+		{`<page2>; otherrel="next"; rel=last`, "v1.0.0"},
+		{`<page2>; title="a, b; rel=next"; rel=last`, "v1.0.0"},
+	} {
+		c := rollout.ReleaseClient(fakeRelease(func(req *http.Request) (*http.Response, error) {
+			resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
+			body := `[{"tag_name":"v1.1.0"}]`
+			if req.URL.Query().Get("page") == "1" {
+				resp.Header.Set("Link", tc.link)
+				body = `[{"tag_name":"v1.0.0"}]`
+			}
+			resp.Body = io.NopCloser(strings.NewReader(body))
+			return resp, nil
+		}))
+		if got, err := rollout.LatestRelease(t.Context(), c, "stable"); err != nil || got.Tag != tc.want {
+			t.Errorf("%s: got %q, want %q, err %v", tc.link, got.Tag, tc.want, err)
+		}
+	}
+}
+
 func TestLatestReleasePages(t *testing.T) {
 	status := http.StatusOK
 	c := rollout.ReleaseClient(fakeRelease(func(req *http.Request) (*http.Response, error) {
@@ -140,5 +173,42 @@ func TestReleaseRedirectPolicy(t *testing.T) {
 		if got := c.CheckRedirect(req, []*http.Request{req}) == nil; got != allowed {
 			t.Errorf("%s allowed=%t", url, got)
 		}
+	}
+}
+
+func TestCanceledReleaseBody(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	manifest := digest + "  netaro-linux-amd64\n" + digest + "  netaro-linux-arm64\n"
+	for _, stage := range []string{"page", "manifest", "binary"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c := rollout.ReleaseClient(fakeRelease(func(req *http.Request) (*http.Response, error) {
+				var body io.Reader
+				if stage == "binary" && strings.HasSuffix(req.URL.Path, ".sha256") {
+					body = strings.NewReader(manifest)
+				} else {
+					cancel()
+					body = iotest.ErrReader(ctx.Err())
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+			}))
+			path := filepath.Join(t.TempDir(), "binary")
+			var err error
+			switch stage {
+			case "page":
+				_, err = rollout.LatestRelease(ctx, c, "stable")
+			case "manifest":
+				_, err = rollout.Manifest(ctx, c, "v1.0")
+			case "binary":
+				err = rollout.Download(ctx, c, "v1.0", "arm64", digest, path)
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("expected cancellation, got %v", err)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected file state: %v", err)
+			}
+		})
 	}
 }

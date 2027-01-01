@@ -76,18 +76,18 @@ func (n *Master) monthlyReport(ctx context.Context, b botSettings, w *botWatch, 
 	delete(w.Reports, period)
 }
 
-func (n *Master) activityMessages(ctx context.Context, b botSettings, w *botWatch, now time.Time) {
+func (n *Master) activityMessages(ctx context.Context, b botSettings, w *botWatch, now time.Time) bool {
 	// Only confirmed releases carry a safe, version-only target. Never read login IPs.
 	rows, err := n.RecentBotEvents(ctx, w.Seq)
 	if err != nil {
-		return
+		return false
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		row, readErr := rows.Read()
 		if readErr != nil {
-			return
+			return false
 		}
 
 		event := botActivity{seq: row.Seq, at: row.At, action: row.Action, gateway: row.Gateway, version: row.Version, name: row.Name}
@@ -97,13 +97,15 @@ func (n *Master) activityMessages(ctx context.Context, b botSettings, w *botWatc
 	}
 
 	if rows.Err() != nil {
-		return
+		return false
 	}
 
 	if w.Incidents[notice("security")].Announced && now.Unix()-w.QuietSince >= securityQuietSeconds {
 		w.resolve(notice("security"), b.message("За 15 минут новых отказов во входе и блокировок не было.", "No further rejected sign-ins or blocks for 15 minutes.", "过去 15 分钟没有新的登录拒绝或封锁。"))
 		w.Failures = nil
 	}
+
+	return true
 }
 
 func (w *botWatch) securityEvent(b botSettings, at int64, now time.Time, blockLabel string) {
@@ -274,6 +276,28 @@ type botActivity struct {
 	name    string
 }
 
+func (w *botWatch) recordDenied(b botSettings, at int64) {
+	month := time.Unix(at, 0).UTC().Format(domain.AccountingMonthLayout)
+	if month == w.Month {
+		w.Stats.Denied++
+		return
+	}
+
+	// SQLite can see the next month's first events after the poll sampled
+	// its clock. Carry them across rollover without reopening closed months.
+	pending, open := w.Reports[month]
+	if !open && (month < w.Month || !slices.Contains(b.Events, eventMonthly)) {
+		return
+	}
+
+	if w.Reports == nil {
+		w.Reports = make(map[string]monthlyStats)
+	}
+
+	pending.Denied++
+	w.Reports[month] = pending
+}
+
 func (w *botWatch) activity(b botSettings, now time.Time, event botActivity) {
 	action, at := event.action, event.at
 	switch action {
@@ -312,13 +336,7 @@ func (w *botWatch) activity(b botSettings, now time.Time, event botActivity) {
 	case deniedEvent, keyDeniedEvent, apiBlockEvent, "admin.login-block":
 		block := strings.HasSuffix(action, "-block")
 		if !block {
-			month := time.Unix(at, 0).UTC().Format(domain.AccountingMonthLayout)
-			if month == w.Month {
-				w.Stats.Denied++
-			} else if pending, ok := w.Reports[month]; ok {
-				pending.Denied++
-				w.Reports[month] = pending
-			}
+			w.recordDenied(b, at)
 		}
 
 		if slices.Contains(b.Events, eventLogin) {

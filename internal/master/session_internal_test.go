@@ -1,6 +1,7 @@
 package master
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -101,10 +102,23 @@ func TestFactorPasswordPolicy(t *testing.T) {
 }
 
 func TestFactorReplay(t *testing.T) {
-	// RFC 6238, SHA-256 vector at 59 seconds, truncated to six digits.
+	// RFC 6238 Appendix B, erratum 2866, SHA-256 with six decimal digits.
 	key := []byte("12345678901234567890123456789012")
-	if otpStep(key, "119246", 59, 0) != 1 || otpStep(key, "119246", 59, 1) != -1 {
-		t.Fatal("TOTP verification or replay")
+	for _, tc := range []struct {
+		now  int64
+		code string
+	}{
+		{59, "119246"},
+		{1111111109, "084774"},
+		{1111111111, "062674"},
+		{1234567890, "819424"},
+		{2000000000, "698825"},
+		{20000000000, "737706"},
+	} {
+		step := tc.now / 30
+		if otpStep(key, tc.code, tc.now, 0) != step || otpStep(key, tc.code, tc.now, step) != -1 {
+			t.Fatalf("TOTP verification or replay at %d", tc.now)
+		}
 	}
 	n := testPanel(t)
 	box, err := n.storageBox()
@@ -323,8 +337,15 @@ func TestBrowserSessionBinding(t *testing.T) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		n.ServeAdmin(w, r)
-		if w.Code != status || w.Header().Get("WWW-Authenticate") != "" {
-			t.Fatalf("%s: status %d, want %d without password challenge", r.URL.Path, w.Code, status)
+		want := ""
+		if status == http.StatusUnauthorized {
+			want = `NetaroSession realm="Netaro"`
+			if r.URL.Path == apiPath {
+				want = `Bearer realm="Netaro"`
+			}
+		}
+		if got := strings.Join(w.Header().Values("WWW-Authenticate"), ", "); w.Code != status || got != want {
+			t.Fatalf("%s: status %d challenge %q, want %d %q", r.URL.Path, w.Code, got, status, want)
 		}
 	}
 	const state = "/console/state"
@@ -542,5 +563,20 @@ func TestFactorWriteFailure(t *testing.T) {
 				t.Fatalf("retry: status=%d sessions=%d", status, len(n.auth.sessions))
 			}
 		})
+	}
+}
+
+func TestSessionPolicyReadCanceled(t *testing.T) {
+	n := testPanel(t)
+	n.auth.sessions = make(map[string]session)
+	for i := range maxAdminSessions {
+		n.auth.sessions[uuid.NewV7().String()] = session{Expires: int64(i + 1)}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w := httptest.NewRecorder()
+	n.startSession(w, httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil), 0, uuid.Nil(), nil)
+	if w.Code != http.StatusServiceUnavailable || len(n.auth.sessions) != maxAdminSessions || w.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("status %d, retained %d sessions", w.Code, len(n.auth.sessions))
 	}
 }

@@ -53,15 +53,15 @@ func DecodeInto(raw io.Reader, format, category string, emit func(string) error)
 			case domain.PatternKeyword, domain.PatternRegexp, domain.PatternDomain, domain.PatternSubdomain, domain.PatternSuffix:
 				name = value
 			case domain.PatternExact:
-				name = value
+				name = strings.TrimSuffix(value, ".")
 				// The list reader skips comments and empty names after trimming a final dot.
-				if strings.TrimSuffix(name, ".") == "" || strings.TrimSpace(name) != name || strings.HasPrefix(name, "!") || strings.ContainsAny(name, "/:") {
+				if name == "" || strings.TrimSpace(name) != name || strings.HasPrefix(name, "!") || strings.ContainsAny(name, "/:") {
 					return errFormat
 				}
 
-				v = name
-				if NeedsExactSelector(name) {
-					v = domain.PatternExact + ":" + strings.TrimSuffix(name, ".")
+				v = value
+				if NeedsExactSelector(value) {
+					v = domain.PatternExact + ":" + name
 				}
 			}
 		}

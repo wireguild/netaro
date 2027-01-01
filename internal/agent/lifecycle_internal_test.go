@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -202,5 +203,46 @@ func TestFailedLifecycleWriteDoesNotSuppressRetry(t *testing.T) {
 	check(t, err)
 	if st.Problem != "" || host[v.ID].Generation != v.Generation {
 		t.Fatalf("retry skipped after failed lifecycle write: status %+v, host %+v", st, host)
+	}
+}
+
+func TestFailedContainerConfiguration(t *testing.T) {
+	for _, kind := range []string{domain.ExitSOCKS, "shadowsocks", "openvpn-udp", "ikev2"} {
+		t.Run(kind, func(t *testing.T) {
+			g := fakeTools(t)
+			s := example()
+			v := &s.Items[0]
+			v.Kind, v.Endpoint = kind, "198.18.6.1"
+			switch kind {
+			case domain.ExitSOCKS:
+				v.Endpoint, v.Port = "198.18.6.1:1080", 0
+			case "shadowsocks":
+				v.Address, s.Items[2].Address = "", ""
+			case "ikev2":
+				v.Port = 500
+			}
+			image := v.ImageVar()
+			t.Setenv(image, domain.ReleaseImages[runtime.GOARCH][image].Config)
+			t.Setenv("IMAGE", os.Getenv(image)+" linux/"+runtime.GOARCH)
+			t.Setenv("TRACE", t.TempDir()+"/trace")
+			check(t, os.WriteFile(os.Getenv("PATH")+"/docker", []byte(`#!/bin/bash
+case $1 in
+ image) echo "$IMAGE";;
+ ps) if [[ -f $TRACE && $(<"$TRACE") == waiting ]]; then echo owned; fi;;
+ run) echo waiting >"$TRACE";;
+ exec) exit 1;;
+ rm) [[ $3 == owned ]] && echo removed >"$TRACE";;
+esac
+`), 0700))
+			g.execute = func(_, _ string, _ ...string) (string, error) { return "[]", nil }
+			if _, err := g.ensure(*v, s.ByID()); err == nil {
+				t.Fatal("configuration failure ignored")
+			}
+			state, err := os.ReadFile(os.Getenv("TRACE"))
+			check(t, err)
+			if string(state) != "removed\n" {
+				t.Fatal("new container still running after configuration failed")
+			}
+		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"uuid"
 
 	"github.com/wireguild/netaro/internal/domain"
 	"github.com/wireguild/netaro/internal/nodestore"
@@ -106,12 +107,12 @@ func (n *Master) demoReport(ctx context.Context, now int64) error {
 
 	gateway, rev := record.ID, record.Revision
 
-	s, e := nodestore.ReadResources(tx, gateway)
+	s, e := nodestore.ReadPublishedResources(tx, gateway)
 	if e != nil {
 		return e
 	}
 
-	report := domain.Report{Revision: rev, Applied: rev}
+	report := domain.Report{Revision: rev, Applied: rev, FailedDeletes: []uuid.UUID{}}
 
 	idx := s.ByID()
 	for _, v := range s.Items {
@@ -126,12 +127,7 @@ func (n *Master) demoReport(ctx context.Context, now int64) error {
 		report.Status = append(report.Status, st)
 	}
 
-	raw, err := nodestore.EncodeReport(&report)
-	if err != nil {
-		return err
-	}
-
-	if _, e = nodestore.UpdateDemoReport(ctx, tx, raw, now, gateway); e != nil {
+	if e = recordGatewayReport(tx, gateway, &report, now); e != nil {
 		return e
 	}
 

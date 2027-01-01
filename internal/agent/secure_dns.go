@@ -292,7 +292,7 @@ func httpAge(header string) uint32 {
 
 	var age uint64
 
-	for _, c := range strings.TrimSpace(first) {
+	for _, c := range strings.Trim(first, " \t") {
 		if c < '0' || c > '9' {
 			return 0
 		}

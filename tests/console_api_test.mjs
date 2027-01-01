@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 globalThis.localStorage = { getItem: key => key === "awgr.lang" ? "ru" : null };
 globalThis.document = { querySelector: () => null };
-const { ApiError, request, bytes, uuidV7 } = await import(process.env.NETARO_TEST_ROOT
+const { ApiError, mediaType, request, bytes, uuidV7 } = await import(process.env.NETARO_TEST_ROOT
   ? pathToFileURL(resolve(process.env.NETARO_TEST_ROOT, "frontend/src/api.ts"))
   : new URL("../frontend/src/api.ts", import.meta.url));
 
@@ -188,4 +188,16 @@ test("passkey options preserve browser extensions and reject malformed fields be
   assert.throws(() => creationOptions({ ...create, user: {} }));
   assert.throws(() => creationOptions({ ...create, pubKeyCredParams: [{ type: "public-key", alg: "x" }] }));
   assert.equal(calls.length, 2);
+});
+
+test("response media types preserve subtype boundaries and ignore case", () => {
+  for (const [type, expected] of [
+    ["Image/PNG", "image/png"],
+    ["Application/JSON \t; charset=utf-8", "application/json"],
+    ["application/jsonp", "application/jsonp"],
+    ["image/png-extra", "image/png-extra"],
+  ]) {
+    assert.equal(mediaType(new Response(null, {headers: {"Content-Type": type}})), expected);
+  }
+  assert.equal(mediaType(new Response(null)), undefined);
 });

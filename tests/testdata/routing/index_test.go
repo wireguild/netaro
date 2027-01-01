@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -95,7 +96,8 @@ func BenchmarkLookup(b *testing.B) {
 		}
 		for s := range strings.SplitSeq(string(raw), "\n") {
 			if name, ok := strings.CutPrefix(s, "domain:"); ok {
-				values = append(values, name)
+				// List entries preserve selector spelling, but DNS lookups use lowercase.
+				values = append(values, strings.ToLower(name))
 			}
 		}
 	}
@@ -124,6 +126,21 @@ func BenchmarkLookup(b *testing.B) {
 		p.Domains["domain:"+v] = nil
 	}
 	rules := p.NameRules()
+	// A catalog can contain example.invalid or even the entire invalid suffix.
+	// Pick a suffix absent from the input, independently of both matchers.
+	miss := "cdn.news.example.invalid"
+	for i := 0; ; i++ {
+		collision := false
+		for part := miss; part != ""; _, part, _ = strings.Cut(part, ".") {
+			if _, collision = p.Domains["domain:"+part]; collision {
+				break
+			}
+		}
+		if !collision {
+			break
+		}
+		miss = "cdn.news.example.invalid" + strconv.Itoa(i)
+	}
 	for _, impl := range []struct {
 		name  string
 		match func(string) bool
@@ -141,7 +158,7 @@ func BenchmarkLookup(b *testing.B) {
 		for _, tc := range []struct {
 			name, query string
 			hit         bool
-		}{{"miss", "cdn.news.example.invalid", false}, {"parent", "www." + values[0], true}} {
+		}{{"miss", miss, false}, {"parent", "www." + values[0], true}} {
 			b.Run(impl.name+"/"+tc.name, func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {

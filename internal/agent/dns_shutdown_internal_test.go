@@ -21,7 +21,7 @@ func newTestDNSListener(t *testing.T) *dnsListener {
 	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	check(t, err)
 	t.Cleanup(func() { _ = udp.Close() })
-	l := &dnsListener{udp: udp, tcp: tcp, slots: make(chan struct{}, 1), inspect: &inspection{}}
+	l := &dnsListener{udp: udp, tcp: tcp, slots: make(chan struct{}, 1), smallUDP: make(chan struct{}, 1), inspect: &inspection{}}
 	l.start()
 	return l
 }
@@ -77,7 +77,7 @@ func checkDNSShutdown(t *testing.T, l *dnsListener) {
 	go func() { dnsListeners{{}: l}.close(); close(done) }()
 	select {
 	case <-done:
-		if len(l.slots) != 0 {
+		if len(l.slots) != 0 || len(l.smallUDP) != 0 {
 			t.Fatal("listener closed with a live DNS worker")
 		}
 	case <-time.After(2 * time.Second):

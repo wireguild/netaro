@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -406,5 +407,59 @@ func TestRuleRefreshBoundary(t *testing.T) {
 	}
 	if w.canReuseRules(deadline, false) {
 		t.Fatal("unverified generation after deadline")
+	}
+}
+
+func TestDNSRetryAfterForwardFailure(t *testing.T) {
+	a := freshAgent(t, nodestore.Invitation{ID: fixtureGwID, Epoch: 1})
+	index := wideIndex(1)
+	table := iface(fixtureGwID)
+	layout := fmt.Sprintf(`{"nftables":[
+		{"table":{"family":"inet","name":%[1]q}},
+		{"chain":{"family":"inet","table":%[1]q,"name":"inspect_dns"}},
+		{"set":{"family":"inet","table":%[1]q,"name":"policy_addr_0"}}
+	]}`, table)
+	partial := errors.New("forwarding unavailable")
+	var installed bool
+	w := newGateway(hostRuntime{n: a, execute: func(input, tool string, args ...string) (string, error) {
+		switch tool {
+		case "ip":
+			return "[]", nil
+		case "iptables":
+			if partial != nil {
+				return "", partial
+			}
+		case "nft":
+			if len(args) >= 2 && args[0] == "-j" && args[1] == "-t" {
+				return layout, nil
+			}
+			if strings.Contains(input, "delete table inet "+table+"\n") ||
+				strings.Contains(input, "flush set inet "+table+" policy_addr_0\n") ||
+				strings.Contains(input, "delete element inet "+table+" policy_addr_0 { 8.8.8.8 }") {
+				installed = false
+			}
+			if strings.Contains(input, "add element inet "+table+" policy_addr_0 { 8.8.8.8 }") {
+				installed = true
+			}
+		}
+		return `{"nftables":[]}`, nil
+	}})
+	w.inspection.adaptive = true
+	w.inspection.stop = func() {}
+	key := index[fixtureAllowID].LearnedPrefix().Question(1, "n0.test")
+	if !w.inspection.reserveAnswer(fixtureAllowID, time.Now().Unix()) {
+		t.Fatal("cannot reserve initial DNS answer")
+	}
+	w.inspection.storeAnswer(key, packAnswer(domain.DNSAnswer{Addresses: []string{"8.8.8.8"}, Until: time.Now().Unix() + 30}))
+	if err := w.route(index, nil); !errors.Is(err, partial) || !installed {
+		t.Fatalf("expected a forwarding failure after nft commit, installed=%t err=%v", installed, err)
+	}
+	// Reconciliation fences the snapshot. Its DNS entry expires before retry.
+	check(t, w.fence(index, slices.Collect(maps.Values(index))))
+	w.inspection.storeAnswer(key, learnedAnswer{})
+	partial = nil
+	check(t, w.route(index, nil))
+	if installed {
+		t.Fatal("retry retained the withdrawn DNS address")
 	}
 }

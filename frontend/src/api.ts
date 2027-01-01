@@ -54,6 +54,15 @@ const nodePathPrefix = sessionBase + "/nodes/"
 export const nodeBasePath = (id: unknown) => nodePathPrefix + segment(id)
 export const isNodeBase = (base: string) => base.startsWith(nodePathPrefix)
 
+// RFC 9110 §8.3.1. Compare the full type/subtype without parameters.
+export function mediaType(response: Response) {
+  return response.headers
+    .get("Content-Type")
+    ?.split(";", 1)[0]
+    ?.replace(/[ \t]+$/, "")
+    .toLowerCase()
+}
+
 export class ApiError extends Error {
   status: number
   code: string

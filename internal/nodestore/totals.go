@@ -75,13 +75,13 @@ func (n *Store) PendingTotals(now time.Time, snapshot *domain.Snapshot) ([]Usage
 		out = make([]UsageTotal, 0, count)
 	}
 
-	for rows.Next() {
-		v := UsageTotal{}
+	var (
+		v      UsageTotal
+		acked  int64
+		active bool
+	)
 
-		var (
-			acked  int64
-			active bool
-		)
+	for rows.Next() {
 		if e = rows.Scan(ScanUUID(&v.Owner), &v.Month, &v.Bytes, &acked, &active, &v.Seq); e != nil {
 			return nil, e
 		}
@@ -127,7 +127,7 @@ func (n *Store) PendingTotals(now time.Time, snapshot *domain.Snapshot) ([]Usage
 func advanceSequences(tx *sql.Tx, totals []UsageTotal) error {
 	const batchSize = 64
 
-	args := make([]any, 0, 3*min(len(totals), batchSize))
+	args := make([]any, 0, 2*min(len(totals), batchSize))
 
 	for len(totals) > 0 {
 		count := min(len(totals), batchSize)
@@ -135,11 +135,11 @@ func advanceSequences(tx *sql.Tx, totals []UsageTotal) error {
 
 		for i := range count {
 			v := &totals[i]
-			args = append(args, v.Owner[:], v.Month, v.Seq)
+			args = append(args, v.Owner[:], v.Month)
 		}
 
 		// #nosec G202 -- only static placeholders repeat, values are bound.
-		_, err := tx.ExecContext(context.Background(), "INSERT INTO outgoing(owner,month,seq,acked) VALUES "+valuesSQL("(?,?,?,0)", count)+" ON CONFLICT(owner,month) DO UPDATE SET seq=excluded.seq", args...)
+		_, err := tx.ExecContext(context.Background(), "INSERT INTO outgoing(owner,month,seq,acked) VALUES "+valuesSQL("(?,?,1,0)", count)+" ON CONFLICT(owner,month) DO UPDATE SET seq=outgoing.seq+1", args...)
 		if err != nil {
 			return err
 		}

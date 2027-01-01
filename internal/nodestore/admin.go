@@ -71,7 +71,9 @@ func (v *ResourceValidator) Validate(tx *sql.Tx, id uuid.UUID, panel int) error 
 		return err
 	}
 
-	return CheckSections(tx, s)
+	_, err = verifiedManifest(tx, s.RouteHashes())
+
+	return err
 }
 
 func readConfigs(tx *sql.Tx, id uuid.UUID, countQuery, configQuery string, items []domain.Resource) (domain.Snapshot, error) {

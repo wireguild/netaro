@@ -64,7 +64,7 @@ func (n *Agent) ImportWarpContext(ctx context.Context, id uuid.UUID, r io.Reader
 	return e
 }
 
-func (w *router) boxExit(v domain.EgressSpec) error {
+func (w *router) boxExit(v domain.EgressSpec) (err error) {
 	image := protocolImage(domain.Protocols[v.Kind])
 	if !imageID.MatchString(image) {
 		return domain.ErrInvalid
@@ -108,6 +108,8 @@ func (w *router) boxExit(v domain.EgressSpec) error {
 	if e != nil {
 		return e
 	}
+
+	defer w.cleanupFailedStart(v.ID, &err)
 
 	_, e = runTool(string(data), "docker", "exec", "-i", name, "sh", "-ec", "cat >/tmp/input; mv /tmp/input /tmp/config.json")
 	if e != nil {
